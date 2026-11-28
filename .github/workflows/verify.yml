@@ -1,0 +1,32 @@
+name: Verify Property Tests & Formal Proofs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Z3 SMT solver & npm dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-z3
+          npm ci
+
+      - name: Run 18 historical-bug & fuzzing property tests
+        run: npm test
+
+      - name: Run Z3 formal invariant proofs (20 theorems & 7 counterexamples)
+        run: npm run prove

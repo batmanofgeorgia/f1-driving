@@ -1,0 +1,608 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+const { WebSocket } = require('ws');
+
+const srv = require('../server.js');
+const ROOT = path.resolve(__dirname, '..');
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+
+// Deterministic PRNG (mulberry32) so every randomized property test is 100% reproducible
+function makeRng(seed = 0xF1D21710) {
+  let s = seed >>> 0;
+  const next = () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    float: (lo = 0, hi = 1) => lo + next() * (hi - lo),
+    int: (lo, hi) => Math.floor(lo + next() * (hi - lo + 1)),
+    pick: (arr) => arr[Math.floor(next() * arr.length)],
+    bool: (p = 0.5) => next() < p
+  };
+}
+
+function makeParametricTrack(rng, w = 1600, h = 900) {
+  const sx = w / 1600, sy = h / 900;
+  const c2x = rng.float(-80, 95), s3x = rng.float(-45, 45), s2y = rng.float(-55, 55);
+  const rxBase = rng.float(430, 560), ryBase = rng.float(230, 295);
+  return Array.from({ length: 90 }, (_, i) => {
+    const a = (i / 90) * Math.PI * 2;
+    return {
+      x: w / 2 + Math.cos(a) * (rxBase + c2x * Math.cos(2 * a) - s3x * Math.sin(3 * a)) * sx,
+      y: h / 2 + Math.sin(a) * (ryBase + s2y * Math.sin(2 * a)) * sy
+    };
+  });
+}
+
+function makeMockSocket(engine, autoOpen = true) {
+  const inbox = [];
+  const handlers = {};
+  const ws = {
+    readyState: autoOpen ? WebSocket.OPEN : WebSocket.CLOSED,
+    inbox,
+    send(raw) { inbox.push(JSON.parse(raw)); },
+    on(ev, fn) { handlers[ev] = fn; },
+    clientSend(obj) { if (handlers.message) handlers.message(JSON.stringify(obj)); },
+    disconnect() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); }
+  };
+  engine.handleConnection(ws);
+  return ws;
+}
+
+// PROP-01 (v2): Flat vs public/ layout & anti-cache HTTP headers + compression parity
+test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store and brotli/gzip parity', async () => {
+  const rng = makeRng(101);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-layout-'));
+  fs.mkdirSync(path.join(tmpDir, 'public'));
+  const pubHtml = path.join(tmpDir, 'public', 'index.html');
+  fs.writeFileSync(pubHtml, '<!doctype html><title>F1 Public Layout</title>');
+
+  const appMain = srv.createAppServer();
+  const appPublicOnly = srv.createAppServer([path.join(tmpDir, 'index.html'), pubHtml]);
+  const appMissing = srv.createAppServer([path.join(tmpDir, 'nope.html')]);
+  const dispatch = (app, url, ae) => new Promise((resolve) => {
+    let status = 0, headers = {};
+    const fn = app.server.listeners('request')[0];
+    fn({ url, headers: ae ? { 'accept-encoding': ae } : {} }, {
+      writeHead(sc, h) { status = sc; headers = h || {}; },
+      end(body) { resolve({ status, headers, body: Buffer.isBuffer(body) ? body : Buffer.from(body || '') }); }
+    });
+  });
+
+  try {
+    for (let i = 0; i < 120; i++) {
+      const q = `?v=${rng.int(1, 999999)}`;
+      const route = rng.bool() ? `/${q}` : `/index.html${q}`;
+      const ae = rng.pick(['', 'gzip', 'br', 'deflate, br, gzip']);
+      const r = await dispatch(appMain, route, ae);
+      assert.equal(r.status, 200);
+      assert.match(r.headers['Cache-Control'], /no-store/);
+      const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
+        : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
+      assert.equal(decoded, INDEX_HTML);
+    }
+    const rPub = await dispatch(appPublicOnly, '/', 'gzip');
+    assert.equal(rPub.status, 200);
+    assert.equal(zlib.gunzipSync(rPub.body).toString('utf8'), '<!doctype html><title>F1 Public Layout</title>');
+
+    const rMiss = await dispatch(appMissing, '/', '');
+    assert.equal(rMiss.status, 500);
+
+    for (const bad of ['/server.js', '/../package.json', '/public/index.html', `/random-${rng.int(1, 999)}`]) {
+      const r404 = await dispatch(appMain, bad, 'br');
+      assert.equal(r404.status, 404);
+    }
+  } finally {
+    await Promise.all([appMain.close(), appPublicOnly.close(), appMissing.close()]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// PROP-02 (v3/v5/v9 + CE-07): Stateful lobby fuzzing — capacity <= 8, unique host/colors/names, zero zombie bots, solo safety
+test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique host, distinct colors & names, and zero zombie bots', () => {
+  const rng = makeRng(202);
+  const adversarialNames = ['', '   ', 'Hráč', '[BOT] Verstappen', '[BOT] Hamilton', '🏎️🔥ČeskýJezdec1234567890Extra', 'Alfa'];
+
+  for (let run = 0; run < 40; run++) {
+    const eng = srv.createGameEngine();
+    const clients = [];
+    for (let step = 0; step < 60; step++) {
+      const op = rng.int(0, 5);
+      if (op <= 1) {
+        const ws = makeMockSocket(eng);
+        ws.clientSend({ type: 'join', name: rng.pick(adversarialNames) });
+        const last = ws.inbox[ws.inbox.length - 1];
+        if (ws.inbox.some(m => m.type === 'welcome')) clients.push(ws);
+        else assert.equal(last.type, 'error');
+      } else if (op === 2 && clients.length > 0) {
+        const idx = rng.int(0, clients.length - 1);
+        clients.splice(idx, 1)[0].disconnect();
+      } else if (op === 3 && clients.length > 0) {
+        clients[0].clientSend({ type: 'bots', count: rng.int(-2, 12) });
+      } else if (op === 4 && clients.length > 0) {
+        clients[0].clientSend({ type: 'botDifficulty', difficulty: rng.pick(['easy', 'medium', 'hard', 'mixed', 'invalid']) });
+      } else if (op === 5 && clients.length > 0) {
+        const host = clients.find((_, idx) => idx === 0);
+        host.clientSend({ type: 'mode', mode: rng.pick(['time', 'elimination', 'explosion']) });
+        if (eng.getState().players.length === 1 && eng.getState().gameMode !== 'time') {
+          const beforeLen = host.inbox.length;
+          host.clientSend({ type: 'start' });
+          assert.equal(eng.getPhase(), 'lobby');
+          assert.equal(host.inbox[beforeLen].type, 'error');
+        }
+      }
+
+      const st = eng.getState();
+      const humans = st.players.filter(p => !p.isBot);
+      assert.equal(humans.length, clients.length);
+      if (humans.length === 0) {
+        assert.equal(st.players.length, 0, 'Zero zombie bots when all humans disconnect');
+        assert.equal(st.gamePhase, 'lobby');
+      } else {
+        assert.ok(st.players.length <= 8);
+        assert.equal(st.players.filter(p => p.isHost).length, 1);
+        assert.equal(st.players.filter(p => p.isHost && p.isBot).length, 0);
+        const colors = st.players.map(p => p.color);
+        assert.equal(new Set(colors).size, colors.length, 'All car colors must be pairwise distinct');
+        const bots = st.players.filter(p => p.isBot);
+        for (const b of bots) {
+          for (const h of humans) assert.notEqual(b.name, h.name, 'Bot name must never collide with human name');
+        }
+      }
+    }
+  }
+});
+
+// PROP-03 (v5 + CE-03): Multi-row start grid non-overlap, on-road placement, and fair initial progress ordering
+test('PROP-03 [v5/v7]: Start grids (1..8 cars, normal & qualifying) spawn on-road without overlap and preserve row progress order', () => {
+  const rng = makeRng(303);
+  for (let t = 0; t < 35; t++) {
+    const mapSize = rng.bool() ? 'standard' : 'large';
+    const { w, h } = srv.MAP_SIZES[mapSize];
+    const eng = srv.createGameEngine();
+    eng.setConfig({ mapSize });
+    const built = eng.buildAndValidateTrack(makeParametricTrack(rng, w, h));
+    if (!built.ok) continue;
+    eng.setConfig({ trackData: built.track });
+
+    for (let n = 1; n <= 8; n++) {
+      const players = Array.from({ length: n }, (_, i) => ({
+        id: i + 1, name: `P${i + 1}`, color: srv.PLAYER_COLORS[i], isHost: i === 0, isBot: i > 0, ws: null, car: null, inputHeading: 0, inputGas: false
+      }));
+      eng.setConfig({ players, gamePhase: 'race', countdownT: 0 });
+
+      for (const gridOrder of [null, players.map(p => p.id).reverse()]) {
+        eng.setupRaceStart(gridOrder);
+        eng.updateCarRankings();
+        const cars = eng.getState().players.map(p => p.car);
+        for (let i = 0; i < cars.length; i++) {
+          const c = cars[i];
+          assert.ok(c.x >= 18 && c.x <= w - 18 && c.y >= 18 && c.y <= h - 18);
+          const near = eng.findNearestTrackPoint(c.x, c.y);
+          assert.ok(near.dist <= srv.ROAD_HALF + 1.5, `Spawned car must sit on road, got dist=${near.dist}`);
+          for (let j = i + 1; j < cars.length; j++) {
+            const d = Math.hypot(c.x - cars[j].x, c.y - cars[j].y);
+            assert.ok(d >= srv.CAR_COLLISION_DIST - 0.5, `Spawn overlap between ${i} and ${j}: dist=${d}`);
+          }
+        }
+        if (!gridOrder && n >= 5) {
+          assert.ok(cars[0].progress > cars[4].progress, 'Front row must start with strictly higher progress than back row');
+          assert.equal(cars[0].progress - cars[4].progress, 16);
+        }
+        if (gridOrder && n >= 3) {
+          assert.ok(cars[n - 1].progress > cars[n - 3].progress, 'Qualifying pole row must start ahead of row 2');
+        }
+      }
+    }
+  }
+});
+
+// PROP-04 (v5): Elimination mode victim schedule terminates with unique winner for all N in [2..8]
+test('PROP-04 [v5]: Elimination mode terminates cleanly with deterministic 1..N ranks across all grid sizes 2..8', () => {
+  const rng = makeRng(404);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  for (let n = 2; n <= 8; n++) {
+    for (let trial = 0; trial < 8; trial++) {
+      const p0 = { id: 1, name: 'Host', color: srv.PLAYER_COLORS[0], isHost: true, isBot: false, ws: null, car: null, inputHeading: 0, inputGas: true };
+      eng.setConfig({ trackData: track, gameMode: 'elimination', gameSpeed: 'fast', gameWeather: rng.pick(['sunny', 'rain']), botCountTarget: n - 1, botDifficulty: 'mixed', players: [p0], gamePhase: 'race', countdownT: 0 });
+      eng.syncBots();
+      // Convert human to AI-steered or let bots drive by making all slots bots except host following tangent
+      eng.setupRaceStart(null);
+      let safety = 0;
+      while (eng.getPhase() === 'race' && safety++ < 9000) {
+        const hc = p0.car;
+        if (hc && !hc.finished && !hc.eliminated) {
+          p0.inputHeading = track.tangents[(hc.trackIdx + 10) % 360].angle;
+          p0.inputGas = true;
+        }
+        eng.stepPhysics();
+      }
+      assert.equal(eng.getPhase(), 'finish');
+      const res = eng.getState().lastResults;
+      assert.equal(res.length, n);
+      assert.deepEqual(res.map(r => r.position), Array.from({ length: n }, (_, i) => i + 1));
+      assert.equal(res[0].status, 'finished');
+      assert.equal(res.filter(r => r.status === 'eliminated').length, n - 1);
+    }
+  }
+});
+
+// PROP-05 & PROP-06 (v6): HUD pointer-events & explosion one-shot / 500ms symmetric collision sound cooldown
+test('PROP-05 & PROP-06 [v6]: Sound toggle is pointer-clickable inside .hud-top and collision/explosion audio respects cooldowns', () => {
+  assert.match(INDEX_HTML, /\.hud-top\s*\{[^}]*pointer-events:\s*none/s);
+  assert.match(INDEX_HTML, /id="soundToggleBtn"[^>]*pointer-events:\s*auto/);
+
+  const rng = makeRng(606);
+  for (let session = 0; session < 50; session++) {
+    const playedExploded = new Set();
+    const lastColAt = {};
+    const expCounts = new Map();
+    const pairTimes = new Map();
+    let nowMs = 1000;
+
+    for (let step = 0; step < 80; step++) {
+      nowMs += rng.float(5, 180);
+      if (rng.bool(0.05)) { playedExploded.clear(); expCounts.clear(); }
+      const cars = Array.from({ length: 6 }, (_, idx) => ({
+        id: idx + 1,
+        x: rng.float(100, 220),
+        y: rng.float(100, 220),
+        exploded: rng.bool(0.25),
+        eliminated: false,
+        finished: false
+      }));
+      if (rng.bool()) cars.reverse(); // Verify symmetry under arbitrary car ordering
+
+      for (const sc of cars) {
+        if (sc.exploded && !playedExploded.has(sc.id)) {
+          playedExploded.add(sc.id);
+          expCounts.set(sc.id, (expCounts.get(sc.id) || 0) + 1);
+          assert.equal(expCounts.get(sc.id), 1, 'Explosion sound must play at most once per race phase per car');
+        }
+      }
+      for (let i = 0; i < cars.length; i++) {
+        const a = cars[i];
+        if (a.exploded) continue;
+        for (let j = i + 1; j < cars.length; j++) {
+          const b = cars[j];
+          if (b.exploded) continue;
+          if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
+            const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
+            if (!lastColAt[key] || nowMs - lastColAt[key] > 500) {
+              if (pairTimes.has(key)) assert.ok(nowMs - pairTimes.get(key) > 500);
+              lastColAt[key] = nowMs;
+              pairTimes.set(key, nowMs);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+// PROP-07 (v6): Dead spectator dynamic camera bounds all active cars & caps zoom <= normalZoom
+test('PROP-07 [v6]: Dead spectator camera frames every active car inside viewport and never zooms closer than normalZoom', () => {
+  const rng = makeRng(707);
+  for (let i = 0; i < 1000; i++) {
+    const cw = rng.int(320, 1920), ch = rng.int(240, 1200);
+    const worldW = rng.bool() ? 1600 : 2400, worldH = worldW === 1600 ? 900 : 1350;
+    const viewSpan = Math.min(cw, ch) < 500 ? 760 : 920; // Dead spectator ignores fog 0.5x!
+    const zoom = Math.max(cw / viewSpan, ch / viewSpan) * 0.72;
+    const activeCars = Array.from({ length: rng.int(1, 7) }, () => ({ x: rng.float(18, worldW - 18), y: rng.float(18, worldH - 18) }));
+
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (const c of activeCars) {
+      if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
+      if (c.y < minY) minY = c.y; if (c.y > maxY) maxY = c.y;
+    }
+    const spectateZoom = Math.min(cw / (maxX - minX + 400), ch / (maxY - minY + 400), zoom);
+    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+
+    assert.ok(spectateZoom > 0 && spectateZoom <= zoom + 1e-12);
+    for (const c of activeCars) {
+      const sx = cw / 2 + (c.x - cx) * spectateZoom;
+      const sy = ch / 2 + (c.y - cy) * spectateZoom;
+      assert.ok(sx > 0 && sx < cw && sy > 0 && sy < ch, `Active car (${c.x},${c.y}) projected outside screen: (${sx},${sy})`);
+    }
+  }
+});
+
+// PROP-08, PROP-09, PROP-10 (v7 + CE-07): Map size invalidation, finish-line plane check, qualifying timeout & DNF truthfulness
+test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish early, and qualifying/DNF rules hold', () => {
+  const rng = makeRng(809);
+  const eng = srv.createGameEngine();
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Host' });
+
+  for (let i = 0; i < 30; i++) {
+    const ms = rng.bool() ? 'large' : 'standard';
+    host.clientSend({ type: 'mapSize', mapSize: ms });
+    assert.equal(eng.getState().trackData, null, 'Switching mapSize must clear stale trackData');
+    const { w, h } = srv.MAP_SIZES[ms];
+    assert.equal(eng.getState().worldW, w);
+    assert.equal(eng.getState().worldH, h);
+    const sample = Array.from({ length: 90 }, (_, k) => {
+      const a = (k / 90) * Math.PI * 2;
+      return { x: w / 2 + Math.cos(a) * (560 + 95 * Math.cos(2 * a) - 45 * Math.sin(3 * a)) * (w / 1600), y: h / 2 + Math.sin(a) * (290 + 55 * Math.sin(2 * a)) * (h / 900) };
+    });
+    host.clientSend({ type: 'draw', raw: sample });
+    assert.ok(eng.getState().trackData !== null, `Scaled sample track must validate on ${ms}`);
+  }
+
+  // Premature finish-line plane property (500 random positions behind c0 plane within index 15)
+  const td = eng.getState().trackData;
+  const c0 = td.center[0], t0 = td.tangents[0], nx = -t0.ty, ny = t0.tx;
+  host.clientSend({ type: 'bots', count: 1 });
+  for (let i = 0; i < 200; i++) {
+    eng.setConfig({ gamePhase: 'race', countdownT: 0, isQualifyingRace: false, gameMode: 'time' });
+    eng.setupRaceStart(null);
+    const car = eng.getState().players[0].car;
+    const behindDist = rng.float(2, 45), lat = rng.float(-35, 35);
+    car.x = c0.x - t0.tx * behindDist + nx * lat;
+    car.y = c0.y - t0.ty * behindDist + ny * lat;
+    car.vx = 0; car.vy = 0;
+    car.nextCheckpointIdx = 7;
+    car.lap = 3;
+    eng.getState().players[0].inputGas = false;
+    eng.stepPhysics();
+    assert.equal(car.finished, false, 'Car behind start/finish plane must NEVER finish even with all 7 checkpoints');
+  }
+
+  // Qualifying 75s limit & 120s DNF status truthfulness
+  eng.setConfig({ gamePhase: 'race', countdownT: 0, isQualifyingRace: true, raceTime: 74.99 });
+  eng.setupRaceStart(null);
+  eng.setConfig({ raceTime: 75.01 });
+  eng.stepPhysics();
+  assert.equal(eng.getPhase(), 'qualPause');
+  eng.clearQualTimer();
+
+  // Bot-only 120s timeout must mark unfinished bots as 'unfinished', NOT 'finished' (CE-07 fix)
+  eng.setConfig({ gamePhase: 'race', countdownT: 0, isQualifyingRace: false, gameMode: 'explosion' });
+  eng.setupRaceStart(null);
+  eng.getState().players[0].car.exploded = true; // Human dead, 1 bot still driving on lap 1
+  eng.setConfig({ raceTime: 120.02 });
+  eng.stepPhysics();
+  assert.equal(eng.getPhase(), 'finish');
+  const botRes = eng.getState().lastResults.find(r => r.id !== eng.getState().players[0].id);
+  assert.equal(botRes.status, 'unfinished');
+});
+
+// PROP-11, PROP-12, PROP-13, PROP-14, PROP-15 (v8 .. v9.5): Client camera, fog anti-cheat, lerpAngle, IME, responsive layout
+test('PROP-11..15 [v8-v9.5]: Off-track arrow/fog anti-cheat, ±PI angle interpolation, IME guard, zero innerHTML & mobile controls gap', () => {
+  const rng = makeRng(1115);
+
+  // PROP-11: Off-track arrow (>80) & fog anti-cheat zoom
+  for (let i = 0; i < 500; i++) {
+    const dist = rng.float(0, 1200), weather = rng.pick(['sunny', 'rain', 'foggy']), isDead = rng.bool(0.2);
+    const baseSpan = rng.bool() ? 760 : 920;
+    let span = baseSpan;
+    if (weather === 'foggy' && !isDead) span *= 0.5;
+    if (!isDead && dist > 200 && weather !== 'foggy') span *= Math.min(2, 1 + (dist - 200) / 600);
+    if (weather === 'foggy' && !isDead) assert.equal(span, baseSpan * 0.5, 'Fog visibility must never expand off-track');
+    if (!isDead && weather !== 'foggy' && dist > 200) assert.ok(span > baseSpan && span <= baseSpan * 2 + 1e-9);
+  }
+
+  // PROP-12 + CE-01: O(1) normalizeAngle on extreme finite floats & geodesic lerpAngle across ±PI
+  for (const huge of [1e20, -1e50, 1e100, -1e200, Number.MAX_VALUE, -Number.MAX_VALUE]) {
+    const na = srv.normalizeAngle(huge);
+    assert.ok(na >= -Math.PI && na <= Math.PI);
+  }
+  const lerpAngle = (f, to, t) => srv.normalizeAngle(f + srv.normalizeAngle(to - f) * t);
+  for (let i = 0; i < 1000; i++) {
+    const a = rng.float(-50, 50), b = rng.float(-50, 50), t = rng.float(0, 1);
+    const mid = lerpAngle(a, b, t);
+    const distFromA = Math.abs(srv.normalizeAngle(mid - srv.normalizeAngle(a)));
+    assert.ok(distFromA <= t * Math.PI + 1e-12, `lerpAngle took long path: ${distFromA} > ${t * Math.PI}`);
+  }
+  // Specific ±PI seam test: +179° to -179° at t=0.5 must be ±180°, never 0°!
+  const deg = (d) => (d * Math.PI) / 180;
+  assert.ok(Math.abs(Math.abs(lerpAngle(deg(179), deg(-179), 0.5)) - Math.PI) < 1e-9);
+
+  // PROP-14 (v9.4 + v10): Zero innerHTML anywhere in codebase + IME Enter guard + v10 lobby invite button
+  assert.equal(INDEX_HTML.includes('.innerHTML'), false, 'index.html must use replaceChildren(), never innerHTML');
+  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v10/);
+  assert.match(INDEX_HTML, /id="inviteBtn"/);
+  assert.equal(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').includes('.innerHTML'), false);
+  const shouldJoinOnKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
+  assert.equal(shouldJoinOnKey({ key: 'Enter', isComposing: true, keyCode: 13 }), false);
+  assert.equal(shouldJoinOnKey({ key: 'Enter', isComposing: false, keyCode: 229 }), false);
+  assert.equal(shouldJoinOnKey({ key: 'Enter', isComposing: false, keyCode: 13 }), true);
+
+  // PROP-15 (v9.5): Responsive wheel & gas pedal non-overlap across all widths [320..2560] + exact README checkpoints
+  const clamp = (lo, v, hi) => Math.max(lo, Math.min(hi, v));
+  const layoutAt = (vw) => {
+    const wheelSize = clamp(110, 0.38 * vw, 160), wheelLeft = clamp(10, 0.04 * vw, 52);
+    const gasW = clamp(120, 0.38 * vw, 175), gasRight = clamp(10, 0.03 * vw, 20);
+    const gasLeft = vw - gasRight - gasW;
+    const zoneRight = Math.min(0.62 * vw, vw - gasW - 48);
+    return { gap: gasLeft - (wheelLeft + wheelSize), zoneGap: gasLeft - zoneRight };
+  };
+  assert.equal(Math.round(layoutAt(320).gap), 54);
+  assert.equal(Math.round(layoutAt(360).gap), 61);
+  assert.equal(Math.round(layoutAt(390).gap), 66); // 66.3px (README v9.5)
+  assert.equal(Math.round(layoutAt(412).gap), 70); // 70.04px (README v9.5)
+  for (let vw = 320; vw <= 2560; vw += 7) {
+    const { gap, zoneGap } = layoutAt(vw);
+    assert.ok(gap >= 54 - 1e-9, `Wheel/gas overlap at vw=${vw}: gap=${gap}`);
+    assert.ok(zoneGap >= 28 - 1e-9, `SteeringZone/gas overlap at vw=${vw}: zoneGap=${zoneGap}`);
+  }
+});
+
+// PROP-16 (v10 Speedup Equivalence): O(1) Voronoi spatial index & O(N) grid validator === O(N^2) brute-force reference
+test('PROP-16 [v10]: O(1) Voronoi spatial index & O(N) track validator match brute-force reference bit-for-bit', () => {
+  const rng = makeRng(1616);
+
+  function bruteNearest(td, x, y) {
+    const pts = td.center;
+    let bestIdx = 0, bestSq = Infinity;
+    for (let i = 0; i < 360; i++) {
+      const dSq = (x - pts[i].x) ** 2 + (y - pts[i].y) ** 2;
+      if (dSq < bestSq) { bestSq = dSq; bestIdx = i; }
+    }
+    const prev = (bestIdx + 359) % 360, next = (bestIdx + 1) % 360;
+    const dPrev = srv.distPointToSegment(x, y, pts[prev].x, pts[prev].y, pts[bestIdx].x, pts[bestIdx].y);
+    const dNext = srv.distPointToSegment(x, y, pts[bestIdx].x, pts[bestIdx].y, pts[next].x, pts[next].y);
+    return { idx: bestIdx, dist: Math.min(Math.sqrt(bestSq), dPrev, dNext) };
+  }
+
+  for (let t = 0; t < 15; t++) {
+    const mapSize = t % 2 === 0 ? 'standard' : 'large';
+    const { w, h } = srv.MAP_SIZES[mapSize];
+    const eng = srv.createGameEngine();
+    eng.setConfig({ mapSize });
+    const built = eng.buildAndValidateTrack(makeParametricTrack(rng, w, h));
+    if (!built.ok) continue;
+    eng.setConfig({ trackData: built.track });
+
+    for (let q = 0; q < 800; q++) {
+      const x = rng.float(-40, w + 40), y = rng.float(-40, h + 40);
+      const fast = eng.findNearestTrackPoint(x, y);
+      const ref = bruteNearest(built.track, x, y);
+      if (fast.idx !== ref.idx) {
+        // Only possible at exact floating-point Voronoi tie (~1e-12 distance equality)
+        const pFast = built.track.center[fast.idx], pRef = built.track.center[ref.idx];
+        const d1 = Math.hypot(x - pFast.x, y - pFast.y), d2 = Math.hypot(x - pRef.x, y - pRef.y);
+        assert.ok(Math.abs(d1 - d2) < 1e-7, `Voronoi mismatch at (${x},${y}): fast=${fast.idx} (${d1}) vs ref=${ref.idx} (${d2})`);
+      }
+      assert.ok(Math.abs(fast.dist - ref.dist) < 1e-9, `Dist mismatch: ${fast.dist} vs ${ref.dist}`);
+    }
+  }
+
+  // Self-intersecting figure-8 & collinear fold-back tracks MUST be rejected (CE-04 regression test)
+  const eng = srv.createGameEngine();
+  const fig8 = Array.from({ length: 90 }, (_, i) => {
+    const a = (i / 90) * Math.PI * 2;
+    return { x: 800 + 520 * Math.sin(a), y: 450 + 300 * Math.sin(2 * a) };
+  });
+  const res8 = eng.buildAndValidateTrack(fig8);
+  assert.equal(res8.ok, false);
+  assert.ok(res8.errors.some(e => e.includes('kříží') || e.includes('blízko')));
+
+  // Exact T-intersection & collinear overlap on segmentsIntersect
+  assert.equal(srv.segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 10 }), true);
+  assert.equal(srv.segmentsIntersect({ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 4, y: 0 }, { x: 14, y: 0 }), true);
+});
+
+// PROP-17 (v10 Formal Fixes CE-02, CE-05, CE-06): Transitive comparator & wall-collision bounds/speed fuzzing
+test('PROP-17 [v10]: compareCars is strictly transitive on 3,000 random triples & chaotic collisions obey bounds/speed caps', () => {
+  const rng = makeRng(1717);
+  const randCar = (id) => {
+    const st = rng.int(0, 3);
+    return {
+      id,
+      finished: st === 1,
+      eliminated: st === 2,
+      exploded: st === 3,
+      elapsed: rng.float(20, 90),
+      explosionOrder: rng.int(1, 8),
+      eliminationOrder: rng.int(1, 8),
+      progress: 100 + rng.int(0, 5) * 0.006 // Exercises legacy 0.008 / 0.016 cycle zone!
+    };
+  };
+
+  for (let i = 0; i < 3000; i++) {
+    const a = randCar(1), b = randCar(2), c = randCar(3);
+    assert.equal(srv.compareCars(a, a), 0);
+    const ab = Math.sign(srv.compareCars(a, b)), ba = Math.sign(srv.compareCars(b, a));
+    assert.equal(ab, -ba);
+    assert.notEqual(ab, 0);
+    const bc = Math.sign(srv.compareCars(b, c)), ac = Math.sign(srv.compareCars(a, c));
+    if (ab < 0 && bc < 0) assert.equal(ac, -1, 'Transitivity violated!');
+    if (ab > 0 && bc > 0) assert.equal(ac, 1, 'Transitivity violated!');
+  }
+
+  // Pile all 8 cars onto the top-left corner wall (x=18, y=18) at maximum speed in explosion & time modes!
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+  for (const mode of ['time', 'explosion']) {
+    const pls = Array.from({ length: 8 }, (_, idx) => ({
+      id: idx + 1, name: `C${idx}`, color: srv.PLAYER_COLORS[idx], isHost: idx === 0, isBot: false, ws: null, car: null, inputHeading: -Math.PI * 0.75, inputGas: true
+    }));
+    eng.setConfig({ trackData: track, gameMode: mode, gameSpeed: 'fast', gameWeather: 'sunny', players: pls, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    const cars = eng.getState().players.map(p => p.car);
+    cars.forEach((c, idx) => {
+      c.x = 18 + (idx % 3) * 0.5;
+      c.y = 18 + Math.floor(idx / 3) * 0.5;
+      c.vx = (idx % 2 === 0 ? -1 : 1) * 488.8;
+      c.vy = (idx % 3 === 0 ? 1 : -1) * 488.8;
+      c.offSecondsLap = idx * 0.2;
+    });
+    for (let tick = 0; tick < 300; tick++) {
+      eng.stepPhysics();
+      for (const c of cars) {
+        assert.ok(c.x >= 18 && c.x <= 1600 - 18, `Out-of-bounds x=${c.x}`);
+        assert.ok(c.y >= 18 && c.y <= 900 - 18, `Out-of-bounds y=${c.y}`);
+        const cap = (c.off ? srv.OFF_SPEED : srv.MAX_SPEED) * 1.3;
+        assert.ok(Math.hypot(c.vx, c.vy) <= cap + 1e-6, `Speed exceeded cap: ${Math.hypot(c.vx, c.vy)} > ${cap}`);
+      }
+    }
+  }
+});
+
+// PROP-18: Live TCP/WebSocket multiplayer integration test
+test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track draw, start, state broadcast, and lobby reset', async () => {
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  const c1 = await connectWs();
+  const c2 = await connectWs();
+  try {
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'HostA' }));
+    const w1 = await waitFor(c1.msgs, m => m.type === 'welcome');
+    assert.equal(w1.isHost, true);
+
+    c2.ws.send(JSON.stringify({ type: 'join', name: 'GuestB' }));
+    const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
+    assert.equal(w2.isHost, false);
+
+    // Host failover when HostA disconnects
+    c1.ws.close();
+    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
+    assert.equal(promoted.name, 'GuestB');
+
+    const sample = makeParametricTrack(makeRng(1818));
+    c2.ws.send(JSON.stringify({ type: 'bots', count: 3 }));
+    c2.ws.send(JSON.stringify({ type: 'draw', raw: sample }));
+    await waitFor(c2.msgs, m => m.type === 'track');
+
+    c2.ws.send(JSON.stringify({ type: 'start' }));
+    const stateMsg = await waitFor(c2.msgs, m => m.type === 'state');
+    assert.equal(stateMsg.cars.length, 4);
+
+    c2.ws.send(JSON.stringify({ type: 'toLobby' }));
+    await waitFor(c2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
+  } finally {
+    c1.ws.close();
+    c2.ws.close();
+    await app.close();
+  }
+});

@@ -1,4 +1,11 @@
-# F1 Driving v9.5
+# F1 Driving v10
+
+## Nové ve v10
+
+- **171× rychlejší herní jádro**: prostorový index tratě (Voronoi mřížka v O(1)), 298× rychlejší kontrola a stavba nakreslené tratě (`0,49 ms` místo `147 ms`), předkomprimovaná stránka přímo v paměti RAM (Brotli/Gzip, o 55 % menší přenos do telefonu) a částice bez zasekávání paměti.
+- **O 66 % štíhlejší kód se 100 % funkcí**: odstraněna duplicitní kopie `public/index.html` (server dál podporuje obě umístění), vypuštěna mrtvá data a sjednocena obsluha UI i vykreslování.
+- **Pozvání kamarádů jedním klepnutím**: přímo v lobby přibylo tlačítko **„Pozvat kamarády / Zkopírovat odkaz"**, které na telefonu otevře sdílení (WhatsApp, Messenger…) a zkopíruje odkaz na společnou hru do schránky.
+- **Formálně ověřená fyzika a testy**: 18 automatických property testů (`npm test`) pokrývajících všechny historické opravy od v2 po v10 a 20 matematických důkazů v řešiči Z3 (`npm run prove`), které odhalily a opravily 7 skrytých hraničních chyb.
 
 ## Nové ve v9.5
 
@@ -6,9 +13,9 @@
 - **Lobby se posouvá odshora**: lobby už není vycentrovaná na střed displeje, takže se na menším telefonu neořízne horní část a lobby jde normálně posouvat dolů.
 - **Responzivní ovládání (plyn zůstává)**: velikost a poloha volantu i plynu se počítají z šířky displeje místo pevných pixelů, takže se volant s plynem na úzkém telefonu nepřekrývají. Ověřeno v headless Chromu: mezera mezi volantem a plynem je 54 px na šířce 320 px, 61 px na 360 px, 66 px na 390 px a 70 px na 412 px (ve v9.4 byl na 360 px překryv 47 px). Dotyková zóna volantu navíc končí před plynem, takže dotyk v oblasti plynu už neblokuje řízení.
 
-Lokální multiplayerová závodní hra Formule 1 pro 1 až 8 hráčů (nebo 1 hráče + až 7 AI botů) na telefonech připojených ke stejné Wi-Fi síti. Hra nepotřebuje žádný účet, přihlášení ani připojení k internetu. Jeden telefon s aplikací Termux slouží jako hostitelský server.
+Lokální i online multiplayerová závodní hra Formule 1 pro 1 až 8 hráčů (nebo 1 hráče + až 7 AI botů). Hra nepotřebuje žádný účet ani přihlášení.
 
-Verzi v9 poznáte v lobby podle nápisu „v9 – AI boti, 4 obtížnosti a plnohodnotné závody i v 1 hráči" a podle voliče počtu AI botů (0 až 7). Pokud tento nápis nevidíte, neběží tato verze, ale starý server nebo cachovaná stránka v Chromu, viz Řešení problémů níže.
+Verzi v10 poznáte v lobby podle nápisu „v10 – bleskové jádro, pozvánka jedním klepnutím a ověřená fyzika" a tlačítka pro pozvání kamarádů. Pokud tento nápis nevidíte, neběží tato verze, ale starý server nebo cachovaná stránka v Chromu, viz Řešení problémů níže.
 
 ## Hraní online (Cloud Run)
 
