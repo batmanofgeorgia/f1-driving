@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const PORT = process.env.PORT || 3000;
@@ -22,7 +23,7 @@ const CHECKPOINTS = [45, 90, 135, 180, 225, 270, 315];
 const TOTAL_LAPS = 3;
 
 const TICK_HZ = 60;
-const BROADCAST_HZ = 60;
+const BROADCAST_HZ = 30;
 const DT = 1 / TICK_HZ;
 const MAX_SPEED = 376;
 const OFF_SPEED = 260;
@@ -32,17 +33,40 @@ const MAX_TURN_STEP = TURN_RATE * DT;
 const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
+const RECONNECT_GRACE_MS = 15000;
+const WS_PING_INTERVAL_MS = 10000;
+
+const SLIPSTREAM_MIN_DIST = 30;
+const SLIPSTREAM_MAX_DIST = 175;
+const SLIPSTREAM_LAT_MAX = 26;
+const SLIPSTREAM_ACCEL_BOOST = 1.30;
+const SLIPSTREAM_SPEED_BOOST = 1.07;
 
 const DRAG_ROAD = Math.exp(-0.35 * DT);
+const DRAG_ROAD_SLIP = Math.sqrt(DRAG_ROAD);
 const DRAG_OFF = DRAG_ROAD * DRAG_ROAD;
 const LAT_DAMP_OFF_DRY = Math.exp(-7.0 * DT);
 const LAT_DAMP_OFF_RAIN = Math.exp(-4.2 * DT);
+
+const CAR_MODELS = [
+  { id: 'f1', name: 'Formula 1', color: '#e11d2e' },
+  { id: 'apollo', name: 'Apollo IE', color: '#a855f7' },
+  { id: 'bugatti', name: 'Bugatti Chiron', color: '#2563eb' },
+  { id: 'koenigsegg', name: 'Koenigsegg Jesko', color: '#f97316' },
+  { id: 'mercedes', name: 'Mercedes-AMG GT', color: '#06b6d4' },
+  { id: 'bmw', name: 'BMW M4 GT3', color: '#3b82f6' },
+  { id: 'ferrari', name: 'Ferrari SF90', color: '#dc2626' },
+  { id: 'porsche', name: 'Porsche 911 GT3 RS', color: '#22c55e' }
+];
+const VALID_CAR_MODELS = CAR_MODELS.map(m => m.id);
+const CAR_MODEL_MAP = Object.fromEntries(CAR_MODELS.map(m => [m.id, m]));
 
 const PLAYER_COLORS = ['#e11d2e', '#2563eb', '#f5c518', '#22c55e', '#f97316', '#a855f7', '#06b6d4', '#ec4899'];
 const SPEED_SCALES = { slow: 0.7, normal: 1.0, fast: 1.3 };
 const VALID_MODES = ['time', 'elimination', 'explosion'];
 const VALID_SPEEDS = ['slow', 'normal', 'fast'];
 const VALID_WEATHERS = ['sunny', 'rain', 'foggy'];
+const VALID_BIOMES = ['europe', 'desert', 'monaco'];
 const VALID_BOT_DIFFICULTIES = ['easy', 'medium', 'hard', 'mixed'];
 const MIXED_TIERS = ['hard', 'medium', 'easy', 'hard', 'medium', 'easy', 'medium'];
 const BOT_DRIVER_NAMES = [
@@ -305,7 +329,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
 
   let crossesSelf = false, tooClose = false;
   const minArcSep = Math.max(MIN_SELF_DIST * 1.65, 165);
-  const G = 128, gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
+  const gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
   const head = new Int16Array(gCols * gRows).fill(-1);
   const nextNode = new Int16Array(TRACK_N * 4), nodeSeg = new Int16Array(TRACK_N * 4), seen = new Int16Array(TRACK_N).fill(-1);
   let ptr = 0;
@@ -393,10 +417,15 @@ function fastSegDistSq(sp, segI, px, py) {
   return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
 }
 
+function pickCarModelColor(modelId, fallbackIdx) {
+  const m = CAR_MODEL_MAP[modelId];
+  return m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
+}
+
 function createGameEngine() {
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
-  let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', mapSize = 'standard';
+  let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
   let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
@@ -414,6 +443,12 @@ function createGameEngine() {
 
   function clearQualTimer() {
     if (qualTimer) { clearTimeout(qualTimer); qualTimer = null; }
+  }
+
+  function clearAllReconnectTimers() {
+    for (const p of players) {
+      if (p.reconnectTimer) { clearTimeout(p.reconnectTimer); p.reconnectTimer = null; }
+    }
   }
 
   function ensureSpatial() {
@@ -510,19 +545,21 @@ function createGameEngine() {
 
   function syncBots() {
     const humans = players.filter(p => !p.isBot);
-    if (humans.length === 0) { players = []; refreshOpenWs(); return; }
+    if (humans.length === 0) { clearAllReconnectTimers(); players = []; refreshOpenWs(); return; }
     const actualBotCount = Math.max(0, Math.min(botCountTarget, 8 - humans.length));
     const existingBots = players.filter(p => p.isBot);
+    const usedModels = new Set(humans.map(h => h.carModel || 'f1'));
     const usedColors = new Set(humans.map(h => h.color));
     const usedNames = new Set(humans.map(h => h.name));
     const newBots = [];
     for (let i = 0; i < actualBotCount; i++) {
       let bot = existingBots[i];
       if (!bot) {
-        const color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
+        const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
+        const color = !usedColors.has(modelObj.color) ? modelObj.color : (PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8]);
         const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
         bot = {
-          id: nextPlayerId++, name, color, isHost: false, isBot: true,
+          id: nextPlayerId++, name, color, carModel: modelObj.id, isHost: false, isBot: true,
           botSlotIdx: i, botProfile: getBotProfileForIndex(i),
           botLaneOffset: (i % 2 === 0 ? -1 : 1) * (6 + (i % 3) * 4),
           ws: null, car: null, inputHeading: 0, inputGas: false
@@ -530,9 +567,11 @@ function createGameEngine() {
       } else {
         bot.botSlotIdx = i;
         bot.botProfile = getBotProfileForIndex(i);
+        if (!bot.carModel || !CAR_MODEL_MAP[bot.carModel]) bot.carModel = CAR_MODELS[(humans.length + i) % CAR_MODELS.length].id;
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
         if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
       }
+      usedModels.add(bot.carModel);
       usedColors.add(bot.color);
       usedNames.add(bot.name);
       newBots.push(bot);
@@ -556,12 +595,28 @@ function createGameEngine() {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msgObj));
   }
 
+  function buildRaceMetaPayload() {
+    return {
+      type: 'raceMeta',
+      mode: gameMode,
+      speed: gameSpeed,
+      weather: gameWeather,
+      biome: gameBiome,
+      isQualifying: isQualifyingRace,
+      lapsTarget: isQualifyingRace ? 1 : TOTAL_LAPS,
+      mapSize,
+      worldW,
+      worldH,
+      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isBot: Boolean(p.isBot) }))
+    };
+  }
+
   function broadcastLobby() {
     if (gamePhase === 'lobby') syncBots();
     broadcast({
       type: 'lobby',
-      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, isHost: p.isHost, isBot: Boolean(p.isBot) })),
-      botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather,
+      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isHost: p.isHost, isBot: Boolean(p.isBot) })),
+      botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
       mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
     });
   }
@@ -598,10 +653,10 @@ function createGameEngine() {
       const x = Math.max(18, Math.min(worldW - 18, startPt.x - tang.ty * lat));
       const y = Math.max(18, Math.min(worldH - 18, startPt.y + tang.tx * lat));
       p.car = {
-        slot: idx, id: p.id, name: p.name, color: p.color,
-        jsonHead: `{"id":${p.id},"name":${JSON.stringify(p.name)},"color":${JSON.stringify(p.color)}`,
+        slot: idx, id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1',
         x, y, vx: 0, vy: 0, speed: 0, heading: startHeading, cosH: Math.cos(startHeading), sinH: Math.sin(startHeading),
-        targetHeading: startHeading, gas: false, lap: 1, lapTime: 0, elapsed: 0, lapTimes: [], bestLap: null,
+        targetHeading: startHeading, steer: 0, gas: false, inSlipstream: false,
+        lap: 1, lapTime: 0, elapsed: 0, lapTimes: [], bestLap: null,
         finished: false, eliminated: false, exploded: false, explosionOrder: 0, eliminationOrder: 0,
         off: false, offSecondsLap: 0, offSecondsTotal: 0, maxSpeedKmh: 0, speedKmh: 0,
         nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1,
@@ -642,7 +697,7 @@ function createGameEngine() {
       const status = c.exploded ? 'exploded' : (c.eliminated ? 'eliminated' : (c.finished ? 'finished' : 'unfinished'));
       const lapTimesR = c.lapTimes.map(t => Math.round(t * 100) / 100);
       return {
-        position: idx + 1, id: c.id, name: c.name, color: c.color, status,
+        position: idx + 1, id: c.id, name: c.name, color: c.color, carModel: c.carModel || 'f1', status,
         totalTime: Math.round((c.finished ? c.elapsed : (c.elapsed || raceTime)) * 100) / 100,
         lapTimes: lapTimesR, bestLap: lapTimesR.length > 0 ? Math.min(...lapTimesR) : null,
         maxSpeedKmh: c.maxSpeedKmh || 0, offSecondsTotal: Math.round((c.offSecondsTotal || 0) * 100) / 100,
@@ -666,7 +721,7 @@ function createGameEngine() {
     broadcast({
       type: 'qualFinish',
       results: ordered.map((c, idx) => ({
-        position: idx + 1, id: c.id, name: c.name, color: c.color,
+        position: idx + 1, id: c.id, name: c.name, color: c.color, carModel: c.carModel || 'f1',
         status: c.finished ? 'finished' : 'unfinished',
         totalTime: c.finished ? Math.round(c.elapsed * 100) / 100 : null,
         progress: Math.round(c.progress * 10) / 10,
@@ -682,7 +737,7 @@ function createGameEngine() {
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; gamePhase = 'countdown';
       setupRaceStart(qualifyingOrder);
-      broadcastLobby(); broadcastState();
+      broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
     }, 6000);
   }
 
@@ -764,7 +819,7 @@ function createGameEngine() {
     else if (c.x > worldW - 18) { c.x = worldW - 18; if (c.vx > 0) c.vx = 0; }
     if (c.y < 18) { c.y = 18; if (c.vy < 0) c.vy = 0; }
     else if (c.y > worldH - 18) { c.y = worldH - 18; if (c.vy > 0) c.vy = 0; }
-    const cap = c.off ? maxOffSpeed : maxRoadSpeed;
+    const cap = c.off ? maxOffSpeed : (c.inSlipstream ? maxRoadSpeed * SLIPSTREAM_SPEED_BOOST : maxRoadSpeed);
     const spdSq = c.vx * c.vx + c.vy * c.vy;
     let spd;
     if (spdSq > cap * cap) {
@@ -829,7 +884,7 @@ function createGameEngine() {
         c.hasCooldown = stillHas;
       }
 
-      if (c.finished || c.eliminated || c.exploded) { c.speed = 0; c.speedKmh = 0; continue; }
+      if (c.finished || c.eliminated || c.exploded) { c.speed = 0; c.speedKmh = 0; c.inSlipstream = false; c.steer = 0; continue; }
 
       c.lapTime += DT;
       c.elapsed = raceTime;
@@ -838,6 +893,7 @@ function createGameEngine() {
 
       let angleDiff = c.targetHeading - c.heading;
       if (angleDiff > Math.PI) angleDiff -= TAU; else if (angleDiff < -Math.PI) angleDiff += TAU;
+      c.steer = Math.max(-1, Math.min(1, angleDiff * 2.2));
       if (angleDiff !== 0) {
         let nh = (angleDiff >= -MAX_TURN_STEP && angleDiff <= MAX_TURN_STEP)
           ? c.targetHeading
@@ -849,13 +905,33 @@ function createGameEngine() {
       }
 
       const fx = c.cosH, fy = c.sinH;
+
+      // Passive aerodynamic slipstream detection (on-road behind another active car)
+      let slip = false;
+      if (!c.off && c.gas && c.speed > 75) {
+        for (let j = 0; j < players.length; j++) {
+          if (j === i) continue;
+          const oc = players[j].car;
+          if (!oc || oc.finished || oc.eliminated || oc.exploded) continue;
+          const dx = oc.x - c.x, dy = oc.y - c.y;
+          const fwd = dx * fx + dy * fy;
+          if (fwd >= SLIPSTREAM_MIN_DIST && fwd <= SLIPSTREAM_MAX_DIST) {
+            const lat = -dx * fy + dy * fx;
+            if (lat >= -SLIPSTREAM_LAT_MAX && lat <= SLIPSTREAM_LAT_MAX) {
+              if (fx * oc.cosH + fy * oc.sinH > 0.7) { slip = true; break; }
+            }
+          }
+        }
+      }
+      c.inSlipstream = slip;
+
       let vForward = c.vx * fx + c.vy * fy;
       let vLat = -c.vx * fy + c.vy * fx;
-      if (c.gas) vForward += accelStep;
-      const drag = c.off ? DRAG_OFF : DRAG_ROAD;
+      if (c.gas) vForward += slip ? accelStep * SLIPSTREAM_ACCEL_BOOST : accelStep;
+      const drag = c.off ? DRAG_OFF : (slip ? DRAG_ROAD_SLIP : DRAG_ROAD);
       vForward *= drag;
       vLat *= drag;
-      const curMax = c.off ? maxOffSpeed : maxRoadSpeed;
+      const curMax = c.off ? maxOffSpeed : (slip ? maxRoadSpeed * SLIPSTREAM_SPEED_BOOST : maxRoadSpeed);
       if (vForward < 0) vForward = 0; else if (vForward > curMax) vForward = curMax;
 
       if (c.off) {
@@ -902,7 +978,7 @@ function createGameEngine() {
           if (c.lap >= (isQualifyingRace ? 1 : TOTAL_LAPS)) {
             snapCarToFinishLine(c);
             c.finished = true; c.elapsed = raceTime;
-            c.vx = 0; c.vy = 0; c.speed = 0; c.speedKmh = 0;
+            c.vx = 0; c.vy = 0; c.speed = 0; c.speedKmh = 0; c.inSlipstream = false;
           } else {
             c.lap++;
           }
@@ -920,7 +996,7 @@ function createGameEngine() {
               for (let vi = 0; vi < victims; vi++) {
                 const v = activeScratch[vi];
                 v.eliminated = true; v.eliminationOrder = ++eliminationOrderCounter;
-                v.vx = 0; v.vy = 0; v.speed = 0; v.speedKmh = 0;
+                v.vx = 0; v.vy = 0; v.speed = 0; v.speedKmh = 0; v.inSlipstream = false;
               }
             }
           }
@@ -959,7 +1035,7 @@ function createGameEngine() {
         if (explodedCar && survivorCar) {
           explodedCar.exploded = true;
           explodedCar.explosionOrder = ++explosionOrderCounter;
-          explodedCar.vx = 0; explodedCar.vy = 0; explodedCar.speed = 0; explodedCar.speedKmh = 0;
+          explodedCar.vx = 0; explodedCar.vy = 0; explodedCar.speed = 0; explodedCar.speedKmh = 0; explodedCar.inSlipstream = false;
           const sign = survivorCar === b ? 1 : -1;
           survivorCar.x += sign * nx * overlap; survivorCar.y += sign * ny * overlap;
           const vN = survivorCar.vx * nx + survivorCar.vy * ny;
@@ -998,21 +1074,74 @@ function createGameEngine() {
       if (!c) continue;
       const elNum = c.elapsed === raceTime ? rtNum : Math.round(c.elapsed * 100) / 100;
       const offL = c.offSecondsLap === 0 ? 0 : Math.round(c.offSecondsLap * 100) / 100;
-      const offT = c.offSecondsTotal === 0 ? 0 : Math.round(c.offSecondsTotal * 100) / 100;
       const best = c.bestLap !== null ? Math.round(c.bestLap * 100) / 100 : 'null';
+      const st = Math.round((c.steer || 0) * 100) / 100;
       if (carsJson) carsJson += ',';
-      carsJson += `${c.jsonHead},"x":${Math.round(c.x * 100) / 100},"y":${Math.round(c.y * 100) / 100},"heading":${Math.round(c.heading * 10000) / 10000},"lap":${c.lap},"lapTime":${Math.round(c.lapTime * 100) / 100},"elapsed":${elNum},"finished":${c.finished},"eliminated":${c.eliminated},"exploded":${c.exploded},"off":${c.off},"offSecondsLap":${offL},"speedKmh":${c.speedKmh},"maxSpeedKmh":${c.maxSpeedKmh},"offSecondsTotal":${offT},"bestLap":${best},"progress":${Math.round(c.progress * 10) / 10},"rank":${c.rank}}`;
+      carsJson += `{"id":${c.id},"x":${Math.round(c.x * 100) / 100},"y":${Math.round(c.y * 100) / 100},"heading":${Math.round(c.heading * 10000) / 10000},"steer":${st},"lap":${c.lap},"lapTime":${Math.round(c.lapTime * 100) / 100},"elapsed":${elNum},"finished":${c.finished},"eliminated":${c.eliminated},"exploded":${c.exploded},"off":${c.off},"offSecondsLap":${offL},"speedKmh":${c.speedKmh},"bestLap":${best},"rank":${c.rank},"slip":${Boolean(c.inSlipstream)}}`;
     }
     const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
-    broadcastRaw(`{"type":"state","phase":"${gamePhase}","countdownT":${cd},"raceTime":${rtNum},"mode":"${gameMode}","speed":"${gameSpeed}","weather":"${gameWeather}","isQualifying":${isQualifyingRace},"lapsTarget":${isQualifyingRace ? 1 : TOTAL_LAPS},"mapSize":"${mapSize}","worldW":${worldW},"worldH":${worldH},"cars":[${carsJson}]}`);
+    broadcastRaw(`{"type":"state","phase":"${gamePhase}","countdownT":${cd},"raceTime":${rtNum},"isQualifying":${isQualifyingRace},"lapsTarget":${isQualifyingRace ? 1 : TOTAL_LAPS},"cars":[${carsJson}]}`);
+  }
+
+  function removeDisconnectedPlayer(targetPlayer) {
+    if (!targetPlayer) return;
+    if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
+    const wasHost = targetPlayer.isHost;
+    players = players.filter(p => p.id !== targetPlayer.id);
+    const remainingHumans = players.filter(p => !p.isBot);
+    if (remainingHumans.length === 0) {
+      clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
+      gamePhase = 'lobby'; isQualifyingRace = false; qualifyingOrder = null;
+      return;
+    }
+    if (wasHost) {
+      for (const p of players) p.isHost = false;
+      const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
+      newHost.isHost = true;
+      sendTo(newHost.ws, {
+        type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+        carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
+      });
+    }
+    refreshOpenWs();
+    if (gamePhase === 'race' || gamePhase === 'countdown') { updateCarRankings(); checkRaceEndConditions(); }
+    broadcastLobby();
   }
 
   function handleConnection(ws) {
     let joinedPlayer = null;
+    ws.isAlive = true;
+    ws.on('pong', () => { ws.isAlive = true; });
+
     ws.on('message', (rawMsg) => {
       let msg;
       try { msg = JSON.parse(typeof rawMsg === 'string' ? rawMsg : rawMsg.toString()); } catch { return; }
       if (!msg || typeof msg.type !== 'string') return;
+
+      if (msg.type === 'reconnect' && typeof msg.sessionToken === 'string') {
+        if (joinedPlayer) return;
+        const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
+        if (!existing) {
+          sendTo(ws, { type: 'error', message: 'Relace vypršela. Připojte se znovu.' });
+          return;
+        }
+        if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
+        existing.ws = ws;
+        existing.disconnectedAt = null;
+        joinedPlayer = existing;
+        refreshOpenWs();
+        sendTo(ws, {
+          type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
+          carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
+        });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        broadcastLobby();
+        if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
+          sendTo(ws, buildRaceMetaPayload());
+          broadcastState();
+        }
+        return;
+      }
 
       if (msg.type === 'join') {
         if (joinedPlayer) return;
@@ -1021,13 +1150,23 @@ function createGameEngine() {
         if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
-        const usedColors = new Set(humanPlayers.map(p => p.color));
-        const color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[humanPlayers.length % 8];
-        joinedPlayer = { id: nextPlayerId++, name: cleanName, color, isHost: humanPlayers.length === 0, isBot: false, ws, car: null, inputHeading: 0, inputGas: false };
+        const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
+        const usedModels = new Set(humanPlayers.map(p => p.carModel));
+        const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
+        const color = pickCarModelColor(carModel, humanPlayers.length);
+        const sessionToken = crypto.randomBytes(16).toString('hex');
+        joinedPlayer = {
+          id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
+          isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
+          sessionToken, reconnectTimer: null, disconnectedAt: null
+        };
         players.push(joinedPlayer);
         if (humanPlayers.length + 1 + botCountTarget > 8) botCountTarget = Math.max(0, 8 - (humanPlayers.length + 1));
         syncBots();
-        sendTo(ws, { type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color, name: joinedPlayer.name });
+        sendTo(ws, {
+          type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color,
+          carModel: joinedPlayer.carModel, name: joinedPlayer.name, sessionToken
+        });
         if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
         broadcastLobby();
         return;
@@ -1037,6 +1176,13 @@ function createGameEngine() {
       if (msg.type === 'input') {
         if (typeof msg.heading === 'number' && Number.isFinite(msg.heading)) joinedPlayer.inputHeading = normalizeAngle(msg.heading);
         joinedPlayer.inputGas = Boolean(msg.gas);
+        return;
+      }
+      if (msg.type === 'carModel' && gamePhase === 'lobby' && VALID_CAR_MODELS.includes(msg.carModel)) {
+        joinedPlayer.carModel = msg.carModel;
+        joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id);
+        syncBots();
+        broadcastLobby();
         return;
       }
       if (!joinedPlayer.isHost) return;
@@ -1057,6 +1203,8 @@ function createGameEngine() {
         gameSpeed = msg.speed; broadcastLobby();
       } else if (msg.type === 'weather' && VALID_WEATHERS.includes(msg.weather)) {
         gameWeather = msg.weather; broadcastLobby();
+      } else if (msg.type === 'biome' && VALID_BIOMES.includes(msg.biome)) {
+        gameBiome = msg.biome; broadcastLobby();
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && MAP_SIZES[msg.mapSize]) {
@@ -1074,37 +1222,38 @@ function createGameEngine() {
         if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
         isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
         qualifyingOrder = null; gamePhase = 'countdown';
-        setupRaceStart(null); broadcastLobby(); broadcastState();
+        setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
       }
     });
 
     ws.on('close', () => {
       if (!joinedPlayer) return;
-      const wasHost = joinedPlayer.isHost;
-      players = players.filter(p => p.id !== joinedPlayer.id);
-      const remainingHumans = players.filter(p => !p.isBot);
-      if (remainingHumans.length === 0) {
-        clearQualTimer(); players = []; openWsList.length = 0; gamePhase = 'lobby'; isQualifyingRace = false; qualifyingOrder = null;
-        return;
+      if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
+      const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
+      if (inActiveRace) {
+        joinedPlayer.ws = null;
+        joinedPlayer.inputGas = false;
+        joinedPlayer.disconnectedAt = Date.now();
+        refreshOpenWs();
+        const target = joinedPlayer;
+        target.reconnectTimer = setTimeout(() => {
+          target.reconnectTimer = null;
+          if (!target.ws) removeDisconnectedPlayer(target);
+        }, RECONNECT_GRACE_MS);
+        target.reconnectTimer.unref();
+      } else {
+        removeDisconnectedPlayer(joinedPlayer);
       }
-      if (wasHost) {
-        for (const p of players) p.isHost = false;
-        const newHost = remainingHumans[0];
-        newHost.isHost = true;
-        sendTo(newHost.ws, { type: 'welcome', id: newHost.id, isHost: true, color: newHost.color, name: newHost.name });
-      }
-      refreshOpenWs();
-      if (gamePhase === 'race' || gamePhase === 'countdown') { updateCarRankings(); checkRaceEndConditions(); }
-      broadcastLobby();
     });
   }
 
   return {
     buildAndValidateTrack, nearestTrackIdx, findNearestTrackPoint, setupRaceStart, stepPhysics, broadcastState, broadcastLobby,
     syncBots, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
+    clearAllReconnectTimers,
     getPhase: () => gamePhase,
     getState: () => ({
-      worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, mapSize,
+      worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
       qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults
     }),
     setConfig: (patch) => {
@@ -1116,6 +1265,7 @@ function createGameEngine() {
       if (patch.gameMode !== undefined) gameMode = patch.gameMode;
       if (patch.gameSpeed !== undefined) gameSpeed = patch.gameSpeed;
       if (patch.gameWeather !== undefined) gameWeather = patch.gameWeather;
+      if (patch.gameBiome !== undefined) gameBiome = patch.gameBiome;
       if (patch.qualifyingEnabled !== undefined) qualifyingEnabled = patch.qualifyingEnabled;
       if (patch.isQualifyingRace !== undefined) isQualifyingRace = patch.isQualifyingRace;
       if (patch.gamePhase !== undefined) gamePhase = patch.gamePhase;
@@ -1123,6 +1273,81 @@ function createGameEngine() {
       if (patch.raceTime !== undefined) raceTime = patch.raceTime;
     }
   };
+}
+
+// Supabase REST + Auth helper (uses built-in fetch, zero external npm dependencies)
+function createSupabaseClient(env = process.env) {
+  const url = (env.SUPABASE_URL || '').replace(/\/+$/, '');
+  const anonKey = env.SUPABASE_ANON_KEY || '';
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || anonKey;
+  const enabled = Boolean(url && anonKey);
+
+  async function verifyUser(bearerToken) {
+    if (!enabled || !bearerToken) return null;
+    try {
+      const res = await fetch(`${url}/auth/v1/user`, {
+        headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
+      });
+      if (!res.ok) return null;
+      const user = await res.json();
+      if (!user || !user.id) return null;
+      const meta = user.user_metadata || {};
+      const name = Array.from((meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : 'Hráč')).trim()).slice(0, 20).join('') || 'Hráč';
+      return { id: user.id, email: user.email || '', name };
+    } catch {
+      return null;
+    }
+  }
+
+  async function rest(pathAndQuery, { method = 'GET', body, token, prefer } = {}) {
+    if (!enabled) throw new Error('Supabase není nakonfigurováno.');
+    const headers = {
+      apikey: token ? anonKey : serviceKey,
+      Authorization: `Bearer ${token || serviceKey}`,
+      'Content-Type': 'application/json'
+    };
+    if (prefer) headers.Prefer = prefer;
+    const res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+    const text = await res.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error_description || data.hint)) || `Supabase HTTP ${res.status}`;
+      const err = new Error(msg);
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  return { enabled, url, anonKey, verifyUser, rest };
+}
+
+function readJsonBody(req, maxBytes = 512 * 1024) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) { reject(Object.assign(new Error('Tělo požadavku je příliš velké.'), { status: 413 })); req.destroy(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch { reject(Object.assign(new Error('Neplatný JSON.'), { status: 400 })); }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
 }
 
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
@@ -1137,14 +1362,158 @@ function loadStaticHtmlCache(paths = indexHtmlPaths) {
   return null;
 }
 
-function createAppServer(customHtmlPaths) {
+function loadStaticAsset(relPath, contentType, cacheControl) {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, relPath));
+    const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16)}"`;
+    return { raw, contentType, cacheControl, etag };
+  } catch {
+    return null;
+  }
+}
+
+function createAppServer(customHtmlPaths, customEnv) {
   const engine = createGameEngine();
+  const sb = createSupabaseClient(customEnv || process.env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
+  const staticAssets = {
+    '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
+    '/manifest.json': loadStaticAsset('public/manifest.json', 'application/manifest+json; charset=utf-8', 'public, max-age=3600'),
+    '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable')
+  };
+
   const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };
 
+  async function handleApi(req, res, urlPath) {
+    const method = req.method || 'GET';
+    const authHeader = (req.headers && req.headers.authorization) || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+
+    if (urlPath === '/api/config' && method === 'GET') {
+      return sendJson(res, 200, {
+        authEnabled: sb.enabled,
+        supabaseUrl: sb.enabled ? sb.url : '',
+        supabaseAnonKey: sb.enabled ? sb.anonKey : '',
+        carModels: CAR_MODELS,
+        biomes: VALID_BIOMES
+      });
+    }
+
+    if (!sb.enabled) {
+      return sendJson(res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
+    }
+
+    try {
+      if (urlPath === '/api/profile') {
+        const user = await sb.verifyUser(token);
+        if (!user) return sendJson(res, 401, { error: 'Vyžadováno přihlášení.' });
+        if (method === 'GET') {
+          const rows = await sb.rest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=display_name,car_model,sound_preset`, { token });
+          const prof = Array.isArray(rows) && rows[0] ? rows[0] : { display_name: user.name, car_model: 'f1', sound_preset: 'f1' };
+          return sendJson(res, 200, { id: user.id, email: user.email, ...prof });
+        }
+        if (method === 'PUT') {
+          const body = await readJsonBody(req, 16 * 1024);
+          const displayName = Array.from(String(body.display_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
+          const carModel = VALID_CAR_MODELS.includes(body.car_model) ? body.car_model : 'f1';
+          const soundPreset = ['f1', 'v8', 'electro'].includes(body.sound_preset) ? body.sound_preset : 'f1';
+          await sb.rest('profiles?on_conflict=id', {
+            method: 'POST',
+            token,
+            prefer: 'resolution=merge-duplicates,return=minimal',
+            body: { id: user.id, display_name: displayName, car_model: carModel, sound_preset: soundPreset, updated_at: new Date().toISOString() }
+          });
+          return sendJson(res, 200, { ok: true, display_name: displayName, car_model: carModel, sound_preset: soundPreset });
+        }
+      }
+
+      if (urlPath === '/api/tracks' && method === 'GET') {
+        const user = token ? await sb.verifyUser(token) : null;
+        const publicTracks = await sb.rest('tracks?is_public=eq.true&select=id,owner_id,owner_name,name,map_size,biome,points,length,is_public,created_at&order=created_at.desc&limit=50', { token: token || undefined });
+        let myTracks = [];
+        if (user) {
+          myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=id,owner_id,owner_name,name,map_size,biome,points,length,is_public,created_at&order=created_at.desc&limit=50`, { token });
+        }
+        return sendJson(res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+      }
+
+      if (urlPath === '/api/tracks' && method === 'POST') {
+        const user = await sb.verifyUser(token);
+        if (!user) return sendJson(res, 401, { error: 'Pro uložení tratě se přihlaste přes Google.' });
+        const body = await readJsonBody(req, 256 * 1024);
+        const name = Array.from(String(body.name || '').trim()).slice(0, 30).join('');
+        if (!name) return sendJson(res, 400, { error: 'Zadejte název tratě.' });
+        const ms = MAP_SIZES[body.map_size] ? body.map_size : 'standard';
+        const biome = VALID_BIOMES.includes(body.biome) ? body.biome : 'europe';
+        const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
+        if (!validated.ok) return sendJson(res, 400, { error: validated.errors.join(' ') });
+        const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
+        const inserted = await sb.rest('tracks', {
+          method: 'POST',
+          token,
+          prefer: 'return=representation',
+          body: {
+            owner_id: user.id,
+            owner_name: ownerName,
+            name,
+            map_size: ms,
+            biome,
+            points: validated.track.center,
+            length: validated.track.length,
+            is_public: Boolean(body.is_public)
+          }
+        });
+        return sendJson(res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
+      }
+
+      const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
+      if (trackIdMatch) {
+        const user = await sb.verifyUser(token);
+        if (!user) return sendJson(res, 401, { error: 'Vyžadováno přihlášení.' });
+        const id = trackIdMatch[1];
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req, 8 * 1024);
+          const patch = {};
+          if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
+          if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
+          if (Object.keys(patch).length === 0) return sendJson(res, 400, { error: 'Žádné pole ke změně.' });
+          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
+            method: 'PATCH', token, prefer: 'return=representation', body: patch
+          });
+          return sendJson(res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
+        }
+        if (method === 'DELETE') {
+          await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
+            method: 'DELETE', token, prefer: 'return=minimal'
+          });
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      return sendJson(res, 404, { error: 'API endpoint nenalezen.' });
+    } catch (err) {
+      return sendJson(res, err.status || 500, { error: err.message || 'Chyba serveru.' });
+    }
+  }
+
   const server = http.createServer((req, res) => {
     const u = req.url || '/', q = u.indexOf('?'), urlPath = q === -1 ? u : u.slice(0, q);
+    if (urlPath.startsWith('/api/')) {
+      handleApi(req, res, urlPath);
+      return;
+    }
+    const asset = staticAssets[urlPath];
+    if (asset) {
+      if (req.headers && req.headers['if-none-match'] === asset.etag) {
+        res.writeHead(304, { ETag: asset.etag, 'Cache-Control': asset.cacheControl });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': asset.contentType, 'Cache-Control': asset.cacheControl, ETag: asset.etag });
+      res.end(asset.raw);
+      return;
+    }
     if (urlPath === '/' || urlPath === '/index.html') {
       if (!htmlCache) htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
       if (!htmlCache) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Chybi index.html'); return; }
@@ -1165,12 +1534,20 @@ function createAppServer(customHtmlPaths) {
     const ph = engine.getPhase();
     if (ph === 'countdown' || ph === 'race') engine.broadcastState();
   }, 1000 / BROADCAST_HZ);
-  physTimer.unref(); bcastTimer.unref();
+  const pingTimer = setInterval(() => {
+    wss.clients.forEach((ws) => {
+      if (ws.isAlive === false) { ws.terminate(); return; }
+      ws.isAlive = false;
+      try { ws.ping(); } catch {}
+    });
+  }, WS_PING_INTERVAL_MS);
+  physTimer.unref(); bcastTimer.unref(); pingTimer.unref();
 
   return {
     server, wss, engine,
     close: () => new Promise((resolve) => {
-      clearInterval(physTimer); clearInterval(bcastTimer); engine.clearQualTimer();
+      clearInterval(physTimer); clearInterval(bcastTimer); clearInterval(pingTimer);
+      engine.clearQualTimer(); engine.clearAllReconnectTimers();
       wss.close(() => server.close(() => resolve()));
     })
   };
@@ -1180,8 +1557,8 @@ if (require.main === module) {
   const { server } = createAppServer();
   server.listen(PORT, HOST, () => {
     console.log('==================================================');
-    console.log('F1 Driving v10 server běží! (100x rychlejší jádro, formálně ověřené invarianty)');
-    console.log(`Na tomto (hostitelském) telefonu otevřete: http://localhost:${PORT}`);
+    console.log('F1 Driving v11 server běží! (30 Hz sync, slipstream, 8 modelů, 3 biomy, Supabase)');
+    console.log(`Server naslouchá na http://localhost:${PORT}`);
     for (const list of Object.values(os.networkInterfaces())) {
       for (const iface of list || []) {
         if (iface.family === 'IPv4' && !iface.internal) console.log(`  http://${iface.address}:${PORT}`);
@@ -1193,8 +1570,9 @@ if (require.main === module) {
 
 module.exports = {
   MAP_SIZES, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
-  TICK_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
+  TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
+  RECONNECT_GRACE_MS, SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
+  CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, createGameEngine, createAppServer

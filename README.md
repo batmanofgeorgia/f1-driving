@@ -1,4 +1,13 @@
-# F1 Driving v10
+# F1 Driving v11
+
+## Nové ve v11
+
+- **Síť, výkon a PWA**: `BROADCAST_HZ` sníženo na 30 Hz (fyzika zůstává 60 Hz), kompaktní `state` bez opakování jmen a barev, `input` posílán jen při změně, WebSocket ping/pong + 15s reconnect při výpadku signálu, hero obrázek v cachovaném `/hero.webp` (o 90 % menší přenos) a PWA manifest pro fullscreen na mobilu.
+- **Supabase Auth + Cloud tratě**: dobrovolné přihlášení přes Google Sign-In (vedle okamžitého Guest režimu), ukládání vlastních tratí do PostgreSQL a přepínač pro zveřejnění do společné galerie tratí (`supabase/schema.sql`, `DEPLOY_V11.md`).
+- **Přehlednější lobby + QR kód**: 3 záložky pro hostitele (`Závod` / `Nastavení` / `Tratě`), trvale připnutá spodní lišta s `Nakreslit trať` a `Start závodu`, vestavěný QR kód pro připojení kamarádů.
+- **8 modelů aut se stejnou fyzikou**: Formula 1, Apollo IE, Bugatti Chiron, Koenigsegg Jesko, Mercedes-AMG GT, BMW M4 GT3, Ferrari SF90 a Porsche 911 GT3 RS s vlastní siluetou shora a natáčením předních kol.
+- **3 biomy tratí + grafika a efekty**: Evropa, Poušť (Noc) a Monako; textura asfaltu, chytré obrubníky podle křivosti zatáček, štěrkové únikové zóny, startovní rošt, trvalé stopy pneumatik (skid marks), částicové exploze a jiskry při srážce.
+- **Slipstream, 4 F1 okruhy, kompaktní HUD a haptika**: pasivní aerodynamické závětří (+7 % rychlost / +30 % akcelerace za soupeřem), předpřipravené okruhy Monza, Monako, Silverstone a Red Bull Ring, jednotná telemetrická lišta s volitelným FPS debugem a vibrace telefonu při kolizi, výbuchu a vyjetí z trati.
 
 ## Nové ve v10
 

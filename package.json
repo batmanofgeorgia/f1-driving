@@ -1,7 +1,7 @@
 {
   "name": "f1-driving",
-  "version": "10.0.0",
-  "description": "F1 Driving — lokální multiplayerová závodní hra",
+  "version": "11.0.0",
+  "description": "F1 Driving — online multiplayerová závodní hra (1–8 hráčů)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

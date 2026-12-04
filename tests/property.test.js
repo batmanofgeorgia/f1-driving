@@ -410,7 +410,7 @@ test('PROP-11..15 [v8-v9.5]: Off-track arrow/fog anti-cheat, ±PI angle interpol
 
   // PROP-14 (v9.4 + v10): Zero innerHTML anywhere in codebase + IME Enter guard + v10 lobby invite button
   assert.equal(INDEX_HTML.includes('.innerHTML'), false, 'index.html must use replaceChildren(), never innerHTML');
-  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v10/);
+  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v11/);
   assert.match(INDEX_HTML, /id="inviteBtn"/);
   assert.equal(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').includes('.innerHTML'), false);
   const shouldJoinOnKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
@@ -603,6 +603,118 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
   } finally {
     c1.ws.close();
     c2.ws.close();
+    await app.close();
+  }
+});
+
+
+// PROP-19 (v11): Slipstream physics, 8 car models, 3 biomes, 4 preset F1 circuits & 30 Hz broadcast
+test('PROP-19 [v11]: Slipstream boost, 8 car models, 3 biomes, 4 F1 preset circuits & 30 Hz broadcast', () => {
+  assert.equal(srv.BROADCAST_HZ, 30);
+  assert.equal(srv.CAR_MODELS.length, 8);
+  assert.deepEqual(srv.VALID_BIOMES, ['europe', 'desert', 'monaco']);
+
+  // Verify all 4 preset F1 circuits pass buildAndValidateTrackForWorld on both standard and large maps
+  const m = INDEX_HTML.match(/const PRESET_CIRCUITS = (\{[\s\S]*?\n      \});/);
+  assert.ok(m, 'PRESET_CIRCUITS not found in index.html');
+  const presets = Function(`return (${m[1]});`)();
+  for (const name of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(Array.isArray(presets[name]), `Missing preset ${name}`);
+    for (const mapSize of ['standard', 'large']) {
+      const { w, h } = srv.MAP_SIZES[mapSize];
+      const ctrl = presets[name];
+      const pts = [];
+      for (let i = 0; i < ctrl.length; i++) {
+        const p0 = ctrl[i], p1 = ctrl[(i + 1) % ctrl.length];
+        for (let s = 0; s < 8; s++) {
+          const t = s / 8;
+          pts.push({ x: (p0[0] + (p1[0] - p0[0]) * t) * w, y: (p0[1] + (p1[1] - p0[1]) * t) * h });
+        }
+      }
+      const res = srv.buildAndValidateTrackForWorld(pts, w, h);
+      assert.equal(res.ok, true, `Preset ${name} failed on ${mapSize}: ${JSON.stringify(res.errors)}`);
+    }
+  }
+
+  // Slipstream: trailing car on-road behind leader gets slipstream boost and exceeds normal MAX_SPEED up to +7%
+  const eng = srv.createGameEngine();
+  const track = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(1919)), 1600, 900).track;
+  const pls = [
+    { id: 1, name: 'Lead', color: '#e11d2e', carModel: 'f1', isHost: true, isBot: false, ws: null, car: null, inputHeading: 0, inputGas: true },
+    { id: 2, name: 'Chase', color: '#2563eb', carModel: 'bugatti', isHost: false, isBot: false, ws: null, car: null, inputHeading: 0, inputGas: true }
+  ];
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players: pls, gamePhase: 'race', countdownT: 0 });
+  eng.setupRaceStart(null);
+  const cLead = pls[0].car, cChase = pls[1].car;
+  const c0 = track.center[0], t0 = track.tangents[0];
+  cLead.x = c0.x + t0.tx * 90; cLead.y = c0.y + t0.ty * 90;
+  cLead.heading = t0.angle; cLead.cosH = t0.tx; cLead.sinH = t0.ty; cLead.vx = t0.tx * 340; cLead.vy = t0.ty * 340; cLead.speed = 340;
+  cChase.x = c0.x; cChase.y = c0.y;
+  cChase.heading = t0.angle; cChase.cosH = t0.tx; cChase.sinH = t0.ty; cChase.vx = t0.tx * 340; cChase.vy = t0.ty * 340; cChase.speed = 340;
+  pls[0].inputHeading = t0.angle; pls[1].inputHeading = t0.angle; pls[0].inputGas = true; pls[1].inputGas = true;
+  eng.stepPhysics();
+  assert.equal(cChase.inSlipstream, true, 'Trailing car 90 units behind leader on-road must enter slipstream');
+  assert.equal(cLead.inSlipstream, false, 'Leader with no car ahead must not be in slipstream');
+  assert.ok(cChase.speed > cLead.speed, 'Slipstream car must accelerate faster than leader');
+});
+
+// PROP-20 (v11 E2E): Static assets (/hero.webp, /manifest.json, /icon.svg, /api/config), carModel/biome & mid-race reconnect
+test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync & mid-race reconnect with sessionToken', async () => {
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    for (const [p, expectedType] of [['/hero.webp', 'image/webp'], ['/manifest.json', 'application/manifest+json'], ['/icon.svg', 'image/svg+xml'], ['/api/config', 'application/json']]) {
+      const r = await fetch(`http://127.0.0.1:${port}${p}`);
+      assert.equal(r.status, 200, `${p} returned ${r.status}`);
+      assert.ok((r.headers.get('content-type') || '').includes(expectedType), `${p} content-type mismatch`);
+    }
+    const cfg = await (await fetch(`http://127.0.0.1:${port}/api/config`)).json();
+    assert.equal(cfg.carModels.length, 8);
+    assert.deepEqual(cfg.biomes, ['europe', 'desert', 'monaco']);
+
+    const connectWs = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      const msgs = [];
+      ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+      ws.on('open', () => resolve({ ws, msgs }));
+      ws.on('error', reject);
+    });
+    const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const found = msgs.find(pred);
+        if (found) return found;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out waiting for WS message');
+    };
+
+    const c1 = await connectWs();
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'Miki', carModel: 'koenigsegg' }));
+    const w1 = await waitFor(c1.msgs, m => m.type === 'welcome');
+    assert.equal(w1.carModel, 'koenigsegg');
+    assert.ok(typeof w1.sessionToken === 'string' && w1.sessionToken.length >= 16);
+
+    c1.ws.send(JSON.stringify({ type: 'biome', biome: 'monaco' }));
+    const lob = await waitFor(c1.msgs, m => m.type === 'lobby' && m.biome === 'monaco');
+    assert.equal(lob.biome, 'monaco');
+
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2020)) }));
+    await waitFor(c1.msgs, m => m.type === 'track');
+    c1.ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(c1.msgs, m => m.type === 'raceMeta' && m.biome === 'monaco');
+
+    // Simulate mid-race disconnect and reconnect with sessionToken
+    c1.ws.close();
+    await new Promise(r => setTimeout(r, 60));
+    const c1Re = await connectWs();
+    c1Re.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: w1.sessionToken }));
+    const wRe = await waitFor(c1Re.msgs, m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wRe.id, w1.id);
+    assert.equal(wRe.carModel, 'koenigsegg');
+    c1Re.ws.close();
+  } finally {
     await app.close();
   }
 });
