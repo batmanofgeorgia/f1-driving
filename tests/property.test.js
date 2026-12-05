@@ -664,7 +664,16 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port;
   try {
-    for (const [p, expectedType] of [['/hero.webp', 'image/webp'], ['/manifest.json', 'application/manifest+json'], ['/icon.svg', 'image/svg+xml'], ['/api/config', 'application/json']]) {
+    const assetChecks = [
+      ['/hero.webp', 'image/webp'],
+      ['/manifest.json', 'application/manifest+json'],
+      ['/icon.svg', 'image/svg+xml'],
+      ['/api/config', 'application/json'],
+      ...srv.VALID_CAR_MODELS.map(id => [`/assets/cars/${id}.webp`, 'image/webp']),
+      ...['grass', 'asphalt', 'sand', 'gravel', 'water', 'plaza'].map(t => [`/assets/textures/${t}.webp`, 'image/webp']),
+      ...['tree1', 'tree2', 'palm', 'yacht', 'building'].map(p => [`/assets/props/${p}.webp`, 'image/webp'])
+    ];
+    for (const [p, expectedType] of assetChecks) {
       const r = await fetch(`http://127.0.0.1:${port}${p}`);
       assert.equal(r.status, 200, `${p} returned ${r.status}`);
       assert.ok((r.headers.get('content-type') || '').includes(expectedType), `${p} content-type mismatch`);

@@ -1381,6 +1381,16 @@ function createAppServer(customHtmlPaths, customEnv) {
     '/manifest.json': loadStaticAsset('public/manifest.json', 'application/manifest+json; charset=utf-8', 'public, max-age=3600'),
     '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable')
   };
+  const IMMUTABLE_WEBP = 'public, max-age=31536000, immutable';
+  for (const id of VALID_CAR_MODELS) {
+    staticAssets[`/assets/cars/${id}.webp`] = loadStaticAsset(`public/assets/cars/${id}.webp`, 'image/webp', IMMUTABLE_WEBP);
+  }
+  for (const tex of ['grass', 'asphalt', 'sand', 'gravel', 'water', 'plaza']) {
+    staticAssets[`/assets/textures/${tex}.webp`] = loadStaticAsset(`public/assets/textures/${tex}.webp`, 'image/webp', IMMUTABLE_WEBP);
+  }
+  for (const prop of ['tree1', 'tree2', 'palm', 'yacht', 'building']) {
+    staticAssets[`/assets/props/${prop}.webp`] = loadStaticAsset(`public/assets/props/${prop}.webp`, 'image/webp', IMMUTABLE_WEBP);
+  }
 
   const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };

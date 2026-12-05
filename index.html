@@ -59,6 +59,7 @@
     .car-card { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid #334155; background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 700; text-align: center; }
     .car-card.selected { border-color: #f5c518; background: linear-gradient(180deg, #334155, #1e293b); color: #fff; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .car-card canvas { width: 54px; height: 30px; display: block; }
+    .car-card img { width: 66px; height: 36px; object-fit: contain; display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72)); }
     .segmented-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .seg-btn { padding: 8px 6px; font-size: 12.5px; font-weight: 700; border-radius: 8px; border: 1.5px solid #334155; background: #090d16; color: #cbd5e1; cursor: pointer; text-align: center; }
     .seg-btn.selected { border-color: #f5c518; background: linear-gradient(180deg, #334155, #1e293b); color: #ffffff; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
@@ -417,6 +418,35 @@
         { id: 'porsche', name: 'Porsche 911 GT3', color: '#22c55e' }
       ];
       const CAR_MODEL_BY_ID = Object.fromEntries(CAR_MODELS.map(m => [m.id, m]));
+      const IMG_ASSETS = { cars: {}, textures: {}, props: {} };
+      let rebakeAssetsTimer = null;
+      function scheduleTrackRebake() {
+        if (rebakeAssetsTimer) return;
+        rebakeAssetsTimer = setTimeout(() => {
+          rebakeAssetsTimer = null;
+          bakedWorldKey = null;
+          if (trackData) {
+            const inRace = screens.race && screens.race.classList.contains('active');
+            const w = (inRace ? raceMeta.weather : lobbyState.weather) || 'sunny';
+            const b = (inRace ? raceMeta.biome : lobbyState.biome) || 'europe';
+            bakeRealistic3DTrack(trackData, w, b);
+            if (!inRace && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+          }
+        }, 50);
+      }
+      function preloadImageAsset(bucket, key, url, triggersRebake) {
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => {
+          IMG_ASSETS[bucket][key] = img;
+          if (bucket === 'cars' && typeof carSpriteCache !== 'undefined') carSpriteCache.clear();
+          if (triggersRebake) scheduleTrackRebake();
+        };
+        img.src = url;
+      }
+      for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
+      for (const t of ['grass', 'asphalt', 'sand', 'gravel', 'water', 'plaza']) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
+      for (const p of ['tree1', 'tree2', 'palm', 'yacht', 'building']) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
       const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
       const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
@@ -1097,10 +1127,12 @@
         for (const m of CAR_MODELS) {
           const btn = mkEl('button', 'car-card' + (myCarModel === m.id ? ' selected' : ''));
           btn.type = 'button';
-          const cv = document.createElement('canvas'); cv.width = 96; cv.height = 54;
-          const c = cv.getContext('2d'); c.translate(48, 27); c.scale(1.65, 1.65);
-          paintCarModelBody(c, m.id, m.color, 'sunny', true, false);
-          btn.append(cv, mkEl('span', '', m.name));
+          const img = document.createElement('img');
+          img.src = `/assets/cars/${m.id}.webp`;
+          img.alt = m.name;
+          img.loading = 'eager';
+          img.decoding = 'async';
+          btn.append(img, mkEl('span', '', m.name));
           btn.addEventListener('click', () => {
             myCarModel = m.id;
             renderCarModelGrid();
@@ -1336,7 +1368,7 @@
         return asphaltPatternCanvas;
       }
 
-      // Bake realistic 3D track with 3 Biomes (europe / desert / monaco), curvature curbs, gravel traps, asphalt grain, grid slots
+      // Bake realistic 3D track with 3 Biomes (europe / desert / monaco), photographic textures, curvature curbs, gravel traps, real top-down props
       function bakeRealistic3DTrack(td, weather, biome) {
         if (!td || !td.center || td.center.length < 3) return;
         if (!bakedWorldCanvas || bakedWorldCanvas.width !== WORLD_W || bakedWorldCanvas.height !== WORLD_H) {
@@ -1346,40 +1378,68 @@
         const w = weather || 'sunny', b = biome || 'europe';
         bakedWorldKey = `${w}|${b}|${WORLD_W}`;
         const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
+        const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
+        const ready = img => img && img.complete && img.naturalWidth > 0;
 
-        // 1. Biome background
-        let bgStops;
-        if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
-        else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
-        else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
-
-        const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
-        bgGrad.addColorStop(0, bgStops[0]); bgGrad.addColorStop(0.5, bgStops[1]); bgGrad.addColorStop(1, bgStops[2]);
-        ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        // 1. Biome background (photographic seamless tile + weather grading)
+        const baseTex = b === 'desert' ? tex.sand : (b === 'monaco' ? tex.plaza : tex.grass);
+        if (ready(baseTex)) {
+          const pat = ctx.createPattern(baseTex, 'repeat');
+          if (pat) { ctx.fillStyle = pat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
+          // Weather & biome color grading
+          if (b === 'europe') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(8, 22, 16, 0.42)' : (w === 'foggy' ? 'rgba(22, 36, 30, 0.30)' : 'rgba(10, 24, 10, 0.14)');
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          } else if (b === 'desert') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(30, 22, 14, 0.48)' : 'rgba(26, 20, 14, 0.22)';
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          } else if (b === 'monaco') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(15, 23, 36, 0.46)' : 'rgba(18, 26, 38, 0.22)';
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          }
+        } else {
+          let bgStops;
+          if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+          else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
+          else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
+          const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+          bgGrad.addColorStop(0, bgStops[0]); bgGrad.addColorStop(0.5, bgStops[1]); bgGrad.addColorStop(1, bgStops[2]);
+          ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          const turfPat = ctx.createPattern(getTurfPatternTile(), 'repeat');
+          if (turfPat) { ctx.fillStyle = turfPat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
+        }
 
         if (b === 'monaco') {
-          // Mediterranean harbor strip along bottom-right
-          const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
-          seaGrad.addColorStop(0, '#0c4a6e'); seaGrad.addColorStop(1, '#082f49');
-          ctx.fillStyle = seaGrad;
-          ctx.beginPath(); ctx.moveTo(0, WORLD_H * 0.78); ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
-          ctx.lineTo(WORLD_W, WORLD_H); ctx.lineTo(0, WORLD_H); ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = 'rgba(186,230,253,0.16)'; ctx.lineWidth = 2;
-          for (let y = WORLD_H * 0.74; y < WORLD_H; y += 26) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD_W, y + 10); ctx.stroke(); }
-        } else if (b === 'europe') {
-          ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.018)';
-          for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 90) {
-            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 45, 0); ctx.lineTo(x + 45 - WORLD_H * 0.4, WORLD_H); ctx.lineTo(x - WORLD_H * 0.4, WORLD_H); ctx.closePath(); ctx.fill();
+          // Mediterranean harbor strip along bottom with real water texture & stone quay wall
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
+          ctx.lineTo(WORLD_W, WORLD_H); ctx.lineTo(0, WORLD_H); ctx.closePath();
+          ctx.save();
+          ctx.clip();
+          if (ready(tex.water)) {
+            const wPat = ctx.createPattern(tex.water, 'repeat');
+            if (wPat) { ctx.fillStyle = wPat; ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40); }
+            ctx.fillStyle = w === 'rain' ? 'rgba(8, 28, 48, 0.38)' : 'rgba(6, 36, 60, 0.14)';
+            ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40);
+          } else {
+            const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
+            seaGrad.addColorStop(0, '#0c4a6e'); seaGrad.addColorStop(1, '#082f49');
+            ctx.fillStyle = seaGrad; ctx.fill();
           }
-        } else if (b === 'desert') {
-          // Subtle desert dune ripples
-          ctx.strokeStyle = 'rgba(255,237,213,0.06)'; ctx.lineWidth = 14;
-          for (let y = 40; y < WORLD_H; y += 85) {
-            ctx.beginPath(); ctx.moveTo(0, y); ctx.bezierCurveTo(WORLD_W * 0.3, y - 30, WORLD_W * 0.7, y + 30, WORLD_W, y); ctx.stroke();
+          ctx.restore();
+          // Concrete quay seawall border
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
+          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          ctx.restore();
+        } else if (b === 'europe') {
+          // Subtle mowed racetrack lawn stripes
+          ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0); ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H); ctx.closePath(); ctx.fill();
           }
         }
-        const turfPat = ctx.createPattern(getTurfPatternTile(), 'repeat');
-        if (turfPat) { ctx.fillStyle = turfPat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
 
         // Compute local curvature per point for smart curbs & gravel traps
         const curv = new Float32Array(N);
@@ -1389,16 +1449,28 @@
           curv[i] = normalizeAngle(a2 - a1);
         }
 
-        // 2. Gravel traps on outer side of sharp corners
+        // 2. Photographic gravel traps on outer side of sharp corners
         if (td.left && td.right) {
-          ctx.fillStyle = b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)');
+          const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
+          ctx.save();
+          // Soft dark recessed rim under gravel bed
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
           for (let i = 0; i < N; i += 2) {
             if (Math.abs(curv[i]) < 0.16) continue;
             const edge = curv[i] > 0 ? td.right[i] : td.left[i];
             const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-            const gx = edge.x + (dx / dl) * 24, gy = edge.y + (dy / dl) * 24;
-            ctx.beginPath(); ctx.arc(gx, gy, 24, 0, TAU); ctx.fill();
+            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
+            ctx.beginPath(); ctx.arc(gx, gy, 29, 0, TAU); ctx.fill();
           }
+          ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
+          for (let i = 0; i < N; i += 2) {
+            if (Math.abs(curv[i]) < 0.16) continue;
+            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
+            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
+            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
+            ctx.beginPath(); ctx.arc(gx, gy, 26, 0, TAU); ctx.fill();
+          }
+          ctx.restore();
         }
 
         const strokeTrack = (ox, oy, style, width, dash) => {
@@ -1410,8 +1482,8 @@
 
         ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
         // Outer barrier shadow & runoff shoulder
-        strokeTrack(6, 8, 'rgba(0,0,0,0.5)', (ROAD_HALF + 14) * 2);
-        strokeTrack(0, 0, b === 'monaco' ? '#475569' : (b === 'desert' ? '#574635' : '#334139'), (ROAD_HALF + 12) * 2);
+        strokeTrack(6, 8, 'rgba(0,0,0,0.52)', (ROAD_HALF + 14) * 2);
+        strokeTrack(0, 0, b === 'monaco' ? '#475569' : (b === 'desert' ? '#574635' : '#2d3a31'), (ROAD_HALF + 12) * 2);
         // Continuous barrier rail
         strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
         strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
@@ -1430,18 +1502,19 @@
           }
         }
 
-        // Main asphalt base + grain + rubbered racing groove
+        // Main asphalt base + photographic tarmac texture + rubbered racing groove
         const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
         strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
-        const aspPat = ctx.createPattern(getAsphaltPatternTile(), 'repeat');
-        if (aspPat) strokeTrack(0, 0, aspPat, ROAD_HALF * 1.96);
-        strokeTrack(-2, -2, w === 'rain' ? 'rgba(148,163,184,0.14)' : 'rgba(255,255,255,0.05)', ROAD_HALF * 1.32);
-        strokeTrack(0, 0, 'rgba(8,12,20,0.42)', ROAD_HALF * 0.62);
-        if (w === 'rain') strokeTrack(6, -4, 'rgba(186,230,253,0.16)', ROAD_HALF * 0.4, [45, 70]);
+        const aspPat = ready(tex.asphalt) ? ctx.createPattern(tex.asphalt, 'repeat') : ctx.createPattern(getAsphaltPatternTile(), 'repeat');
+        if (aspPat) strokeTrack(0, 0, aspPat, ROAD_HALF * 1.98);
+        if (w === 'rain') strokeTrack(0, 0, 'rgba(10,16,28,0.34)', ROAD_HALF * 1.98);
+        strokeTrack(-2, -2, w === 'rain' ? 'rgba(148,163,184,0.16)' : 'rgba(255,255,255,0.045)', ROAD_HALF * 1.32);
+        strokeTrack(0, 0, 'rgba(8,12,20,0.40)', ROAD_HALF * 0.60);
+        if (w === 'rain') strokeTrack(6, -4, 'rgba(186,230,253,0.18)', ROAD_HALF * 0.38, [45, 70]);
 
         // Crisp white track limits
         if (td.left && td.right && td.left.length > 2) {
-          ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.6)' : 'rgba(248,250,252,0.82)';
+          ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
           ctx.lineWidth = 2.4;
           for (const edge of [td.left, td.right]) {
             ctx.beginPath(); ctx.moveTo(edge[0].x, edge[0].y);
@@ -1454,7 +1527,7 @@
         if (td.left && td.right) {
           const rowBehind = (N - 16) % N;
           const lats = [-42, -14, 14, 42];
-          ctx.strokeStyle = 'rgba(248,250,252,0.72)'; ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(248,250,252,0.75)'; ctx.lineWidth = 2;
           for (const rowIdx of [0, rowBehind]) {
             const cPt = center[rowIdx], nPt = center[(rowIdx + 1) % N];
             const ang = Math.atan2(nPt.y - cPt.y, nPt.x - cPt.x);
@@ -1491,36 +1564,84 @@
           ctx.restore();
         }
 
-        // Biome decorations (trees in Europe, floodlights in Desert, yachts/buildings in Monaco)
-        for (let gx = 70; gx < WORLD_W - 70; gx += 115) {
-          for (let gy = 70; gy < WORLD_H - 70; gy += 115) {
-            if (Math.abs((gx * 73856093) ^ (gy * 19349663)) % 100 >= 28) continue;
+        // Biome decorations (photographic top-down trees, palms, floodlights, yachts & rooftops)
+        const step = b === 'europe' ? 92 : 112;
+        for (let gx = 58; gx < WORLD_W - 58; gx += step) {
+          for (let gy = 58; gy < WORLD_H - 58; gy += step) {
+            const h = Math.abs((gx * 73856093) ^ (gy * 19349663));
+            const threshold = b === 'europe' ? 38 : 30;
+            if (h % 100 >= threshold) continue;
+            // Deterministic organic jitter so props never look grid-aligned
+            const px = gx + (((h >> 3) % 44) - 22);
+            const py = gy + (((h >> 8) % 44) - 22);
             let nearRoad = false;
             for (let ci = 0; ci < N; ci += 3) {
-              if ((center[ci].x - gx) ** 2 + (center[ci].y - gy) ** 2 < 20000) { nearRoad = true; break; }
+              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { nearRoad = true; break; }
             }
             if (nearRoad) continue;
+            const rot = ((h >> 12) % 360) * (Math.PI / 180);
+            const scale = 0.78 + ((h >> 6) % 42) / 100;
+
             if (b === 'europe') {
-              ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(gx + 6, gy + 8, 22, 14, 0, 0, TAU); ctx.fill();
-              ctx.fillStyle = '#5b3a1e'; ctx.fillRect(gx - 3, gy - 2, 6, 12);
-              ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(gx, gy - 8, 20, 0, TAU); ctx.fill();
-              ctx.fillStyle = '#166534'; ctx.beginPath(); ctx.arc(gx - 6, gy - 14, 12, 0, TAU); ctx.fill();
-            } else if (b === 'desert') {
-              // Stadium floodlight tower & glow
-              const lg = ctx.createRadialGradient(gx, gy, 4, gx, gy, 72);
-              lg.addColorStop(0, 'rgba(254,243,199,0.28)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
-              ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(gx, gy, 72, 0, TAU); ctx.fill();
-              ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.arc(gx, gy, 5, 0, TAU); ctx.fill();
-            } else if (b === 'monaco') {
-              if (gy > WORLD_H * 0.76) {
-                // Docked white yacht
-                ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.ellipse(gx, gy, 20, 7, 0.15, 0, TAU); ctx.fill();
-                ctx.fillStyle = '#0284c7'; ctx.beginPath(); ctx.ellipse(gx + 4, gy, 7, 4, 0.15, 0, TAU); ctx.fill();
+              const treeImg = ((h & 3) === 0 ? props.tree2 : props.tree1);
+              const sz = 66 * scale;
+              // Soft directional ground shadow
+              ctx.fillStyle = 'rgba(0,0,0,0.38)';
+              ctx.beginPath(); ctx.ellipse(px + 7 * scale, py + 9 * scale, sz * 0.42, sz * 0.36, 0.25, 0, TAU); ctx.fill();
+              if (ready(treeImg)) {
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(treeImg, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
               } else {
-                // Rooftop building block
-                ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(gx - 18, gy - 12, 42, 30);
-                ctx.fillStyle = '#64748b'; ctx.fillRect(gx - 22, gy - 16, 42, 30);
-                ctx.fillStyle = '#94a3b8'; ctx.fillRect(gx - 18, gy - 12, 34, 22);
+                ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(px, py, 20 * scale, 0, TAU); ctx.fill();
+              }
+            } else if (b === 'desert') {
+              if ((h & 3) === 0 && ready(props.palm)) {
+                const sz = 62 * scale;
+                ctx.fillStyle = 'rgba(0,0,0,0.34)';
+                ctx.beginPath(); ctx.ellipse(px + 8 * scale, py + 10 * scale, sz * 0.38, sz * 0.30, 0.3, 0, TAU); ctx.fill();
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
+              } else {
+                // Stadium floodlight tower & warm pool of light
+                const lg = ctx.createRadialGradient(px, py, 4, px, py, 82);
+                lg.addColorStop(0, 'rgba(254,243,199,0.34)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
+                ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(px, py, 82, 0, TAU); ctx.fill();
+                ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(px, py, 5.5, 0, TAU); ctx.fill();
+                ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+              }
+            } else if (b === 'monaco') {
+              if (py > WORLD_H * 0.77) {
+                const yw = 70 * scale, yh = 35 * scale;
+                const yRot = 0.08 + (((h >> 5) % 24) - 12) * 0.015;
+                if (ready(props.yacht)) {
+                  ctx.save(); ctx.translate(px, py); ctx.rotate(yRot);
+                  ctx.fillStyle = 'rgba(2, 18, 36, 0.42)';
+                  ctx.beginPath(); ctx.ellipse(4, 6, yw * 0.48, yh * 0.42, 0, 0, TAU); ctx.fill();
+                  ctx.drawImage(props.yacht, -yw / 2, -yh / 2, yw, yh);
+                  ctx.restore();
+                } else {
+                  ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.ellipse(px, py, 20, 7, 0.15, 0, TAU); ctx.fill();
+                }
+              } else if ((h & 3) === 0 && ready(props.palm)) {
+                const sz = 54 * scale;
+                ctx.fillStyle = 'rgba(0,0,0,0.34)';
+                ctx.beginPath(); ctx.ellipse(px + 6, py + 8, sz * 0.36, sz * 0.30, 0.2, 0, TAU); ctx.fill();
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
+              } else if (ready(props.building)) {
+                const bsz = 76 * scale;
+                const bRot = ((h >> 10) & 3) * (Math.PI / 2);
+                ctx.save(); ctx.translate(px, py); ctx.rotate(bRot);
+                ctx.fillStyle = 'rgba(0,0,0,0.42)';
+                ctx.fillRect(-bsz * 0.39 + 8, -bsz * 0.33 + 10, bsz * 0.78, bsz * 0.66);
+                ctx.drawImage(props.building, -bsz / 2, -bsz / 2, bsz, bsz);
+                ctx.restore();
+              } else {
+                ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px - 18, py - 12, 42, 30);
+                ctx.fillStyle = '#64748b'; ctx.fillRect(px - 22, py - 16, 42, 30);
               }
             }
           }
@@ -1528,7 +1649,7 @@
 
         // Desert night vignette
         if (b === 'desert') {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
           ctx.fillRect(0, 0, WORLD_W, WORLD_H);
         }
         ctx.restore();
@@ -1819,29 +1940,55 @@
       }
 
       function drawRealistic3DFormula1Car(ctx, car, weather) {
+        const modelId = car.carModel || 'f1';
+        const carImg = IMG_ASSETS.cars[modelId];
+        const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
         ctx.save(); ctx.translate(car.x, car.y);
         if (car.eliminated || car.exploded) ctx.globalAlpha = 0.45;
         ctx.save();
         ctx.translate(weather === 'sunny' ? 4.5 : 2.5, weather === 'sunny' ? 5.5 : 3.0);
         ctx.rotate(car.heading);
-        ctx.fillStyle = weather === 'sunny' ? 'rgba(0,0,0,0.58)' : 'rgba(0,0,0,0.42)';
-        ctx.beginPath(); ctx.ellipse(0, 0, 20, 12.5, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = weather === 'sunny' ? 'rgba(0,0,0,0.56)' : 'rgba(0,0,0,0.40)';
+        ctx.beginPath(); ctx.ellipse(0, 0, hasPhoto ? 22.5 : 20, hasPhoto ? 12.2 : 12.5, 0, 0, TAU); ctx.fill();
         ctx.restore();
 
         const rainLightOn = (weather === 'rain' || weather === 'foggy') ? (Math.floor(performance.now() / 160) % 2 === 0) : true;
         ctx.save(); ctx.rotate(car.heading);
 
-        // Steerable front wheels
-        const wheelAngle = (car.steer || 0) * 0.42;
-        const fy = (car.carModel || 'f1') === 'f1' ? 9.8 : 9.6;
-        for (const sy of [-fy, fy]) {
-          ctx.save(); ctx.translate(9.5, sy); ctx.rotate(wheelAngle);
-          ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.roundRect(-4, -2.2, 8, 4.4, 1.5); ctx.fill();
-          ctx.strokeStyle = '#475569'; ctx.lineWidth = 0.7; ctx.stroke();
-          ctx.restore();
+        if (hasPhoto) {
+          // Headlight beams in rain, fog, or desert night
+          if (!car.exploded && !car.eliminated && modelId !== 'f1' && (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert')) {
+            const beam = ctx.createLinearGradient(20, 0, 62, 0);
+            beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+            beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
+            ctx.fillStyle = beam;
+            for (const hy of [-7, 7]) {
+              ctx.beginPath(); ctx.moveTo(20, hy - 2); ctx.lineTo(62, hy - 10); ctx.lineTo(62, hy + 10); ctx.lineTo(20, hy + 2); ctx.closePath(); ctx.fill();
+            }
+          }
+          // Draw photorealistic top-down car sprite (256x144 aspect -> 48x27 world units)
+          ctx.drawImage(carImg, -24, -13.5, 48, 27);
+          // Flashing rear rain/fog light
+          if (rainLightOn && !car.exploded) {
+            ctx.fillStyle = '#ff1e1e'; ctx.beginPath(); ctx.arc(-21.5, 0, 1.7, 0, TAU); ctx.fill();
+            if (weather === 'rain' || weather === 'foggy') {
+              const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
+              rg.addColorStop(0, 'rgba(255,30,30,0.82)'); rg.addColorStop(1, 'rgba(255,30,30,0)');
+              ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
+            }
+          }
+        } else {
+          // Steerable front wheels (vector fallback while image loads)
+          const wheelAngle = (car.steer || 0) * 0.42;
+          const fy = modelId === 'f1' ? 9.8 : 9.6;
+          for (const sy of [-fy, fy]) {
+            ctx.save(); ctx.translate(9.5, sy); ctx.rotate(wheelAngle);
+            ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.roundRect(-4, -2.2, 8, 4.4, 1.5); ctx.fill();
+            ctx.strokeStyle = '#475569'; ctx.lineWidth = 0.7; ctx.stroke();
+            ctx.restore();
+          }
+          ctx.drawImage(getCarSprite(modelId, car.color, weather, rainLightOn, car.exploded), -CAR_SPRITE_CX, -CAR_SPRITE_CY);
         }
-
-        ctx.drawImage(getCarSprite(car.carModel || 'f1', car.color, weather, rainLightOn, car.exploded), -CAR_SPRITE_CX, -CAR_SPRITE_CY);
 
         // Slipstream aero streaks
         if (car.slip && !car.exploded && !car.eliminated) {
