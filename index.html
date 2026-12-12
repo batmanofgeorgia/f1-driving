@@ -611,11 +611,13 @@
       });
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
+        trackPointsCache.clear();
         try { localStorage.removeItem('f1DrivingAuthTokenV11'); } catch {}
         updateAuthUI();
       });
 
       // Cloud tracks (myTracks + publicTracks gallery)
+      const trackPointsCache = new Map();
       async function fetchCloudTracks() {
         if (!appConfig.authEnabled) {
           myTracksListEl.replaceChildren(mkEl('div', 'track-row-sub', 'Pro ukládání tratí nastav SUPABASE_URL a SUPABASE_ANON_KEY na serveru.'));
@@ -649,10 +651,27 @@
             mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} j.${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
           );
           const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
-          loadBtn.addEventListener('click', () => {
+          loadBtn.addEventListener('click', async () => {
+            if (!isHost || loadBtn.disabled) return;
+            let points = trackPointsCache.get(t.id);
+            if (!points) {
+              loadBtn.disabled = true;
+              try {
+                const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
+                points = data && data.track && data.track.points;
+                if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
+                trackPointsCache.set(t.id, points);
+              } catch (e) {
+                showBannerError(lobbyError, e.message);
+                return;
+              } finally {
+                loadBtn.disabled = false;
+              }
+            }
             if (!isHost) return;
+            showBannerError(lobbyError, '');
             if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-            const doDraw = () => sendMsg({ type: 'draw', raw: t.points });
+            const doDraw = () => sendMsg({ type: 'draw', raw: points });
             if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
               sendMsg({ type: 'mapSize', mapSize: t.map_size });
               setTimeout(doDraw, 350);
@@ -672,6 +691,7 @@
             delBtn.addEventListener('click', async () => {
               try {
                 await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                trackPointsCache.delete(t.id);
                 fetchCloudTracks();
               } catch (e) { showBannerError(lobbyError, e.message); }
             });
