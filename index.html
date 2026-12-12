@@ -540,16 +540,99 @@
         $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
       });
 
-      // Supabase Google OAuth & Profile (zero external SDK)
-      function parseAuthHash() {
-        if (!window.location.hash || !window.location.hash.includes('access_token=')) return;
-        const params = new URLSearchParams(window.location.hash.slice(1));
-        const token = params.get('access_token');
-        if (token) {
-          try { localStorage.setItem('f1DrivingAuthTokenV11', token); } catch {}
-          authToken = token;
+      // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
+      const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
+      const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
+      const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
+
+      function base64UrlEncode(bytes) {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      function randomBase64Url(byteLength = 32) {
+        const bytes = new Uint8Array(byteLength);
+        crypto.getRandomValues(bytes);
+        return base64UrlEncode(bytes);
+      }
+
+      async function sha256Base64Url(input) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+        return base64UrlEncode(new Uint8Array(digest));
+      }
+
+      function clearOAuthSessionState() {
+        try {
+          sessionStorage.removeItem(PKCE_VERIFIER_KEY);
+          sessionStorage.removeItem(OAUTH_STATE_KEY);
+        } catch {}
+      }
+
+      function stripAuthHash() {
+        if (!window.location.hash) return;
+        if (/(?:^|[#&])(access_token|refresh_token|provider_token|error|error_description)=/i.test(window.location.hash)) {
+          try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
         }
-        try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch {}
+      }
+
+      function clearOAuthQueryParams() {
+        try {
+          const url = new URL(window.location.href);
+          for (const k of ['code', 'state', 'error', 'error_description', 'error_code']) {
+            url.searchParams.delete(k);
+          }
+          const qs = url.searchParams.toString();
+          window.history.replaceState(null, '', url.pathname + (qs ? `?${qs}` : '') + url.hash);
+        } catch {}
+      }
+
+      async function handleOAuthCallback() {
+        const params = new URLSearchParams(window.location.search);
+        const oauthError = params.get('error');
+        const code = params.get('code');
+        const returnedState = params.get('state');
+
+        if (oauthError) {
+          clearOAuthSessionState();
+          clearOAuthQueryParams();
+          return 'error';
+        }
+        if (!code && !returnedState) return 'none';
+
+        let expectedState = null, codeVerifier = null;
+        try {
+          expectedState = sessionStorage.getItem(OAUTH_STATE_KEY);
+          codeVerifier = sessionStorage.getItem(PKCE_VERIFIER_KEY);
+        } catch {}
+        clearOAuthSessionState();
+        clearOAuthQueryParams();
+
+        if (!code || !returnedState || !expectedState || !codeVerifier || returnedState !== expectedState) {
+          return 'rejected';
+        }
+        if (!appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          return 'rejected';
+        }
+
+        try {
+          const res = await fetch(`${appConfig.supabaseUrl}/auth/v1/token?grant_type=pkce`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: appConfig.supabaseAnonKey
+            },
+            body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
+          });
+          if (!res.ok) return 'rejected';
+          const data = await res.json().catch(() => ({}));
+          if (data && typeof data.access_token === 'string' && data.access_token) {
+            authToken = data.access_token;
+            try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+            return 'exchanged';
+          }
+        } catch {}
+        return 'rejected';
       }
 
       function updateAuthUI() {
@@ -585,9 +668,12 @@
       }
 
       async function initConfigAndAuth() {
-        parseAuthHash();
-        if (!authToken) { try { authToken = localStorage.getItem('f1DrivingAuthTokenV11'); } catch {} }
+        stripAuthHash();
         try { appConfig = await apiFetch('/api/config'); } catch {}
+        const callbackStatus = await handleOAuthCallback();
+        if (!authToken && callbackStatus !== 'error') {
+          try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+        }
         if (appConfig.authEnabled && authToken) {
           try {
             const prof = await apiFetch('/api/profile');
@@ -597,21 +683,34 @@
             if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
           } catch {
             authToken = null; authUser = null;
-            try { localStorage.removeItem('f1DrivingAuthTokenV11'); } catch {}
+            try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
           }
         }
         updateAuthUI();
         renderCarModelGrid();
       }
 
-      $('googleLoginBtn').addEventListener('click', () => {
-        if (!appConfig.supabaseUrl) return;
-        const redirectTo = encodeURIComponent(window.location.origin + '/');
-        window.location.href = `${appConfig.supabaseUrl}/auth/v1/authorize?provider=google&redirect_to=${redirectTo}`;
+      $('googleLoginBtn').addEventListener('click', async () => {
+        if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
+        try {
+          const codeVerifier = randomBase64Url(32);
+          const state = randomBase64Url(24);
+          const codeChallenge = await sha256Base64Url(codeVerifier);
+          sessionStorage.setItem(PKCE_VERIFIER_KEY, codeVerifier);
+          sessionStorage.setItem(OAUTH_STATE_KEY, state);
+          const authorizeUrl = new URL(`${appConfig.supabaseUrl}/auth/v1/authorize`);
+          authorizeUrl.searchParams.set('provider', 'google');
+          authorizeUrl.searchParams.set('redirect_to', window.location.origin + '/');
+          authorizeUrl.searchParams.set('code_challenge', codeChallenge);
+          authorizeUrl.searchParams.set('code_challenge_method', 'S256');
+          authorizeUrl.searchParams.set('state', state);
+          window.location.href = authorizeUrl.toString();
+        } catch {}
       });
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
-        try { localStorage.removeItem('f1DrivingAuthTokenV11'); } catch {}
+        try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+        clearOAuthSessionState();
         updateAuthUI();
       });
 

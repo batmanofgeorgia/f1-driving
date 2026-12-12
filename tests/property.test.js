@@ -727,3 +727,211 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
     await app.close();
   }
 });
+
+// PROP-21 (security): OAuth PKCE (S256) + state validation rejects unsolicited hash/code tokens and completes valid exchange
+test('PROP-21 [security]: OAuth PKCE S256 & state validation rejects unsolicited tokens and exchanges valid codes', async () => {
+  const http = require('node:http');
+  const vm = require('node:vm');
+  const crypto = require('node:crypto');
+
+  // Ensure legacy implicit hash ingestion is removed
+  assert.doesNotMatch(INDEX_HTML, /function\s+parseAuthHash\b/);
+
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'OAuth PKCE block not found in index.html');
+  const authBlockSrc = authBlockMatch[0];
+
+  const supabaseRequests = [];
+  const mockSupabase = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      let jsonBody = null;
+      try { jsonBody = rawBody ? JSON.parse(rawBody) : null; } catch {}
+      supabaseRequests.push({ method: req.method, url: req.url, headers: req.headers, body: jsonBody });
+
+      if (req.method === 'POST' && req.url === '/auth/v1/token?grant_type=pkce') {
+        if (req.headers.apikey === 'test-anon-key' && jsonBody && jsonBody.auth_code === 'valid-pkce-code' && typeof jsonBody.code_verifier === 'string' && jsonBody.code_verifier.length >= 43) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ access_token: 'valid-pkce-access-token', token_type: 'bearer' }));
+          return;
+        }
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'invalid_grant' }));
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/auth/v1/user') {
+        if (req.headers.authorization === 'Bearer valid-pkce-access-token') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: '11111111-1111-1111-1111-111111111111', email: 'driver@example.com', user_metadata: { full_name: 'Lando' } }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      if (req.method === 'GET' && req.url.startsWith('/rest/v1/profiles')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([{ display_name: 'Lando', car_model: 'f1', sound_preset: 'f1' }]));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not_found' }));
+    });
+  });
+
+  await new Promise((resolve) => mockSupabase.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSupabase.address().port;
+  const supabaseUrl = `http://127.0.0.1:${sbPort}`;
+
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: supabaseUrl,
+    SUPABASE_ANON_KEY: 'test-anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-service-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const appPort = app.server.address().port;
+  const origin = `http://127.0.0.1:${appPort}`;
+
+  function makeStorage(initial = {}) {
+    const map = new Map(Object.entries(initial));
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(String(k), String(v)); },
+      removeItem: (k) => { map.delete(k); },
+      _dump: () => Object.fromEntries(map.entries())
+    };
+  }
+
+  function createAuthHarness(initialPath, { localInit = {}, sessionInit = {} } = {}) {
+    const localStorage = makeStorage(localInit);
+    const sessionStorage = makeStorage(sessionInit);
+    const profileAuthHeaders = [];
+    let currentUrl = new URL(initialPath, origin);
+    const elements = {
+      googleLoginBtn: { style: { display: 'none' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+      authStatusRow: { style: { display: 'none' } },
+      authStatusText: { textContent: '' },
+      logoutBtn: { listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } }
+    };
+    const locationObj = {
+      get origin() { return currentUrl.origin; },
+      get pathname() { return currentUrl.pathname; },
+      get search() { return currentUrl.search; },
+      get hash() { return currentUrl.hash; },
+      get href() { return currentUrl.href; },
+      set href(val) { currentUrl = new URL(val, origin); }
+    };
+    const historyObj = {
+      replaceState(_s, _t, nextUrl) { currentUrl = new URL(nextUrl, origin); }
+    };
+    const wrappedFetch = (url, opts = {}) => {
+      const resolved = typeof url === 'string' && url.startsWith('/') ? origin + url : url;
+      if (resolved === `${origin}/api/profile` && opts.headers && opts.headers.Authorization) {
+        profileAuthHeaders.push(opts.headers.Authorization);
+      }
+      return fetch(resolved, opts);
+    };
+    const sandbox = {
+      window: { location: locationObj, history: historyObj, crypto: globalThis.crypto },
+      localStorage,
+      sessionStorage,
+      crypto: globalThis.crypto,
+      TextEncoder,
+      btoa,
+      URL,
+      URLSearchParams,
+      fetch: wrappedFetch,
+      $: (id) => elements[id],
+      appConfig: { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      CAR_MODEL_BY_ID: { f1: true },
+      SOUND_PRESETS: { f1: true },
+      applySoundPreset: () => {},
+      renderCarModelGrid: () => {}
+    };
+    vm.runInNewContext(authBlockSrc, sandbox);
+    return { sandbox, elements, localStorage, sessionStorage, profileAuthHeaders, getHref: () => currentUrl.href };
+  }
+
+  try {
+    // 1. Unsolicited #access_token fragment is stripped and never stored or sent to /api/profile
+    const markerToken = 'inert-login-csrf-test-token';
+    const hHash = createAuthHarness(`/#access_token=${markerToken}`);
+    await hHash.sandbox.initConfigAndAuth();
+    assert.equal(hHash.localStorage.getItem('f1DrivingAuthTokenV11'), null);
+    assert.equal(hHash.profileAuthHeaders.length, 0);
+    assert.equal(hHash.getHref(), `${origin}/`);
+    assert.equal(hHash.elements.googleLoginBtn.style.display, 'inline-flex');
+    assert.equal(hHash.elements.authStatusRow.style.display, 'none');
+
+    // 2. Unsolicited ?code=inert-code&state=wrong without matching sessionStorage is rejected
+    supabaseRequests.length = 0;
+    const hWrongState = createAuthHarness('/?code=inert-code&state=wrong', {
+      sessionInit: { f1DrivingOAuthStateV11: 'expected-state', f1DrivingOAuthPkceVerifierV11: 'stored-verifier' }
+    });
+    await hWrongState.sandbox.initConfigAndAuth();
+    assert.equal(hWrongState.localStorage.getItem('f1DrivingAuthTokenV11'), null);
+    assert.equal(hWrongState.sessionStorage.getItem('f1DrivingOAuthStateV11'), null);
+    assert.equal(hWrongState.sessionStorage.getItem('f1DrivingOAuthPkceVerifierV11'), null);
+    assert.equal(hWrongState.profileAuthHeaders.length, 0);
+    assert.equal(hWrongState.getHref(), `${origin}/`);
+    assert.equal(supabaseRequests.length, 0);
+    assert.equal(hWrongState.elements.googleLoginBtn.style.display, 'inline-flex');
+
+    // 3. OAuth ?error=access_denied clears query string & sessionStorage and keeps user signed out
+    const hErr = createAuthHarness('/?error=access_denied&error_description=cancelled', {
+      sessionInit: { f1DrivingOAuthStateV11: 'expected-state', f1DrivingOAuthPkceVerifierV11: 'stored-verifier' }
+    });
+    await hErr.sandbox.initConfigAndAuth();
+    assert.equal(hErr.localStorage.getItem('f1DrivingAuthTokenV11'), null);
+    assert.equal(hErr.sessionStorage.getItem('f1DrivingOAuthStateV11'), null);
+    assert.equal(hErr.getHref(), `${origin}/`);
+    assert.equal(hErr.elements.googleLoginBtn.style.display, 'inline-flex');
+
+    // 4. Full valid PKCE login initiation + callback exchange
+    const hLogin = createAuthHarness('/');
+    await hLogin.sandbox.initConfigAndAuth();
+    await hLogin.elements.googleLoginBtn.listeners.click();
+    const authRedirect = new URL(hLogin.getHref());
+    assert.equal(authRedirect.origin, supabaseUrl);
+    assert.equal(authRedirect.pathname, '/auth/v1/authorize');
+    assert.equal(authRedirect.searchParams.get('provider'), 'google');
+    assert.equal(authRedirect.searchParams.get('redirect_to'), `${origin}/`);
+    assert.equal(authRedirect.searchParams.get('code_challenge_method'), 'S256');
+    const savedVerifier = hLogin.sessionStorage.getItem('f1DrivingOAuthPkceVerifierV11');
+    const savedState = hLogin.sessionStorage.getItem('f1DrivingOAuthStateV11');
+    assert.ok(savedVerifier && savedVerifier.length >= 43);
+    assert.ok(savedState && savedState.length >= 20);
+    assert.equal(authRedirect.searchParams.get('state'), savedState);
+    const expectedChallenge = crypto.createHash('sha256').update(savedVerifier).digest('base64url');
+    assert.equal(authRedirect.searchParams.get('code_challenge'), expectedChallenge);
+
+    supabaseRequests.length = 0;
+    const hCallback = createAuthHarness(`/?code=valid-pkce-code&state=${encodeURIComponent(savedState)}`, {
+      sessionInit: { f1DrivingOAuthStateV11: savedState, f1DrivingOAuthPkceVerifierV11: savedVerifier }
+    });
+    await hCallback.sandbox.initConfigAndAuth();
+    assert.equal(hCallback.localStorage.getItem('f1DrivingAuthTokenV11'), 'valid-pkce-access-token');
+    assert.equal(hCallback.sessionStorage.getItem('f1DrivingOAuthStateV11'), null);
+    assert.equal(hCallback.sessionStorage.getItem('f1DrivingOAuthPkceVerifierV11'), null);
+    assert.equal(hCallback.getHref(), `${origin}/`);
+    assert.deepEqual(hCallback.profileAuthHeaders, ['Bearer valid-pkce-access-token']);
+    assert.equal(hCallback.elements.authStatusRow.style.display, 'flex');
+    assert.equal(hCallback.elements.googleLoginBtn.style.display, 'none');
+    const tokenReq = supabaseRequests.find((r) => r.url === '/auth/v1/token?grant_type=pkce');
+    assert.ok(tokenReq, 'Expected POST /auth/v1/token?grant_type=pkce');
+    assert.equal(tokenReq.headers.apikey, 'test-anon-key');
+    assert.deepEqual(tokenReq.body, { auth_code: 'valid-pkce-code', code_verifier: savedVerifier });
+  } finally {
+    await app.close();
+    await new Promise((resolve) => mockSupabase.close(resolve));
+  }
+});
