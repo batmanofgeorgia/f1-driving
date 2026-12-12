@@ -727,3 +727,42 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
     await app.close();
   }
 });
+
+// PROP-21: Screen- and biome-scoped lazy asset loading invariants
+test('PROP-21: Lazy screen- and biome-scoped asset loading removes eager preloads and filters track rebakes', () => {
+  // 1. No top-level eager preloading loops for cars, textures, or props
+  assert.equal(/\n      for\s*\([^)]*CAR_MODELS\)\s*preloadImageAsset/.test(INDEX_HTML), false, 'Top-level eager car preload loop must be removed');
+  assert.equal(/\n      for\s*\(const t of \['grass'/.test(INDEX_HTML), false, 'Top-level eager texture preload loop must be removed');
+  assert.equal(/\n      for\s*\(const p of \['tree1'/.test(INDEX_HTML), false, 'Top-level eager prop preload loop must be removed');
+
+  // 2. initConfigAndAuth must not eagerly mount #carModelGrid on Join screen startup
+  const initFnMatch = INDEX_HTML.match(/async function initConfigAndAuth\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(initFnMatch, 'initConfigAndAuth function must exist');
+  assert.equal(initFnMatch[0].includes('renderCarModelGrid'), false, 'initConfigAndAuth must not call renderCarModelGrid on startup');
+
+  // 3. Biome manifest & shared track assets are defined and match bakeRealistic3DTrack usage
+  assert.ok(INDEX_HTML.includes("SHARED_TRACK_ASSETS = { textures: ['asphalt', 'gravel'], props: [] }"));
+  assert.ok(INDEX_HTML.includes("europe: { textures: ['grass'], props: ['tree1', 'tree2'] }"));
+  assert.ok(INDEX_HTML.includes("desert: { textures: ['sand'], props: ['palm'] }"));
+  assert.ok(INDEX_HTML.includes("monaco: { textures: ['plaza', 'water'], props: ['yacht', 'palm', 'building'] }"));
+
+  // 4. Deduplicated loader clears in-flight state on error and preserves carSpriteCache.clear()
+  const preloadMatch = INDEX_HTML.match(/function preloadImageAsset\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(preloadMatch, 'preloadImageAsset must exist');
+  assert.ok(preloadMatch[0].includes('ASSET_LOAD_STATE.has(url)'), 'preloadImageAsset must deduplicate by URL');
+  assert.ok(preloadMatch[0].includes('ASSET_LOAD_STATE.delete(url)'), 'preloadImageAsset must clear in-flight state on error');
+  assert.ok(preloadMatch[0].includes('carSpriteCache.clear()'), 'preloadImageAsset must preserve carSpriteCache.clear()');
+
+  // 5. scheduleTrackRebake filters by active biome and trackData
+  const rebakeMatch = INDEX_HTML.match(/function scheduleTrackRebake\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(rebakeMatch, 'scheduleTrackRebake must exist');
+  assert.ok(rebakeMatch[0].includes('if (!trackData) return;'), 'scheduleTrackRebake must require trackData');
+  assert.ok(rebakeMatch[0].includes('isAssetUsedByBiome'), 'scheduleTrackRebake must filter by active biome');
+
+  // 6. showScreen handles lobby & race lazy loading
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\(name\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('ensureCarSpritesLoaded()'), 'showScreen must load car sprites');
+  assert.ok(showScreenMatch[0].includes('ensureBiomeAssetsLoaded('), 'showScreen must load biome assets');
+});
+
