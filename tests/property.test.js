@@ -727,3 +727,163 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
     await app.close();
   }
 });
+
+// PROP-21: MAP_SIZES lookups reject prototype keys and non-strings across WS, setConfig, and POST /api/tracks
+test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, setConfig, and POST /api/tracks', async () => {
+  const http = require('node:http');
+  const invalidKeys = ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty', '', 'medium', null, undefined, 0, 123, ['standard'], {}];
+
+  // 1. MAP_SIZES definition & helper
+  assert.equal(Object.getPrototypeOf(srv.MAP_SIZES), null);
+  assert.equal(Object.isFrozen(srv.MAP_SIZES), true);
+  assert.equal(srv.isValidMapSize('standard'), true);
+  assert.equal(srv.isValidMapSize('large'), true);
+  for (const key of invalidKeys) {
+    assert.equal(srv.isValidMapSize(key), false, `Expected isValidMapSize(${JSON.stringify(key)}) to be false`);
+  }
+  assert.equal(srv.isValidMapSize(Symbol('standard')), false);
+
+  // 2. setConfig rejects prototype & non-string keys, accepts standard & large
+  const eng = srv.createGameEngine();
+  for (const key of invalidKeys) {
+    eng.setConfig({ mapSize: key });
+    const st = eng.getState();
+    assert.equal(st.mapSize, 'standard');
+    assert.equal(st.worldW, 1600);
+    assert.equal(st.worldH, 900);
+  }
+  eng.setConfig({ mapSize: 'large' });
+  assert.equal(eng.getState().mapSize, 'large');
+  assert.equal(eng.getState().worldW, 2400);
+  assert.equal(eng.getState().worldH, 1350);
+  eng.setConfig({ mapSize: 'toString' });
+  assert.equal(eng.getState().mapSize, 'large');
+  assert.equal(eng.getState().worldW, 2400);
+  assert.equal(eng.getState().worldH, 1350);
+  eng.setConfig({ mapSize: 'standard' });
+  assert.equal(eng.getState().mapSize, 'standard');
+  assert.equal(eng.getState().worldW, 1600);
+  assert.equal(eng.getState().worldH, 900);
+
+  // 3. Live WS mapSize + POST /api/tracks with local mock Supabase server
+  const savedTracks = [];
+  const mockSb = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.url === '/auth/v1/user') {
+        res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify({ id: 'user-1', email: 'driver@example.com', user_metadata: { name: 'Tester' } }));
+        return;
+      }
+      if (req.url === '/rest/v1/tracks' && req.method === 'POST') {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        savedTracks.push(body);
+        res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
+        res.end(JSON.stringify([{ id: 'track-1', ...body }]));
+        return;
+      }
+      res.writeHead(404, { 'Content-Type': 'application/json', Connection: 'close' });
+      res.end(JSON.stringify({ message: 'Not found' }));
+    });
+  });
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  let ws = null;
+  try {
+    // 3a. Live WebSocket verification (including prototype keys + valid switching + track drawing)
+    ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    await new Promise((resolve, reject) => {
+      ws.on('open', resolve);
+      ws.on('error', reject);
+    });
+    const waitFor = async (pred, startIdx = 0, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        for (let i = startIdx; i < msgs.length; i++) {
+          if (pred(msgs[i])) return { msg: msgs[i], idx: i };
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out waiting for WS message');
+    };
+
+    ws.send(JSON.stringify({ type: 'join', name: 'VerifierHost' }));
+    await waitFor((m) => m.type === 'welcome');
+
+    for (const badKey of invalidKeys) {
+      ws.send(JSON.stringify({ type: 'mapSize', mapSize: badKey }));
+    }
+    const beforeQual = msgs.length;
+    ws.send(JSON.stringify({ type: 'qualifying', qualifying: false }));
+    const { msg: lobAfterBad } = await waitFor((m) => m.type === 'lobby' && m.qualifying === false, beforeQual);
+    assert.equal(lobAfterBad.mapSize, 'standard');
+    assert.equal(lobAfterBad.worldW, 1600);
+    assert.equal(lobAfterBad.worldH, 900);
+
+    // Track drawing still works after prototype key attempts
+    const beforeTrack = msgs.length;
+    ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2121), 1600, 900) }));
+    await waitFor((m) => m.type === 'track', beforeTrack);
+
+    // Valid switching to 'large' and back to 'standard' still works
+    const beforeLarge = msgs.length;
+    ws.send(JSON.stringify({ type: 'mapSize', mapSize: 'large' }));
+    const { msg: lobLarge } = await waitFor((m) => m.type === 'lobby' && m.mapSize === 'large', beforeLarge);
+    assert.equal(lobLarge.worldW, 2400);
+    assert.equal(lobLarge.worldH, 1350);
+
+    const beforeStd = msgs.length;
+    ws.send(JSON.stringify({ type: 'mapSize', mapSize: 'standard' }));
+    const { msg: lobStd } = await waitFor((m) => m.type === 'lobby' && m.mapSize === 'standard', beforeStd);
+    assert.equal(lobStd.worldW, 1600);
+    assert.equal(lobStd.worldH, 900);
+    ws.close();
+    ws = null;
+
+    // 3b. POST /api/tracks rejects prototype/invalid map_size by falling back to 'standard', and accepts 'large'
+    const stdPoints = makeParametricTrack(makeRng(2122), 1600, 900);
+    for (const badKey of ['toString', 'constructor', '__proto__', 'valueOf', null, undefined, 123, ['standard'], {}]) {
+      const payload = { name: 'Safe Track', biome: 'europe', points: stdPoints };
+      if (badKey !== undefined) payload.map_size = badKey;
+      const res = await fetch(`http://127.0.0.1:${port}/api/tracks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer fake-token' },
+        body: JSON.stringify(payload)
+      });
+      assert.equal(res.status, 201, `POST /api/tracks failed for map_size=${JSON.stringify(badKey)}`);
+      const json = await res.json();
+      assert.equal(json.track.map_size, 'standard');
+    }
+
+    const largePoints = makeParametricTrack(makeRng(2123), 2400, 1350);
+    const resLarge = await fetch(`http://127.0.0.1:${port}/api/tracks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer fake-token' },
+      body: JSON.stringify({ name: 'Large Track', map_size: 'large', biome: 'monaco', points: largePoints })
+    });
+    assert.equal(resLarge.status, 201);
+    const jsonLarge = await resLarge.json();
+    assert.equal(jsonLarge.track.map_size, 'large');
+    assert.equal(savedTracks[savedTracks.length - 1].map_size, 'large');
+  } finally {
+    if (ws) ws.terminate();
+    const closeApp = app.close();
+    app.server.closeAllConnections();
+    await closeApp;
+    const closeSb = new Promise((resolve) => mockSb.close(resolve));
+    mockSb.closeAllConnections();
+    await closeSb;
+  }
+});
+

@@ -12,7 +12,14 @@ const PORT = process.env.PORT || 3000;
 const HOST = '0.0.0.0';
 const TAU = Math.PI * 2;
 
-const MAP_SIZES = { standard: { w: 1600, h: 900 }, large: { w: 2400, h: 1350 } };
+const MAP_SIZES = Object.freeze(Object.assign(Object.create(null), {
+  standard: Object.freeze({ w: 1600, h: 900 }),
+  large: Object.freeze({ w: 2400, h: 1350 })
+}));
+
+function isValidMapSize(key) {
+  return typeof key === 'string' && Object.hasOwn(MAP_SIZES, key);
+}
 const TRACK_N = 360;
 const ROAD_HALF = 58;
 const ROAD_HALF_SQ = ROAD_HALF * ROAD_HALF;
@@ -1207,7 +1214,7 @@ function createGameEngine() {
         gameBiome = msg.biome; broadcastLobby();
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
-      } else if (msg.type === 'mapSize' && MAP_SIZES[msg.mapSize]) {
+      } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
         mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; broadcastLobby();
       } else if (msg.type === 'draw') {
         const v = buildAndValidateTrack(msg.raw);
@@ -1257,7 +1264,7 @@ function createGameEngine() {
       qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults
     }),
     setConfig: (patch) => {
-      if (patch.mapSize && MAP_SIZES[patch.mapSize]) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
+      if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
       if (patch.trackData !== undefined) { trackData = patch.trackData; if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH); }
       if (patch.players !== undefined) { players = patch.players; refreshOpenWs(); }
       if (patch.botCountTarget !== undefined) botCountTarget = patch.botCountTarget;
@@ -1454,7 +1461,7 @@ function createAppServer(customHtmlPaths, customEnv) {
         const body = await readJsonBody(req, 256 * 1024);
         const name = Array.from(String(body.name || '').trim()).slice(0, 30).join('');
         if (!name) return sendJson(res, 400, { error: 'Zadejte název tratě.' });
-        const ms = MAP_SIZES[body.map_size] ? body.map_size : 'standard';
+        const ms = isValidMapSize(body.map_size) ? body.map_size : 'standard';
         const biome = VALID_BIOMES.includes(body.biome) ? body.biome : 'europe';
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
         if (!validated.ok) return sendJson(res, 400, { error: validated.errors.join(' ') });
@@ -1579,7 +1586,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  MAP_SIZES, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
+  MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
   RECONNECT_GRACE_MS, SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
