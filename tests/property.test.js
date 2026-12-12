@@ -727,3 +727,144 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
     await app.close();
   }
 });
+
+// PROP-21: WebSocket maxPayload (1009), concurrent connection cap (1013), per-connection rate limits, and rawPoints length cap
+test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), per-connection rate limits, and track rawPoints cap', async () => {
+  // 1. Track rawPoints.length cap rejects oversized arrays in O(1) without iterating over elements
+  let elementAccessed = false;
+  const oversizedProxy = new Proxy(new Array(srv.MAX_TRACK_RAW_POINTS + 1), {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) elementAccessed = true;
+      return Reflect.get(target, prop, receiver);
+    }
+  });
+  const oversizedRes = srv.buildAndValidateTrackForWorld(oversizedProxy, 1600, 900);
+  assert.equal(oversizedRes.ok, false);
+  assert.ok(Array.isArray(oversizedRes.errors) && oversizedRes.errors.length > 0);
+  assert.equal(elementAccessed, false, 'buildAndValidateTrackForWorld must reject oversized rawPoints without iterating');
+
+  // Valid point count at the boundary (<= MAX_TRACK_RAW_POINTS) still validates normally
+  const validTrack = makeParametricTrack(makeRng(2121), 1600, 900);
+  assert.equal(srv.buildAndValidateTrackForWorld(validTrack, 1600, 900).ok, true);
+
+  // 2. Live server tests for maxPayload (1009), connection cap (1013), and rate limits
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  const openedSockets = [];
+  const openWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+    openedSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  const waitForMsg = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+  const waitForClose = (ws, timeoutMs = 2000) => new Promise((resolve, reject) => {
+    if (ws.readyState === WebSocket.CLOSED) return resolve({ code: 1006, reason: '' });
+    const t = setTimeout(() => reject(new Error('Timed out waiting for WS close')), timeoutMs);
+    ws.once('close', (code, reason) => { clearTimeout(t); resolve({ code, reason: reason.toString() }); });
+  });
+
+  try {
+    // 2a. Oversized 2 MiB JSON frame from unauthenticated client closes with code 1009 before JSON.parse
+    const big = await openWs();
+    const bigCloseP = waitForClose(big.ws);
+    const inertMsg = JSON.stringify({ type: 'noop', pad: 'A'.repeat(2 * 1024 * 1024 - 32) });
+    big.ws.send(inertMsg);
+    const bigClose = await bigCloseP;
+    assert.equal(bigClose.code, 1009, `Expected close code 1009 for 2 MiB frame, got ${bigClose.code}`);
+    assert.equal(big.msgs.length, 0, 'Oversized frame must close before application JSON error is sent');
+
+    // 2b. Unjoined client message flood is rate-limited and disconnected with 1008
+    const floodUnjoined = await openWs();
+    const unjoinedCloseP = waitForClose(floodUnjoined.ws);
+    for (let i = 0; i < srv.WS_RATE_UNJOINED_BURST + 5; i++) {
+      if (floodUnjoined.ws.readyState === WebSocket.OPEN) {
+        floodUnjoined.ws.send(JSON.stringify({ type: 'noop' }));
+      }
+    }
+    const unjoinedClose = await unjoinedCloseP;
+    assert.equal(unjoinedClose.code, 1008, `Expected close code 1008 for unjoined flood, got ${unjoinedClose.code}`);
+    assert.ok(floodUnjoined.msgs.length <= srv.WS_RATE_UNJOINED_BURST, 'Unjoined flood responses must be capped by burst');
+
+    // 2c. Joined host normal input traffic & draw rate limit
+    const host = await openWs();
+    host.ws.send(JSON.stringify({ type: 'join', name: 'HostRL' }));
+    const welcome = await waitForMsg(host.msgs, m => m.type === 'welcome');
+    assert.equal(welcome.isHost, true);
+
+    // Send 60 normal input messages (within 60/s budget) — socket stays open
+    for (let i = 0; i < 60; i++) {
+      host.ws.send(JSON.stringify({ type: 'input', heading: i * 0.05, gas: true }));
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(host.ws.readyState, WebSocket.OPEN, 'Normal 60/s input traffic must not disconnect player');
+
+    // Draw flood past WS_RATE_DRAW_BURST triggers trackError without disconnecting host
+    const eng = srv.createGameEngine();
+    const mockHost = makeMockSocket(eng);
+    mockHost.clientSend({ type: 'join', name: 'MockHost' });
+    const sample = makeParametricTrack(makeRng(2122));
+    for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 10; i++) {
+      mockHost.clientSend({ type: 'draw', raw: sample });
+    }
+    const trackErrors = mockHost.inbox.filter(m => m.type === 'trackError');
+    assert.ok(trackErrors.length >= 5, `Excess draw messages past burst must be rejected with trackError, got ${trackErrors.length}`);
+
+    // Joined general flood past WS_RATE_JOINED_BURST drops excess messages
+    const mockFlood = makeMockSocket(eng);
+    mockFlood.clientSend({ type: 'join', name: 'FloodJoined' });
+    const beforeFlood = mockFlood.inbox.length;
+    for (let i = 0; i < srv.WS_RATE_JOINED_BURST + 20; i++) {
+      mockFlood.clientSend({ type: 'carModel', carModel: i % 2 === 0 ? 'f1' : 'ferrari' });
+    }
+    const lobbyBroadcasts = mockFlood.inbox.slice(beforeFlood).filter(m => m.type === 'lobby').length;
+    assert.ok(lobbyBroadcasts <= srv.WS_RATE_JOINED_BURST, `Joined flood must cap processed messages <= ${srv.WS_RATE_JOINED_BURST}, got ${lobbyBroadcasts}`);
+
+    // 2d. Concurrent connection cap (WS_MAX_CONNECTIONS): active host unaffected, excess closed with 1013
+    const fillers = [];
+    for (let i = 1; i < srv.WS_MAX_CONNECTIONS; i++) {
+      fillers.push(await openWs());
+    }
+    assert.equal(app.wss.clients.size, srv.WS_MAX_CONNECTIONS);
+
+    // Next connection exceeds cap -> closed immediately with 1013
+    const extraWs = new WebSocket(`ws://127.0.0.1:${port}/`);
+    openedSockets.push(extraWs);
+    const extraClose = await waitForClose(extraWs);
+    assert.equal(extraClose.code, 1013, `Expected close code 1013 beyond cap, got ${extraClose.code}`);
+
+    // Active lobby host still works normally
+    host.ws.send(JSON.stringify({ type: 'biome', biome: 'desert' }));
+    const lob = await waitForMsg(host.msgs, m => m.type === 'lobby' && m.biome === 'desert');
+    assert.equal(lob.biome, 'desert');
+
+    // Closing one filler frees a slot for a new connection
+    const freedClose = waitForClose(fillers[0].ws);
+    fillers[0].ws.close();
+    await freedClose;
+    // Wait briefly until server processes the TCP close event
+    const deadline = Date.now() + 1000;
+    while (app.wss.clients.size >= srv.WS_MAX_CONNECTIONS && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const replacement = await openWs();
+    assert.equal(replacement.ws.readyState, WebSocket.OPEN);
+  } finally {
+    for (const ws of openedSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await app.close();
+  }
+});
