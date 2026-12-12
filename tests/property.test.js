@@ -727,3 +727,150 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
     await app.close();
   }
 });
+
+// PROP-21: Pre-baked seamless tileable fog layers avoid per-frame createRadialGradient & overdraw
+test('PROP-21 [perf]: Pre-baked tileable fog layers avoid per-frame createRadialGradient, handle resize & zero dims', () => {
+  const vm = require('node:vm');
+  const startMarker = 'let weatherOverlayCache = null;';
+  const endMarker = 'let minimapBase = null;';
+  const startIdx = INDEX_HTML.indexOf(startMarker);
+  const endIdx = INDEX_HTML.indexOf(endMarker);
+  assert.ok(startIdx !== -1 && endIdx > startIdx, 'Could not locate weather overlay block in index.html');
+  const weatherCode = INDEX_HTML.slice(startIdx, endIdx);
+
+  let offscreenCanvasesCreated = 0;
+  let offscreenGradCalls = 0;
+  const makeMockCtx = (isMain) => {
+    const draws = [];
+    let gradCalls = 0;
+    let arcCalls = 0;
+    return {
+      draws,
+      get gradCalls() { return gradCalls; },
+      get arcCalls() { return arcCalls; },
+      resetFrame() { draws.length = 0; gradCalls = 0; arcCalls = 0; },
+      createRadialGradient() {
+        gradCalls++;
+        if (!isMain) offscreenGradCalls++;
+        return { addColorStop() {} };
+      },
+      fillRect() {},
+      save() {},
+      restore() {},
+      beginPath() {},
+      arc() { arcCalls++; },
+      fill() {},
+      stroke() {},
+      moveTo() {},
+      lineTo() {},
+      drawImage(...args) { draws.push(args); }
+    };
+  };
+
+  const rng = makeRng(2121);
+  const fogClouds = Array.from({ length: 18 }, () => ({
+    x: rng.float(0, 1600),
+    y: rng.float(0, 900),
+    r: rng.float(180, 400),
+    vx: rng.float(8, 18),
+    vy: rng.float(-3, 3),
+    alpha: rng.float(0.14, 0.28)
+  }));
+  const rainDrops = Array.from({ length: 10 }, () => ({ x: 100, y: 100, len: 20, speed: 700 }));
+
+  const sandbox = {
+    Math, Array, Number,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    TAU: Math.PI * 2,
+    fogClouds,
+    rainDrops,
+    document: {
+      createElement(tag) {
+        assert.equal(tag, 'canvas');
+        offscreenCanvasesCreated++;
+        const ctx = makeMockCtx(false);
+        return { width: 0, height: 0, getContext: () => ctx };
+      }
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    weatherCode + '\n;globalThis.__api = { getWeatherOverlayCanvas, getFogLayerCanvases, renderWeatherOverlay, fogLayerScroll };',
+    sandbox
+  );
+  const api = sandbox.__api;
+  const mainCtx = makeMockCtx(true);
+
+  // Zero-dimension guard must not create canvases or throw
+  api.renderWeatherOverlay(mainCtx, 0, 720, 0.016, 'foggy');
+  api.renderWeatherOverlay(mainCtx, 1280, 0, 0.016, 'foggy');
+  assert.equal(offscreenCanvasesCreated, 0, 'Zero dimensions must skip fog canvas baking');
+  assert.equal(mainCtx.draws.length, 0, 'Zero dimensions must skip fog drawImage calls');
+
+  // Verify helper for exact 1:1 integer-aligned wrapped coverage per layer
+  const assertExactCoverage = (draws, cw, ch) => {
+    const byLayer = new Map();
+    for (const args of draws) {
+      if (args.length === 9) {
+        const [img, sx, sy, sw, sh, dx, dy, dw, dh] = args;
+        for (const v of [sx, sy, sw, sh, dx, dy, dw, dh]) {
+          assert.equal(Number.isInteger(v), true, `drawImage arg must be integer, got ${v}`);
+        }
+        assert.equal(sw, dw, 'Tiled fog drawImage must be 1:1 native width');
+        assert.equal(sh, dh, 'Tiled fog drawImage must be 1:1 native height');
+        assert.ok(sw > 0 && sh > 0, 'Tiled fog drawImage must not use zero width/height');
+        assert.ok(sx >= 0 && sx + sw <= cw && sy >= 0 && sy + sh <= ch, 'Source rect out of bounds');
+        assert.ok(dx >= 0 && dx + dw <= cw && dy >= 0 && dy + dh <= ch, 'Dest rect out of bounds');
+        byLayer.set(img, (byLayer.get(img) || 0) + dw * dh);
+      }
+    }
+    assert.equal(byLayer.size, 2, 'Expected exactly 2 cached fog layers drawn');
+    for (const area of byLayer.values()) {
+      assert.equal(area, cw * ch, 'Each fog layer must cover viewport with exact 1.0x area');
+    }
+  };
+
+  // Frame 1 at 1280x720: bakes 2 fog layers + 1 vignette offscreen, 0 gradients on mainCtx
+  mainCtx.resetFrame();
+  api.renderWeatherOverlay(mainCtx, 1280, 720, 1 / 60, 'foggy');
+  assert.equal(offscreenCanvasesCreated, 3, 'First foggy frame should bake 2 fog layers + 1 vignette');
+  assert.equal(mainCtx.gradCalls, 0, 'Main ctx must never call createRadialGradient in foggy weather');
+  assert.equal(mainCtx.arcCalls, 0, 'Main ctx must never call arc in foggy weather');
+  assertExactCoverage(mainCtx.draws, 1280, 720);
+
+  // Frames 2..120 at 1280x720: 0 offscreen bakes, 0 radial gradients anywhere, smooth scroll including negative vy
+  const gradCallsAfterWarmup = offscreenGradCalls;
+  const seenOffsets = new Set();
+  for (let f = 0; f < 120; f++) {
+    mainCtx.resetFrame();
+    api.renderWeatherOverlay(mainCtx, 1280, 720, 0.05, 'foggy');
+    assert.equal(mainCtx.gradCalls, 0, 'Steady-state foggy frame called createRadialGradient on mainCtx');
+    assert.equal(mainCtx.arcCalls, 0, 'Steady-state foggy frame called arc on mainCtx');
+    assertExactCoverage(mainCtx.draws, 1280, 720);
+    seenOffsets.add(`${Math.floor(api.fogLayerScroll[0].u * 1280)},${Math.floor(api.fogLayerScroll[0].v * 720)}`);
+    for (const s of api.fogLayerScroll) {
+      assert.ok(s.u >= 0 && s.u < 1 && s.v >= 0 && s.v < 1, `Scroll offset out of [0,1): ${JSON.stringify(s)}`);
+    }
+  }
+  assert.equal(offscreenCanvasesCreated, 3, 'Steady-state foggy frames must reuse cached canvases');
+  assert.equal(offscreenGradCalls, gradCallsAfterWarmup, 'Steady-state foggy frames must not bake new gradients');
+  assert.ok(seenOffsets.size > 10, 'Fog layers must scroll over time');
+
+  // Resize to 800x600: rebuilds 2 fog layers + 1 vignette once, then 0 gradients on subsequent frames
+  mainCtx.resetFrame();
+  api.renderWeatherOverlay(mainCtx, 800, 600, 1 / 60, 'foggy');
+  assert.equal(offscreenCanvasesCreated, 6, 'Resize must rebuild 2 fog layers + 1 vignette');
+  assert.equal(mainCtx.gradCalls, 0);
+  assertExactCoverage(mainCtx.draws, 800, 600);
+
+  const gradCallsAfterResize = offscreenGradCalls;
+  for (let f = 0; f < 30; f++) {
+    mainCtx.resetFrame();
+    api.renderWeatherOverlay(mainCtx, 800, 600, 1 / 60, 'foggy');
+    assert.equal(mainCtx.gradCalls, 0);
+    assertExactCoverage(mainCtx.draws, 800, 600);
+  }
+  assert.equal(offscreenCanvasesCreated, 6, 'Post-resize frames must reuse rebuilt canvases');
+  assert.equal(offscreenGradCalls, gradCallsAfterResize, 'Post-resize frames must not call createRadialGradient');
+});

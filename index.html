@@ -2053,6 +2053,12 @@
       }
 
       let weatherOverlayCache = null;
+      let fogLayersCache = null;
+      const fogLayerScroll = [
+        { u: 0, v: 0, vx: 10, vy: -1.8 },
+        { u: 0, v: 0, vx: 16.5, vy: 2.2 }
+      ];
+
       function getWeatherOverlayCanvas(weather, cw, ch) {
         if (weatherOverlayCache && weatherOverlayCache.weather === weather && weatherOverlayCache.cw === cw && weatherOverlayCache.ch === ch) return weatherOverlayCache.canvas;
         const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
@@ -2070,7 +2076,49 @@
         return cv;
       }
 
+      function getFogLayerCanvases(cw, ch) {
+        if (cw <= 0 || ch <= 0) return [];
+        if (fogLayersCache && fogLayersCache.cw === cw && fogLayersCache.ch === ch) return fogLayersCache.layers;
+        const mid = Math.ceil(fogClouds.length / 2);
+        const groups = [fogClouds.slice(0, mid), fogClouds.slice(mid)];
+        const radiusScale = Math.max(cw, ch) / 1100;
+        const layers = groups.map((group) => {
+          const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+          const c = cv.getContext('2d');
+          for (const cl of group) {
+            const sx = (((cl.x / WORLD_W) * cw) % cw + cw) % cw;
+            const sy = (((cl.y / WORLD_H) * ch) % ch + ch) % ch;
+            const sr = cl.r * radiusScale;
+            const maxOx = Math.ceil(sr / cw);
+            const maxOy = Math.ceil(sr / ch);
+            for (let dx = -maxOx; dx <= maxOx; dx++) {
+              const px = sx + dx * cw;
+              if (px + sr <= 0 || px - sr >= cw) continue;
+              for (let dy = -maxOy; dy <= maxOy; dy++) {
+                const py = sy + dy * ch;
+                if (py + sr <= 0 || py - sr >= ch) continue;
+                const fg = c.createRadialGradient(px, py, sr * 0.1, px, py, sr);
+                fg.addColorStop(0, `rgba(226,232,240,${cl.alpha})`); fg.addColorStop(1, 'rgba(226,232,240,0)');
+                c.fillStyle = fg; c.beginPath(); c.arc(px, py, sr, 0, TAU); c.fill();
+              }
+            }
+          }
+          return cv;
+        });
+        fogLayersCache = { cw, ch, layers };
+        return layers;
+      }
+
+      function drawTiledLayer(ctx, layer, cw, ch, ox, oy) {
+        const rightW = cw - ox, bottomH = ch - oy;
+        ctx.drawImage(layer, 0, 0, rightW, bottomH, ox, oy, rightW, bottomH);
+        if (ox > 0) ctx.drawImage(layer, rightW, 0, ox, bottomH, 0, oy, ox, bottomH);
+        if (oy > 0) ctx.drawImage(layer, 0, bottomH, rightW, oy, ox, 0, rightW, oy);
+        if (ox > 0 && oy > 0) ctx.drawImage(layer, rightW, bottomH, ox, oy, 0, 0, ox, oy);
+      }
+
       function renderWeatherOverlay(ctx, cw, ch, dt, weather) {
+        if (cw <= 0 || ch <= 0) return;
         if (weather === 'sunny') {
           ctx.drawImage(getWeatherOverlayCanvas(weather, cw, ch), 0, 0);
         } else if (weather === 'rain') {
@@ -2084,16 +2132,16 @@
           }
           ctx.stroke(); ctx.restore();
         } else if (weather === 'foggy') {
-          ctx.save();
-          for (const cl of fogClouds) {
-            cl.x = (cl.x + cl.vx * dt + WORLD_W) % WORLD_W; cl.y = (cl.y + cl.vy * dt + WORLD_H) % WORLD_H;
-            const sx = (cl.x / WORLD_W) * cw, sy = (cl.y / WORLD_H) * ch, sr = cl.r * (Math.max(cw, ch) / 1100);
-            const fg = ctx.createRadialGradient(sx, sy, sr * 0.1, sx, sy, sr);
-            fg.addColorStop(0, `rgba(226,232,240,${cl.alpha})`); fg.addColorStop(1, 'rgba(226,232,240,0)');
-            ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(sx, sy, sr, 0, TAU); ctx.fill();
+          const layers = getFogLayerCanvases(cw, ch);
+          for (let i = 0; i < layers.length; i++) {
+            const s = fogLayerScroll[i];
+            s.u = ((s.u + (s.vx / WORLD_W) * dt) % 1 + 1) % 1;
+            s.v = ((s.v + (s.vy / WORLD_H) * dt) % 1 + 1) % 1;
+            const ox = ((Math.floor(s.u * cw) % cw) + cw) % cw;
+            const oy = ((Math.floor(s.v * ch) % ch) + ch) % ch;
+            drawTiledLayer(ctx, layers[i], cw, ch, ox, oy);
           }
           ctx.drawImage(getWeatherOverlayCanvas(weather, cw, ch), 0, 0);
-          ctx.restore();
         }
       }
 
