@@ -29,7 +29,7 @@
     .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
-    input[type="text"] { width: 100%; padding: 10px 13px; font-size: 15.5px; border-radius: 10px; border: 1.5px solid #475569; background: #090d16; color: #ffffff; outline: none; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
+    input[type="text"] { width: 100%; padding: 10px 13px; font-size: 15.5px; border-radius: 10px; border: 1.5px solid #475569; background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]:focus { border-color: #e11d2e; }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: opacity 0.15s, transform 0.08s; color: #ffffff; background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:active { transform: scale(0.98); }
@@ -95,6 +95,14 @@
     .hud-speed-track { width: 46px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
     .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    input[type="text"]:focus-visible,
+    .btn:focus-visible,
+    .tab-btn:focus-visible,
+    .car-card:focus-visible,
+    .seg-btn:focus-visible,
+    .checkbox-row input:focus-visible,
+    .hud-sound-btn:focus-visible,
+    [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     .hud-alerts { display: flex; flex-wrap: wrap; gap: 5px; }
     .hud-chip { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(255, 255, 255, 0.22); color: #f8fafc; padding: 4px 8px; border-radius: 7px; font-size: 12px; font-weight: 700; white-space: nowrap; }
     .hud-chip.warn { background: rgba(225, 29, 46, 0.94); border-color: #fca5a5; }
@@ -329,7 +337,7 @@
     </div>
   </div>
 
-  <div id="raceScreen" class="screen">
+  <div id="raceScreen" class="screen" tabindex="-1">
     <canvas id="raceCanvas"></canvas>
     <div class="hud-top">
       <div class="hud-bar">
@@ -385,7 +393,7 @@
 
   <div id="finishScreen" class="screen">
     <div class="card">
-      <h1 id="finishTitle">F1 Driving — Výsledky závodu</h1>
+      <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <div id="resultsList" class="results-list"></div>
       <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
@@ -454,9 +462,30 @@
       const MAP_NAMES = { standard: 'Standardní', large: 'Velká' };
 
       const screens = { join: $('joinScreen'), lobby: $('lobbyScreen'), draw: $('drawScreen'), race: $('raceScreen'), finish: $('finishScreen') };
-      function showScreen(name) {
+      function isElementFocusable(el) {
+        if (!el || !el.isConnected || el.disabled) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return el.getClientRects().length > 0;
+      }
+      const SCREEN_FOCUS_TARGETS = {
+        join: () => $('playerNameInput'),
+        lobby: () => (isHost
+          ? (screens.lobby.querySelector('#hostTabsBar .tab-btn.active') || screens.lobby.querySelector('#hostTabsBar .tab-btn'))
+          : $('inviteBtn')),
+        draw: () => screens.draw.querySelector('.preset-track-btn'),
+        race: () => screens.race,
+        finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
+      };
+      function showScreen(name, focusTarget) {
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'race') resizeRaceCanvas();
+        const activeScreen = screens[name];
+        if (!activeScreen) return;
+        const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
+        const defaultTarget = SCREEN_FOCUS_TARGETS[name] ? SCREEN_FOCUS_TARGETS[name]() : null;
+        const target = explicitTarget || (isElementFocusable(defaultTarget) ? defaultTarget : null);
+        if (target) target.focus();
       }
 
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
@@ -632,52 +661,86 @@
       }
 
       function renderTrackList(container, list, isOwnerList) {
+        const activeEl = document.activeElement;
+        let prevFocus = null;
+        if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
+          const rows = Array.from(container.querySelectorAll('.track-row'));
+          const rowEl = activeEl.closest('.track-row');
+          prevFocus = {
+            trackId: activeEl.dataset.trackId,
+            action: activeEl.dataset.action || '',
+            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
+          };
+        }
         container.replaceChildren();
         if (isOwnerList && !authUser) {
           container.appendChild(mkEl('div', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
-          return;
-        }
-        if (!list.length) {
+        } else if (!list.length) {
           container.appendChild(mkEl('div', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
-          return;
-        }
-        for (const t of list) {
-          const row = mkEl('div', 'track-row');
-          const info = mkEl('div', 'track-row-info');
-          info.append(
-            mkEl('div', 'track-row-name', t.name),
-            mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} j.${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
-          );
-          const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
-          loadBtn.addEventListener('click', () => {
-            if (!isHost) return;
-            if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-            const doDraw = () => sendMsg({ type: 'draw', raw: t.points });
-            if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-              sendMsg({ type: 'mapSize', mapSize: t.map_size });
-              setTimeout(doDraw, 350);
-            } else doDraw();
-            document.querySelector('.tab-btn[data-tab="race"]').click();
-          });
-          row.append(info, loadBtn);
-          if (isOwnerList) {
-            const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', t.is_public ? 'Skrýt' : 'Zveřejnit');
-            pubBtn.addEventListener('click', async () => {
-              try {
-                await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-                fetchCloudTracks();
-              } catch (e) { showBannerError(lobbyError, e.message); }
+        } else {
+          for (const t of list) {
+            const row = mkEl('div', 'track-row');
+            const info = mkEl('div', 'track-row-info');
+            info.append(
+              mkEl('div', 'track-row-name', t.name),
+              mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} j.${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
+            );
+            const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
+            loadBtn.type = 'button';
+            loadBtn.dataset.trackId = String(t.id);
+            loadBtn.dataset.action = 'load';
+            loadBtn.addEventListener('click', () => {
+              if (!isHost) return;
+              if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
+              const doDraw = () => sendMsg({ type: 'draw', raw: t.points });
+              if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
+                sendMsg({ type: 'mapSize', mapSize: t.map_size });
+                setTimeout(doDraw, 350);
+              } else doDraw();
+              document.querySelector('.tab-btn[data-tab="race"]').click();
             });
-            const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
-            delBtn.addEventListener('click', async () => {
-              try {
-                await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-                fetchCloudTracks();
-              } catch (e) { showBannerError(lobbyError, e.message); }
-            });
-            row.append(pubBtn, delBtn);
+            row.append(info, loadBtn);
+            if (isOwnerList) {
+              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', t.is_public ? 'Skrýt' : 'Zveřejnit');
+              pubBtn.type = 'button';
+              pubBtn.dataset.trackId = String(t.id);
+              pubBtn.dataset.action = 'toggle-public';
+              pubBtn.addEventListener('click', async () => {
+                try {
+                  await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
+                  fetchCloudTracks();
+                } catch (e) { showBannerError(lobbyError, e.message); }
+              });
+              const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
+              delBtn.type = 'button';
+              delBtn.dataset.trackId = String(t.id);
+              delBtn.dataset.action = 'delete';
+              delBtn.addEventListener('click', async () => {
+                try {
+                  await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                  fetchCloudTracks();
+                } catch (e) { showBannerError(lobbyError, e.message); }
+              });
+              row.append(pubBtn, delBtn);
+            }
+            container.appendChild(row);
           }
-          container.appendChild(row);
+        }
+        if (prevFocus) {
+          const btns = Array.from(container.querySelectorAll('button[data-track-id]'));
+          let restoreTarget = btns.find(b => b.dataset.trackId === prevFocus.trackId && b.dataset.action === prevFocus.action) || null;
+          if (!restoreTarget) {
+            const newRows = Array.from(container.querySelectorAll('.track-row'));
+            if (newRows.length > 0) {
+              const idx = Math.min(Math.max(0, prevFocus.rowIndex), newRows.length - 1);
+              const rowBtns = Array.from(newRows[idx].querySelectorAll('button[data-track-id]'));
+              restoreTarget = rowBtns.find(b => b.dataset.action === prevFocus.action) || rowBtns[0] || null;
+            }
+          }
+          if (!restoreTarget) {
+            restoreTarget = isElementFocusable(saveFavBtn) ? saveFavBtn : (isElementFocusable(favTrackNameEl) ? favTrackNameEl : null);
+          }
+          if (restoreTarget && isElementFocusable(restoreTarget)) restoreTarget.focus();
         }
       }
 
@@ -998,8 +1061,8 @@
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) sessionToken = msg.sessionToken;
-          if (screens.join.classList.contains('active')) showScreen('lobby');
           updateLobbyUI();
+          if (screens.join.classList.contains('active')) showScreen('lobby');
         } else if (msg.type === 'error') {
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
@@ -1041,8 +1104,8 @@
           bakeRealistic3DTrack(trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
-          if (screens.draw.classList.contains('active')) showScreen('lobby');
           updateLobbyUI();
+          if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
         } else if (msg.type === 'trackError') {
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'state') {
@@ -1123,24 +1186,29 @@
       function renderCarModelGrid() {
         const grid = $('carModelGrid');
         if (!grid) return;
-        grid.replaceChildren();
-        for (const m of CAR_MODELS) {
-          const btn = mkEl('button', 'car-card' + (myCarModel === m.id ? ' selected' : ''));
-          btn.type = 'button';
-          const img = document.createElement('img');
-          img.src = `/assets/cars/${m.id}.webp`;
-          img.alt = m.name;
-          img.loading = 'eager';
-          img.decoding = 'async';
-          btn.append(img, mkEl('span', '', m.name));
-          btn.addEventListener('click', () => {
-            myCarModel = m.id;
-            renderCarModelGrid();
-            sendMsg({ type: 'carModel', carModel: m.id });
-            saveProfilePrefs();
-          });
-          grid.appendChild(btn);
+        if (grid.children.length === 0) {
+          for (const m of CAR_MODELS) {
+            const btn = mkEl('button', 'car-card');
+            btn.type = 'button';
+            btn.dataset.carModel = m.id;
+            const img = document.createElement('img');
+            img.src = `/assets/cars/${m.id}.webp`;
+            img.alt = m.name;
+            img.loading = 'eager';
+            img.decoding = 'async';
+            btn.append(img, mkEl('span', '', m.name));
+            btn.addEventListener('click', () => {
+              myCarModel = m.id;
+              renderCarModelGrid();
+              sendMsg({ type: 'carModel', carModel: m.id });
+              saveProfilePrefs();
+            });
+            grid.appendChild(btn);
+          }
         }
+        grid.querySelectorAll('.car-card').forEach(btn => {
+          btn.classList.toggle('selected', btn.dataset.carModel === myCarModel);
+        });
       }
 
       function updateLobbyUI() {
@@ -1317,7 +1385,7 @@
       drawCanvas.addEventListener('pointercancel', stopDrawingTrack);
 
       $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
-      $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby'));
+      $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby', openDrawBtn));
       $('saveTrackBtn').addEventListener('click', () => {
         if (rawDrawPoints.length < 6) return showBannerError(drawError, 'Nejprve nakresli trať nebo vyber některý z F1 okruhů.');
         sendMsg({ type: 'draw', raw: rawDrawPoints });
