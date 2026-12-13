@@ -42,6 +42,33 @@ const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
 const WS_PING_INTERVAL_MS = 10000;
+const WS_MAX_PAYLOAD = 256 * 1024;
+const WS_MAX_CONNECTIONS = 64;
+const MAX_TRACK_RAW_POINTS = 5000;
+const WS_RATE_UNJOINED_BURST = 10;
+const WS_RATE_UNJOINED_PER_SEC = 5;
+const WS_RATE_JOINED_BURST = 90;
+const WS_RATE_JOINED_PER_SEC = 60;
+const WS_RATE_DRAW_BURST = 30;
+const WS_RATE_DRAW_PER_SEC = 2;
+
+function createTokenBucket(capacity, refillPerSec) {
+  let tokens = capacity;
+  let lastRefill = Date.now();
+  return {
+    take(cost = 1) {
+      const now = Date.now();
+      const elapsed = now - lastRefill;
+      if (elapsed > 0) {
+        tokens = Math.min(capacity, tokens + (elapsed / 1000) * refillPerSec);
+        lastRefill = now;
+      }
+      if (tokens < cost) return false;
+      tokens -= cost;
+      return true;
+    }
+  };
+}
 
 const SLIPSTREAM_MIN_DIST = 30;
 const SLIPSTREAM_MAX_DIST = 175;
@@ -283,6 +310,9 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
 function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   if (!Array.isArray(rawPoints) || rawPoints.length < 6) {
     return { ok: false, errors: ['Nakreslená trať obsahuje příliš málo bodů.'] };
+  }
+  if (rawPoints.length > MAX_TRACK_RAW_POINTS) {
+    return { ok: false, errors: [`Nakreslená trať obsahuje příliš mnoho bodů (maximum je ${MAX_TRACK_RAW_POINTS}).`] };
   }
   const minXB = ROAD_HALF + 8, maxXB = worldW - ROAD_HALF - 8;
   const minYB = ROAD_HALF + 8, maxYB = worldH - ROAD_HALF - 8;
@@ -1117,10 +1147,35 @@ function createGameEngine() {
 
   function handleConnection(ws) {
     let joinedPlayer = null;
+    const unjoinedLimiter = createTokenBucket(WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC);
+    const joinedLimiter = createTokenBucket(WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC);
+    const drawLimiter = createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
+    let unjoinedViolations = 0;
+    let joinedViolations = 0;
+
     ws.isAlive = true;
-    ws.on('pong', () => { ws.isAlive = true; });
+    if (typeof ws.on === 'function') {
+      ws.on('error', () => {});
+      ws.on('pong', () => { ws.isAlive = true; });
+    }
 
     ws.on('message', (rawMsg) => {
+      if (!joinedPlayer) {
+        if (!unjoinedLimiter.take()) {
+          unjoinedViolations++;
+          if (unjoinedViolations >= 3 && typeof ws.close === 'function') {
+            ws.close(1008, 'Rate limit exceeded');
+          }
+          return;
+        }
+      } else if (!joinedLimiter.take()) {
+        joinedViolations++;
+        if (joinedViolations >= 60 && typeof ws.close === 'function') {
+          ws.close(1008, 'Rate limit exceeded');
+        }
+        return;
+      }
+
       let msg;
       try { msg = JSON.parse(typeof rawMsg === 'string' ? rawMsg : rawMsg.toString()); } catch { return; }
       if (!msg || typeof msg.type !== 'string') return;
@@ -1217,6 +1272,10 @@ function createGameEngine() {
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
         mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; broadcastLobby();
       } else if (msg.type === 'draw') {
+        if (!drawLimiter.take()) {
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          return;
+        }
         const v = buildAndValidateTrack(msg.raw);
         if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
         trackData = v.track; ensureSpatial();
@@ -1544,8 +1603,15 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
   });
 
-  const wss = new WebSocketServer({ server });
-  wss.on('connection', (ws) => engine.handleConnection(ws));
+  const wss = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD });
+  wss.on('connection', (ws) => {
+    ws.on('error', () => {});
+    if (wss.clients.size > WS_MAX_CONNECTIONS) {
+      ws.close(1013, 'Server connection limit reached');
+      return;
+    }
+    engine.handleConnection(ws);
+  });
   const physTimer = setInterval(() => engine.stepPhysics(), 1000 / TICK_HZ);
   const bcastTimer = setInterval(() => {
     const ph = engine.getPhase();
@@ -1588,7 +1654,10 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
+  RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
+  WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
+  WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
+  SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
