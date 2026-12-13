@@ -459,13 +459,21 @@ function pickCarModelColor(modelId, fallbackIdx) {
   return m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
 }
 
-function createGameEngine() {
+function createGameEngine(options) {
+  const onPhaseChange = options && typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
   let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
+
+  function setGamePhase(nextPhase) {
+    if (gamePhase === nextPhase) return;
+    const prevPhase = gamePhase;
+    gamePhase = nextPhase;
+    if (onPhaseChange) onPhaseChange(nextPhase, prevPhase);
+  }
 
   const rankScratch = new Array(8), activeScratch = new Array(8);
   let rankLen = 0;
@@ -725,7 +733,7 @@ function createGameEngine() {
 
   function finishRace() {
     if (gamePhase === 'finish') return;
-    gamePhase = 'finish';
+    setGamePhase('finish');
     updateCarRankings();
     const sorted = rankScratch.slice(0, rankLen);
     const winner = sorted.find(c => c.finished);
@@ -754,7 +762,7 @@ function createGameEngine() {
     const ordered = cars.filter(c => c.finished).sort((a, b) => (a.elapsed - b.elapsed) || (a.id - b.id))
       .concat(cars.filter(c => !c.finished).sort((a, b) => (b.progress - a.progress) || (a.id - b.id)));
     qualifyingOrder = ordered.map(c => c.id);
-    gamePhase = 'qualPause';
+    setGamePhase('qualPause');
     broadcast({
       type: 'qualFinish',
       results: ordered.map((c, idx) => ({
@@ -770,9 +778,9 @@ function createGameEngine() {
     qualTimer = setTimeout(() => {
       qualTimer = null;
       if (gamePhase !== 'qualPause') return;
-      if (!trackData || players.length < 1) { gamePhase = 'lobby'; broadcastLobby(); return; }
+      if (!trackData || players.length < 1) { setGamePhase('lobby'); broadcastLobby(); return; }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
-      isQualifyingRace = false; gamePhase = 'countdown';
+      isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
       broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
     }, 6000);
@@ -880,7 +888,7 @@ function createGameEngine() {
         const p = players[i];
         if (p.car) p.car.targetHeading = p.inputHeading;
       }
-      if (countdownT <= 0) { countdownT = 0; gamePhase = 'race'; }
+      if (countdownT <= 0) { countdownT = 0; setGamePhase('race'); }
       return;
     }
     if (gamePhase !== 'race' || !trackData) return;
@@ -1128,7 +1136,7 @@ function createGameEngine() {
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
       clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
-      gamePhase = 'lobby'; isQualifyingRace = false; qualifyingOrder = null;
+      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null;
       return;
     }
     if (wasHost) {
@@ -1249,7 +1257,7 @@ function createGameEngine() {
       }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); gamePhase = 'lobby'; isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1287,7 +1295,7 @@ function createGameEngine() {
         if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
         if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
         isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
-        qualifyingOrder = null; gamePhase = 'countdown';
+        qualifyingOrder = null; setGamePhase('countdown');
         setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
       }
     });
@@ -1334,7 +1342,7 @@ function createGameEngine() {
       if (patch.gameBiome !== undefined) gameBiome = patch.gameBiome;
       if (patch.qualifyingEnabled !== undefined) qualifyingEnabled = patch.qualifyingEnabled;
       if (patch.isQualifyingRace !== undefined) isQualifyingRace = patch.isQualifyingRace;
-      if (patch.gamePhase !== undefined) gamePhase = patch.gamePhase;
+      if (patch.gamePhase !== undefined) setGamePhase(patch.gamePhase);
       if (patch.countdownT !== undefined) countdownT = patch.countdownT;
       if (patch.raceTime !== undefined) raceTime = patch.raceTime;
     }
@@ -1513,7 +1521,40 @@ function loadStaticAsset(relPath, contentType, cacheControl, extraHeaders) {
 }
 
 function createAppServer(customHtmlPaths, customEnv) {
-  const engine = createGameEngine();
+  let closed = false;
+  let physTimer = null;
+  let bcastTimer = null;
+  let pingTimer = null;
+
+  function startGameTimers() {
+    if (closed) return;
+    if (!physTimer) {
+      physTimer = setInterval(() => engine.stepPhysics(), 1000 / TICK_HZ);
+      physTimer.unref();
+    }
+    if (!bcastTimer) {
+      bcastTimer = setInterval(() => {
+        const ph = engine.getPhase();
+        if (ph === 'countdown' || ph === 'race') engine.broadcastState();
+      }, 1000 / BROADCAST_HZ);
+      bcastTimer.unref();
+    }
+  }
+
+  function stopGameTimers() {
+    if (physTimer) { clearInterval(physTimer); physTimer = null; }
+    if (bcastTimer) { clearInterval(bcastTimer); bcastTimer = null; }
+  }
+
+  function syncGameTimers(phase) {
+    if (phase === 'countdown' || phase === 'race') {
+      startGameTimers();
+    } else {
+      stopGameTimers();
+    }
+  }
+
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers });
   const sb = createSupabaseClient(customEnv || process.env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
@@ -1697,32 +1738,42 @@ function createAppServer(customHtmlPaths, customEnv) {
   });
 
   const wss = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD });
+
+  function startPingTimer() {
+    if (closed || pingTimer) return;
+    pingTimer = setInterval(() => {
+      wss.clients.forEach((ws) => {
+        if (ws.isAlive === false) { ws.terminate(); return; }
+        ws.isAlive = false;
+        try { ws.ping(); } catch {}
+      });
+    }, WS_PING_INTERVAL_MS);
+    pingTimer.unref();
+  }
+
+  function stopPingTimer() {
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+  }
+
   wss.on('connection', (ws) => {
     ws.on('error', () => {});
+    ws.on('close', () => {
+      if (wss.clients.size === 0) stopPingTimer();
+    });
     if (wss.clients.size > WS_MAX_CONNECTIONS) {
       ws.close(1013, 'Server connection limit reached');
       return;
     }
+    startPingTimer();
     engine.handleConnection(ws);
   });
-  const physTimer = setInterval(() => engine.stepPhysics(), 1000 / TICK_HZ);
-  const bcastTimer = setInterval(() => {
-    const ph = engine.getPhase();
-    if (ph === 'countdown' || ph === 'race') engine.broadcastState();
-  }, 1000 / BROADCAST_HZ);
-  const pingTimer = setInterval(() => {
-    wss.clients.forEach((ws) => {
-      if (ws.isAlive === false) { ws.terminate(); return; }
-      ws.isAlive = false;
-      try { ws.ping(); } catch {}
-    });
-  }, WS_PING_INTERVAL_MS);
-  physTimer.unref(); bcastTimer.unref(); pingTimer.unref();
 
   return {
     server, wss, engine,
     close: () => new Promise((resolve) => {
-      clearInterval(physTimer); clearInterval(bcastTimer); clearInterval(pingTimer);
+      closed = true;
+      stopGameTimers();
+      stopPingTimer();
       engine.clearQualTimer(); engine.clearAllReconnectTimers();
       wss.close(() => server.close(() => resolve()));
     })
