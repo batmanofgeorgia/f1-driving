@@ -419,34 +419,72 @@
       ];
       const CAR_MODEL_BY_ID = Object.fromEntries(CAR_MODELS.map(m => [m.id, m]));
       const IMG_ASSETS = { cars: {}, textures: {}, props: {} };
+      const ASSET_LOAD_STATE = new Map();
+      const SHARED_TRACK_ASSETS = { textures: ['asphalt', 'gravel'], props: [] };
+      const BIOME_ASSET_MANIFEST = {
+        europe: { textures: ['grass'], props: ['tree1', 'tree2'] },
+        desert: { textures: ['sand'], props: ['palm'] },
+        monaco: { textures: ['plaza', 'water'], props: ['yacht', 'palm', 'building'] }
+      };
+      function getActiveBiome() {
+        const inRace = screens.race && screens.race.classList.contains('active');
+        return (inRace ? (raceMeta.biome || lobbyState.biome) : lobbyState.biome) || 'europe';
+      }
+      function isAssetUsedByBiome(bucket, key, biome) {
+        if (bucket !== 'textures' && bucket !== 'props') return false;
+        if (SHARED_TRACK_ASSETS[bucket].includes(key)) return true;
+        const manifest = BIOME_ASSET_MANIFEST[biome] || BIOME_ASSET_MANIFEST.europe;
+        return manifest[bucket].includes(key);
+      }
       let rebakeAssetsTimer = null;
-      function scheduleTrackRebake() {
+      const pendingRebakeAssets = [];
+      function scheduleTrackRebake(bucket, key) {
+        if (!trackData) return;
+        if (bucket && key) {
+          if (!isAssetUsedByBiome(bucket, key, getActiveBiome())) return;
+          pendingRebakeAssets.push([bucket, key]);
+        }
         if (rebakeAssetsTimer) return;
         rebakeAssetsTimer = setTimeout(() => {
           rebakeAssetsTimer = null;
+          const queued = pendingRebakeAssets.splice(0);
+          if (!trackData) return;
+          const b = getActiveBiome();
+          if (queued.length > 0 && !queued.some(([bk, k]) => isAssetUsedByBiome(bk, k, b))) return;
           bakedWorldKey = null;
-          if (trackData) {
-            const inRace = screens.race && screens.race.classList.contains('active');
-            const w = (inRace ? raceMeta.weather : lobbyState.weather) || 'sunny';
-            const b = (inRace ? raceMeta.biome : lobbyState.biome) || 'europe';
-            bakeRealistic3DTrack(trackData, w, b);
-            if (!inRace && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
-          }
+          const inRace = screens.race && screens.race.classList.contains('active');
+          const w = (inRace ? (raceMeta.weather || lobbyState.weather) : lobbyState.weather) || 'sunny';
+          bakeRealistic3DTrack(trackData, w, b);
+          if (!inRace && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
         }, 50);
       }
       function preloadImageAsset(bucket, key, url, triggersRebake) {
+        if (ASSET_LOAD_STATE.has(url)) return;
+        ASSET_LOAD_STATE.set(url, 'loading');
         const img = new Image();
         img.decoding = 'async';
         img.onload = () => {
+          ASSET_LOAD_STATE.set(url, 'loaded');
           IMG_ASSETS[bucket][key] = img;
           if (bucket === 'cars' && typeof carSpriteCache !== 'undefined') carSpriteCache.clear();
-          if (triggersRebake) scheduleTrackRebake();
+          if (triggersRebake) scheduleTrackRebake(bucket, key);
+        };
+        img.onerror = () => {
+          ASSET_LOAD_STATE.delete(url);
         };
         img.src = url;
       }
-      for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
-      for (const t of ['grass', 'asphalt', 'sand', 'gravel', 'water', 'plaza']) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
-      for (const p of ['tree1', 'tree2', 'palm', 'yacht', 'building']) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
+      function ensureCarSpritesLoaded() {
+        for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
+      }
+      function ensureBiomeAssetsLoaded(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        const manifest = BIOME_ASSET_MANIFEST[b];
+        for (const t of SHARED_TRACK_ASSETS.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
+        for (const p of SHARED_TRACK_ASSETS.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
+        for (const t of manifest.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
+        for (const p of manifest.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
+      }
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
       const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
       const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
@@ -456,7 +494,15 @@
       const screens = { join: $('joinScreen'), lobby: $('lobbyScreen'), draw: $('drawScreen'), race: $('raceScreen'), finish: $('finishScreen') };
       function showScreen(name) {
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
-        if (name === 'race') resizeRaceCanvas();
+        if (name === 'lobby') {
+          ensureCarSpritesLoaded();
+          renderCarModelGrid();
+          if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
+        } else if (name === 'race') {
+          ensureCarSpritesLoaded();
+          ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
+          resizeRaceCanvas();
+        }
       }
 
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
@@ -464,8 +510,8 @@
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
       let reconnectTimer = null, reconnectAttempts = 0;
       let trackData = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: 'europe', mapSize: 'standard', hasTrack: false, phase: 'lobby' };
-      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: 'europe', mapSize: 'standard', worldW: 1600, worldH: 900, players: new Map() };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
+      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, players: new Map() };
       let bakedWorldCanvas = null, bakedWorldKey = null, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
@@ -687,7 +733,6 @@
           }
         }
         updateAuthUI();
-        renderCarModelGrid();
       }
 
       $('googleLoginBtn').addEventListener('click', async () => {
@@ -1055,6 +1100,7 @@
             reconnectTimer = setTimeout(() => openSocket(true), 1200);
           } else if (myId !== null) {
             myId = null; sessionToken = null;
+            lobbyState.biome = null; raceMeta.biome = null;
             $('hudReconnect').style.display = 'none';
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
@@ -1132,12 +1178,14 @@
           raceMeta.worldH = msg.worldH || WORLD_H;
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
+          ensureBiomeAssetsLoaded(raceMeta.biome);
           if (trackData) bakeRealistic3DTrack(trackData, raceMeta.weather, raceMeta.biome);
         } else if (msg.type === 'lobby') {
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
           if (!lobbyState.biome) lobbyState.biome = 'europe';
+          ensureBiomeAssetsLoaded(lobbyState.biome);
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
@@ -1157,6 +1205,7 @@
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
+          if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           bakeRealistic3DTrack(trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
@@ -1168,12 +1217,13 @@
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = serverState ? serverState.isQualifying : null;
           serverState = msg; stateMsgCount++;
-          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || msg.isQualifying !== prevQual || msg.phase === 'lobby') {
-            playedExplodedIds.clear();
-            if (trackData) bakeRealistic3DTrack(trackData, raceMeta.weather || lobbyState.weather || 'sunny', raceMeta.biome || lobbyState.biome || 'europe');
-          }
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          ensureBiomeAssetsLoaded(activeBiome);
+          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || msg.isQualifying !== prevQual || msg.phase === 'lobby') {
+            playedExplodedIds.clear();
+            if (trackData) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          }
           if (trackData && bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
 
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
@@ -1242,23 +1292,30 @@
       function renderCarModelGrid() {
         const grid = $('carModelGrid');
         if (!grid) return;
-        grid.replaceChildren();
-        for (const m of CAR_MODELS) {
-          const btn = mkEl('button', 'car-card' + (myCarModel === m.id ? ' selected' : ''));
-          btn.type = 'button';
-          const img = document.createElement('img');
-          img.src = `/assets/cars/${m.id}.webp`;
-          img.alt = m.name;
-          img.loading = 'eager';
-          img.decoding = 'async';
-          btn.append(img, mkEl('span', '', m.name));
-          btn.addEventListener('click', () => {
-            myCarModel = m.id;
-            renderCarModelGrid();
-            sendMsg({ type: 'carModel', carModel: m.id });
-            saveProfilePrefs();
-          });
-          grid.appendChild(btn);
+        if (grid.childElementCount !== CAR_MODELS.length) {
+          grid.replaceChildren();
+          for (const m of CAR_MODELS) {
+            const btn = mkEl('button', 'car-card' + (myCarModel === m.id ? ' selected' : ''));
+            btn.type = 'button';
+            btn.dataset.carModel = m.id;
+            const img = document.createElement('img');
+            img.src = `/assets/cars/${m.id}.webp`;
+            img.alt = m.name;
+            img.loading = 'eager';
+            img.decoding = 'async';
+            btn.append(img, mkEl('span', '', m.name));
+            btn.addEventListener('click', () => {
+              myCarModel = m.id;
+              renderCarModelGrid();
+              sendMsg({ type: 'carModel', carModel: m.id });
+              saveProfilePrefs();
+            });
+            grid.appendChild(btn);
+          }
+          return;
+        }
+        for (const btn of grid.children) {
+          btn.classList.toggle('selected', btn.dataset.carModel === myCarModel);
         }
       }
 
@@ -1323,7 +1380,10 @@
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
 
-        renderCarModelGrid();
+        if (screens.lobby && screens.lobby.classList.contains('active')) {
+          ensureCarSpritesLoaded();
+          renderCarModelGrid();
+        }
         trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena (${Math.round(trackData.length)} j.)` : 'nenakreslena';
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
