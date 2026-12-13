@@ -1973,3 +1973,93 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-23 (a11y): Visible #favTrackName label, #lobbyTrackCanvas text alternatives & dynamic updates, and QR SVG title ordering
+test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for canvas preview and QR SVG', () => {
+  const vm = require('vm');
+  // 1. #favTrackName has an explicit visible Czech <label for="favTrackName"> directly before it inside #tabTracks
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?<\/div>\s*\n\s*<footer id="hostLobbyControls"/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  assert.match(
+    tabTracksMatch[0],
+    /<label for="favTrackName">Název tratě:<\/label>\s*\n\s*<input id="favTrackName" type="text"/,
+    '#favTrackName must be preceded directly by <label for="favTrackName">Název tratě:</label>'
+  );
+
+  // 2. #lobbyTrackCanvas declares role="img", Czech aria-label, and Czech fallback text
+  const canvasMatch = INDEX_HTML.match(/<canvas id="lobbyTrackCanvas"([^>]*)>([\s\S]*?)<\/canvas>/);
+  assert.ok(canvasMatch, '#lobbyTrackCanvas must exist');
+  assert.match(canvasMatch[1], /\brole="img"/, '#lobbyTrackCanvas must declare role="img"');
+  const initialAriaMatch = canvasMatch[1].match(/\baria-label="([^"]+)"/);
+  assert.ok(initialAriaMatch && initialAriaMatch[1].includes('Náhled závodní tratě'), '#lobbyTrackCanvas must have an initial Czech aria-label');
+  assert.ok(canvasMatch[2].trim().includes('Náhled závodní tratě'), '#lobbyTrackCanvas must include Czech fallback text');
+
+  // 3. drawTrackPreview updates aria-label and textContent for empty and ready track states
+  const drawPreviewMatch = INDEX_HTML.match(/function drawTrackPreview\(canvas, td\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(drawPreviewMatch, 'drawTrackPreview must exist');
+  const mockAttrs = {};
+  const mockCanvas = {
+    width: 340,
+    height: 191,
+    textContent: '',
+    getContext: () => ({ fillStyle: '', fillRect: () => {}, drawImage: () => {} }),
+    setAttribute: (k, v) => { mockAttrs[k] = String(v); },
+    getAttribute: (k) => mockAttrs[k]
+  };
+  const previewSandbox = {
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    lobbyState: { weather: 'sunny', biome: 'monaco' },
+    bakedWorldCanvas: { stub: true },
+    bakeRealistic3DTrack: () => {}
+  };
+  vm.runInNewContext(`${drawPreviewMatch[0]}; this.drawTrackPreview = drawTrackPreview;`, previewSandbox);
+
+  previewSandbox.drawTrackPreview(mockCanvas, null);
+  assert.ok(mockAttrs['aria-label'].includes('není nakreslena'), 'Empty track preview aria-label must describe undrawn state');
+  assert.equal(mockCanvas.textContent, mockAttrs['aria-label'], 'Empty track preview fallback text must match aria-label');
+
+  previewSandbox.drawTrackPreview(mockCanvas, { center: [{ x: 0, y: 0 }], length: 2456.4 });
+  assert.ok(mockAttrs['aria-label'].includes('připravena'), 'Ready track preview aria-label must describe ready state');
+  assert.ok(mockAttrs['aria-label'].includes('Monako'), 'Ready track preview aria-label must include active biome');
+  assert.ok(mockAttrs['aria-label'].includes('2456 j.'), 'Ready track preview aria-label must include rounded track length');
+  assert.equal(mockCanvas.textContent, mockAttrs['aria-label'], 'Ready track preview fallback text must match aria-label');
+
+  // 4. Clearing trackData on map size switch with !msg.hasTrack refreshes #lobbyTrackCanvas preview
+  assert.match(
+    INDEX_HTML,
+    /if \(!msg\.hasTrack\)\s*\{[^}]*trackData = null;[^}]*drawTrackPreview\(lobbyTrackCanvas, null\);/,
+    'Clearing trackData when !msg.hasTrack must call drawTrackPreview(lobbyTrackCanvas, null)'
+  );
+
+  // 5. buildQrSvg creates an SVG with role="img", Czech aria-label, and namespaced <title> before <path>
+  const qrSvgMatch = INDEX_HTML.match(/function buildQrSvg\(text\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(qrSvgMatch, 'buildQrSvg must exist');
+  const qrSandbox = {
+    TextEncoder,
+    document: {
+      createElementNS(ns, tag) {
+        return {
+          ns,
+          tag,
+          attrs: {},
+          children: [],
+          textContent: '',
+          setAttribute(k, v) { this.attrs[k] = String(v); },
+          appendChild(child) { this.children.push(child); return child; }
+        };
+      }
+    }
+  };
+  vm.runInNewContext(`${qrSvgMatch[0]}; this.buildQrSvg = buildQrSvg;`, qrSandbox);
+  const qrSvg = qrSandbox.buildQrSvg('https://example.test/');
+  assert.equal(qrSvg.ns, 'http://www.w3.org/2000/svg');
+  assert.equal(qrSvg.tag, 'svg');
+  assert.equal(qrSvg.attrs.role, 'img', 'QR <svg> must have role="img"');
+  assert.ok(qrSvg.attrs['aria-label'] && qrSvg.attrs['aria-label'].includes('QR kód') && qrSvg.attrs['aria-label'].includes('https://example.test/'), 'QR <svg> must have Czech aria-label including invite URL');
+  assert.ok(qrSvg.children.length >= 2, 'QR <svg> must have <title> and <path> children');
+  assert.equal(qrSvg.children[0].tag, 'title', 'QR <svg> first child must be <title> before <path>');
+  assert.equal(qrSvg.children[0].ns, 'http://www.w3.org/2000/svg', 'QR <title> must use SVG namespace');
+  assert.equal(qrSvg.children[0].textContent, qrSvg.attrs['aria-label'], 'QR <title> text must match aria-label');
+  assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
+});
+
+
