@@ -1446,7 +1446,74 @@ function loadStaticAsset(relPath, contentType, cacheControl) {
   }
 }
 
+function parseAllowedOrigins(raw) {
+  const allowed = new Set();
+  if (typeof raw !== 'string' || !raw.trim()) return allowed;
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username && !parsed.password &&
+        parsed.pathname === '/' && !parsed.search && !parsed.hash
+      ) {
+        allowed.add(parsed.origin.toLowerCase());
+      }
+    } catch {}
+  }
+  return allowed;
+}
+
+function isWebSocketOriginAllowed(req, allowedOrigins) {
+  const headers = req && req.headers ? req.headers : {};
+  const origin = headers.origin;
+  if (origin === undefined) return true;
+  if (typeof origin !== 'string') return false;
+
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (
+    (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
+    parsedOrigin.username || parsedOrigin.password ||
+    parsedOrigin.pathname !== '/' || parsedOrigin.search || parsedOrigin.hash
+  ) {
+    return false;
+  }
+
+  if (allowedOrigins && allowedOrigins.has(parsedOrigin.origin.toLowerCase())) {
+    return true;
+  }
+
+  const hostHeader = headers.host;
+  if (typeof hostHeader !== 'string') return false;
+  const trimmedHost = hostHeader.trim();
+  if (!trimmedHost || /[\s/\\@?#]/.test(trimmedHost)) return false;
+
+  let expectedHostUrl;
+  try {
+    expectedHostUrl = new URL(`${parsedOrigin.protocol}//${trimmedHost}`);
+  } catch {
+    return false;
+  }
+  if (
+    expectedHostUrl.username || expectedHostUrl.password ||
+    expectedHostUrl.pathname !== '/' || expectedHostUrl.search || expectedHostUrl.hash
+  ) {
+    return false;
+  }
+
+  return parsedOrigin.host.toLowerCase() === expectedHostUrl.host.toLowerCase();
+}
+
 function createAppServer(customHtmlPaths, customEnv) {
+  const env = customEnv || process.env;
+  const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   let closed = false;
   let physTimer = null;
   let bcastTimer = null;
@@ -1481,7 +1548,7 @@ function createAppServer(customHtmlPaths, customEnv) {
   }
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers });
-  const sb = createSupabaseClient(customEnv || process.env);
+  const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -1659,7 +1726,17 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
   });
 
-  const wss = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD });
+  const wss = new WebSocketServer({
+    server,
+    maxPayload: WS_MAX_PAYLOAD,
+    verifyClient: (info, done) => {
+      if (isWebSocketOriginAllowed(info.req, allowedOrigins)) {
+        done(true);
+      } else {
+        done(false, 403, 'Forbidden');
+      }
+    }
+  });
 
   function startPingTimer() {
     if (closed || pingTimer) return;
@@ -1676,7 +1753,6 @@ function createAppServer(customHtmlPaths, customEnv) {
   function stopPingTimer() {
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
-
   wss.on('connection', (ws) => {
     ws.on('error', () => {});
     ws.on('close', () => {
@@ -1727,5 +1803,5 @@ module.exports = {
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, createGameEngine, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, createGameEngine, createAppServer
 };
