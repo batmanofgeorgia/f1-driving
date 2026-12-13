@@ -1504,12 +1504,15 @@ function createAppServer(customHtmlPaths, customEnv) {
         }
       }
 
+      const TRACK_META_SELECT = 'id,owner_id,owner_name,name,map_size,biome,length,is_public,created_at';
+      const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
+
       if (urlPath === '/api/tracks' && method === 'GET') {
         const user = token ? await sb.verifyUser(token) : null;
-        const publicTracks = await sb.rest('tracks?is_public=eq.true&select=id,owner_id,owner_name,name,map_size,biome,points,length,is_public,created_at&order=created_at.desc&limit=50', { token: token || undefined });
+        const publicTracks = await sb.rest(`tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token: user ? token : undefined });
         let myTracks = [];
         if (user) {
-          myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=id,owner_id,owner_name,name,map_size,biome,points,length,is_public,created_at&order=created_at.desc&limit=50`, { token });
+          myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token });
         }
         return sendJson(res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
       }
@@ -1545,9 +1548,21 @@ function createAppServer(customHtmlPaths, customEnv) {
 
       const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
       if (trackIdMatch) {
+        const id = trackIdMatch[1];
+        if (method === 'GET') {
+          const user = token ? await sb.verifyUser(token) : null;
+          const filter = user
+            ? `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`
+            : `id=eq.${encodeURIComponent(id)}&is_public=eq.true`;
+          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token: user ? token : undefined });
+          const track = Array.isArray(rows) ? rows[0] : rows;
+          if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
+            return sendJson(res, 404, { error: 'Trať nenalezena.' });
+          }
+          return sendJson(res, 200, { track });
+        }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(res, 401, { error: 'Vyžadováno přihlášení.' });
-        const id = trackIdMatch[1];
         if (method === 'PATCH') {
           const body = await readJsonBody(req, 8 * 1024);
           const patch = {};

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
+const http = require('node:http');
 const { WebSocket } = require('ws');
 
 const srv = require('../server.js');
@@ -1025,5 +1026,262 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
       try { ws.terminate(); } catch {}
     }
     await app.close();
+  }
+});
+
+// PROP-21 (v11 perf/security): GET /api/tracks omits points, GET /api/tracks/:id fetches on demand with visibility/ownership checks
+test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and GET /api/tracks/:id enforces visibility/ownership', async () => {
+  const rng = makeRng(2121);
+  const sampleValidated = srv.buildAndValidateTrackForWorld(makeParametricTrack(rng), 1600, 900);
+  assert.equal(sampleValidated.ok, true);
+  const points360 = sampleValidated.track.center;
+  assert.equal(points360.length, srv.TRACK_N);
+
+  const OWNER_A = '11111111-1111-4111-8111-111111111111';
+  const OWNER_B = '22222222-2222-4222-8222-222222222222';
+  const TOKEN_A = 'token-user-a';
+  const TOKEN_B = 'token-user-b';
+  const makeUuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  const dbTracks = [];
+  for (let i = 1; i <= 50; i++) {
+    dbTracks.push({
+      id: makeUuid(i),
+      owner_id: OWNER_A,
+      owner_name: 'OwnerA',
+      name: `My Track ${i}`,
+      map_size: i % 2 === 0 ? 'large' : 'standard',
+      biome: ['europe', 'desert', 'monaco'][i % 3],
+      points: points360,
+      length: sampleValidated.track.length,
+      is_public: false,
+      created_at: '2026-01-01T00:00:00.000Z'
+    });
+  }
+  for (let i = 51; i <= 100; i++) {
+    dbTracks.push({
+      id: makeUuid(i),
+      owner_id: OWNER_B,
+      owner_name: 'OwnerB',
+      name: `Public Track ${i}`,
+      map_size: 'standard',
+      biome: 'europe',
+      points: points360,
+      length: sampleValidated.track.length,
+      is_public: true,
+      created_at: '2026-01-01T00:00:00.000Z'
+    });
+  }
+  const PRIVATE_B_ID = makeUuid(201);
+  dbTracks.push({
+    id: PRIVATE_B_ID,
+    owner_id: OWNER_B,
+    owner_name: 'OwnerB',
+    name: 'Secret Track B',
+    map_size: 'standard',
+    biome: 'monaco',
+    points: points360,
+    length: sampleValidated.track.length,
+    is_public: false,
+    created_at: '2026-01-01T00:00:00.000Z'
+  });
+
+  const restCalls = [];
+  let bypassUpstreamFilter = false;
+
+  const projectRow = (row, selectParam) => {
+    if (!selectParam || selectParam === '*') return { ...row };
+    const cols = selectParam.split(',').map((s) => s.trim()).filter(Boolean);
+    const out = {};
+    for (const c of cols) if (c in row) out[c] = row[c];
+    return out;
+  };
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === TOKEN_A) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_A, email: 'a@example.com', user_metadata: { name: 'OwnerA' } }));
+        return;
+      }
+      if (bearer === TOKEN_B) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_B, email: 'b@example.com', user_metadata: { name: 'OwnerB' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid token' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const select = u.searchParams.get('select') || '*';
+      restCalls.push({ method: req.method, search: u.search, select, bearer });
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        if (req.method === 'GET') {
+          let rows = dbTracks.slice();
+          const idEq = u.searchParams.get('id');
+          if (idEq && idEq.startsWith('eq.')) rows = rows.filter((t) => t.id === idEq.slice(3));
+          if (!bypassUpstreamFilter) {
+            const isPubEq = u.searchParams.get('is_public');
+            if (isPubEq === 'eq.true') rows = rows.filter((t) => t.is_public === true);
+            const ownerEq = u.searchParams.get('owner_id');
+            if (ownerEq && ownerEq.startsWith('eq.')) rows = rows.filter((t) => t.owner_id === ownerEq.slice(3));
+            const orParam = u.searchParams.get('or');
+            if (orParam && orParam.startsWith('(') && orParam.endsWith(')')) {
+              const clauses = orParam.slice(1, -1).split(',');
+              rows = rows.filter((t) => clauses.some((cl) => {
+                if (cl === 'is_public.eq.true') return t.is_public === true;
+                if (cl.startsWith('owner_id.eq.')) return t.owner_id === cl.slice('owner_id.eq.'.length);
+                return false;
+              }));
+            }
+          }
+          const limit = Number(u.searchParams.get('limit')) || rows.length;
+          const out = rows.slice(0, limit).map((r) => projectRow(r, select));
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(out));
+          return;
+        }
+        if (req.method === 'POST') {
+          const created = { id: makeUuid(999), created_at: '2026-01-02T00:00:00.000Z', ...body };
+          dbTracks.push(created);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([created]));
+          return;
+        }
+        if (req.method === 'PATCH') {
+          const id = (u.searchParams.get('id') || '').slice(3);
+          const owner = (u.searchParams.get('owner_id') || '').slice(3);
+          const found = dbTracks.find((t) => t.id === id && t.owner_id === owner);
+          if (found) Object.assign(found, body);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(found ? [found] : []));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          const id = (u.searchParams.get('id') || '').slice(3);
+          const owner = (u.searchParams.get('owner_id') || '').slice(3);
+          const idx = dbTracks.findIndex((t) => t.id === id && t.owner_id === owner);
+          if (idx !== -1) dbTracks.splice(idx, 1);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. GET /api/tracks with 100 tracks (50 myTracks + 50 publicTracks): no points selected, small payload
+    restCalls.length = 0;
+    const listRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(listRes.status, 200);
+    const listRaw = await listRes.text();
+    const listData = JSON.parse(listRaw);
+    assert.equal(listData.myTracks.length, 50);
+    assert.equal(listData.publicTracks.length, 50);
+    assert.equal(restCalls.length, 2);
+    for (const c of restCalls) {
+      assert.ok(!c.select.split(',').includes('points'), `GET /api/tracks must not select points, got: ${c.select}`);
+    }
+    const metaKeys = ['id', 'owner_id', 'owner_name', 'name', 'map_size', 'biome', 'length', 'is_public', 'created_at'];
+    for (const t of [...listData.myTracks, ...listData.publicTracks]) {
+      assert.equal('points' in t, false, 'Track list item must not include points');
+      for (const k of metaKeys) assert.ok(k in t, `Track list item missing metadata field ${k}`);
+    }
+    const payloadBytes = Buffer.byteLength(listRaw, 'utf8');
+    assert.ok(payloadBytes < 40 * 1024, `Expected 100-track metadata payload < 40 KB, got ${(payloadBytes / 1024).toFixed(2)} KB`);
+
+    // 2. GET /api/tracks/:id for public track (unauthenticated & authenticated)
+    restCalls.length = 0;
+    const pubId = makeUuid(51);
+    const pubUnauthRes = await fetch(`${base}/api/tracks/${pubId}`);
+    assert.equal(pubUnauthRes.status, 200);
+    const pubUnauth = await pubUnauthRes.json();
+    assert.equal(pubUnauth.track.id, pubId);
+    assert.equal(pubUnauth.track.points.length, 360);
+    assert.ok(restCalls[0].search.includes('is_public=eq.true'), 'Unauthenticated GET /api/tracks/:id must filter is_public=eq.true');
+
+    const pubAuthRes = await fetch(`${base}/api/tracks/${pubId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(pubAuthRes.status, 200);
+    assert.equal((await pubAuthRes.json()).track.points.length, 360);
+
+    // 3. GET /api/tracks/:id for owner's private track (authenticated)
+    const ownPrivId = makeUuid(1);
+    const ownPrivRes = await fetch(`${base}/api/tracks/${ownPrivId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(ownPrivRes.status, 200);
+    const ownPriv = await ownPrivRes.json();
+    assert.equal(ownPriv.track.id, ownPrivId);
+    assert.equal(ownPriv.track.points.length, 360);
+
+    // 4. GET /api/tracks/:id returns 404 for nonexistent ID and other user's private track
+    const missingRes = await fetch(`${base}/api/tracks/${makeUuid(888)}`);
+    assert.equal(missingRes.status, 404);
+    const privUnauthRes = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}`);
+    assert.equal(privUnauthRes.status, 404);
+    const privOtherAuthRes = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(privOtherAuthRes.status, 404);
+
+    // 5. Defense-in-depth: even if upstream ignores filters/RLS, server still blocks private track of another user
+    bypassUpstreamFilter = true;
+    const bypassUnauth = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}`);
+    assert.equal(bypassUnauth.status, 404);
+    const bypassOther = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(bypassOther.status, 404);
+    bypassUpstreamFilter = false;
+
+    // 6. Existing POST / PATCH / DELETE auth & behavior remain intact
+    assert.equal((await fetch(`${base}/api/tracks`, { method: 'POST', body: '{}' })).status, 401);
+    assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'PATCH', body: '{"is_public":true}' })).status, 401);
+    assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'DELETE' })).status, 401);
+
+    const postRes = await fetch(`${base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: points360, is_public: false })
+    });
+    assert.equal(postRes.status, 201);
+    const createdId = (await postRes.json()).track.id;
+
+    const patchRes = await fetch(`${base}/api/tracks/${createdId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal((await patchRes.json()).track.is_public, true);
+
+    const delRes = await fetch(`${base}/api/tracks/${createdId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${TOKEN_A}` }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal((await delRes.json()).ok, true);
+  } finally {
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
   }
 });
