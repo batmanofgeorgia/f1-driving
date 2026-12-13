@@ -1973,3 +1973,93 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-23 (a11y): Semantic HUD alerts, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
+test('PROP-23 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Cross-screen banners have live region roles
+  for (const id of ['joinError', 'lobbyError', 'drawError']) {
+    assert.ok(
+      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
+      `#${id} must declare role="alert" and aria-live="assertive"`
+    );
+  }
+  assert.ok(
+    /<div\s+id="lobbyInfo"[^>]*role="status"[^>]*aria-live="polite"/.test(INDEX_HTML),
+    '#lobbyInfo must declare role="status" and aria-live="polite"'
+  );
+
+  // 2. Race HUD alerts live regions (assertive, polite, and off for high-frequency counters)
+  for (const id of ['hudOffWarn', 'hudExplodedWarn', 'hudReconnect']) {
+    assert.ok(
+      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
+      `#${id} must declare role="alert" and aria-live="assertive"`
+    );
+  }
+  for (const id of ['hudSlipBadge', 'hudQual', 'startLights', 'countdownBanner']) {
+    assert.ok(
+      new RegExp(`<div\\s+id="${id}"[^>]*role="status"[^>]*aria-live="polite"`).test(INDEX_HTML),
+      `#${id} must declare role="status" and aria-live="polite"`
+    );
+  }
+  for (const id of ['hudOffLap', 'hudDebug']) {
+    assert.ok(
+      new RegExp(`<div\\s+id="${id}"[^>]*aria-live="off"`).test(INDEX_HTML),
+      `#${id} must declare aria-live="off"`
+    );
+  }
+  assert.ok(
+    INDEX_HTML.includes('Startovní světla ${lightsOn} z 5'),
+    'updateHUD must update #startLights accessible text on each light step'
+  );
+
+  // 3. Canvases, leaderboard, and decorative elements
+  for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {
+    assert.ok(
+      new RegExp(`<canvas\\s+id="${id}"[^>]*role="img"[^>]*aria-label="[^"]+"`).test(INDEX_HTML),
+      `#${id} must declare role="img" and a non-empty aria-label`
+    );
+  }
+  assert.ok(
+    /<div\s+id="leaderboard"[^>]*role="region"[^>]*aria-label="Pořadí jezdců"/.test(INDEX_HTML),
+    '#leaderboard must declare role="region" and aria-label="Pořadí jezdců"'
+  );
+  assert.ok(
+    /<svg\s+id="steeringWheel"[^>]*aria-hidden="true"/.test(INDEX_HTML),
+    '#steeringWheel must declare aria-hidden="true"'
+  );
+  assert.ok(!/<span class="hud-sep"><\/span>/.test(INDEX_HTML), 'Decorative .hud-sep elements must have aria-hidden="true"');
+
+  // 4. #gasPedal button semantics, resting contrast, and focus-visible outlines
+  assert.ok(
+    INDEX_HTML.includes('<button type="button" id="gasPedal" aria-pressed="false">PLYN</button>'),
+    '#gasPedal must be a semantic <button type="button" aria-pressed="false">PLYN</button>'
+  );
+  assert.ok(!INDEX_HTML.includes('<div id="gasPedal"'), 'div#gasPedal must be replaced with <button>');
+  const gasRule = styleBlock.match(/#gasPedal\s*\{[^}]*\}/)[0];
+  assert.ok(!/opacity\s*:\s*0\.2\b/.test(gasRule), '#gasPedal must not use 0.2 resting opacity');
+  assert.ok(/#soundToggleBtn:focus-visible/.test(styleBlock), '#soundToggleBtn must have :focus-visible outline');
+  assert.ok(/#gasPedal:focus-visible/.test(styleBlock), '#gasPedal must have :focus-visible outline');
+  assert.ok(INDEX_HTML.includes("gasPedal.setAttribute('aria-pressed', String(gasPressed))"), 'updateGasVisual must sync aria-pressed');
+
+  // 5. #soundToggleBtn blurs on click
+  const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+
+  // 6. Unified WASD + Arrow + Space controls with screen/input guards and blur reset
+  assert.ok(INDEX_HTML.includes("e.code === 'KeyA'"), 'Left steering must support KeyA');
+  assert.ok(INDEX_HTML.includes("e.code === 'KeyD'"), 'Right steering must support KeyD');
+  assert.ok(INDEX_HTML.includes("e.code === 'KeyW'"), 'Throttle must support KeyW');
+  assert.ok(INDEX_HTML.includes("e.code === 'Space'"), 'Throttle must support Space');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('blur', clearDrivingInputs)"), 'Window blur must clear driving inputs');
+
+  // 7. prefers-reduced-motion CSS & JS guards
+  assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(styleBlock), 'CSS must include @media (prefers-reduced-motion: reduce)');
+  assert.ok(INDEX_HTML.includes("window.matchMedia('(prefers-reduced-motion: reduce)')"), 'JS must read prefers-reduced-motion media query');
+  assert.ok(INDEX_HTML.includes('!prefersReducedMotion && (weather === \'rain\' || weather === \'foggy\')'), 'Rain light must stay steady under reduced motion');
+  assert.ok(/function spawnExplosionBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnExplosionBurst must skip under reduced motion');
+  assert.ok(/function spawnSparkBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnSparkBurst must skip under reduced motion');
+  assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
+});
+
+
