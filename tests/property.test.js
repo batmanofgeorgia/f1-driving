@@ -1720,7 +1720,10 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
     );
   }
   assert.ok(!mainHtml.includes('id="qrModal"'), '#qrModal must not be inside <main>');
-  assert.ok(INDEX_HTML.includes('<div id="qrModal" class="modal-backdrop">'), '#qrModal must exist as a sibling of <main>');
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">'),
+    '#qrModal must exist as a native <dialog> sibling of <main>'
+  );
   assert.ok(mainHtml.includes('<header class="draw-header">'), '.draw-header must be a <header> landmark');
   assert.ok(mainHtml.includes('<footer id="hostLobbyControls" class="sticky-footer">'), '#hostLobbyControls must be a <footer> landmark');
 
@@ -1735,5 +1738,42 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
+});
+
+// PROP-22 (a11y): Native <dialog> QR modal semantics, accessible QR SVG, screen-transition close, and polite #inviteStatus
+test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve semantics and focus', () => {
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">'),
+    '#qrModal must be a native <dialog> with role="dialog", aria-modal="true", and aria-labelledby="qrModalTitle"'
+  );
+  assert.ok(
+    INDEX_HTML.includes('<h2 class="section-title" id="qrModalTitle"'),
+    '#qrModal must contain an <h2 id="qrModalTitle"> heading'
+  );
+  assert.ok(INDEX_HTML.includes('qrModal.showModal()'), 'openQrModal must open #qrModal via showModal()');
+  assert.ok(INDEX_HTML.includes('closeQrBtn.focus()'), 'openQrModal must move focus to #closeQrBtn');
+  assert.ok(INDEX_HTML.includes("qrModal.addEventListener('cancel'"), '#qrModal must handle native cancel event');
+  assert.ok(INDEX_HTML.includes("qrModal.addEventListener('close'"), '#qrModal must handle native close event to restore focus');
+
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('closeQrModal(false)'), 'showScreen must close #qrModal when leaving lobby');
+
+  const qrSvgMatch = INDEX_HTML.match(/function buildQrSvg\(text\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(qrSvgMatch, 'buildQrSvg must exist');
+  assert.ok(qrSvgMatch[0].includes("svg.setAttribute('role', 'img')"), 'buildQrSvg must set role="img"');
+  assert.ok(qrSvgMatch[0].includes("svg.setAttribute('aria-label'"), 'buildQrSvg must set aria-label');
+  assert.ok(qrSvgMatch[0].includes("document.createElementNS(NS, 'title')"), 'buildQrSvg must include a <title> element');
+
+  assert.ok(
+    INDEX_HTML.includes('<div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#inviteStatus must declare role="status", aria-live="polite", and aria-atomic="true"'
+  );
+  assert.ok(!INDEX_HTML.includes('inviteBtn.textContent ='), '#inviteBtn label must stay fixed instead of swapping button text');
+  assert.ok(INDEX_HTML.includes('inviteStatus.textContent ='), 'inviteBtn handler must write status updates to #inviteStatus');
+  assert.ok(
+    /ta\.remove\(\);\s*\n\s*if \(isElementFocusable\(inviteBtn\)\) inviteBtn\.focus\(\);/.test(INDEX_HTML),
+    'textarea copy fallback must restore focus to #inviteBtn after ta.remove()'
+  );
 });
 

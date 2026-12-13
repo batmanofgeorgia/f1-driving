@@ -70,6 +70,8 @@
     .track-preview-box { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 7px; }
+    .invite-status { margin-top: 6px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
+    .invite-status:empty { margin-top: 0; }
     .sticky-footer { position: sticky; bottom: -18px; background: linear-gradient(180deg, rgba(15, 23, 42, 0.88), #0f172a 30%); padding: 10px 0 4px; margin-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; gap: 8px; z-index: 5; }
     .track-row { display: flex; align-items: center; gap: 6px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
     .track-row-info { flex: 1; min-width: 0; }
@@ -77,10 +79,12 @@
     .track-row-sub { font-size: 11px; color: #94a3b8; }
     .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin-bottom: 8px; cursor: pointer; }
     .checkbox-row input { width: 16px; height: 16px; accent-color: #f5c518; }
-    .modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.82); display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
-    .modal-backdrop.open { display: flex; }
+    .modal-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: none; background: transparent; color: inherit; display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+    .modal-backdrop[open], .modal-backdrop.open { display: flex; }
+    .modal-backdrop::backdrop { background: rgba(2, 6, 23, 0.82); backdrop-filter: blur(1px); }
     .modal-box { background: #0f172a; border: 1px solid #475569; border-radius: 14px; padding: 18px; width: 100%; max-width: 320px; text-align: center; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8); }
     #qrContainer { background: #ffffff; padding: 12px; border-radius: 10px; display: inline-flex; margin: 12px auto; }
+    #qrContainer svg { display: block; }
     #drawScreen { padding: 10px; justify-content: flex-start; }
     .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 7px; }
     .draw-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
@@ -100,12 +104,16 @@
     .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
+    #inviteBtn:focus-visible,
+    #qrBtn:focus-visible,
+    #qrModal button:focus-visible,
     .tab-btn:focus-visible,
     .car-card:focus-visible,
     .seg-btn:focus-visible,
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
+    #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
     .hud-alerts { display: flex; flex-wrap: wrap; gap: 5px; }
     .hud-chip { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(255, 255, 255, 0.22); color: #f8fafc; padding: 4px 8px; border-radius: 7px; font-size: 12px; font-weight: 700; white-space: nowrap; }
     .hud-chip.warn { background: rgba(225, 29, 46, 0.94); border-color: #fca5a5; }
@@ -177,6 +185,7 @@
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
           </div>
+          <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
@@ -398,14 +407,14 @@
   </section>
   </main>
 
-  <div id="qrModal" class="modal-backdrop">
+  <dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
     <div class="modal-box">
-      <h2 class="section-title" style="color:#f5c518; font-size:13px;">Naskenuj pro připojení</h2>
+      <h2 class="section-title" id="qrModalTitle" style="color:#f5c518; font-size:13px;">Naskenuj pro připojení</h2>
       <div id="qrContainer"></div>
       <div id="qrUrlLabel" style="font-size:11.5px; color:#94a3b8; word-break:break-all; margin-bottom:12px;"></div>
       <button id="closeQrBtn" type="button" class="btn btn-secondary">Zavřít</button>
     </div>
-  </div>
+  </dialog>
 
   <script>
     (function () {
@@ -506,6 +515,21 @@
       const MAP_NAMES = { standard: 'Standardní', large: 'Velká' };
 
       const screens = { join: $('joinScreen'), lobby: $('lobbyScreen'), draw: $('drawScreen'), race: $('raceScreen'), finish: $('finishScreen') };
+      const qrModal = $('qrModal');
+      const qrBtn = $('qrBtn');
+      const closeQrBtn = $('closeQrBtn');
+      let restoreQrFocus = false;
+      function closeQrModal(shouldRestoreFocus = true) {
+        if (!qrModal) return;
+        restoreQrFocus = shouldRestoreFocus;
+        qrModal.classList.remove('open');
+        if (typeof qrModal.close === 'function' && qrModal.open) {
+          qrModal.close();
+        } else if (shouldRestoreFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
+          qrBtn.focus();
+          restoreQrFocus = false;
+        }
+      }
       function isElementFocusable(el) {
         if (!el || !el.isConnected || el.disabled) return false;
         const style = window.getComputedStyle(el);
@@ -522,6 +546,9 @@
         finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
       };
       function showScreen(name, focusTarget) {
+        if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
+          closeQrModal(false);
+        }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
@@ -1067,8 +1094,14 @@
         }
         const NS = 'http://www.w3.org/2000/svg';
         const svg = document.createElementNS(NS, 'svg');
+        const label = `QR kód pro připojení do lobby: ${text}`;
         svg.setAttribute('viewBox', `0 0 ${size + 2} ${size + 2}`);
         svg.setAttribute('width', '200'); svg.setAttribute('height', '200');
+        svg.setAttribute('role', 'img');
+        svg.setAttribute('aria-label', label);
+        const titleEl = document.createElementNS(NS, 'title');
+        titleEl.textContent = label;
+        svg.appendChild(titleEl);
         let d = '';
         for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
           if (mat[r][c] === 1) d += `M${c + 1},${r + 1}h1v1h-1z`;
@@ -1079,14 +1112,31 @@
         return svg;
       }
 
-      $('qrBtn').addEventListener('click', () => {
+      function openQrModal() {
         const url = window.location.origin + '/';
         $('qrContainer').replaceChildren(buildQrSvg(url));
         $('qrUrlLabel').textContent = url;
-        $('qrModal').classList.add('open');
+        restoreQrFocus = true;
+        qrModal.classList.add('open');
+        if (typeof qrModal.showModal === 'function' && !qrModal.open) {
+          qrModal.showModal();
+        }
+        closeQrBtn.focus();
+      }
+      qrBtn.addEventListener('click', openQrModal);
+      closeQrBtn.addEventListener('click', () => closeQrModal(true));
+      qrModal.addEventListener('cancel', () => {
+        restoreQrFocus = true;
+        qrModal.classList.remove('open');
       });
-      $('closeQrBtn').addEventListener('click', () => $('qrModal').classList.remove('open'));
-      $('qrModal').addEventListener('click', (e) => { if (e.target === $('qrModal')) $('qrModal').classList.remove('open'); });
+      qrModal.addEventListener('close', () => {
+        qrModal.classList.remove('open');
+        if (restoreQrFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
+          qrBtn.focus();
+        }
+        restoreQrFocus = false;
+      });
+      qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
@@ -1506,6 +1556,8 @@
       }));
 
       const inviteBtn = $('inviteBtn');
+      const inviteStatus = $('inviteStatus');
+      let inviteStatusTimer = null;
       inviteBtn.addEventListener('click', async () => {
         const shareUrl = window.location.origin + '/';
         let copied = false;
@@ -1515,9 +1567,11 @@
           document.body.appendChild(ta); ta.select();
           try { copied = document.execCommand('copy'); } catch {}
           ta.remove();
+          if (isElementFocusable(inviteBtn)) inviteBtn.focus();
         }
-        inviteBtn.textContent = copied ? 'Odkaz zkopírován!' : shareUrl;
-        setTimeout(() => { inviteBtn.textContent = 'Pozvat kamarády / Odkaz'; }, 2200);
+        inviteStatus.textContent = copied ? 'Odkaz zkopírován!' : `Zkopíruj odkaz ručně: ${shareUrl}`;
+        clearTimeout(inviteStatusTimer);
+        inviteStatusTimer = setTimeout(() => { inviteStatus.textContent = ''; }, 2600);
         if (navigator.share) { try { await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl }); } catch {} }
       });
 
