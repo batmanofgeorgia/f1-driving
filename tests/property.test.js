@@ -1679,3 +1679,61 @@ test('PROP-21: Lazy screen- and biome-scoped asset loading removes eager preload
   assert.ok(showScreenMatch[0].includes('ensureBiomeAssetsLoaded('), 'showScreen must load biome assets');
 });
 
+// PROP-21 (a11y): Viewport zoom, scoped touch-action/user-select CSS, semantic landmarks & heading hierarchy
+test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks & heading hierarchy valid', () => {
+  // 1. Viewport meta tag allows pinch-to-zoom
+  const vpMatch = INDEX_HTML.match(/<meta\s+name="viewport"\s+content="([^"]+)"/i);
+  assert.ok(vpMatch, 'Viewport meta tag must exist');
+  assert.equal(vpMatch[1], 'width=device-width, initial-scale=1.0');
+  assert.ok(!/maximum-scale\s*=\s*1(\.0)?/i.test(vpMatch[1]), 'Viewport must not lock maximum-scale=1');
+  assert.ok(!/user-scalable\s*=\s*no/i.test(vpMatch[1]), 'Viewport must not set user-scalable=no');
+
+  // 2. Global * and html, body rules do not block selection or touch panning
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  const universalRule = styleBlock.match(/\*\s*\{[^}]*\}/)[0];
+  assert.ok(!/user-select\s*:\s*none/i.test(universalRule), '* must not set user-select: none');
+  const htmlBodyRule = styleBlock.match(/html,\s*body\s*\{[^}]*\}/)[0];
+  assert.ok(!/touch-action\s*:\s*none/i.test(htmlBodyRule), 'html, body must not set touch-action: none');
+
+  // 3. Scoped user-select: none on interactive controls and canvases, not on #qrUrlLabel
+  const scopedSelectMatch = styleBlock.match(/([^{}]+)\{[^}]*user-select\s*:\s*none[^}]*\}/i);
+  assert.ok(scopedSelectMatch, 'Scoped user-select: none rule must exist');
+  for (const sel of ['.btn', '.tab-btn', '.seg-btn', '.car-card', '#drawCanvas', '#raceCanvas', '#steeringZone', '#gasPedal']) {
+    assert.ok(scopedSelectMatch[1].includes(sel), `Scoped user-select: none must include ${sel}`);
+  }
+  assert.ok(!scopedSelectMatch[1].includes('#qrUrlLabel'), '#qrUrlLabel must remain selectable');
+
+  // 4. touch-action: none applied to all gameplay canvases and touch controls
+  for (const id of ['#drawCanvas', '#raceCanvas', '#steeringZone', '#gasPedal']) {
+    const ruleRe = new RegExp(`${id}\\s*\\{[^}]*touch-action\\s*:\\s*none`, 'i');
+    assert.ok(ruleRe.test(styleBlock), `${id} must declare touch-action: none`);
+  }
+
+  // 5. Landmarks: one <main> wrapping all 5 <section> screens, #qrModal as sibling outside <main>, <header> and <footer>
+  const mainMatches = INDEX_HTML.match(/<main>[\s\S]*?<\/main>/g) || [];
+  assert.equal(mainMatches.length, 1, 'Exactly one <main> landmark must exist');
+  const mainHtml = mainMatches[0];
+  for (const screenId of ['joinScreen', 'lobbyScreen', 'drawScreen', 'raceScreen', 'finishScreen']) {
+    assert.ok(
+      new RegExp(`<section\\s+id="${screenId}"\\s+class="screen(?:\\s+active)?">`).test(mainHtml),
+      `#${screenId} must be a <section> inside <main>`
+    );
+  }
+  assert.ok(!mainHtml.includes('id="qrModal"'), '#qrModal must not be inside <main>');
+  assert.ok(INDEX_HTML.includes('<div id="qrModal" class="modal-backdrop">'), '#qrModal must exist as a sibling of <main>');
+  assert.ok(mainHtml.includes('<header class="draw-header">'), '.draw-header must be a <header> landmark');
+  assert.ok(mainHtml.includes('<footer id="hostLobbyControls" class="sticky-footer">'), '#hostLobbyControls must be a <footer> landmark');
+
+  // 6. Heading hierarchy: scoped .card h1, 5 screen h1s (including .draw-title and .sr-only), and 17 h2.section-title
+  assert.ok(/\.card\s+h1\s*\{/.test(styleBlock), 'Card heading style must be scoped to .card h1');
+  assert.ok(!/^\s*h1\s*\{/m.test(styleBlock), 'Unscoped h1 rule must not exist');
+  assert.ok(/\.sr-only\s*\{/.test(styleBlock), '.sr-only utility class must exist');
+  assert.ok(mainHtml.includes('<h1 class="draw-title">'), '#drawScreen must use <h1 class="draw-title">');
+  assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
+  assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
+  assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
+  assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
+  assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
+});
+
