@@ -729,6 +729,202 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
   }
 });
 
+// PROP-20b [perf]: Server timers run only during active race phases and active WS connections
+test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases and pingTimer on WS connections', async () => {
+  const origSetInterval = global.setInterval;
+  const origClearInterval = global.clearInterval;
+  const origSetTimeout = global.setTimeout;
+
+  const activeIntervals = new Map();
+  let nextIntervalId = 1;
+  let intervalCallbacks = 0;
+  const capturedTimeouts = [];
+
+  global.setInterval = (fn, delay, ...args) => {
+    const id = nextIntervalId++;
+    const handle = origSetInterval(() => {
+      intervalCallbacks++;
+      return fn(...args);
+    }, delay);
+    activeIntervals.set(handle, { id, delay });
+    return handle;
+  };
+  global.clearInterval = (handle) => {
+    activeIntervals.delete(handle);
+    return origClearInterval(handle);
+  };
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === 6000 || delay === srv.RECONNECT_GRACE_MS) {
+      capturedTimeouts.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  const sleep = (ms) => new Promise((r) => origSetTimeout(r, ms));
+  const openSockets = [];
+  let app = null;
+
+  try {
+    app = srv.createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+
+    const connectWs = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      const msgs = [];
+      ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+      ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+      ws.on('error', reject);
+    });
+    const waitFor = async (pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const res = pred();
+        if (res) return res;
+        await sleep(10);
+      }
+      throw new Error('Timed out waiting for condition');
+    };
+
+    // 1. Idle server in lobby: 0 active intervals, 0 callbacks
+    assert.equal(app.engine.getPhase(), 'lobby');
+    assert.equal(activeIntervals.size, 0, 'Idle server must not start any intervals at boot');
+    intervalCallbacks = 0;
+    await sleep(80);
+    assert.equal(intervalCallbacks, 0, 'Idle server in lobby must fire zero timer callbacks');
+
+    // 2. pingTimer starts on WS connection and clears when last client disconnects
+    const cProbe = await connectWs();
+    assert.equal(activeIntervals.size, 1, 'Connecting a client in lobby must start only pingTimer');
+    cProbe.ws.close();
+    await waitFor(() => app.wss.clients.size === 0);
+    assert.equal(activeIntervals.size, 0, 'Disconnecting last client in lobby must clear pingTimer');
+
+    // 3. Join, configure qualifying + bot + track, start -> countdown -> race without duplicating timers
+    const c1 = await connectWs();
+    assert.equal(activeIntervals.size, 1, 'Connected client in lobby must have only pingTimer');
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'TimerHost' }));
+    await waitFor(() => c1.msgs.find(m => m.type === 'welcome'));
+    c1.ws.send(JSON.stringify({ type: 'bots', count: 1 }));
+    c1.ws.send(JSON.stringify({ type: 'qualifying', qualifying: true }));
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2025)) }));
+    await waitFor(() => c1.msgs.find(m => m.type === 'track'));
+
+    intervalCallbacks = 0;
+    c1.ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(() => c1.msgs.find(m => m.type === 'state' && m.phase === 'countdown'));
+    assert.equal(activeIntervals.size, 3, 'countdown must run pingTimer, physTimer, and bcastTimer');
+    const countdownIds = new Set([...activeIntervals.values()].map(v => v.id));
+
+    await sleep(60);
+    assert.ok(intervalCallbacks > 0, 'Game timers must tick during countdown');
+
+    // Transition countdown -> race via stepPhysics; timer handles must not be reset or duplicated
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(() => app.engine.getPhase() === 'race');
+    assert.equal(activeIntervals.size, 3, 'countdown -> race must keep exactly 3 active intervals');
+    const raceIds = new Set([...activeIntervals.values()].map(v => v.id));
+    assert.deepEqual(raceIds, countdownIds, 'countdown -> race must not recreate or duplicate intervals');
+    intervalCallbacks = 0;
+    await sleep(60);
+    assert.ok(intervalCallbacks > 0, 'Game timers must tick during race');
+
+    // 4. qualPause stops game timers; qualTimer restarts them for main race countdown
+    capturedTimeouts.length = 0;
+    app.engine.finishQualifying();
+    assert.equal(app.engine.getPhase(), 'qualPause');
+    assert.equal(activeIntervals.size, 1, 'qualPause must stop physTimer and bcastTimer');
+    intervalCallbacks = 0;
+    await sleep(80);
+    assert.equal(intervalCallbacks, 0, 'qualPause must fire zero game timer callbacks');
+
+    const qualEntry = capturedTimeouts.find(t => t.delay === 6000);
+    assert.ok(qualEntry, 'finishQualifying must schedule 6000ms qualTimer');
+    clearTimeout(qualEntry.handle);
+    qualEntry.fn();
+    assert.equal(app.engine.getPhase(), 'countdown');
+    assert.equal(activeIntervals.size, 3, 'qualTimer transition to countdown must restart game timers');
+    intervalCallbacks = 0;
+    await sleep(60);
+    assert.ok(intervalCallbacks > 0, 'Game timers must tick after qualTimer starts main race');
+
+    // 5. finish stops game timers (zero idle callbacks)
+    app.engine.finishRace();
+    assert.equal(app.engine.getPhase(), 'finish');
+    assert.equal(activeIntervals.size, 1, 'finish must stop physTimer and bcastTimer');
+    intervalCallbacks = 0;
+    await sleep(80);
+    assert.equal(intervalCallbacks, 0, 'finish must fire zero game timer callbacks');
+
+    // 6. setConfig starts and stops game timers; toLobby stops game timers
+    app.engine.setConfig({ gamePhase: 'race' });
+    assert.equal(activeIntervals.size, 3, 'setConfig({ gamePhase: "race" }) must start game timers');
+    intervalCallbacks = 0;
+    await sleep(60);
+    assert.ok(intervalCallbacks > 0, 'Game timers must tick after setConfig("race")');
+
+    c1.msgs.length = 0;
+    c1.ws.send(JSON.stringify({ type: 'toLobby' }));
+    await waitFor(() => c1.msgs.find(m => m.type === 'lobby' && m.phase === 'lobby'));
+    assert.equal(activeIntervals.size, 1, 'toLobby must stop physTimer and bcastTimer');
+    intervalCallbacks = 0;
+    await sleep(80);
+    assert.equal(intervalCallbacks, 0, 'lobby after toLobby must fire zero game timer callbacks');
+
+    // 7. Last-human mid-race disconnect keeps game timers alive during RECONNECT_GRACE_MS, then stops on removal
+    c1.ws.send(JSON.stringify({ type: 'qualifying', qualifying: false }));
+    await waitFor(() => c1.msgs.find(m => m.type === 'lobby' && m.qualifying === false));
+    c1.ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(() => app.engine.getPhase() === 'countdown');
+    assert.equal(activeIntervals.size, 3);
+
+    capturedTimeouts.length = 0;
+    c1.ws.close();
+    await waitFor(() => app.wss.clients.size === 0);
+    assert.equal(activeIntervals.size, 2, 'Mid-race disconnect must clear pingTimer while keeping physTimer/bcastTimer during grace window');
+    intervalCallbacks = 0;
+    await sleep(60);
+    assert.ok(intervalCallbacks > 0, 'Game timers must keep ticking during RECONNECT_GRACE_MS');
+
+    const graceEntry = capturedTimeouts.find(t => t.delay === srv.RECONNECT_GRACE_MS);
+    assert.ok(graceEntry, 'Mid-race disconnect must schedule RECONNECT_GRACE_MS timer');
+    clearTimeout(graceEntry.handle);
+    graceEntry.fn();
+    assert.equal(app.engine.getPhase(), 'lobby');
+    assert.equal(activeIntervals.size, 0, 'Last-human removal must stop all game timers');
+    intervalCallbacks = 0;
+    await sleep(80);
+    assert.equal(intervalCallbacks, 0, 'Idle server after last-human disconnect must fire zero callbacks');
+
+    // 8. close() stops active timers and prevents late transitions from restarting them
+    app.engine.setConfig({ gamePhase: 'race' });
+    assert.equal(activeIntervals.size, 2, 'setConfig("race") with no clients must start physTimer and bcastTimer');
+    await app.close();
+    app = null;
+    assert.equal(activeIntervals.size, 0, 'close() must clear all timers');
+  } finally {
+    for (const t of capturedTimeouts) clearTimeout(t.handle);
+    for (const ws of openSockets) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
+    }
+    if (app) {
+      app.server.closeAllConnections?.();
+      await app.close();
+    }
+    // Verify post-close guard on a fresh closed app doesn't leak timers
+    const closedApp = srv.createAppServer();
+    await closedApp.close();
+    closedApp.engine.setConfig({ gamePhase: 'race' });
+    closedApp.engine.setConfig({ gamePhase: 'countdown' });
+    assert.equal(activeIntervals.size, 0, 'Late phase transitions after close() must never restart timers');
+
+    global.setInterval = origSetInterval;
+    global.clearInterval = origClearInterval;
+    global.setTimeout = origSetTimeout;
+  }
+});
+
 // PROP-21: MAP_SIZES lookups reject prototype keys and non-strings across WS, setConfig, and POST /api/tracks
 test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, setConfig, and POST /api/tracks', async () => {
   const http = require('node:http');
@@ -1720,7 +1916,10 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
     );
   }
   assert.ok(!mainHtml.includes('id="qrModal"'), '#qrModal must not be inside <main>');
-  assert.ok(INDEX_HTML.includes('<div id="qrModal" class="modal-backdrop">'), '#qrModal must exist as a sibling of <main>');
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">'),
+    '#qrModal must exist as a native <dialog> sibling of <main>'
+  );
   assert.ok(mainHtml.includes('<header class="draw-header">'), '.draw-header must be a <header> landmark');
   assert.ok(mainHtml.includes('<footer id="hostLobbyControls" class="sticky-footer">'), '#hostLobbyControls must be a <footer> landmark');
 
@@ -1735,6 +1934,43 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
+});
+
+// PROP-22 (a11y): Native <dialog> QR modal semantics, accessible QR SVG, screen-transition close, and polite #inviteStatus
+test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve semantics and focus', () => {
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">'),
+    '#qrModal must be a native <dialog> with role="dialog", aria-modal="true", and aria-labelledby="qrModalTitle"'
+  );
+  assert.ok(
+    INDEX_HTML.includes('<h2 class="section-title" id="qrModalTitle"'),
+    '#qrModal must contain an <h2 id="qrModalTitle"> heading'
+  );
+  assert.ok(INDEX_HTML.includes('qrModal.showModal()'), 'openQrModal must open #qrModal via showModal()');
+  assert.ok(INDEX_HTML.includes('closeQrBtn.focus()'), 'openQrModal must move focus to #closeQrBtn');
+  assert.ok(INDEX_HTML.includes("qrModal.addEventListener('cancel'"), '#qrModal must handle native cancel event');
+  assert.ok(INDEX_HTML.includes("qrModal.addEventListener('close'"), '#qrModal must handle native close event to restore focus');
+
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('closeQrModal(false)'), 'showScreen must close #qrModal when leaving lobby');
+
+  const qrSvgMatch = INDEX_HTML.match(/function buildQrSvg\(text\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(qrSvgMatch, 'buildQrSvg must exist');
+  assert.ok(qrSvgMatch[0].includes("svg.setAttribute('role', 'img')"), 'buildQrSvg must set role="img"');
+  assert.ok(qrSvgMatch[0].includes("svg.setAttribute('aria-label'"), 'buildQrSvg must set aria-label');
+  assert.ok(qrSvgMatch[0].includes("document.createElementNS(NS, 'title')"), 'buildQrSvg must include a <title> element');
+
+  assert.ok(
+    INDEX_HTML.includes('<div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#inviteStatus must declare role="status", aria-live="polite", and aria-atomic="true"'
+  );
+  assert.ok(!INDEX_HTML.includes('inviteBtn.textContent ='), '#inviteBtn label must stay fixed instead of swapping button text');
+  assert.ok(INDEX_HTML.includes('inviteStatus.textContent ='), 'inviteBtn handler must write status updates to #inviteStatus');
+  assert.ok(
+    /ta\.remove\(\);\s*\n\s*if \(isElementFocusable\(inviteBtn\)\) inviteBtn\.focus\(\);/.test(INDEX_HTML),
+    'textarea copy fallback must restore focus to #inviteBtn after ta.remove()'
+  );
 });
 
 // PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
@@ -1894,5 +2130,3 @@ test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey
     await new Promise((resolve) => mockSb.close(resolve));
   }
 });
-
-
