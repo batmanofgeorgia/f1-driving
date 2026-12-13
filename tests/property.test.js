@@ -1673,7 +1673,7 @@ test('PROP-21: Lazy screen- and biome-scoped asset loading removes eager preload
   assert.ok(rebakeMatch[0].includes('isAssetUsedByBiome'), 'scheduleTrackRebake must filter by active biome');
 
   // 6. showScreen handles lobby & race lazy loading
-  const showScreenMatch = INDEX_HTML.match(/function showScreen\(name\)\s*\{[\s\S]*?\n      \}/);
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(showScreenMatch, 'showScreen must exist');
   assert.ok(showScreenMatch[0].includes('ensureCarSpritesLoaded()'), 'showScreen must load car sprites');
   assert.ok(showScreenMatch[0].includes('ensureBiomeAssetsLoaded('), 'showScreen must load biome assets');
@@ -1715,7 +1715,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   const mainHtml = mainMatches[0];
   for (const screenId of ['joinScreen', 'lobbyScreen', 'drawScreen', 'raceScreen', 'finishScreen']) {
     assert.ok(
-      new RegExp(`<section\\s+id="${screenId}"\\s+class="screen(?:\\s+active)?">`).test(mainHtml),
+      new RegExp(`<section\\s+id="${screenId}"\\s+class="screen(?:\\s+active)?"(?:\\s+[^>]*)?>`).test(mainHtml),
       `#${screenId} must be a <section> inside <main>`
     );
   }
