@@ -214,7 +214,7 @@
         </div>
         <div>
           <h2 class="section-title">Závodní trať (<span id="trackStatusLabel">nenakreslena</span>)</h2>
-          <div class="track-preview-box"><canvas id="lobbyTrackCanvas" width="340" height="191" role="img" aria-label="Náhled závodní tratě"></canvas></div>
+          <div class="track-preview-box"><canvas id="lobbyTrackCanvas" width="340" height="191" role="img" aria-label="Náhled závodní tratě: trať zatím není nakreslena">Náhled závodní tratě: trať zatím není nakreslena</canvas></div>
         </div>
         <div class="guest-only" style="display:none;">
           <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
@@ -316,6 +316,7 @@
       <div id="tabTracks" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnTracks">
         <div>
           <h2 class="section-title">Uložit aktuální trať do účtu</h2>
+          <label for="favTrackName">Název tratě:</label>
           <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
           <label class="checkbox-row">
             <input type="checkbox" id="favTrackPublic">
@@ -1383,7 +1384,7 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; rawDrawPoints = []; }
+            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; rawDrawPoints = []; drawTrackPreview(lobbyTrackCanvas, null); }
             if (screens.draw.classList.contains('active')) renderDrawCanvas();
           }
           const me = (msg.players || []).find(p => p.id === myId);
@@ -2030,9 +2031,19 @@
       function drawTrackPreview(canvas, td) {
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#14361d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-        if (!td || !td.center) return;
+        if (!td || !td.center) {
+          const emptyLabel = 'Náhled závodní tratě: trať zatím není nakreslena';
+          canvas.setAttribute('aria-label', emptyLabel);
+          canvas.textContent = emptyLabel;
+          return;
+        }
         if (!bakedWorldCanvas) bakeRealistic3DTrack(td, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
         ctx.drawImage(bakedWorldCanvas, 0, 0, canvas.width, canvas.height);
+        const biomeName = BIOME_NAMES[lobbyState.biome] || 'Evropa';
+        const lenPart = Number.isFinite(td.length) ? `, délka ${Math.round(td.length)} j.` : '';
+        const readyLabel = `Náhled závodní tratě: připravena, biom ${biomeName}${lenPart}`;
+        canvas.setAttribute('aria-label', readyLabel);
+        canvas.textContent = readyLabel;
       }
       drawTrackPreview(lobbyTrackCanvas, null);
 
