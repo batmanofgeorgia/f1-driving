@@ -2151,4 +2151,321 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
+test('PROP-25 [security]: stitch-automerge guardrail paginates PR files, blocks protected paths/renames, and fails closed', async () => {
+  const { execFile } = require('node:child_process');
+  const { promisify } = require('node:util');
+  const execFileAsync = promisify(execFile);
+  const automerge = require('../.github/scripts/stitch-automerge.js');
+
+  // 1. Unit tests for path normalization and protected path matching
+  const blockedPaths = [
+    '.github/scripts/stitch-automerge.js',
+    '.github/workflows/verify.yml',
+    '.github/CODEOWNERS',
+    './.github/scripts/stitch-automerge.js',
+    '/.github/workflows/verify.yml',
+    '.github\\workflows\\verify.yml',
+    'docs/../.github/workflows/verify.yml',
+    'tests/property.test.js',
+    'tests/sub/helper.js',
+    './tests/prove_invariants.py',
+    'package.json',
+    './package.json',
+    'docs/../package.json',
+    'package-lock.json',
+    'Dockerfile',
+    './Dockerfile',
+    '',
+    '.',
+    '../outside.js'
+  ];
+  for (const p of blockedPaths) {
+    assert.equal(automerge.isProtectedPath(p), true, `Expected protected path to be blocked: ${JSON.stringify(p)}`);
+  }
+
+  const allowedPaths = [
+    'server.js',
+    'index.html',
+    'public/app.js',
+    'docs/placeholder-001.txt',
+    'README.md',
+    'public/tests/helper.js',
+    '.github-notes.md',
+    'tests-notes.md'
+  ];
+  for (const p of allowedPaths) {
+    assert.equal(automerge.isProtectedPath(p), false, `Expected benign path to be allowed: ${JSON.stringify(p)}`);
+  }
+
+  // 2. Unit tests for prTouchesWorkflows (renames, pagination, and fail-closed)
+  const makeMockFetcher = (pagesByNum) => {
+    const requestedPages = [];
+    const fetchJson = async (apiPath) => {
+      const m = apiPath.match(/[?&]page=(\d+)/);
+      const page = m ? Number(m[1]) : 1;
+      requestedPages.push(page);
+      return pagesByNum[page] || [];
+    };
+    return { fetchJson, requestedPages };
+  };
+
+  // Renamed workflow moved out of .github/ must still be blocked via previous_filename
+  {
+    const { fetchJson } = makeMockFetcher({
+      1: [{ filename: 'docs/archived-verify.yml', previous_filename: '.github/workflows/verify.yml', status: 'renamed' }]
+    });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 1, changed_files: 1 }, { fetchJson }),
+      true,
+      'Renaming a workflow out of .github/ must trigger manual review'
+    );
+  }
+
+  // Renamed file moved into tests/ must be blocked
+  {
+    const { fetchJson } = makeMockFetcher({
+      1: [{ filename: 'tests/new.test.js', previous_filename: 'docs/old.js', status: 'renamed' }]
+    });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 2, changed_files: 1 }, { fetchJson }),
+      true,
+      'Renaming a file into tests/ must trigger manual review'
+    );
+  }
+
+  // Paginated PR (>100 files) with protected file on page 2 must be blocked
+  {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      filename: `docs/placeholder-${String(i + 1).padStart(3, '0')}.txt`
+    }));
+    const page2 = [{ filename: 'package.json' }];
+    const { fetchJson, requestedPages } = makeMockFetcher({ 1: page1, 2: page2 });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 3, changed_files: 101 }, { fetchJson }),
+      true,
+      'Protected file on page 2 must be detected'
+    );
+    assert.deepEqual(requestedPages, [1, 2], 'Must paginate through page 1 and page 2');
+  }
+
+  // Paginated PR (>100 benign files) must be allowed
+  {
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      filename: `docs/placeholder-${String(i + 1).padStart(3, '0')}.txt`
+    }));
+    const page2 = [{ filename: 'server.js' }, { filename: 'public/app.js' }];
+    const { fetchJson, requestedPages } = makeMockFetcher({ 1: page1, 2: page2 });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 4, changed_files: 102 }, { fetchJson }),
+      false,
+      'Benign multi-page PR must be allowed'
+    );
+    assert.deepEqual(requestedPages, [1, 2]);
+  }
+
+  // Fail closed when changed_files exceeds 3000-file GitHub API cap
+  {
+    const { fetchJson, requestedPages } = makeMockFetcher({ 1: [{ filename: 'server.js' }] });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 5, changed_files: 3001 }, { fetchJson }),
+      true,
+      'PR with >3000 changed_files must fail closed'
+    );
+    assert.deepEqual(requestedPages, [], 'Should fail closed immediately when changed_files > 3000');
+  }
+
+  // Fail closed when changed_files does not match retrieved file count
+  {
+    const { fetchJson } = makeMockFetcher({ 1: [{ filename: 'server.js' }] });
+    assert.equal(
+      await automerge.prTouchesWorkflows({ number: 6, changed_files: 2 }, { fetchJson }),
+      true,
+      'PR where changed_files exceeds retrieved files must fail closed'
+    );
+  }
+
+  // 3. Local mock GitHub API E2E verification (PR #101, PR #102 blocked; benign PR #103 merged)
+  async function runAutomergeAgainstMockApi(prsFixture) {
+    const mergedPrs = [];
+    const humanMarkedPrs = [];
+    const deletedRefs = [];
+    const commentsByPr = new Map();
+
+    const server = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const rawBody = Buffer.concat(chunks).toString('utf8');
+        const body = rawBody ? JSON.parse(rawBody) : null;
+        const urlObj = new URL(req.url, 'http://127.0.0.1');
+        const pathname = urlObj.pathname;
+
+        const sendJson = (status, data) => {
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(data));
+        };
+
+        if (req.method === 'GET' && /^\/repos\/[^/]+\/[^/]+\/labels\//.test(pathname)) {
+          return sendJson(200, { name: decodeURIComponent(pathname.split('/').pop()) });
+        }
+        if (req.method === 'GET' && /\/pulls$/.test(pathname)) {
+          return sendJson(200, prsFixture.map((p) => p.pr));
+        }
+        if (req.method === 'GET' && /\/git\/ref\/heads\/main$/.test(pathname)) {
+          return sendJson(200, { object: { sha: 'main-sha-000' } });
+        }
+        const prMatch = pathname.match(/\/pulls\/(\d+)$/);
+        if (req.method === 'GET' && prMatch) {
+          const entry = prsFixture.find((p) => p.pr.number === Number(prMatch[1]));
+          return sendJson(200, entry.pr);
+        }
+        const filesMatch = pathname.match(/\/pulls\/(\d+)\/files$/);
+        if (req.method === 'GET' && filesMatch) {
+          const entry = prsFixture.find((p) => p.pr.number === Number(filesMatch[1]));
+          const page = Number(urlObj.searchParams.get('page') || '1');
+          const perPage = Number(urlObj.searchParams.get('per_page') || '100');
+          const start = (page - 1) * perPage;
+          return sendJson(200, entry.files.slice(start, start + perPage));
+        }
+        if (req.method === 'GET' && /\/actions\/runs$/.test(pathname)) {
+          return sendJson(200, {
+            workflow_runs: [
+              {
+                name: 'Verify Property Tests & Formal Proofs',
+                status: 'completed',
+                conclusion: 'success',
+                created_at: '2026-12-20T00:00:00Z'
+              }
+            ]
+          });
+        }
+        const commentsMatch = pathname.match(/\/issues\/(\d+)\/comments$/);
+        if (commentsMatch) {
+          const num = Number(commentsMatch[1]);
+          if (req.method === 'GET') return sendJson(200, commentsByPr.get(num) || []);
+          if (req.method === 'POST') {
+            const list = commentsByPr.get(num) || [];
+            list.push({ body: body.body });
+            commentsByPr.set(num, list);
+            return sendJson(201, { id: list.length });
+          }
+        }
+        const labelsMatch = pathname.match(/\/issues\/(\d+)\/labels/);
+        if (labelsMatch) {
+          const num = Number(labelsMatch[1]);
+          if (req.method === 'DELETE') return sendJson(200, []);
+          if (req.method === 'POST') {
+            if (body && Array.isArray(body.labels) && body.labels.includes('stitch-needs-human')) {
+              humanMarkedPrs.push(num);
+            }
+            return sendJson(200, []);
+          }
+        }
+        const mergeMatch = pathname.match(/\/pulls\/(\d+)\/merge$/);
+        if (req.method === 'PUT' && mergeMatch) {
+          mergedPrs.push(Number(mergeMatch[1]));
+          return sendJson(200, { merged: true });
+        }
+        const refMatch = pathname.match(/\/git\/refs\/heads\/(.+)$/);
+        if (req.method === 'DELETE' && refMatch) {
+          deletedRefs.push(decodeURIComponent(refMatch[1]));
+          return sendJson(204, {});
+        }
+        sendJson(404, { message: `Unhandled mock route: ${req.method} ${req.url}` });
+      });
+    });
+
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    try {
+      await execFileAsync(process.execPath, [path.join(ROOT, '.github/scripts/stitch-automerge.js')], {
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: 'batmanofgeorgia/f1-driving',
+          GH_TOKEN: 'mock-token',
+          GITHUB_EVENT_NAME: 'workflow_dispatch',
+          USING_COPILOT_PAT: 'false',
+          GITHUB_API_URL: `http://127.0.0.1:${port}`
+        }
+      });
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    return { mergedPrs, humanMarkedPrs, deletedRefs, commentsByPr };
+  }
+
+  // Scenario A: Reproduction check — PR #101 (.github/scripts/stitch-automerge.js) & PR #102 (workflow on page 2)
+  const pr102Files = [
+    ...Array.from({ length: 100 }, (_, i) => ({
+      filename: `docs/placeholder-${String(i + 1).padStart(3, '0')}.txt`
+    })),
+    { filename: '.github/workflows/verify.yml' }
+  ];
+  const scenarioA = await runAutomergeAgainstMockApi([
+    {
+      pr: {
+        number: 101,
+        title: 'Edit automerge script',
+        state: 'open',
+        draft: false,
+        mergeable: true,
+        mergeable_state: 'clean',
+        changed_files: 1,
+        base: { ref: 'main' },
+        head: { ref: 'stitch/edit-script', sha: 'sha-101' },
+        labels: [{ name: 'stitch-automerge' }]
+      },
+      files: [{ filename: '.github/scripts/stitch-automerge.js' }]
+    },
+    {
+      pr: {
+        number: 102,
+        title: 'Hidden workflow change on page 2',
+        state: 'open',
+        draft: false,
+        mergeable: true,
+        mergeable_state: 'clean',
+        changed_files: pr102Files.length,
+        base: { ref: 'main' },
+        head: { ref: 'stitch/paginated-workflow', sha: 'sha-102' },
+        labels: [{ name: 'stitch-automerge' }]
+      },
+      files: pr102Files
+    }
+  ]);
+
+  assert.deepEqual(scenarioA.mergedPrs, [], 'Neither PR #101 nor PR #102 may be auto-merged');
+  assert.deepEqual(scenarioA.humanMarkedPrs, [101, 102], 'Both PR #101 and PR #102 must be marked stitch-needs-human');
+  for (const num of [101, 102]) {
+    const comments = scenarioA.commentsByPr.get(num) || [];
+    assert.ok(
+      comments.some((c) => c.body.includes('.github/') && c.body.includes('package.json')),
+      `PR #${num} review comment must mention protected CI/build paths`
+    );
+  }
+
+  // Scenario B: Benign stitch/* PR touching only application code still auto-merges
+  const scenarioB = await runAutomergeAgainstMockApi([
+    {
+      pr: {
+        number: 103,
+        title: 'Benign app update',
+        state: 'open',
+        draft: false,
+        mergeable: true,
+        mergeable_state: 'clean',
+        changed_files: 2,
+        base: { ref: 'main' },
+        head: { ref: 'stitch/benign-app-change', sha: 'sha-103' },
+        labels: [{ name: 'stitch-automerge' }]
+      },
+      files: [{ filename: 'server.js' }, { filename: 'public/app.js' }]
+    }
+  ]);
+
+  assert.deepEqual(scenarioB.mergedPrs, [103], 'Benign stitch/* PR touching application code must still auto-merge');
+  assert.deepEqual(scenarioB.humanMarkedPrs, [], 'Benign stitch/* PR must not be marked stitch-needs-human');
+  assert.deepEqual(scenarioB.deletedRefs, ['stitch/benign-app-change'], 'Merged stitch/* branch should be deleted');
+});
+
 
