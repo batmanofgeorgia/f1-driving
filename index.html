@@ -598,7 +598,9 @@
       let reconnectTimer = null, reconnectAttempts = 0;
       let trackData = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
-      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, players: new Map() };
+      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
+      const knownCars = new Map();
+      let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
@@ -1292,6 +1294,7 @@
           } else if (myId !== null) {
             myId = null; sessionToken = null;
             lobbyState.biome = null; raceMeta.biome = null;
+            knownCars.clear(); lastStateQual = null;
             $('hudReconnect').style.display = 'none';
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
@@ -1351,6 +1354,33 @@
         }
       }
 
+      function decodeCarTuple(entry) {
+        if (!Array.isArray(entry)) return entry;
+        const id = entry[0];
+        const flags = entry[7] | 0;
+        const meta = raceMeta.players.get(id) || {};
+        return {
+          id,
+          name: meta.name || 'Hráč',
+          color: meta.color || '#e11d2e',
+          carModel: meta.carModel || 'f1',
+          x: entry[1],
+          y: entry[2],
+          heading: entry[3],
+          steer: entry[4],
+          lap: entry[5],
+          lapTime: entry[6],
+          finished: Boolean(flags & 1),
+          eliminated: Boolean(flags & 2),
+          exploded: Boolean(flags & 4),
+          off: Boolean(flags & 8),
+          slip: Boolean(flags & 16),
+          speedKmh: entry[8],
+          rank: entry[9],
+          offSecondsLap: entry.length > 10 ? entry[10] : 0
+        };
+      }
+
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
@@ -1369,6 +1399,8 @@
           raceMeta.mapSize = msg.mapSize || lobbyState.mapSize || 'standard';
           raceMeta.worldW = msg.worldW || WORLD_W;
           raceMeta.worldH = msg.worldH || WORLD_H;
+          raceMeta.isQualifying = Boolean(msg.isQualifying);
+          raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           ensureBiomeAssetsLoaded(raceMeta.biome);
@@ -1408,12 +1440,45 @@
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
-          const prevQual = serverState ? serverState.isQualifying : null;
-          serverState = msg; stateMsgCount++;
+          const prevQual = lastStateQual;
+          const curQual = msg.isQualifying !== undefined ? Boolean(msg.isQualifying) : Boolean(raceMeta.isQualifying);
+          lastStateQual = curQual;
+          const cdVal = msg.cd !== undefined ? msg.cd : (msg.countdownT !== undefined ? msg.countdownT : 0);
+
+          let cars;
+          if (Array.isArray(msg.cars)) {
+            if (!msg.delta) {
+              knownCars.clear();
+              cars = new Array(msg.cars.length);
+              for (let i = 0; i < msg.cars.length; i++) {
+                const car = decodeCarTuple(msg.cars[i]);
+                knownCars.set(car.id, car);
+                cars[i] = car;
+              }
+            } else {
+              for (let i = 0; i < msg.cars.length; i++) {
+                const car = decodeCarTuple(msg.cars[i]);
+                knownCars.set(car.id, car);
+              }
+              cars = Array.from(knownCars.values());
+            }
+          } else {
+            cars = Array.from(knownCars.values());
+          }
+
+          serverState = {
+            type: 'state',
+            phase: msg.phase,
+            countdownT: cdVal,
+            isQualifying: curQual,
+            lapsTarget: msg.lapsTarget || raceMeta.lapsTarget || 3,
+            cars
+          };
+          stateMsgCount++;
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           ensureBiomeAssetsLoaded(activeBiome);
-          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || msg.isQualifying !== prevQual || msg.phase === 'lobby') {
+          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
             if (trackData) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
           }
@@ -1429,7 +1494,6 @@
           }
           if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); }
 
-          const cars = msg.cars || [];
           pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
           if (prevPhase === null && myId !== null) {
             const mySc = cars.find(c => c.id === myId);
@@ -2186,9 +2250,9 @@
         if (!myCar) return;
 
         hudPos.textContent = `P${myCar.rank}/${Math.max(2, cars.length)}`;
-        const lapsTarget = serverState.lapsTarget || 3;
+        const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
-        $('hudQual').style.display = serverState.isQualifying ? 'block' : 'none';
+        $('hudQual').style.display = raceMeta.isQualifying ? 'block' : 'none';
         hudLapTime.textContent = formatRaceTime(myCar.lapTime);
         hudSpeed.textContent = `${myCar.speedKmh} km/h`;
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
@@ -2683,7 +2747,7 @@
               if (!pc || snapA === snapB || sc.finished) { rc.x = sc.x; rc.y = sc.y; rc.heading = sc.heading; }
               else { rc.x = pc.x + (sc.x - pc.x) * alpha; rc.y = pc.y + (sc.y - pc.y) * alpha; rc.heading = lerpAngle(pc.heading, sc.heading, alpha); }
               rc.name = sc.name; rc.color = sc.color; rc.carModel = sc.carModel; rc.steer = sc.steer || 0; rc.slip = Boolean(sc.slip);
-              rc.lap = sc.lap; rc.lapTime = sc.lapTime; rc.elapsed = sc.elapsed;
+              rc.lap = sc.lap; rc.lapTime = sc.lapTime;
               rc.finished = sc.finished; rc.eliminated = sc.eliminated; rc.exploded = sc.exploded;
               rc.off = sc.off; rc.offSecondsLap = sc.offSecondsLap; rc.speedKmh = sc.speedKmh; rc.rank = sc.rank;
             }

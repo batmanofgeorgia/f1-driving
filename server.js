@@ -467,11 +467,24 @@ function createGameEngine(options) {
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
   let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
+  let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
+  let forceFullStateBroadcast = false;
+  const frozenBroadcastIds = new Set();
+
+  function resetBroadcastTracking() {
+    lastBroadcastPhase = null;
+    countdownSnapshotSent = false;
+    lastCountdownLight = -1;
+    lastCountdownCeil = -1;
+    forceFullStateBroadcast = false;
+    frozenBroadcastIds.clear();
+  }
 
   function setGamePhase(nextPhase) {
     if (gamePhase === nextPhase) return;
     const prevPhase = gamePhase;
     gamePhase = nextPhase;
+    if (nextPhase === 'lobby' || nextPhase === 'qualPause') resetBroadcastTracking();
     if (onPhaseChange) onPhaseChange(nextPhase, prevPhase);
   }
 
@@ -679,6 +692,7 @@ function createGameEngine(options) {
     }
     countdownT = COUNTDOWN_DURATION; raceTime = 0; currentEliminationLap = 1;
     explosionOrderCounter = 0; eliminationOrderCounter = 0; lastResults = [];
+    resetBroadcastTracking();
 
     ordered.forEach((p, idx) => {
       let startIdx = 0, lat = 0;
@@ -1108,24 +1122,94 @@ function createGameEngine(options) {
     checkRaceEndConditions();
   }
 
-  function broadcastState() {
-    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') return;
-    if (openWsList.length === 0) return;
+  function serializeCarTuple(c, includeOffLap) {
+    const flags = (c.finished ? 1 : 0) | (c.eliminated ? 2 : 0) | (c.exploded ? 4 : 0) | (c.off ? 8 : 0) | (c.inSlipstream ? 16 : 0);
+    const st = Math.round((c.steer || 0) * 100) / 100;
+    const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank}`;
+    if (!includeOffLap) return base + ']';
+    const offL = c.offSecondsLap === 0 ? 0 : Math.round(c.offSecondsLap * 100) / 100;
+    return `${base},${offL}]`;
+  }
 
-    const rtNum = Math.round(raceTime * 100) / 100;
+  function buildFullStateJson() {
+    const includeOffLap = gameMode === 'explosion';
     let carsJson = '';
     for (let i = 0; i < players.length; i++) {
       const c = players[i].car;
       if (!c) continue;
-      const elNum = c.elapsed === raceTime ? rtNum : Math.round(c.elapsed * 100) / 100;
-      const offL = c.offSecondsLap === 0 ? 0 : Math.round(c.offSecondsLap * 100) / 100;
-      const best = c.bestLap !== null ? Math.round(c.bestLap * 100) / 100 : 'null';
-      const st = Math.round((c.steer || 0) * 100) / 100;
       if (carsJson) carsJson += ',';
-      carsJson += `{"id":${c.id},"x":${Math.round(c.x * 100) / 100},"y":${Math.round(c.y * 100) / 100},"heading":${Math.round(c.heading * 10000) / 10000},"steer":${st},"lap":${c.lap},"lapTime":${Math.round(c.lapTime * 100) / 100},"elapsed":${elNum},"finished":${c.finished},"eliminated":${c.eliminated},"exploded":${c.exploded},"off":${c.off},"offSecondsLap":${offL},"speedKmh":${c.speedKmh},"bestLap":${best},"rank":${c.rank},"slip":${Boolean(c.inSlipstream)}}`;
+      carsJson += serializeCarTuple(c, includeOffLap);
     }
-    const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
-    broadcastRaw(`{"type":"state","phase":"${gamePhase}","countdownT":${cd},"raceTime":${rtNum},"isQualifying":${isQualifyingRace},"lapsTarget":${isQualifyingRace ? 1 : TOTAL_LAPS},"cars":[${carsJson}]}`);
+    if (gamePhase === 'countdown') {
+      const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
+      return `{"type":"state","phase":"countdown","cd":${cd},"cars":[${carsJson}]}`;
+    }
+    return `{"type":"state","phase":"${gamePhase}","cars":[${carsJson}]}`;
+  }
+
+  function broadcastState() {
+    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') return;
+    if (openWsList.length === 0) return;
+
+    const phaseChanged = lastBroadcastPhase !== gamePhase;
+    const sendFull = phaseChanged || forceFullStateBroadcast;
+
+    if (gamePhase === 'countdown') {
+      const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
+      const lightsOn = Math.min(5, Math.floor(Math.max(0, COUNTDOWN_DURATION - cd) / 0.64) + 1);
+      const cdNum = Math.ceil(cd);
+      if (sendFull || !countdownSnapshotSent) {
+        lastBroadcastPhase = 'countdown';
+        countdownSnapshotSent = true;
+        lastCountdownLight = lightsOn;
+        lastCountdownCeil = cdNum;
+        forceFullStateBroadcast = false;
+        broadcastRaw(buildFullStateJson());
+        return;
+      }
+      if (lightsOn === lastCountdownLight && cdNum === lastCountdownCeil) return;
+      lastCountdownLight = lightsOn;
+      lastCountdownCeil = cdNum;
+      broadcastRaw(`{"type":"state","phase":"countdown","cd":${cd}}`);
+      return;
+    }
+
+    if (gamePhase === 'finish' || sendFull) {
+      if (gamePhase === 'race') frozenBroadcastIds.clear();
+      const json = buildFullStateJson();
+      if (gamePhase === 'race') {
+        for (let i = 0; i < players.length; i++) {
+          const c = players[i].car;
+          if (c && (c.finished || c.eliminated || c.exploded)) frozenBroadcastIds.add(c.id);
+        }
+      }
+      lastBroadcastPhase = gamePhase;
+      forceFullStateBroadcast = false;
+      broadcastRaw(json);
+      return;
+    }
+
+    // Subsequent 'race' ticks: deduplicate already-transmitted frozen cars
+    const includeOffLap = gameMode === 'explosion';
+    let carsJson = '';
+    let totalCars = 0;
+    let includedCars = 0;
+    for (let i = 0; i < players.length; i++) {
+      const c = players[i].car;
+      if (!c) continue;
+      totalCars++;
+      const isFrozen = Boolean(c.finished || c.eliminated || c.exploded);
+      if (isFrozen && frozenBroadcastIds.has(c.id)) continue;
+      if (carsJson) carsJson += ',';
+      carsJson += serializeCarTuple(c, includeOffLap);
+      includedCars++;
+      if (isFrozen) frozenBroadcastIds.add(c.id);
+    }
+    if (includedCars < totalCars) {
+      broadcastRaw(`{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`);
+    } else {
+      broadcastRaw(`{"type":"state","phase":"race","cars":[${carsJson}]}`);
+    }
   }
 
   function removeDisconnectedPlayer(targetPlayer) {
@@ -1149,7 +1233,11 @@ function createGameEngine(options) {
       });
     }
     refreshOpenWs();
-    if (gamePhase === 'race' || gamePhase === 'countdown') { updateCarRankings(); checkRaceEndConditions(); }
+    if (gamePhase === 'race' || gamePhase === 'countdown') {
+      forceFullStateBroadcast = true;
+      updateCarRankings();
+      checkRaceEndConditions();
+    }
     broadcastLobby();
   }
 
@@ -1208,7 +1296,7 @@ function createGameEngine(options) {
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
-          broadcastState();
+          if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
         }
         return;
       }
@@ -1333,7 +1421,7 @@ function createGameEngine(options) {
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
       if (patch.trackData !== undefined) { trackData = patch.trackData; if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH); }
-      if (patch.players !== undefined) { players = patch.players; refreshOpenWs(); }
+      if (patch.players !== undefined) { players = patch.players; refreshOpenWs(); resetBroadcastTracking(); }
       if (patch.botCountTarget !== undefined) botCountTarget = patch.botCountTarget;
       if (patch.botDifficulty !== undefined) botDifficulty = patch.botDifficulty;
       if (patch.gameMode !== undefined) gameMode = patch.gameMode;

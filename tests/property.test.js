@@ -2151,4 +2151,266 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
+// PROP-25 [perf]: Compact state tuples, 5-bit status bitmask, countdown & frozen-car deduplication, reconnect full snapshot, and client decode/delta merge
+test('PROP-25 [perf]: Compact 8-car state tuples, bitmask flags, countdown/frozen dedup, reconnect snapshot, and client decode', async () => {
+  // 1. Unit engine checks: 8-car active race tuple size, explosion offSecondsLap gating, countdown dedup, and single-shot frozen dedup
+  const eng = srv.createGameEngine();
+  const track = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(2525)), 1600, 900).track;
+  const captured = [];
+  const fakeWs = { readyState: WebSocket.OPEN, send: (raw) => captured.push(raw) };
+  const makePlayers = () => Array.from({ length: 8 }, (_, idx) => ({
+    id: idx + 1,
+    name: idx === 0 ? 'Human1' : `[BOT] Bot${idx}`,
+    color: srv.PLAYER_COLORS[idx],
+    carModel: srv.CAR_MODELS[idx].id,
+    isHost: idx === 0,
+    isBot: idx > 0,
+    botSlotIdx: Math.max(0, idx - 1),
+    botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+    botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+    ws: idx === 0 ? fakeWs : null,
+    car: null,
+    inputHeading: 0,
+    inputGas: true
+  }));
+
+  const players = makePlayers();
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'countdown' });
+  eng.setupRaceStart(null);
+
+  // Simulate full 3.2s countdown (60 Hz physics, 30 Hz broadcast)
+  captured.length = 0;
+  eng.broadcastState(); // initial countdown snapshot (t = 3.2s)
+  for (let tick = 1; tick <= 200 && eng.getPhase() === 'countdown'; tick++) {
+    eng.stepPhysics();
+    if (tick % 2 === 0 && eng.getPhase() === 'countdown') eng.broadcastState();
+  }
+  assert.ok(captured.length >= 2, 'Countdown must emit initial snapshot and header-only updates');
+  const firstCd = JSON.parse(captured[0]);
+  assert.equal(firstCd.type, 'state');
+  assert.equal(firstCd.phase, 'countdown');
+  assert.equal(firstCd.cars.length, 8, 'Initial countdown frame must contain all 8 car tuples');
+  assert.equal(firstCd.raceTime, undefined, 'state must omit unused raceTime');
+  assert.equal(firstCd.isQualifying, undefined, 'state must omit static isQualifying');
+  assert.equal(firstCd.lapsTarget, undefined, 'state must omit static lapsTarget');
+  assert.ok(typeof firstCd.cd === 'number', 'Countdown frame must include cd');
+  for (let i = 1; i < captured.length; i++) {
+    const hdr = JSON.parse(captured[i]);
+    assert.equal(hdr.phase, 'countdown');
+    assert.equal(hdr.cars, undefined, 'Subsequent countdown frames must omit cars');
+    assert.ok(typeof hdr.cd === 'number');
+  }
+  const countdownBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0);
+  assert.ok(countdownBytes <= 2000, `Countdown traffic ${countdownBytes} B must be <= 2000 B`);
+
+  // Race phase: simulate 60 active 30 Hz frames (2 seconds of racing)
+  captured.length = 0;
+  assert.equal(eng.getPhase(), 'race');
+  for (let tick = 0; tick < 120; tick++) {
+    eng.stepPhysics();
+    if (tick % 2 === 0) eng.broadcastState();
+  }
+  assert.equal(captured.length, 60);
+  const avgRaceBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0) / captured.length;
+  assert.ok(avgRaceBytes <= 400, `8-car active race avg frame ${avgRaceBytes.toFixed(1)} B must be <= 400 B`);
+  const sampleRace = JSON.parse(captured[10]);
+  assert.equal(sampleRace.delta, undefined, 'Active frame with all 8 cars should not set delta');
+  assert.equal(sampleRace.cars.length, 8);
+  assert.ok(Array.isArray(sampleRace.cars[0]), 'Car entry must be a tuple array');
+  assert.equal(sampleRace.cars[0].length, 10, 'Non-explosion mode tuple must have 10 elements');
+
+  // Single-shot terminal transmission: mark car 2 finished and car 3 exploded
+  const c2 = players[1].car;
+  const c3 = players[2].car;
+  c2.finished = true; c2.speed = 0; c2.speedKmh = 0;
+  c3.exploded = true; c3.speed = 0; c3.speedKmh = 0;
+  captured.length = 0;
+  eng.broadcastState(); // terminal tick: includes car 2 & car 3 once
+  eng.broadcastState(); // next tick: omits car 2 & car 3 with delta:true
+  assert.equal(captured.length, 2);
+  const termFrame = JSON.parse(captured[0]);
+  const deltaFrame = JSON.parse(captured[1]);
+  assert.equal(termFrame.cars.length, 8, 'Terminal transition tick must transmit newly frozen cars');
+  const termC2 = termFrame.cars.find(t => t[0] === c2.id);
+  const termC3 = termFrame.cars.find(t => t[0] === c3.id);
+  assert.equal((termC2[7] & 1) !== 0, true, 'Finished car must set bit 0');
+  assert.equal((termC3[7] & 4) !== 0, true, 'Exploded car must set bit 2');
+  assert.equal(deltaFrame.delta, true, 'Subsequent frame omitting frozen cars must set delta:true');
+  assert.equal(deltaFrame.cars.length, 6, 'Frozen cars must be omitted from subsequent delta frames');
+  assert.equal(deltaFrame.cars.find(t => t[0] === c2.id), undefined);
+  assert.equal(deltaFrame.cars.find(t => t[0] === c3.id), undefined);
+
+  // Explosion mode includes 11th element (offSecondsLap)
+  const expPlayers = makePlayers();
+  eng.setConfig({ trackData: track, gameMode: 'explosion', players: expPlayers, gamePhase: 'race', countdownT: 0 });
+  eng.setupRaceStart(null);
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  expPlayers[0].car.off = true;
+  expPlayers[0].car.offSecondsLap = 2.345;
+  expPlayers[0].car.inSlipstream = true;
+  captured.length = 0;
+  eng.broadcastState();
+  const expFrame = JSON.parse(captured[0]);
+  assert.equal(expFrame.cars[0].length, 11, 'Explosion mode tuple must include offSecondsLap');
+  assert.equal(expFrame.cars[0][10], 2.35, 'offSecondsLap must round to 2 decimals');
+  assert.equal(expFrame.cars[0][7], 8 | 16, 'off (bit 3) and slip (bit 4) must be encoded in bitmask');
+
+  // 2. Live WebSocket E2E: mid-race reconnect receives full non-delta snapshot even when frozen cars are deduplicated
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const host = await connectWs();
+    host.ws.send(JSON.stringify({ type: 'join', name: 'ReconnHost' }));
+    const wHost = await waitFor(host.msgs, m => m.type === 'welcome');
+    host.ws.send(JSON.stringify({ type: 'bots', count: 3 }));
+    host.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2526)) }));
+    await waitFor(host.msgs, m => m.type === 'track');
+    host.ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(host.msgs, m => m.type === 'state' && m.phase === 'countdown');
+
+    // Advance directly to race and freeze one bot car so ongoing broadcasts become delta frames
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(host.msgs, m => m.type === 'state' && m.phase === 'race');
+    const st = app.engine.getState();
+    const botCar = st.players.find(p => p.isBot).car;
+    botCar.exploded = true; botCar.speed = 0; botCar.speedKmh = 0;
+    await waitFor(host.msgs, m => m.type === 'state' && m.phase === 'race' && m.delta === true && m.cars.length === 3);
+
+    // Disconnect and reconnect with sessionToken
+    host.ws.close();
+    await new Promise(r => setTimeout(r, 50));
+    const re = await connectWs();
+    re.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: wHost.sessionToken }));
+    const reMeta = await waitFor(re.msgs, m => m.type === 'raceMeta');
+    assert.equal(reMeta.players.length, 4);
+    const reState = await waitFor(re.msgs, m => m.type === 'state' && m.phase === 'race');
+    assert.equal(reState.delta, undefined, 'Reconnect state must be a full non-delta snapshot');
+    assert.equal(reState.cars.length, 4, 'Reconnect snapshot must include all 4 cars including frozen cars');
+  } finally {
+    for (const ws of openSockets) { try { ws.terminate(); } catch {} }
+    app.server.closeAllConnections();
+    await app.close();
+  }
+
+  // 3. Client decodeCarTuple + delta merge verification extracted from index.html
+  const vm = require('vm');
+  const decodeFnMatch = INDEX_HTML.match(/function decodeCarTuple\(entry\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(decodeFnMatch, 'decodeCarTuple not found in index.html');
+  const handleStateMatch = INDEX_HTML.match(/\} else if \(msg\.type === 'state'\) \{([\s\S]*?)pushSnapshot\(cars,/);
+  assert.ok(handleStateMatch, 'state handler not found in index.html');
+
+  const sandbox = {
+    raceMeta: {
+      mode: 'explosion', weather: 'sunny', biome: 'europe', isQualifying: true, lapsTarget: 1,
+      players: new Map([
+        [1, { id: 1, name: 'Alice', color: '#e11d2e', carModel: 'f1' }],
+        [2, { id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti' }]
+      ])
+    },
+    lobbyState: { weather: 'sunny', biome: 'europe' },
+    knownCars: new Map(),
+    lastStateQual: null,
+    serverState: null,
+    stateMsgCount: 0,
+    playedExplodedIds: new Set(),
+    trackData: null,
+    bakedWorldKey: '',
+    WORLD_W: 1600,
+    screens: { race: { classList: { contains: () => true } } },
+    renderCars: new Map(),
+    particleCount: 0,
+    wasMyCarOff: false,
+    goBannerUntil: 0,
+    performance: { now: () => 1000 },
+    ensureBiomeAssetsLoaded: () => {},
+    bakeRealistic3DTrack: () => {},
+    showScreen: () => {},
+    playTone: () => {},
+    pushedSnapshots: [],
+    pushSnapshot: (cars, resetAll) => { sandbox.pushedSnapshots.push({ cars: cars.map(c => ({ ...c })), resetAll }); }
+  };
+
+  vm.runInNewContext(`
+    ${decodeFnMatch[0]}
+    this.decodeCarTuple = decodeCarTuple;
+    this.processStateMsg = function(msg) {
+      ${handleStateMatch[1]}
+      pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
+    };
+  `, sandbox);
+
+  // Full countdown frame with all flags exercised
+  sandbox.processStateMsg({
+    type: 'state',
+    phase: 'countdown',
+    cd: 3.2,
+    cars: [
+      [1, 123.45, 678.9, -1.2345, 0.25, 1, 0, 0, 0, 1, 0],
+      [2, 223.45, 578.9, 0.5432, -0.5, 1, 0, 8 | 16, 142, 2, 1.75]
+    ]
+  });
+  assert.equal(sandbox.serverState.countdownT, 3.2);
+  assert.equal(sandbox.serverState.isQualifying, true);
+  assert.equal(sandbox.serverState.lapsTarget, 1);
+  assert.equal(sandbox.serverState.cars.length, 2);
+  assert.deepEqual({ ...sandbox.serverState.cars[1] }, {
+    id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti',
+    x: 223.45, y: 578.9, heading: 0.5432, steer: -0.5,
+    lap: 1, lapTime: 0,
+    finished: false, eliminated: false, exploded: false, off: true, slip: true,
+    speedKmh: 142, rank: 2, offSecondsLap: 1.75
+  });
+
+  // Header-only countdown tick retains both stationary cars
+  sandbox.processStateMsg({ type: 'state', phase: 'countdown', cd: 2.56 });
+  assert.equal(sandbox.serverState.countdownT, 2.56);
+  assert.equal(sandbox.serverState.cars.length, 2, 'Header-only countdown tick must retain all known cars');
+
+  // Race phase full frame where car 2 explodes, followed by delta frame with only car 1
+  sandbox.processStateMsg({
+    type: 'state',
+    phase: 'race',
+    cars: [
+      [1, 300.5, 400.25, 0.1, 0.05, 2, 12.34, 16, 188, 1, 0.2],
+      [2, 250.0, 500.0, 0.5, 0, 1, 9.87, 4, 0, 2, 3.45]
+    ]
+  });
+  sandbox.processStateMsg({
+    type: 'state',
+    phase: 'race',
+    delta: true,
+    cars: [
+      [1, 320.75, 410.5, 0.12, 0.02, 2, 12.67, 1, 0, 1, 0.2]
+    ]
+  });
+  assert.equal(sandbox.serverState.cars.length, 2, 'Delta merge must preserve omitted frozen car');
+  const merged1 = sandbox.serverState.cars.find(c => c.id === 1);
+  const merged2 = sandbox.serverState.cars.find(c => c.id === 2);
+  assert.equal(merged1.x, 320.75);
+  assert.equal(merged1.finished, true);
+  assert.equal(merged2.exploded, true);
+  assert.equal(merged2.x, 250.0);
+  assert.equal(merged2.offSecondsLap, 3.45);
+});
+
+
 
