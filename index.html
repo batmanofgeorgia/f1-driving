@@ -599,7 +599,7 @@
       let trackData = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, players: new Map() };
-      let bakedWorldCanvas = null, bakedWorldKey = null, turfPatternCanvas = null, asphaltPatternCanvas = null;
+      let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       let wasMyCarOff = false, lastOffHapticAt = 0;
@@ -1372,7 +1372,7 @@
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           ensureBiomeAssetsLoaded(raceMeta.biome);
-          if (trackData) bakeRealistic3DTrack(trackData, raceMeta.weather, raceMeta.biome);
+          if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
         } else if (msg.type === 'lobby') {
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           lobbyState = msg;
@@ -1384,7 +1384,7 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; rawDrawPoints = []; drawTrackPreview(lobbyTrackCanvas, null); }
+            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; drawTrackPreview(lobbyTrackCanvas, null); }
             if (screens.draw.classList.contains('active')) renderDrawCanvas();
           }
           const me = (msg.players || []).find(p => p.id === myId);
@@ -1413,11 +1413,9 @@
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           ensureBiomeAssetsLoaded(activeBiome);
-          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || msg.isQualifying !== prevQual || msg.phase === 'lobby') {
-            playedExplodedIds.clear();
-            if (trackData) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
-          }
-          if (trackData && bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || msg.isQualifying !== prevQual || msg.phase === 'lobby';
+          if (isPhaseTransition) playedExplodedIds.clear();
+          if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
             renderCars.clear(); particleCount = 0; wasMyCarOff = false; showScreen('race');
@@ -1741,6 +1739,17 @@
         return asphaltPatternCanvas;
       }
 
+      function ensureTrackBaked(td, weather, biome, clearSkids = false) {
+        if (!td || !td.center || td.center.length < 3) return false;
+        const w = weather || 'sunny', b = biome || 'europe';
+        const key = `${w}|${b}|${WORLD_W}`;
+        if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+          bakeRealistic3DTrack(td, w, b);
+          return true;
+        }
+        return false;
+      }
+
       // Bake realistic 3D track with 3 Biomes (europe / desert / monaco), photographic textures, curvature curbs, gravel traps, real top-down props
       function bakeRealistic3DTrack(td, weather, biome) {
         if (!td || !td.center || td.center.length < 3) return;
@@ -1750,6 +1759,7 @@
         }
         const w = weather || 'sunny', b = biome || 'europe';
         bakedWorldKey = `${w}|${b}|${WORLD_W}`;
+        bakedWorldDirty = false;
         const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
         const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
         const ready = img => img && img.complete && img.naturalWidth > 0;
@@ -2395,6 +2405,7 @@
         if (!bakedWorldCanvas || car.exploded || car.eliminated || car.finished) return;
         const sliding = (Math.abs(car.steer || 0) > 0.38 && car.speedKmh > 75) || (car.off && car.speedKmh > 40);
         if (!sliding) return;
+        bakedWorldDirty = true;
         const bctx = bakedWorldCanvas.getContext('2d');
         const cH = Math.cos(car.heading), sH = Math.sin(car.heading);
         const bx = car.x - cH * 12, by = car.y - sH * 12;
