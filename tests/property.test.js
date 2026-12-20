@@ -2151,4 +2151,103 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
+// PROP-25: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
+test('PROP-25: Adaptive portrait zoom, damped look-ahead, upward bias, offset culling & clamped return arrow', () => {
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  const helpers = new Function(`
+    ${extractFn('computeCameraViewSpan')}
+    ${extractFn('computeCameraZoom')}
+    ${extractFn('computePortraitBiasPx')}
+    ${extractFn('computeClampedOffTrackArrow')}
+    return { computeCameraViewSpan, computeCameraZoom, computePortraitBiasPx, computeClampedOffTrackArrow };
+  `)();
+
+  const MAX_SPEED = 376;
+
+  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy), even without look-ahead (reduced motion)
+  const clearSpan390 = helpers.computeCameraViewSpan(390, 844, 'sunny', false, 0);
+  const clearZoom390 = helpers.computeCameraZoom(390, 844, clearSpan390);
+  const clearHalfW390 = (390 / 2) / clearZoom390;
+  const clearStaticMs390 = (clearHalfW390 / MAX_SPEED) * 1000;
+  assert.ok(clearStaticMs390 >= 1100, `390x844 clear static reaction time ${clearStaticMs390.toFixed(1)}ms < 1100ms`);
+
+  const fogSpan390 = helpers.computeCameraViewSpan(390, 844, 'foggy', false, 0);
+  const fogZoom390 = helpers.computeCameraZoom(390, 844, fogSpan390);
+  const fogHalfW390 = (390 / 2) / fogZoom390;
+  const fogStaticMs390 = (fogHalfW390 / MAX_SPEED) * 1000;
+  assert.ok(fogStaticMs390 >= 700, `390x844 foggy static reaction time ${fogStaticMs390.toFixed(1)}ms < 700ms`);
+  assert.ok(fogSpan390 < clearSpan390, 'Fog must still narrow sightlines relative to clear weather on portrait');
+
+  // 2. Fog anti-cheat: off-track distance never expands viewSpan in foggy weather
+  assert.equal(
+    helpers.computeCameraViewSpan(390, 844, 'foggy', false, 900),
+    fogSpan390,
+    'Fog viewSpan must not expand when off-track'
+  );
+  assert.ok(
+    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500) > clearSpan390,
+    'Clear weather viewSpan should still expand when far off-track'
+  );
+
+  // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) preserve baseline zoom & zero portrait bias
+  for (const [cw, ch, expectedSpan] of [[1280, 720, 920], [1920, 1080, 920], [667, 375, 760], [844, 390, 760]]) {
+    const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 0);
+    assert.equal(span, expectedSpan, `Unexpected clear viewSpan for ${cw}x${ch}`);
+    const zoom = helpers.computeCameraZoom(cw, ch, span);
+    const baselineZoom = Math.max(cw / expectedSpan, ch / expectedSpan) * 0.72;
+    assert.ok(Math.abs(zoom - baselineZoom) < 1e-12, `Landscape/desktop zoom changed at ${cw}x${ch}: ${zoom} vs ${baselineZoom}`);
+    assert.equal(helpers.computePortraitBiasPx(cw, ch), 0, `Portrait bias must be 0 on landscape ${cw}x${ch}`);
+  }
+
+  // 4. Portrait upward bias keeps car above #gasPedal and #steeringWheel and below .hud-top / #minimapCanvas
+  const bias390 = helpers.computePortraitBiasPx(390, 844);
+  const anchorY390 = 844 / 2 - bias390;
+  assert.ok(bias390 > 0, '390x844 must apply upward portrait bias');
+  assert.ok(anchorY390 > 120 && anchorY390 < 652.9 - 200, `390x844 anchorY=${anchorY390} should sit well between top HUD and #gasPedal`);
+
+  const bias360 = helpers.computePortraitBiasPx(360, 640);
+  const anchorY360 = 640 / 2 - bias360;
+  assert.ok(bias360 > 0, '360x640 must apply upward portrait bias');
+  assert.ok(anchorY360 > 120 && anchorY360 < 463.6 - 150, `360x640 anchorY=${anchorY360} should sit well between top HUD and #gasPedal`);
+
+  // 5. Clamped off-track arrow polygon (26px tip + stroke) & distance label stay inside canvas across all 360 degrees
+  const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+  const sampleTextW = 104; // "Trať 1234 j." at bold 16px sans-serif
+  const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
+  for (const [cw, ch] of [[360, 640], [390, 844], [667, 375], [844, 390], [1280, 720]]) {
+    const anchorY = ch / 2 - helpers.computePortraitBiasPx(cw, ch);
+    let sawFlipped = false;
+    for (let deg = 0; deg < 360; deg += 3) {
+      const ang = (deg * Math.PI) / 180;
+      const res = helpers.computeClampedOffTrackArrow(cw, ch, anchorY, ang, sampleTextW, out);
+      assert.equal(res, out, 'computeClampedOffTrackArrow must reuse output object (allocation-free)');
+      if (res.flipped) sawFlipped = true;
+      const c = Math.cos(ang), s = Math.sin(ang);
+      for (const [vx, vy] of arrowVerts) {
+        const px = res.ax + vx * c - vy * s;
+        const py = res.ay + vx * s + vy * c;
+        assert.ok(px >= 2 && px <= cw - 2, `Arrow vertex X=${px.toFixed(1)} out of [0,${cw}] at ${cw}x${ch} deg=${deg}`);
+        assert.ok(py >= 2 && py <= ch - 2, `Arrow vertex Y=${py.toFixed(1)} out of [0,${ch}] at ${cw}x${ch} deg=${deg}`);
+      }
+      // Label horizontal and vertical bounds (16px bold text)
+      assert.ok(res.labelX - sampleTextW / 2 >= 2 && res.labelX + sampleTextW / 2 <= cw - 2, `Label X clipped at ${cw}x${ch} deg=${deg}`);
+      assert.ok(res.labelY - 16 >= 2 && res.labelY + 4 <= ch - 2, `Label Y clipped at ${cw}x${ch} deg=${deg} (labelY=${res.labelY})`);
+    }
+    if (ch <= 390) assert.ok(sawFlipped, `Short landscape ${cw}x${ch} must flip distance label below arrow near top edge`);
+  }
+
+  // 6. renderLoop integration checks: countdown/reduced-motion zeroing, exponential damping, offset culling, fogHalfSq on focusCar
+  assert.ok(INDEX_HTML.includes('inCountdown || prefersReducedMotion'), 'Look-ahead must zero during countdown and prefersReducedMotion');
+  assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
+  assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
+  assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+
 
