@@ -330,7 +330,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   if (cleaned.length < 4) return { ok: false, errors: ['Trať je příliš krátká (minimum je 700 jednotek).'] };
 
   const resampled = resampleClosedLoop(cleaned, TRACK_N);
-  if (resampled.length < 100) {
+  if (resampled.points.length !== TRACK_N || resampled.length < 100) {
     return { ok: false, errors: [`Trať je příliš krátká (${Math.round(resampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
   }
 
@@ -352,6 +352,9 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   const smoothPts = new Array(TRACK_N);
   for (let i = 0; i < TRACK_N; i++) smoothPts[i] = { x: sx[i], y: sy[i] };
   const finalResampled = resampleClosedLoop(smoothPts, TRACK_N);
+  if (finalResampled.points.length !== TRACK_N || finalResampled.length < 1e-3) {
+    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(finalResampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
+  }
   const center = finalResampled.points, totalLength = finalResampled.length;
   const arcAt = new Float64Array(TRACK_N + 1);
   for (let i = 0; i < TRACK_N; i++) {
@@ -367,8 +370,10 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   let crossesSelf = false, tooClose = false;
   const minArcSep = Math.max(MIN_SELF_DIST * 1.65, 165);
   const gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
-  const head = new Int16Array(gCols * gRows).fill(-1);
-  const nextNode = new Int16Array(TRACK_N * 4), nodeSeg = new Int16Array(TRACK_N * 4), seen = new Int16Array(TRACK_N).fill(-1);
+  const head = new Int32Array(gCols * gRows).fill(-1);
+  let nodeCap = TRACK_N * 4;
+  let nextNode = new Int32Array(nodeCap), nodeSeg = new Int16Array(nodeCap);
+  const seen = new Int16Array(TRACK_N).fill(-1);
   let ptr = 0;
 
   for (let j = 0; j < TRACK_N; j++) {
@@ -404,6 +409,15 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
     for (let gy = Math.max(0, minBy >> 7); gy <= Math.min(gRows - 1, maxBy >> 7); gy++) {
       for (let gx = Math.max(0, minBx >> 7); gx <= Math.min(gCols - 1, maxBx >> 7); gx++) {
         const cell = gy * gCols + gx;
+        if (ptr >= nodeCap) {
+          nodeCap *= 2;
+          const nextGrown = new Int32Array(nodeCap);
+          nextGrown.set(nextNode);
+          nextNode = nextGrown;
+          const segGrown = new Int16Array(nodeCap);
+          segGrown.set(nodeSeg);
+          nodeSeg = segGrown;
+        }
         nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
       }
     }
@@ -1284,9 +1298,18 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
           return;
         }
-        const v = buildAndValidateTrack(msg.raw);
-        if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
-        trackData = v.track; ensureSpatial();
+        const prevTrack = trackData;
+        try {
+          const v = buildAndValidateTrack(msg.raw);
+          if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          trackData = v.track;
+          ensureSpatial();
+        } catch (err) {
+          trackData = prevTrack;
+          console.error('Failed to validate or index drawn track:', err);
+          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
+          return;
+        }
         broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
         broadcastLobby();
       } else if (msg.type === 'start') {
