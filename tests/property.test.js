@@ -2151,4 +2151,73 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
+// PROP-25: Floating-origin touch joystick with 10px dead zone, thumb nub, and blur/visibility/lostpointercapture reset
+test('PROP-25 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped thumb nub, and full pointer reset on blur/visibility/lostpointercapture', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Visual elements: dashed dead-zone ring and thumb nub inside #steeringWheel SVG
+  assert.ok(
+    /<circle\s+id="wheelDeadzoneRing"[^>]*stroke-dasharray="[^"]+"/.test(INDEX_HTML),
+    '#steeringWheel must include dashed #wheelDeadzoneRing'
+  );
+  assert.ok(
+    /<g\s+id="wheelThumbNub"\s+transform="translate\(0 0\)"/.test(INDEX_HTML),
+    '#steeringWheel must include #wheelThumbNub centered at translate(0 0)'
+  );
+  assert.ok(
+    /#wheelThumbNub\s*\{[^}]*opacity:\s*0/.test(styleBlock) && /#steeringWheel\.held\s+#wheelThumbNub\s*\{[^}]*opacity:\s*1/.test(styleBlock),
+    '#wheelThumbNub must be hidden at rest and visible when #steeringWheel.held is active'
+  );
+
+  // 2. Floating-origin state & 10px dead zone (within 8-12px target range)
+  const dzMatch = INDEX_HTML.match(/const\s+STEERING_DEADZONE_PX\s*=\s*(\d+)/);
+  assert.ok(dzMatch, 'STEERING_DEADZONE_PX constant must be defined');
+  const dzPx = Number(dzMatch[1]);
+  assert.ok(dzPx >= 8 && dzPx <= 12, `STEERING_DEADZONE_PX (${dzPx}) must be within 8..12px`);
+  assert.ok(
+    INDEX_HTML.includes('let steeringOriginX = null, steeringOriginY = null;'),
+    'Floating origin coordinates must be tracked'
+  );
+
+  // 3. pointerdown records origin and repositions wheel without calling updateSteeringFromClientPoint
+  const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
+  const pdBody = pointerDownMatch[0];
+  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record steeringOriginY');
+  assert.ok(pdBody.includes('positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel');
+  assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
+
+  // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
+  const updateFnMatch = INDEX_HTML.match(/function updateSteeringFromClientPoint\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateFnMatch, 'updateSteeringFromClientPoint must exist');
+  const upBody = updateFnMatch[0];
+  assert.ok(upBody.includes('cx - steeringOriginX') && upBody.includes('cy - steeringOriginY'), 'Steering delta must be measured from floating origin');
+  assert.ok(upBody.includes('distSq <= STEERING_DEADZONE_SQ'), 'Steering must ignore movement within dead zone');
+  assert.ok(upBody.includes('setThumbNubOffset('), 'Steering must update thumb nub offset');
+
+  // 5. resetSteeringInput clears pointerId, origin, .held, inline positioning, nub offset, and releases pointer capture safely
+  const resetFnMatch = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetFnMatch, 'resetSteeringInput helper must exist');
+  const rsBody = resetFnMatch[0];
+  assert.ok(rsBody.includes('steeringPointerId = null'), 'resetSteeringInput must clear steeringPointerId');
+  assert.ok(rsBody.includes('steeringOriginX = null') && rsBody.includes('steeringOriginY = null'), 'resetSteeringInput must clear origin coordinates');
+  assert.ok(rsBody.includes("steeringWheel.classList.remove('held')"), 'resetSteeringInput must remove .held class');
+  assert.ok(rsBody.includes("steeringWheel.style.left = ''") && rsBody.includes("steeringWheel.style.top = ''") && rsBody.includes("steeringWheel.style.bottom = ''"), 'resetSteeringInput must return wheel to resting CSS position');
+  assert.ok(rsBody.includes('setThumbNubOffset(0, 0)'), 'resetSteeringInput must reset thumb nub to center');
+  assert.ok(rsBody.includes('releasePointerCapture'), 'resetSteeringInput must safely release pointer capture if held');
+
+  // 6. clearDrivingInputs, lostpointercapture, and visibilitychange all trigger full steering reset
+  const clearFnMatch = INDEX_HTML.match(/function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(clearFnMatch && clearFnMatch[0].includes('resetSteeringInput()'), 'clearDrivingInputs must call resetSteeringInput()');
+  assert.ok(
+    /steeringZone\.addEventListener\('lostpointercapture',[\s\S]*?resetSteeringInput\(\)/.test(INDEX_HTML),
+    'lostpointercapture on #steeringZone must reset steering input'
+  );
+  assert.ok(
+    /document\.addEventListener\('visibilitychange',[\s\S]*?document\.hidden[\s\S]*?clearDrivingInputs\(\)/.test(INDEX_HTML),
+    'document visibilitychange when hidden must call clearDrivingInputs()'
+  );
+});
+
 
