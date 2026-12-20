@@ -1880,7 +1880,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   // 1. Viewport meta tag allows pinch-to-zoom
   const vpMatch = INDEX_HTML.match(/<meta\s+name="viewport"\s+content="([^"]+)"/i);
   assert.ok(vpMatch, 'Viewport meta tag must exist');
-  assert.equal(vpMatch[1], 'width=device-width, initial-scale=1.0');
+  assert.equal(vpMatch[1], 'width=device-width, initial-scale=1.0, viewport-fit=cover');
   assert.ok(!/maximum-scale\s*=\s*1(\.0)?/i.test(vpMatch[1]), 'Viewport must not lock maximum-scale=1');
   assert.ok(!/user-scalable\s*=\s*no/i.test(vpMatch[1]), 'Viewport must not set user-scalable=no');
 
@@ -2149,6 +2149,98 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function spawnExplosionBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnExplosionBurst must skip under reduced motion');
   assert.ok(/function spawnSparkBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnSparkBurst must skip under reduced motion');
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
+});
+
+// PROP-25 (mobile): Safe-area insets, dynamic viewport height (dvh), overscroll/touch locks, and standalone PWA manifest
+test('PROP-25 [mobile]: Safe-area insets, dynamic viewport heights, touch locks, and standalone manifest', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Viewport meta tag includes viewport-fit=cover while still allowing zoom
+  const vpMatch = INDEX_HTML.match(/<meta\s+name="viewport"\s+content="([^"]+)"/i);
+  assert.ok(vpMatch, 'Viewport meta tag must exist');
+  assert.ok(/viewport-fit=cover/.test(vpMatch[1]), 'Viewport meta tag must include viewport-fit=cover');
+  assert.ok(!/maximum-scale\s*=\s*1(\.0)?/i.test(vpMatch[1]), 'Viewport must not lock maximum-scale=1');
+  assert.ok(!/user-scalable\s*=\s*no/i.test(vpMatch[1]), 'Viewport must not set user-scalable=no');
+
+  // 2. PWA manifest uses standalone display mode
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public', 'manifest.json'), 'utf8'));
+  assert.equal(manifest.display, 'standalone', 'public/manifest.json must set display to standalone');
+
+  // 3. Dynamic viewport height (100dvh / 68dvh) with fallback declarations and overscroll locks
+  const htmlBodyRule = styleBlock.match(/html,\s*body\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(htmlBodyRule), 'html, body must declare height: 100dvh with 100% fallback');
+  assert.ok(/overscroll-behavior\s*:\s*none\b/.test(htmlBodyRule), 'html, body must declare overscroll-behavior: none');
+
+  const mainRule = styleBlock.match(/\bmain\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(mainRule), 'main must declare height: 100dvh with 100% fallback');
+
+  const screenRule = styleBlock.match(/\.screen\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(screenRule), '.screen must declare height: 100dvh with 100% fallback');
+  assert.ok(/overscroll-behavior-y\s*:\s*contain\b/.test(screenRule), '.screen must declare overscroll-behavior-y: contain');
+
+  const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*68vh\s*;[\s\S]*height\s*:\s*68dvh\b/.test(steeringZoneRule), '#steeringZone must declare height: 68dvh with 68vh fallback');
+  assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
+
+  // 4. Touch callout lock and touch-action: manipulation on tap controls
+  const calloutMatch = styleBlock.match(/([^{}]+)\{[^}]*-webkit-touch-callout\s*:\s*none[^}]*\}/i);
+  assert.ok(calloutMatch, 'Interactive controls must declare -webkit-touch-callout: none');
+  for (const sel of ['.btn', '.tab-btn', '.seg-btn', '.car-card', '#drawCanvas', '#raceCanvas', '#steeringZone', '#gasPedal']) {
+    assert.ok(calloutMatch[1].includes(sel), `-webkit-touch-callout: none must apply to ${sel}`);
+  }
+
+  const manipMatch = styleBlock.match(/([^{}]+)\{[^}]*touch-action\s*:\s*manipulation[^}]*\}/i);
+  assert.ok(manipMatch, 'Tap controls must declare touch-action: manipulation');
+  for (const sel of ['.btn', '.tab-btn', '.seg-btn', '.car-card', '.hud-sound-btn']) {
+    assert.ok(manipMatch[1].includes(sel), `touch-action: manipulation must apply to ${sel}`);
+  }
+  for (const id of ['#drawCanvas', '#raceCanvas', '#steeringZone', '#gasPedal']) {
+    const ruleRe = new RegExp(`${id}\\s*\\{[^}]*touch-action\\s*:\\s*none`, 'i');
+    assert.ok(ruleRe.test(styleBlock), `${id} must retain touch-action: none`);
+  }
+
+  // 5. Safe-area inset offsets on driving control CSS variables
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.ok(/--wheel-left\s*:[^;]*env\(safe-area-inset-left,\s*0px\)/.test(rootRule), '--wheel-left must include env(safe-area-inset-left, 0px)');
+  assert.ok(/--wheel-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(rootRule), '--wheel-bottom must include env(safe-area-inset-bottom, 0px)');
+  assert.ok(/--gas-right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), '--gas-right must include env(safe-area-inset-right, 0px)');
+  assert.ok(/--gas-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(rootRule), '--gas-bottom must include env(safe-area-inset-bottom, 0px)');
+
+  // 6. Safe-area inset offsets on fixed HUD overlays
+  const hudTopRule = styleBlock.match(/\.hud-top\s*\{[^}]*\}/)[0];
+  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(hudTopRule), '.hud-top must offset top with safe-area-inset-top');
+  assert.ok(/left\s*:[^;]*env\(safe-area-inset-left,\s*0px\)/.test(hudTopRule), '.hud-top must offset left with safe-area-inset-left');
+  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(hudTopRule), '.hud-top must offset right with safe-area-inset-right');
+
+  const minimapRule = styleBlock.match(/#minimapCanvas\s*\{[^}]*\}/)[0];
+  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset top with safe-area-inset-top');
+  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset right with safe-area-inset-right');
+
+  const lbRule = styleBlock.match(/#leaderboard\s*\{[^}]*\}/)[0];
+  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(lbRule), '#leaderboard must offset top with safe-area-inset-top');
+  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(lbRule), '#leaderboard must offset right with safe-area-inset-right');
+
+  // 7. Safe-area padding on screens and action bars
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    assert.ok(screenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `.screen padding must include env(safe-area-inset-${edge}, 0px)`);
+  }
+  const lobbyActiveRule = styleBlock.match(/#lobbyScreen\.active\s*\{[^}]*\}/)[0];
+  assert.ok(/padding-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(lobbyActiveRule), '#lobbyScreen.active must include safe-area-inset-bottom padding');
+
+  const stickyFooterRule = styleBlock.match(/\.sticky-footer\s*\{[^}]*\}/)[0];
+  assert.ok(/padding\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(stickyFooterRule), '.sticky-footer must include safe-area-inset-bottom padding');
+
+  const drawScreenRule = styleBlock.match(/#drawScreen\s*\{[^}]*\}/)[0];
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    assert.ok(drawScreenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `#drawScreen padding must include env(safe-area-inset-${edge}, 0px)`);
+  }
+
+  const drawControlsRule = styleBlock.match(/\.draw-controls\s*\{[^}]*\}/)[0];
+  assert.ok(/padding-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(drawControlsRule), '.draw-controls must include safe-area-inset-bottom padding');
+
+  // 8. Text inputs remain selectable
+  const textInputRule = styleBlock.match(/input\[type="text"\]\s*\{[^}]*\}/)[0];
+  assert.ok(/user-select\s*:\s*text\b/.test(textInputRule), 'input[type="text"] must keep user-select: text');
 });
 
 
