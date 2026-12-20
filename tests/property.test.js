@@ -2062,34 +2062,35 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
 });
 
-// PROP-24 (a11y): Semantic HUD alerts, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
-test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
+// PROP-24 (a11y): Centralized persistent SR announcers, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
+test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
+  const vm = require('vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Cross-screen banners have live region roles
-  for (const id of ['joinError', 'lobbyError', 'drawError']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
-      `#${id} must declare role="alert" and aria-live="assertive"`
-    );
-  }
+  // 1. Two persistent empty live regions directly inside <main> outside all .screen sections
+  const mainOpenMatch = INDEX_HTML.match(/<main>([\s\S]*?)<section\s+id="joinScreen"/);
+  assert.ok(mainOpenMatch, '<main> must open before #joinScreen');
+  const topMainMarkup = mainOpenMatch[1];
   assert.ok(
-    /<div\s+id="lobbyInfo"[^>]*role="status"[^>]*aria-live="polite"/.test(INDEX_HTML),
-    '#lobbyInfo must declare role="status" and aria-live="polite"'
+    topMainMarkup.includes('<div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>'),
+    '#srAlertAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="alert", aria-live="assertive", aria-atomic="true", and empty initial text'
+  );
+  assert.ok(
+    topMainMarkup.includes('<div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. Race HUD alerts live regions (assertive, polite, and off for high-frequency counters)
-  for (const id of ['hudOffWarn', 'hudExplodedWarn', 'hudReconnect']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
-      `#${id} must declare role="alert" and aria-live="assertive"`
-    );
-  }
-  for (const id of ['hudSlipBadge', 'hudQual', 'startLights', 'countdownBanner']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="status"[^>]*aria-live="polite"`).test(INDEX_HTML),
-      `#${id} must declare role="status" and aria-live="polite"`
-    );
+  // 2. None of the 11 visual-only display:none banners/HUD containers carry duplicate live-region roles
+  const visualOnlyIds = [
+    'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
+    'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
+    'hudReconnect', 'startLights', 'countdownBanner'
+  ];
+  for (const id of visualOnlyIds) {
+    const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `#${id} container must exist`);
+    assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
+    assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
   }
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
@@ -2101,6 +2102,83 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
     INDEX_HTML.includes('Startovní světla ${lightsOn} z 5'),
     'updateHUD must update #startLights accessible text on each light step'
   );
+
+  // 2b. All 11 status flows route through announceStatus and transition deduplication works in a vm sandbox
+  assert.match(INDEX_HTML, /function showBannerError[\s\S]*?announceStatus\(msg,\s*'assertive',\s*\{\s*repeat:\s*true\s*\}\)/, 'showBannerError must announce assertively with repeat: true');
+  assert.match(INDEX_HTML, /function showLobbyInfo[\s\S]*?announceStatus\(msg,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLobbyInfo must announce politely with repeat: true');
+  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must announce #hudReconnect assertively');
+  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(isOffNow \? 'MIMO TRAŤ' : '',\s*'assertive',\s*\{\s*key:\s*'hudOffWarn'\s*\}\)/, 'updateHUD must throttle #hudOffWarn to MIMO TRAŤ on entry');
+
+  const announceBlockMatch = INDEX_HTML.match(
+    /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(announceBlockMatch, 'announceStatus and resetHudAnnouncements helpers must exist');
+
+  const alertWrites = [];
+  const statusWrites = [];
+  let alertText = '';
+  let statusText = '';
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const makeAnnouncerNode = (writes, getText, setText) => ({
+    get textContent() { return getText(); },
+    set textContent(v) { const s = String(v); setText(s); writes.push(s); }
+  });
+  const announceSandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); }
+  };
+  const flushRaf = () => {
+    const callbacks = Array.from(rafQueue.values());
+    rafQueue.clear();
+    for (const cb of callbacks) cb();
+  };
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}; this.announceStatus = announceStatus; this.resetHudAnnouncements = resetHudAnnouncements;`,
+    announceSandbox
+  );
+
+  // Polite vs assertive routing and transition deduplication
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
+  assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
+  assert.equal(statusWrites.length, 1);
+  // Repeated 100 ms ticks while active must not re-announce
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), false);
+  assert.equal(statusWrites.length, 1);
+
+  // Assertive off-track entry, deduplication, reset, and re-entry clear+RAF re-announcement
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), true);
+  assert.equal(alertText, 'MIMO TRAŤ');
+  assert.equal(alertWrites.length, 1);
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), false);
+  assert.equal(alertWrites.length, 1);
+  // Leaving off-track resets key without mutating the live region
+  assert.equal(announceSandbox.announceStatus('', 'assertive', { key: 'hudOffWarn' }), false);
+  assert.equal(alertWrites.length, 1);
+  // Re-entering off-track with identical text clears node then writes on next animation frame
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), true);
+  assert.equal(alertText, '');
+  flushRaf();
+  assert.equal(alertText, 'MIMO TRAŤ');
+
+  // repeat: true always clears synchronously and writes on next animation frame
+  const prevAlertWrites = alertWrites.length;
+  assert.equal(announceSandbox.announceStatus('Neplatná trať.', 'assertive', { repeat: true }), true);
+  assert.equal(alertText, '');
+  assert.equal(alertWrites.length, prevAlertWrites + 1);
+  flushRaf();
+  assert.equal(alertText, 'Neplatná trať.');
+  assert.equal(alertWrites.length, prevAlertWrites + 2);
+
+  // resetHudAnnouncements clears HUD keys so next race announces fresh state
+  announceSandbox.resetHudAnnouncements();
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
 
   // 3. Canvases, leaderboard, and decorative elements
   for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {

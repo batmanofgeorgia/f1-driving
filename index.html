@@ -166,12 +166,14 @@
 </head>
 <body>
   <main>
+  <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <section id="joinScreen" class="screen active">
     <div class="card">
       <h1>F1 Driving</h1>
       <p class="subtitle">Online multiplayerové závody pro 1–8 hráčů — sólo proti AI i s kamarády</p>
       <img class="hero-img" src="/hero.webp" alt="F1 Driving">
-      <div id="joinError" class="error-banner" role="alert" aria-live="assertive"></div>
+      <div id="joinError" class="error-banner"></div>
       <div id="authStatusRow" class="auth-row" style="display:none;">
         <span id="authStatusText">Přihlášen</span>
         <button id="logoutBtn" type="button" class="btn btn-secondary btn-sm">Odhlásit</button>
@@ -187,8 +189,8 @@
     <div class="card">
       <h1>F1 Driving</h1>
       <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, slipstream, F1 okruhy a cloud tratě</p>
-      <div id="lobbyError" class="error-banner" role="alert" aria-live="assertive"></div>
-      <div id="lobbyInfo" class="info-banner" role="status" aria-live="polite"></div>
+      <div id="lobbyError" class="error-banner"></div>
+      <div id="lobbyInfo" class="info-banner"></div>
 
       <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
         <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
@@ -347,7 +349,7 @@
         <h1 class="draw-title">Editor tratě — nakresli smyčku nebo vyber okruh F1</h1>
         <div id="drawDimsLabel" style="font-size:12px; color:#94a3b8;">Svět 1600 × 900</div>
       </header>
-      <div id="drawError" class="error-banner" role="alert" aria-live="assertive"></div>
+      <div id="drawError" class="error-banner"></div>
       <div class="preset-row">
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
@@ -381,19 +383,19 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
       </div>
       <div class="hud-alerts">
-        <div id="hudSlipBadge" class="hud-chip slip" role="status" aria-live="polite" style="display:none;">ZÁVĚTŘÍ +7%</div>
+        <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
         <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať: 0.0 s</div>
-        <div id="hudOffWarn" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">MIMO TRAŤ</div>
-        <div id="hudExplodedWarn" class="hud-chip exploded-banner" role="alert" aria-live="assertive" style="display:none;">VYBOUCHL JSI</div>
-        <div id="hudQual" class="hud-chip" role="status" aria-live="polite" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
-        <div id="hudReconnect" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">Připojování zpět do závodu…</div>
+        <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
+        <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
+        <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
+        <div id="hudReconnect" class="hud-chip warn" style="display:none;">Připojování zpět do závodu…</div>
         <div id="hudDebug" class="hud-chip" aria-live="off" style="display:none;">– FPS · – stavů/s</div>
       </div>
     </div>
     <canvas id="minimapCanvas" width="160" height="90" role="img" aria-label="Minimapa tratě a polohy vozů"></canvas>
     <div id="leaderboard" role="region" aria-label="Pořadí jezdců"></div>
-    <div id="startLights" role="status" aria-live="polite"><span id="startLightsLabel" class="sr-only"></span><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div></div>
-    <div id="countdownBanner" role="status" aria-live="polite"></div>
+    <div id="startLights"><span id="startLightsLabel" class="sr-only"></span><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div></div>
+    <div id="countdownBanner"></div>
     <div id="steeringZone" aria-hidden="true"></div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
@@ -571,8 +573,9 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
-        if (name !== 'race' && typeof clearDrivingInputs === 'function') {
-          clearDrivingInputs();
+        if (name !== 'race') {
+          if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
+          if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
@@ -661,8 +664,63 @@
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
       }
-      function showBannerError(el, msg) { el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
-      function showLobbyInfo(msg) { lobbyInfo.textContent = msg || ''; lobbyInfo.style.display = msg ? 'block' : 'none'; if (msg) setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000); }
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      const srAnnounceState = new Map();
+      const srAnnounceRaf = { assertive: 0, polite: 0 };
+      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+
+      function announceStatus(msg, politeness = 'polite', options = {}) {
+        const opts = options || {};
+        const level = politeness === 'assertive' ? 'assertive' : 'polite';
+        const target = level === 'assertive' ? srAlertAnnouncer : srStatusAnnouncer;
+        const text = msg == null ? '' : String(msg).trim();
+        const hasKey = typeof opts.key === 'string' && opts.key.length > 0;
+        if (!text) {
+          if (hasKey) srAnnounceState.delete(opts.key);
+          return false;
+        }
+        if (hasKey) {
+          if (!opts.repeat && srAnnounceState.get(opts.key) === text) return false;
+          srAnnounceState.set(opts.key, text);
+        }
+        if (!target) return false;
+        if (srAnnounceRaf[level] && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(srAnnounceRaf[level]);
+          srAnnounceRaf[level] = 0;
+        }
+        if (opts.repeat || target.textContent === text) {
+          target.textContent = '';
+          if (typeof requestAnimationFrame === 'function') {
+            srAnnounceRaf[level] = requestAnimationFrame(() => {
+              srAnnounceRaf[level] = 0;
+              target.textContent = text;
+            });
+          } else {
+            target.textContent = text;
+          }
+        } else {
+          target.textContent = text;
+        }
+        return true;
+      }
+
+      function resetHudAnnouncements() {
+        for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+      }
+
+      function showBannerError(el, msg) {
+        el.textContent = msg || '';
+        el.style.display = msg ? 'block' : 'none';
+        if (msg) announceStatus(msg, 'assertive', { repeat: true });
+      }
+      function showLobbyInfo(msg) {
+        lobbyInfo.textContent = msg || '';
+        lobbyInfo.style.display = msg ? 'block' : 'none';
+        if (msg) {
+          announceStatus(msg, 'polite', { repeat: true });
+          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
+        }
+      }
       function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch {} }
       function shadeHexColor(hex, pct) {
         const n = parseInt((hex || '#e11d2e').replace('#', ''), 16);
@@ -1273,6 +1331,7 @@
         sock.addEventListener('open', () => {
           reconnectAttempts = 0;
           $('hudReconnect').style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -1286,13 +1345,16 @@
           const inRace = screens.race.classList.contains('active') && sessionToken && myId !== null;
           if (inRace && reconnectAttempts < 10) {
             reconnectAttempts++;
-            $('hudReconnect').style.display = 'block';
+            const reconnectEl = $('hudReconnect');
+            reconnectEl.style.display = 'block';
+            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
             clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(() => openSocket(true), 1200);
           } else if (myId !== null) {
             myId = null; sessionToken = null;
             lobbyState.biome = null; raceMeta.biome = null;
             $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
           }
@@ -2188,11 +2250,17 @@
         hudPos.textContent = `P${myCar.rank}/${Math.max(2, cars.length)}`;
         const lapsTarget = serverState.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
-        $('hudQual').style.display = serverState.isQualifying ? 'block' : 'none';
+        const hudQualEl = $('hudQual');
+        const showQual = Boolean(serverState.isQualifying);
+        hudQualEl.style.display = showQual ? 'block' : 'none';
+        announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
         hudLapTime.textContent = formatRaceTime(myCar.lapTime);
         hudSpeed.textContent = `${myCar.speedKmh} km/h`;
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
-        $('hudSlipBadge').style.display = (myCar.slip && !myCar.exploded && !myCar.eliminated) ? 'block' : 'none';
+        const hudSlipEl = $('hudSlipBadge');
+        const showSlip = Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
+        hudSlipEl.style.display = showSlip ? 'block' : 'none';
+        announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
@@ -2205,11 +2273,16 @@
         hudOffWarn.style.display = isOffNow ? 'block' : 'none';
         const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} j.` : 'MIMO TRAŤ';
         if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+        announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
         if (myCar.exploded || myCar.eliminated) {
           const nextExplodedText = myCar.exploded ? 'VYBOUCHL JSI — sleduješ mapu' : 'VYŘAZEN — sleduješ mapu';
           if (hudExplodedWarn.textContent !== nextExplodedText) hudExplodedWarn.textContent = nextExplodedText;
           hudExplodedWarn.style.display = 'block';
-        } else hudExplodedWarn.style.display = 'none';
+          announceStatus(nextExplodedText, 'assertive', { key: 'hudExplodedWarn' });
+        } else {
+          hudExplodedWarn.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudExplodedWarn' });
+        }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
         updateLeaderboard();
@@ -2225,9 +2298,11 @@
             const lightsText = `Startovní světla ${lightsOn} z 5`;
             if (startLightsLabel) startLightsLabel.textContent = lightsText;
             startLightsEl.setAttribute('aria-label', lightsText);
+            announceStatus(lightsText, 'polite', { key: 'startLights' });
           }
           countdownBanner.style.display = 'none';
           if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
           const cdNum = Math.ceil(serverState.countdownT);
           if (cdNum !== lastCountdownNum) { lastCountdownNum = cdNum; playTone(cdNum <= 1 ? 880 : 440, 0.18, 'sine', 0.15, 0); }
         } else if (hudNow < goBannerUntil) {
@@ -2237,8 +2312,10 @@
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
+          announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'block';
           if (countdownBanner.textContent !== 'GO!') countdownBanner.textContent = 'GO!';
+          announceStatus('GO!', 'polite', { key: 'countdownBanner' });
         } else {
           startLightsEl.style.display = 'none';
           if (lastStartLightsOn !== 0) {
@@ -2246,8 +2323,10 @@
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
+          announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'none';
           if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
         }
       }
 
