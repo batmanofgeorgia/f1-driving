@@ -600,6 +600,7 @@
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
+          camLookX = 0; camLookY = 0; camTrackedCarId = null;
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
@@ -631,6 +632,10 @@
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
+      const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
+      const CAM_NORMAL_TOP_KMH = 376 * 0.4;
+      let camLookX = 0, camLookY = 0, camTrackedCarId = null;
+      const arrowPosOut = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
       let wasMyCarOff = false, lastOffHapticAt = 0;
 
       // Zero-GC snapshot ring buffer (SNAP_BUFFER_MAX = 10)
@@ -654,7 +659,7 @@
       if (reducedMotionQuery) {
         const onReducedMotionChange = (e) => {
           prefersReducedMotion = Boolean(e.matches);
-          if (prefersReducedMotion) particleCount = 0;
+          if (prefersReducedMotion) { particleCount = 0; camLookX = 0; camLookY = 0; }
         };
         if (typeof reducedMotionQuery.addEventListener === 'function') {
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
@@ -2965,6 +2970,59 @@
       function resizeRaceCanvas() { raceCanvas.width = window.innerWidth; raceCanvas.height = window.innerHeight; }
       window.addEventListener('resize', () => { if (screens.race.classList.contains('active')) resizeRaceCanvas(); });
 
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist) {
+        const isPortrait = ch > cw;
+        const isNarrowPortrait = isPortrait && cw < 500;
+        let viewSpan = Math.min(cw, ch) < 500 ? 760 : 920;
+        if (activeWeather === 'foggy' && !isDeadSpectator) viewSpan *= isNarrowPortrait ? 0.65 : 0.5;
+        if (!isDeadSpectator && offTrackDist > 200 && activeWeather !== 'foggy') {
+          viewSpan *= Math.min(2, 1 + (offTrackDist - 200) / 600);
+        }
+        return viewSpan;
+      }
+
+      function computeCameraZoom(cw, ch, viewSpan) {
+        const effectiveSpanPx = Math.max(cw, Math.min(ch, cw * 1.15));
+        return (effectiveSpanPx / viewSpan) * 0.72;
+      }
+
+      function computePortraitBiasPx(cw, ch) {
+        if (ch <= cw) return 0;
+        const desired = Math.min(76, Math.max(44, ch * 0.085));
+        return Math.max(0, Math.min(desired, ch / 2 - 120));
+      }
+
+      function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
+        const isPortrait = ch > cw;
+        const minX = Math.min(36, cw / 2);
+        const maxX = Math.max(minX, cw - 36);
+        const minY = Math.min(isPortrait ? 138 : 44, ch / 2);
+        const bottomPad = isPortrait ? Math.max(210, Math.min(235, ch * 0.32)) : 44;
+        const maxY = Math.max(minY, ch - bottomPad);
+        const originX = cw / 2;
+        const originY = Math.max(minY, Math.min(maxY, anchorY));
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        let r = Math.min(160, Math.min(cw, ch) * 0.38);
+        if (dx > 1e-6) r = Math.min(r, (maxX - originX) / dx);
+        else if (dx < -1e-6) r = Math.min(r, (minX - originX) / dx);
+        if (dy > 1e-6) r = Math.min(r, (maxY - originY) / dy);
+        else if (dy < -1e-6) r = Math.min(r, (minY - originY) / dy);
+        if (r < 0) r = 0;
+        const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
+        const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
+        const flipThreshold = isPortrait ? 178 : 76;
+        const flipped = ay < flipThreshold;
+        const halfTextW = Math.ceil(textWidth / 2) + 8;
+        const minLabelX = Math.min(halfTextW, cw / 2);
+        const maxLabelX = Math.max(minLabelX, cw - halfTextW);
+        out.ax = ax;
+        out.ay = ay;
+        out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
+        out.labelY = flipped ? Math.min(ch - 10, ay + 44) : Math.max(20, ay - 30);
+        out.flipped = flipped;
+        return out;
+      }
+
       let lastFrameTime = performance.now(), skidFrameCounter = 0;
       function renderLoop(now) {
         const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
@@ -3010,8 +3068,8 @@
 
           const myFocusCar = renderCars.get(myId);
           const isDeadSpectator = Boolean(myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded));
-          let focusCar = isDeadSpectator ? null : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
-          let spectateCenter = null, spectateZoom = null;
+          const focusCar = isDeadSpectator ? null : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
+          let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
 
           offTrackNearest = null;
           if (!isDeadSpectator && myFocusCar && myFocusCar.off && trackData.center) {
@@ -3020,15 +3078,41 @@
               const pt = trackData.center[i], dSq = (pt.x - myFocusCar.x) ** 2 + (pt.y - myFocusCar.y) ** 2;
               if (dSq < bestDSq) { bestDSq = dSq; bestPt = pt; }
             }
-            if (bestPt) offTrackNearest = { x: bestPt.x, y: bestPt.y, dist: Math.sqrt(bestDSq) };
+            if (bestPt) {
+              offTrackNearestBuf.x = bestPt.x;
+              offTrackNearestBuf.y = bestPt.y;
+              offTrackNearestBuf.dist = Math.sqrt(bestDSq);
+              offTrackNearest = offTrackNearestBuf;
+            }
           }
 
-          let viewSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-          if (activeWeather === 'foggy' && !isDeadSpectator) viewSpan *= 0.5;
-          if (!isDeadSpectator && offTrackNearest && offTrackNearest.dist > 200 && activeWeather !== 'foggy') {
-            viewSpan *= Math.min(2, 1 + (offTrackNearest.dist - 200) / 600);
+          const offTrackDist = offTrackNearest ? offTrackNearest.dist : 0;
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist);
+          const zoom = computeCameraZoom(cw, ch, viewSpan);
+          const isPortrait = ch > cw;
+          const portraitBiasPx = (!isDeadSpectator && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
+          const anchorY = ch / 2 - portraitBiasPx;
+
+          const inCountdown = Boolean(serverState && serverState.phase === 'countdown');
+          if (!focusCar || isDeadSpectator || inCountdown || prefersReducedMotion) {
+            camLookX = 0;
+            camLookY = 0;
+            camTrackedCarId = focusCar ? focusCar.id : null;
+          } else {
+            if (focusCar.id !== camTrackedCarId) {
+              camLookX = 0;
+              camLookY = 0;
+              camTrackedCarId = focusCar.id;
+            }
+            const isStopped = !focusCar.speedKmh || focusCar.finished || focusCar.eliminated || focusCar.exploded;
+            const speedRatio = isStopped ? 0 : Math.min(1.35, focusCar.speedKmh / CAM_NORMAL_TOP_KMH);
+            const lookAheadDist = (Math.min(cw, ch) / zoom) * (isPortrait ? 0.10 : 0.08) * speedRatio;
+            const targetLookX = Math.cos(focusCar.heading) * lookAheadDist;
+            const targetLookY = Math.sin(focusCar.heading) * lookAheadDist;
+            const damp = 1 - Math.exp(-4.5 * dt);
+            camLookX += (targetLookX - camLookX) * damp;
+            camLookY += (targetLookY - camLookY) * damp;
           }
-          const zoom = Math.max(cw / viewSpan, ch / viewSpan) * 0.72;
 
           if (isDeadSpectator) {
             let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, actFound = false;
@@ -3040,18 +3124,27 @@
             }
             if (actFound) {
               spectateZoom = Math.min(cw / (maxX - minX + 400), ch / (maxY - minY + 400), zoom);
-              spectateCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+              spectateX = (minX + maxX) / 2;
+              spectateY = (minY + maxY) / 2;
+              hasSpectate = true;
             }
           }
 
+          const camCenterX = focusCar ? focusCar.x + camLookX : 0;
+          const camCenterY = focusCar ? focusCar.y + camLookY : 0;
+
           ctx.save();
-          if (spectateCenter) { ctx.translate(cw / 2, ch / 2); ctx.scale(spectateZoom, spectateZoom); ctx.translate(-spectateCenter.x, -spectateCenter.y); }
-          else if (focusCar) { ctx.translate(cw / 2, ch / 2); ctx.scale(zoom, zoom); ctx.translate(-focusCar.x, -focusCar.y); }
+          if (hasSpectate) { ctx.translate(cw / 2, ch / 2); ctx.scale(spectateZoom, spectateZoom); ctx.translate(-spectateX, -spectateY); }
+          else if (focusCar) { ctx.translate(cw / 2, anchorY); ctx.scale(zoom, zoom); ctx.translate(-camCenterX, -camCenterY); }
           else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
 
           if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
-          const camC = spectateCenter || focusCar, camZ = spectateCenter ? spectateZoom : zoom;
-          const hw = camC ? cw / 2 / camZ + 60 : 1e9, hh = camC ? ch / 2 / camZ + 60 : 1e9;
+          const hasCam = hasSpectate || Boolean(focusCar);
+          const camZ = hasSpectate ? spectateZoom : zoom;
+          const cullX = hasSpectate ? spectateX : camCenterX;
+          const cullY = hasSpectate ? spectateY : (camCenterY + (camZ > 0 ? portraitBiasPx / camZ : 0));
+          const camC = hasCam ? { x: cullX, y: cullY } : null;
+          const hw = hasCam ? cw / 2 / camZ + 60 : 1e9, hh = hasCam ? ch / 2 / camZ + 60 : 1e9;
           if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
             for (const car of renderCars.values()) paintSkidMark(car);
           }
@@ -3059,10 +3152,9 @@
           renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather);
-
           const fogHalfSq = (viewSpan / 2) ** 2;
           for (const car of renderCars.values()) {
-            if (camC && (Math.abs(car.x - camC.x) > hw || Math.abs(car.y - camC.y) > hh)) continue;
+            if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
             if (activeWeather === 'foggy' && !isDeadSpectator && focusCar && car.id !== focusCar.id) {
               if ((car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq) continue;
             }
@@ -3074,14 +3166,15 @@
 
           if (!isDeadSpectator && offTrackNearest && offTrackNearest.dist > 80 && focusCar) {
             const ang = Math.atan2(offTrackNearest.y - focusCar.y, offTrackNearest.x - focusCar.x);
-            const ax = cw / 2 + Math.cos(ang) * 160, ay = ch / 2 + Math.sin(ang) * 160;
-            ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
+            const distTxt = `Trať ${Math.round(offTrackNearest.dist)} j.`;
+            ctx.save(); ctx.font = 'bold 16px sans-serif';
+            const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, ang, ctx.measureText(distTxt).width, arrowPosOut);
+            ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(ang);
             ctx.fillStyle = '#f5c518'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
             poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
-            ctx.save(); ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4;
+            ctx.textAlign = 'center'; ctx.lineWidth = 4;
             ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
-            const distTxt = `Trať ${Math.round(offTrackNearest.dist)} j.`;
-            ctx.strokeText(distTxt, ax, ay - 30); ctx.fillText(distTxt, ax, ay - 30); ctx.restore();
+            ctx.strokeText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
           }
 
           renderMinimap();
