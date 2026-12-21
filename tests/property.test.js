@@ -7,6 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const zlib = require('node:zlib');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const { WebSocket } = require('ws');
 
 const srv = require('../server.js');
@@ -3684,3 +3685,368 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27 [perf/security]: Local Supabase JWT verification (ES256, RS256, EdDSA, HS256), JWKS rotation, fail-closed checks & bounded fallback cache
+test('PROP-27 [perf/security]: Local JWT verification (ES256/RS256/EdDSA/HS256), fail-closed rejections, JWKS rotation & fallback cache', async () => {
+  const b64u = (input) => Buffer.from(typeof input === 'string' ? input : JSON.stringify(input)).toString('base64url');
+  const signJwt = (header, payload, alg, keyOrSecret) => {
+    const signingInput = `${b64u(header)}.${b64u(payload)}`;
+    let sig;
+    if (alg === 'HS256') {
+      sig = crypto.createHmac('sha256', keyOrSecret).update(signingInput).digest();
+    } else if (alg === 'ES256') {
+      sig = crypto.sign('sha256', Buffer.from(signingInput), { key: keyOrSecret, dsaEncoding: 'ieee-p1363' });
+    } else if (alg === 'RS256') {
+      sig = crypto.sign('sha256', Buffer.from(signingInput), keyOrSecret);
+    } else if (alg === 'EdDSA') {
+      sig = crypto.sign(null, Buffer.from(signingInput), keyOrSecret);
+    } else if (alg === 'none') {
+      return `${signingInput}.`;
+    } else {
+      throw new Error(`Unsupported test alg: ${alg}`);
+    }
+    return `${signingInput}.${sig.toString('base64url')}`;
+  };
+
+  // Generate asymmetric keypairs for ES256, RS256, EdDSA, plus a rotated ES256 keypair
+  const es1 = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const es2 = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const rs1 = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const ed1 = crypto.generateKeyPairSync('ed25519');
+  const hsSecret = 'super-secret-supabase-jwt-key-32bytes!';
+
+  const toJwk = (pubKey, kid, alg) => ({ ...pubKey.export({ format: 'jwk' }), kid, alg, use: 'sig' });
+  let activeJwks = [
+    toJwk(es1.publicKey, 'es-1', 'ES256'),
+    toJwk(rs1.publicKey, 'rs-1', 'RS256'),
+    toJwk(ed1.publicKey, 'ed-1', 'EdDSA')
+  ];
+
+  const USER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const TRACK_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const sampleTrack = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(2727)), 1600, 900).track;
+  const dbTracks = [{
+    id: TRACK_ID,
+    owner_id: USER_ID,
+    owner_name: 'Pilot',
+    name: 'Monza Local',
+    map_size: 'standard',
+    biome: 'europe',
+    points: sampleTrack.center,
+    length: sampleTrack.length,
+    is_public: false,
+    created_at: '2026-01-01T00:00:00.000Z'
+  }];
+
+  let authUserCalls = 0;
+  let jwksCalls = 0;
+  let restCalls = 0;
+  let jwksDelayMs = 0;
+  let disableJwks = false;
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/.well-known/jwks.json') {
+      jwksCalls++;
+      const respond = () => {
+        if (disableJwks) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Not found' }));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ keys: activeJwks }));
+      };
+      if (jwksDelayMs > 0) setTimeout(respond, jwksDelayMs);
+      else respond();
+      return;
+    }
+
+    if (u.pathname === '/auth/v1/user') {
+      authUserCalls++;
+      if (bearer.startsWith('opaque-') || bearer.split('.').length === 3) {
+        const suffix = bearer.startsWith('opaque-') ? bearer.slice(7) : 'hs';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          id: USER_ID,
+          email: `fallback-${suffix}@example.com`,
+          user_metadata: { name: `Fallback ${suffix}` }
+        }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+
+    if (u.pathname.startsWith('/rest/v1/')) {
+      restCalls++;
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+        if (u.pathname === '/rest/v1/profiles') {
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([{ display_name: 'Pilot', car_model: 'f1', sound_preset: 'f1' }]));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end('[]');
+          return;
+        }
+        if (u.pathname === '/rest/v1/tracks') {
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(dbTracks));
+            return;
+          }
+          if (req.method === 'POST') {
+            const created = { id: TRACK_ID, created_at: '2026-01-02T00:00:00.000Z', ...body };
+            res.writeHead(201, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([created]));
+            return;
+          }
+          if (req.method === 'PATCH') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([{ ...dbTracks[0], ...body }]));
+            return;
+          }
+          if (req.method === 'DELETE') {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  const sbUrl = `http://127.0.0.1:${sbPort}`;
+  const iss = `${sbUrl}/auth/v1`;
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const baseClaims = (overrides = {}) => ({
+    sub: USER_ID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    iss,
+    exp: nowSec() + 300,
+    nbf: nowSec() - 10,
+    user_metadata: { full_name: 'Max Verstappen' },
+    ...overrides
+  });
+
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key',
+    SUPABASE_JWT_SECRET: hsSecret
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    const esToken = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims(), 'ES256', es1.privateKey);
+    const rsToken = signJwt({ alg: 'RS256', typ: 'JWT', kid: 'rs-1' }, baseClaims({ aud: ['authenticated', 'custom'] }), 'RS256', rs1.privateKey);
+    const edToken = signJwt({ alg: 'EdDSA', typ: 'JWT', kid: 'ed-1' }, baseClaims(), 'EdDSA', ed1.privateKey);
+    const hsToken = signJwt({ alg: 'HS256', typ: 'JWT' }, baseClaims(), 'HS256', hsSecret);
+
+    // 1. Single-flight JWKS load on concurrent cold ES256/RS256/EdDSA requests with 0 /auth/v1/user calls
+    jwksDelayMs = 25;
+    const [rEs, rRs, rEd] = await Promise.all([
+      fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${esToken}` } }),
+      fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${rsToken}` } }),
+      fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${edToken}` } })
+    ]);
+    jwksDelayMs = 0;
+    assert.equal(rEs.status, 200);
+    assert.equal(rRs.status, 200);
+    assert.equal(rEd.status, 200);
+    assert.equal(jwksCalls, 1, 'Concurrent cold requests must coalesce into a single JWKS fetch');
+    assert.equal(authUserCalls, 0, 'Asymmetric JWTs must verify locally with 0 /auth/v1/user calls');
+
+    // 2. HS256 with SUPABASE_JWT_SECRET verifies locally with 0 /auth/v1/user and 0 extra JWKS calls
+    restCalls = 0;
+    const rHs = await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${hsToken}` } });
+    assert.equal(rHs.status, 200);
+    const hsProf = await rHs.json();
+    assert.equal(hsProf.id, USER_ID);
+    assert.equal(hsProf.email, 'racer@example.com');
+    assert.equal(authUserCalls, 0);
+    assert.equal(jwksCalls, 1);
+    assert.equal(restCalls, 1, 'Authenticated GET /api/profile must make exactly 1 Supabase REST call');
+
+    // 3. All remaining authenticated endpoints & compound track edit flow execute 0 /auth/v1/user calls
+    restCalls = 0;
+    const putRes = await fetch(`${base}/api/profile`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${esToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: 'Pilot', car_model: 'f1', sound_preset: 'f1' })
+    });
+    assert.equal(putRes.status, 200);
+    assert.equal(restCalls, 1);
+
+    restCalls = 0;
+    const postRes = await fetch(`${base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${esToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Spa', map_size: 'standard', biome: 'europe', points: sampleTrack.center })
+    });
+    assert.equal(postRes.status, 201);
+    assert.equal(restCalls, 1);
+
+    restCalls = 0;
+    const getOneRes = await fetch(`${base}/api/tracks/${TRACK_ID}`, { headers: { Authorization: `Bearer ${esToken}` } });
+    assert.equal(getOneRes.status, 200);
+    assert.equal(restCalls, 1);
+
+    // Compound flow: PATCH /api/tracks/:id followed by GET /api/tracks
+    const patchRes = await fetch(`${base}/api/tracks/${TRACK_ID}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${esToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchRes.status, 200);
+    const listRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${esToken}` } });
+    assert.equal(listRes.status, 200);
+    const delRes = await fetch(`${base}/api/tracks/${TRACK_ID}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${esToken}` }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(authUserCalls, 0, 'All authenticated routes and compound flows must execute 0 /auth/v1/user calls');
+
+    // 4. Fail-closed rejections: 401 on protected routes, anonymous on optional-auth routes, 0 /auth/v1/user calls
+    const tamperedSig = `${esToken.slice(0, -4)}AAAA`;
+    const tamperedPayloadParts = esToken.split('.');
+    tamperedPayloadParts[1] = b64u(baseClaims({ sub: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }));
+    const tamperedPayload = tamperedPayloadParts.join('.');
+    const algNoneEmptySig = signJwt({ alg: 'none', typ: 'JWT' }, baseClaims(), 'none', null);
+    const algNoneWithSig = `${b64u({ alg: 'none', typ: 'JWT' })}.${b64u(baseClaims())}.${b64u('fakesig')}`;
+    const expiredJwt = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims({ exp: nowSec() - 5 }), 'ES256', es1.privateKey);
+    const futureNbfJwt = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims({ nbf: nowSec() + 60 }), 'ES256', es1.privateKey);
+    const wrongIssJwt = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims({ iss: 'https://evil.example/auth/v1' }), 'ES256', es1.privateKey);
+    const wrongAudJwt = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims({ aud: 'anon' }), 'ES256', es1.privateKey);
+    const emptySubJwt = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-1' }, baseClaims({ sub: '   ' }), 'ES256', es1.privateKey);
+    const wrongHsSecretJwt = signJwt({ alg: 'HS256', typ: 'JWT' }, baseClaims(), 'HS256', 'wrong-secret');
+    const algConfusionJwt = signJwt({ alg: 'HS256', typ: 'JWT', kid: 'rs-1' }, baseClaims(), 'HS256', rs1.publicKey.export({ type: 'spki', format: 'pem' }));
+
+    for (const [label, badToken] of [
+      ['tamperedSig', tamperedSig],
+      ['tamperedPayload', tamperedPayload],
+      ['algNoneEmptySig', algNoneEmptySig],
+      ['algNoneWithSig', algNoneWithSig],
+      ['expiredJwt', expiredJwt],
+      ['futureNbfJwt', futureNbfJwt],
+      ['wrongIssJwt', wrongIssJwt],
+      ['wrongAudJwt', wrongAudJwt],
+      ['emptySubJwt', emptySubJwt],
+      ['wrongHsSecretJwt', wrongHsSecretJwt],
+      ['algConfusionJwt', algConfusionJwt]
+    ]) {
+      const res = await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${badToken}` } });
+      assert.equal(res.status, 401, `Expected 401 for ${label}, got ${res.status}`);
+    }
+    // Optional-auth route treats invalid JWT as anonymous (returns 404 on private track, 0 /auth/v1/user calls)
+    const anonPrivate = await fetch(`${base}/api/tracks/${TRACK_ID}`, { headers: { Authorization: `Bearer ${expiredJwt}` } });
+    assert.equal(anonPrivate.status, 404, 'Optional-auth route must treat expired JWT as anonymous');
+    assert.equal(authUserCalls, 0, 'Fail-closed JWT rejections must never call /auth/v1/user');
+
+    // 5. JWKS key rotation: unknown kid forces 1 refresh and verifies rotated key; subsequent unknown kids respect cooldown
+    activeJwks = [
+      toJwk(es1.publicKey, 'es-1', 'ES256'),
+      toJwk(es2.publicKey, 'es-2', 'ES256'),
+      toJwk(rs1.publicKey, 'rs-1', 'RS256'),
+      toJwk(ed1.publicKey, 'ed-1', 'EdDSA')
+    ];
+    const rotatedToken = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'es-2' }, baseClaims(), 'ES256', es2.privateKey);
+    const rotRes = await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${rotatedToken}` } });
+    assert.equal(rotRes.status, 200, 'Rotated ES256 key must verify after forced JWKS refresh');
+    assert.equal(jwksCalls, 2, 'Unknown kid must trigger exactly 1 JWKS refresh');
+    assert.equal(authUserCalls, 0);
+
+    // Additional unknown kids within cooldown window must NOT trigger extra JWKS fetches
+    const unknownKid1 = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'unknown-1' }, baseClaims(), 'ES256', es2.privateKey);
+    const unknownKid2 = signJwt({ alg: 'ES256', typ: 'JWT', kid: 'unknown-2' }, baseClaims(), 'ES256', es2.privateKey);
+    assert.equal((await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${unknownKid1}` } })).status, 401);
+    assert.equal((await fetch(`${base}/api/profile`, { headers: { Authorization: `Bearer ${unknownKid2}` } })).status, 401);
+    assert.equal(jwksCalls, 2, 'Cooldown must prevent repeated JWKS refreshes on unknown kids');
+    assert.equal(authUserCalls, 0);
+
+    // 6. Direct client unit tests: name normalization, HS256 without secret fallback, opaque token bounded short-TTL cache
+    const sbNoSecret = srv.createSupabaseClient(
+      { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' },
+      { fallbackCacheTtlMs: 80, fallbackCacheMaxEntries: 2 }
+    );
+
+    // Name normalization with Unicode code points (emoji = 1 code point each)
+    const longEmojiName = '🏎️'.repeat(12) + 'ABCDEFGHIJKL';
+    const emojiJwt = signJwt(
+      { alg: 'ES256', typ: 'JWT', kid: 'es-1' },
+      baseClaims({ user_metadata: { full_name: longEmojiName } }),
+      'ES256',
+      es1.privateKey
+    );
+    const emojiUser = await sbNoSecret.verifyUser(emojiJwt);
+    assert.equal(Array.from(emojiUser.name).length, 20, 'Normalized name must cap at 20 Unicode code points');
+
+    const fallbackNameJwt = signJwt(
+      { alg: 'ES256', typ: 'JWT', kid: 'es-1' },
+      baseClaims({ email: 'senna@f1.cz', user_metadata: {} }),
+      'ES256',
+      es1.privateKey
+    );
+    assert.equal((await sbNoSecret.verifyUser(fallbackNameJwt)).name, 'senna');
+
+    const defaultNameJwt = signJwt(
+      { alg: 'ES256', typ: 'JWT', kid: 'es-1' },
+      baseClaims({ email: '', user_metadata: {} }),
+      'ES256',
+      es1.privateKey
+    );
+    assert.equal((await sbNoSecret.verifyUser(defaultNameJwt)).name, 'Hráč');
+
+    // HS256 without SUPABASE_JWT_SECRET falls back to cached /auth/v1/user
+    authUserCalls = 0;
+    const uHs1 = await sbNoSecret.verifyUser(hsToken);
+    const uHs2 = await sbNoSecret.verifyUser(hsToken);
+    assert.equal(uHs1.id, USER_ID);
+    assert.equal(uHs2.id, USER_ID);
+    assert.equal(authUserCalls, 1, 'HS256 without SUPABASE_JWT_SECRET must fall back and cache result');
+
+    // Opaque token bounded cache (maxEntries = 2) and TTL expiry
+    authUserCalls = 0;
+    await sbNoSecret.verifyUser('opaque-1');
+    await sbNoSecret.verifyUser('opaque-1'); // cache hit
+    assert.equal(authUserCalls, 1, 'Opaque token must hit SHA-256 fallback cache');
+    await sbNoSecret.verifyUser('opaque-2'); // fills cache (size=2)
+    await sbNoSecret.verifyUser('opaque-3'); // evicts opaque-1 (oldest)
+    assert.equal(authUserCalls, 3);
+    await sbNoSecret.verifyUser('opaque-1'); // evicted -> must refetch
+    assert.equal(authUserCalls, 4, 'Bounded fallback cache must evict oldest entry beyond maxEntries');
+
+    // Wait for TTL expiry (80ms) -> must refetch
+    await new Promise((r) => setTimeout(r, 100));
+    await sbNoSecret.verifyUser('opaque-1');
+    assert.equal(authUserCalls, 5, 'Expired fallback cache entry must refetch');
+  } finally {
+    const closeApp = app.close();
+    app.server.closeAllConnections();
+    await closeApp;
+    const closeSb = new Promise((resolve) => mockSb.close(resolve));
+    mockSb.closeAllConnections();
+    await closeSb;
+  }
+});
+

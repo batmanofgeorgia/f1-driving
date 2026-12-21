@@ -1460,15 +1460,185 @@ function createGameEngine(options) {
   };
 }
 
-// Supabase REST + Auth helper (uses built-in fetch, zero external npm dependencies)
-function createSupabaseClient(env = process.env) {
+// Supabase REST + Auth helper (uses built-in crypto & fetch, zero external npm dependencies)
+const ALLOWED_JWT_ALGS = new Set(['ES256', 'RS256', 'EdDSA', 'HS256']);
+const ASYMMETRIC_JWT_ALGS = new Set(['ES256', 'RS256', 'EdDSA']);
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const BASE64URL_OPT_RE = /^[A-Za-z0-9_-]*$/;
+const DEFAULT_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
+const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
+const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
+
+function normalizeSupabaseUser(id, email, userMetadata) {
+  const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
+  const rawEmail = typeof email === 'string' ? email : '';
+  const rawName = (typeof meta.full_name === 'string' && meta.full_name)
+    || (typeof meta.name === 'string' && meta.name)
+    || (rawEmail ? rawEmail.split('@')[0] : 'Hráč');
+  const name = Array.from(String(rawName).trim()).slice(0, 20).join('') || 'Hráč';
+  return { id, email: rawEmail, name };
+}
+
+function decodeBase64UrlJson(segment) {
+  try {
+    const text = Buffer.from(segment, 'base64url').toString('utf8');
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseJwkKeyEntry(jwk) {
+  if (!jwk || typeof jwk !== 'object') return null;
+  if (jwk.use && jwk.use !== 'sig') return null;
+  if (jwk.kty !== 'EC' && jwk.kty !== 'RSA' && jwk.kty !== 'OKP') return null;
+  try {
+    const keyObject = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    if (keyObject.type !== 'public') return null;
+    return {
+      kid: typeof jwk.kid === 'string' ? jwk.kid : null,
+      alg: typeof jwk.alg === 'string' ? jwk.alg : null,
+      kty: jwk.kty,
+      keyObject
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isJwkCompatibleWithAlg(entry, alg) {
+  if (entry.alg && entry.alg !== alg) return false;
+  const keyType = entry.keyObject.asymmetricKeyType;
+  if (alg === 'ES256') {
+    const details = entry.keyObject.asymmetricKeyDetails;
+    return entry.kty === 'EC' && keyType === 'ec' && details && details.namedCurve === 'prime256v1';
+  }
+  if (alg === 'RS256') {
+    return entry.kty === 'RSA' && keyType === 'rsa';
+  }
+  if (alg === 'EdDSA') {
+    return entry.kty === 'OKP' && (keyType === 'ed25519' || keyType === 'ed448');
+  }
+  return false;
+}
+
+function verifyAsymmetricSignature(alg, signingInputBuf, sigBuf, keyObject) {
+  try {
+    if (alg === 'ES256') {
+      return crypto.verify('sha256', signingInputBuf, { key: keyObject, dsaEncoding: 'ieee-p1363' }, sigBuf);
+    }
+    if (alg === 'RS256') {
+      return crypto.verify('sha256', signingInputBuf, keyObject, sigBuf);
+    }
+    if (alg === 'EdDSA') {
+      return crypto.verify(null, signingInputBuf, keyObject, sigBuf);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function createSupabaseClient(env = process.env, options = {}) {
   const url = (env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = env.SUPABASE_ANON_KEY || '';
   const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const jwtSecret = (env.SUPABASE_JWT_SECRET || '').trim();
   const enabled = Boolean(url && anonKey);
+  const expectedIss = `${url}/auth/v1`;
 
-  async function verifyUser(bearerToken) {
-    if (!enabled || !bearerToken) return null;
+  const jwksCacheTtlMs = Number.isFinite(options.jwksCacheTtlMs) ? options.jwksCacheTtlMs : DEFAULT_JWKS_CACHE_TTL_MS;
+  const jwksRefreshCooldownMs = Number.isFinite(options.jwksRefreshCooldownMs) ? options.jwksRefreshCooldownMs : DEFAULT_JWKS_REFRESH_COOLDOWN_MS;
+  const fallbackCacheTtlMs = Number.isFinite(options.fallbackCacheTtlMs) ? options.fallbackCacheTtlMs : DEFAULT_FALLBACK_CACHE_TTL_MS;
+  const fallbackCacheMaxEntries = Number.isFinite(options.fallbackCacheMaxEntries) && options.fallbackCacheMaxEntries > 0
+    ? Math.floor(options.fallbackCacheMaxEntries)
+    : DEFAULT_FALLBACK_CACHE_MAX_ENTRIES;
+
+  let jwksKeys = null;
+  let jwksFetchedAt = 0;
+  let jwksLastForcedRefreshAt = 0;
+  let jwksInflight = null;
+
+  // Bounded short-TTL cache keyed by SHA-256 hash of bearer token (never stores raw tokens)
+  const fallbackCache = new Map();
+
+  function getCachedFallbackUser(tokenHash) {
+    const entry = fallbackCache.get(tokenHash);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      fallbackCache.delete(tokenHash);
+      return null;
+    }
+    // Refresh LRU order
+    fallbackCache.delete(tokenHash);
+    fallbackCache.set(tokenHash, entry);
+    return { ...entry.user };
+  }
+
+  function setCachedFallbackUser(tokenHash, user, maxExpiresAt) {
+    if (fallbackCacheTtlMs <= 0) return;
+    const now = Date.now();
+    const ttlExpiry = now + fallbackCacheTtlMs;
+    const expiresAt = Number.isFinite(maxExpiresAt) ? Math.min(ttlExpiry, maxExpiresAt) : ttlExpiry;
+    if (expiresAt <= now) return;
+
+    if (fallbackCache.has(tokenHash)) {
+      fallbackCache.delete(tokenHash);
+    } else if (fallbackCache.size >= fallbackCacheMaxEntries) {
+      for (const [k, v] of fallbackCache) {
+        if (now >= v.expiresAt) fallbackCache.delete(k);
+        if (fallbackCache.size < fallbackCacheMaxEntries) break;
+      }
+      while (fallbackCache.size >= fallbackCacheMaxEntries) {
+        const oldestKey = fallbackCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        fallbackCache.delete(oldestKey);
+      }
+    }
+    fallbackCache.set(tokenHash, { user: { ...user }, expiresAt });
+  }
+
+  async function loadJwks(force = false) {
+    const now = Date.now();
+    if (!force && jwksKeys && (now - jwksFetchedAt) < jwksCacheTtlMs) {
+      return jwksKeys;
+    }
+    if (jwksInflight) {
+      return jwksInflight;
+    }
+    jwksInflight = (async () => {
+      try {
+        const res = await fetch(`${url}/auth/v1/.well-known/jwks.json`, {
+          headers: { apikey: anonKey }
+        });
+        if (!res.ok) return jwksKeys;
+        const body = await res.json();
+        if (!body || !Array.isArray(body.keys)) return jwksKeys;
+        const parsed = [];
+        for (const jwk of body.keys) {
+          const entry = parseJwkKeyEntry(jwk);
+          if (entry) parsed.push(entry);
+        }
+        jwksKeys = parsed;
+        jwksFetchedAt = Date.now();
+        return jwksKeys;
+      } catch {
+        return jwksKeys;
+      } finally {
+        jwksInflight = null;
+      }
+    })();
+    return jwksInflight;
+  }
+
+  async function verifyUserRemote(bearerToken, maxExpiresAt) {
+    const tokenHash = crypto.createHash('sha256').update(bearerToken).digest('hex');
+    const cached = getCachedFallbackUser(tokenHash);
+    if (cached) return cached;
+
     try {
       const res = await fetch(`${url}/auth/v1/user`, {
         headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
@@ -1476,12 +1646,128 @@ function createSupabaseClient(env = process.env) {
       if (!res.ok) return null;
       const user = await res.json();
       if (!user || !user.id) return null;
-      const meta = user.user_metadata || {};
-      const name = Array.from((meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : 'Hráč')).trim()).slice(0, 20).join('') || 'Hráč';
-      return { id: user.id, email: user.email || '', name };
+      const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
+      setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
+      return normalized;
     } catch {
       return null;
     }
+  }
+
+  function validateJwtClaims(payload) {
+    const nowSec = Date.now() / 1000;
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || nowSec >= payload.exp) {
+      return false;
+    }
+    if (payload.nbf !== undefined) {
+      if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || nowSec < payload.nbf) {
+        return false;
+      }
+    }
+    if (payload.iss !== expectedIss) {
+      return false;
+    }
+    const audValid = payload.aud === 'authenticated'
+      || (Array.isArray(payload.aud) && payload.aud.includes('authenticated'));
+    if (!audValid) {
+      return false;
+    }
+    if (typeof payload.sub !== 'string' || !payload.sub.trim()) {
+      return false;
+    }
+    return true;
+  }
+
+  async function verifyUser(bearerToken) {
+    if (!enabled || typeof bearerToken !== 'string' || !bearerToken) return null;
+    if (bearerToken.length > 16384) return null;
+
+    const parts = bearerToken.split('.');
+    // Non-3-part tokens are treated as opaque tokens (fallback to cached /auth/v1/user)
+    if (parts.length !== 3) {
+      return verifyUserRemote(bearerToken);
+    }
+
+    const [headerB64, payloadB64, sigB64] = parts;
+    if (!headerB64 || !payloadB64 || !BASE64URL_RE.test(headerB64) || !BASE64URL_RE.test(payloadB64) || !BASE64URL_OPT_RE.test(sigB64)) {
+      return null;
+    }
+
+    const header = decodeBase64UrlJson(headerB64);
+    const payload = decodeBase64UrlJson(payloadB64);
+    if (!header || !payload) return null;
+
+    const alg = header.alg;
+    if (typeof alg !== 'string' || !ALLOWED_JWT_ALGS.has(alg)) {
+      return null;
+    }
+    if (!sigB64) {
+      return null;
+    }
+
+    if (!validateJwtClaims(payload)) {
+      return null;
+    }
+
+    const signingInput = `${headerB64}.${payloadB64}`;
+    const sigBuf = Buffer.from(sigB64, 'base64url');
+    if (sigBuf.length === 0) return null;
+
+    if (alg === 'HS256') {
+      if (!jwtSecret) {
+        return verifyUserRemote(bearerToken, payload.exp * 1000);
+      }
+      const expectedSig = crypto.createHmac('sha256', jwtSecret).update(signingInput).digest();
+      if (sigBuf.length !== expectedSig.length || !crypto.timingSafeEqual(sigBuf, expectedSig)) {
+        return null;
+      }
+      return normalizeSupabaseUser(payload.sub, payload.email, payload.user_metadata);
+    }
+
+    if (ASYMMETRIC_JWT_ALGS.has(alg)) {
+      const kid = typeof header.kid === 'string' && header.kid ? header.kid : null;
+      let keys = await loadJwks(false);
+
+      // If JWKS is completely unavailable (no keys loaded), fall back to cached /auth/v1/user
+      if (!keys || keys.length === 0) {
+        return verifyUserRemote(bearerToken, payload.exp * 1000);
+      }
+
+      const selectCandidates = (keyList) => {
+        if (kid) {
+          return keyList.filter((entry) => entry.kid === kid && isJwkCompatibleWithAlg(entry, alg));
+        }
+        return keyList.filter((entry) => isJwkCompatibleWithAlg(entry, alg));
+      };
+
+      let candidates = selectCandidates(keys);
+
+      // Unknown kid: force at most one JWKS refresh per cooldown window and retry
+      if (candidates.length === 0 && kid) {
+        const now = Date.now();
+        if ((now - jwksLastForcedRefreshAt) >= jwksRefreshCooldownMs) {
+          jwksLastForcedRefreshAt = now;
+          keys = await loadJwks(true);
+          if (keys && keys.length > 0) {
+            candidates = selectCandidates(keys);
+          }
+        }
+      }
+
+      if (candidates.length === 0) {
+        return null;
+      }
+
+      const signingInputBuf = Buffer.from(signingInput, 'utf8');
+      for (const entry of candidates) {
+        if (verifyAsymmetricSignature(alg, signingInputBuf, sigBuf, entry.keyObject)) {
+          return normalizeSupabaseUser(payload.sub, payload.email, payload.user_metadata);
+        }
+      }
+      return null;
+    }
+
+    return null;
   }
 
   async function rest(pathAndQuery, { method = 'GET', body, token, prefer, useServiceRole = false } = {}) {
