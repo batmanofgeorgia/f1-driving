@@ -1973,6 +1973,152 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-22 (security): Centralized HTTP security headers, strict HTML CSP with SHA-256 hashes, SVG sandbox CSP, and conditional HSTS
+test('PROP-22 [security]: HTTP responses include centralized security headers, strict HTML CSP, SVG sandbox CSP, and conditional HSTS', async () => {
+  const crypto = require('node:crypto');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-sec-headers-'));
+
+  const app = srv.createAppServer();
+  const appWithSupabase = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'https://demo-project.supabase.co/',
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  });
+  const appMissingHtml = srv.createAppServer([path.join(tmpDir, 'missing.html')]);
+
+  await Promise.all([
+    new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appWithSupabase.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appMissingHtml.server.listen(0, '127.0.0.1', resolve))
+  ]);
+
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const sbBaseUrl = `http://127.0.0.1:${appWithSupabase.server.address().port}`;
+  const missingBaseUrl = `http://127.0.0.1:${appMissingHtml.server.address().port}`;
+
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const assertBaseHeaders = (headers, label) => {
+    assert.equal(headers['x-content-type-options'], 'nosniff', `${label}: X-Content-Type-Options`);
+    assert.equal(headers['x-frame-options'], 'DENY', `${label}: X-Frame-Options`);
+    assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy`);
+  };
+
+  try {
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
+    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
+    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
+    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
+
+    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+      const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+      assert.equal(r.status, 200);
+      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
+      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+
+      const csp = r.headers['content-security-policy'];
+      assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
+      assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
+      assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
+      assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
+      assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
+      assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
+      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
+      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
+      const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
+      assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+    }
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    const rSbHtml = await httpGet(`${sbBaseUrl}/`);
+    assert.equal(rSbHtml.status, 200);
+    assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.ok(
+      rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
+      'CSP connect-src must include configured Supabase origin'
+    );
+
+    // 3. API JSON responses (200 /api/config and 503 /api/tracks when Supabase disabled)
+    for (const [apiPath, expectedStatus] of [['/api/config', 200], ['/api/tracks', 503]]) {
+      const rApi = await httpGet(`${baseUrl}${apiPath}`);
+      assert.equal(rApi.status, expectedStatus);
+      assertBaseHeaders(rApi.headers, apiPath);
+      assert.equal(rApi.headers['cache-control'], 'no-store');
+      assert.equal(rApi.headers['strict-transport-security'], undefined);
+    }
+
+    // 4. /icon.svg includes baseline headers + restrictive SVG CSP on both 200 and 304
+    const rSvg = await httpGet(`${baseUrl}/icon.svg`);
+    assert.equal(rSvg.status, 200);
+    assertBaseHeaders(rSvg.headers, '/icon.svg');
+    assert.ok(rSvg.headers['content-security-policy'].includes("default-src 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes('sandbox'));
+    assert.ok(rSvg.headers.etag);
+
+    const rSvg304 = await httpGet(`${baseUrl}/icon.svg`, { 'If-None-Match': rSvg.headers.etag });
+    assert.equal(rSvg304.status, 304);
+    assertBaseHeaders(rSvg304.headers, '/icon.svg 304');
+    assert.ok(rSvg304.headers['content-security-policy'].includes("default-src 'none'"));
+
+    // 5. Static WebP asset includes baseline headers on both 200 and 304 while preserving ETag & Cache-Control
+    const rHero = await httpGet(`${baseUrl}/hero.webp`);
+    assert.equal(rHero.status, 200);
+    assertBaseHeaders(rHero.headers, '/hero.webp');
+    assert.match(rHero.headers['cache-control'], /immutable/);
+    assert.ok(rHero.headers.etag);
+
+    const rHero304 = await httpGet(`${baseUrl}/hero.webp`, { 'If-None-Match': rHero.headers.etag });
+    assert.equal(rHero304.status, 304);
+    assertBaseHeaders(rHero304.headers, '/hero.webp 304');
+    assert.equal(rHero304.headers.etag, rHero.headers.etag);
+
+    // 6. 404 and 500 error responses include baseline security headers
+    const r404 = await httpGet(`${baseUrl}/nonexistent-route`);
+    assert.equal(r404.status, 404);
+    assertBaseHeaders(r404.headers, '404');
+
+    const r500 = await httpGet(`${missingBaseUrl}/`);
+    assert.equal(r500.status, 500);
+    assertBaseHeaders(r500.headers, '500');
+
+    // 7. Conditional HSTS via X-Forwarded-Proto: https and via encrypted socket
+    const rHttps = await httpGet(`${baseUrl}/`, { 'X-Forwarded-Proto': 'https' });
+    assert.equal(rHttps.status, 200);
+    assert.equal(rHttps.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const rHttpsApi = await httpGet(`${baseUrl}/api/config`, { 'X-Forwarded-Proto': 'https, http' });
+    assert.equal(rHttpsApi.status, 200);
+    assert.equal(rHttpsApi.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    // Direct TLS socket.encrypted check via request listener
+    const directTlsHeaders = await new Promise((resolve) => {
+      const fn = app.server.listeners('request')[0];
+      fn({ url: '/api/config', method: 'GET', headers: {}, socket: { encrypted: true } }, {
+        writeHead(_sc, h) { resolve(h); },
+        end() {}
+      });
+    });
+    assert.equal(directTlsHeaders['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains');
+  } finally {
+    app.server.closeAllConnections();
+    appWithSupabase.server.closeAllConnections();
+    appMissingHtml.server.closeAllConnections();
+    await Promise.all([app.close(), appWithSupabase.close(), appMissingHtml.close()]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 // PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
 test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey and useServiceRole fails closed when unset', async () => {
   const http = require('node:http');
