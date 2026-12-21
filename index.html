@@ -145,7 +145,9 @@
     #countdownBanner { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: #f5c518; text-shadow: 0 6px 22px rgba(0, 0, 0, 0.9); pointer-events: none; z-index: 25; display: none; }
     #steeringZone { position: fixed; left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; height: 68vh; height: 68dvh; z-index: 30; touch-action: none; }
     #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.2; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
-    #steeringWheel.held { opacity: 0.6; }
+    #steeringWheel.held { opacity: 0.78; }
+    #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
+    #steeringWheel.held #wheelThumbNub { opacity: 1; }
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: #ffffff; background-color: rgba(15, 23, 42, 0.78); background-image: linear-gradient(180deg, rgba(51, 65, 85, 0.78) 0%, rgba(30, 41, 59, 0.80) 50%, rgba(15, 23, 42, 0.84) 100%); border: 3px solid #cbd5e1; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.25), 0 8px 18px rgba(0, 0, 0, 0.75); letter-spacing: 1px; }
     #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.5px; }
     #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
@@ -419,16 +421,24 @@
         <linearGradient id="spokeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stop-color="#cbd5e1"/><stop offset="50%" stop-color="#64748b"/><stop offset="100%" stop-color="#1e293b"/>
         </linearGradient>
+        <radialGradient id="nubGrad" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stop-color="rgba(255,255,255,0.88)"/><stop offset="55%" stop-color="rgba(226,232,240,0.48)"/><stop offset="100%" stop-color="rgba(148,163,184,0.28)"/>
+        </radialGradient>
       </defs>
       <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="15"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
-      <circle cx="80" cy="80" r="8" fill="#334155"/>
+      <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
+      <circle cx="80" cy="80" r="6" fill="#334155"/>
       <g id="wheelRotor" transform="rotate(0 80 80)">
         <polygon points="155,80 126,67 126,93" fill="#f5c518" stroke="#090d16" stroke-width="2.5"/>
         <rect x="131" y="73.5" width="19" height="13" rx="3" fill="#f5c518" stroke="#090d16" stroke-width="1.5"/>
+      </g>
+      <g id="wheelThumbNub" transform="translate(0 0)">
+        <circle cx="80" cy="80" r="19" fill="url(#nubGrad)" stroke="rgba(248,250,252,0.9)" stroke-width="2.5"/>
+        <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
@@ -657,7 +667,9 @@
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
+      const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null;
+      let steeringOriginX = null, steeringOriginY = null;
       let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
       const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
 
@@ -668,7 +680,7 @@
       const hostLobbyControls = $('hostLobbyControls'), guestLobbyNotice = $('guestLobbyNotice');
       const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
-      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), gasPedal = $('gasPedal');
+      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
@@ -2236,20 +2248,77 @@
 
       // Steering & Gas input (send only on change + 4 Hz keepalive)
       function updateWheelVisual() { wheelRotor.setAttribute('transform', `rotate(${(steeringHeading * 180) / Math.PI} 80 80)`); }
+      function setThumbNubOffset(nx, ny) {
+        if (wheelThumbNub) wheelThumbNub.setAttribute('transform', `translate(${nx.toFixed(2)} ${ny.toFixed(2)})`);
+      }
+      function positionFloatingWheel(cx, cy) {
+        const wheelRect = steeringWheel.getBoundingClientRect();
+        const wheelSize = wheelRect.width > 0 ? wheelRect.width : 140;
+        const half = wheelSize / 2, margin = 8;
+        const maxX = Math.max(half + margin, window.innerWidth - half - margin);
+        const maxY = Math.max(half + margin, window.innerHeight - half - margin);
+        const clampedX = Math.min(maxX, Math.max(half + margin, cx));
+        const clampedY = Math.min(maxY, Math.max(half + margin, cy));
+        steeringWheel.style.left = `${(clampedX - half).toFixed(1)}px`;
+        steeringWheel.style.top = `${(clampedY - half).toFixed(1)}px`;
+        steeringWheel.style.bottom = 'auto';
+      }
+      function resetSteeringInput() {
+        const activePointerId = steeringPointerId;
+        steeringPointerId = null;
+        steeringOriginX = null;
+        steeringOriginY = null;
+        steeringWheel.classList.remove('held');
+        steeringWheel.style.left = '';
+        steeringWheel.style.top = '';
+        steeringWheel.style.bottom = '';
+        setThumbNubOffset(0, 0);
+        if (activePointerId !== null && typeof steeringZone.releasePointerCapture === 'function') {
+          try {
+            if (typeof steeringZone.hasPointerCapture !== 'function' || steeringZone.hasPointerCapture(activePointerId)) {
+              steeringZone.releasePointerCapture(activePointerId);
+            }
+          } catch {}
+        }
+      }
       function updateSteeringFromClientPoint(cx, cy) {
-        const r = steeringWheel.getBoundingClientRect(), dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
-        if (dx * dx + dy * dy > 1) { steeringHeading = Math.atan2(dy, dx); updateWheelVisual(); }
+        if (steeringOriginX === null || steeringOriginY === null) return;
+        const dx = cx - steeringOriginX, dy = cy - steeringOriginY;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= STEERING_DEADZONE_SQ) {
+          setThumbNubOffset(0, 0);
+          return;
+        }
+        const dist = Math.sqrt(distSq);
+        steeringHeading = Math.atan2(dy, dx);
+        updateWheelVisual();
+        const wheelRect = steeringWheel.getBoundingClientRect();
+        const wheelSize = wheelRect.width > 0 ? wheelRect.width : 140;
+        const svgScale = 160 / wheelSize;
+        const maxClientDist = STEERING_NUB_MAX_SVG / svgScale;
+        const clampedDist = Math.min(dist, maxClientDist);
+        setThumbNubOffset((dx / dist) * clampedDist * svgScale, (dy / dist) * clampedDist * svgScale);
       }
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
-        e.preventDefault(); steeringPointerId = e.pointerId; steeringWheel.classList.add('held');
+        e.preventDefault();
+        steeringPointerId = e.pointerId;
+        steeringOriginX = e.clientX;
+        steeringOriginY = e.clientY;
+        steeringWheel.classList.add('held');
+        positionFloatingWheel(e.clientX, e.clientY);
+        setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
-        updateSteeringFromClientPoint(e.clientX, e.clientY);
       });
       steeringZone.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) { e.preventDefault(); updateSteeringFromClientPoint(e.clientX, e.clientY); } });
-      const endSteering = (e) => { if (e.pointerId === steeringPointerId) { steeringPointerId = null; steeringWheel.classList.remove('held'); } };
+      const endSteering = (e) => { if (e.pointerId === steeringPointerId) resetSteeringInput(); };
       steeringZone.addEventListener('pointerup', endSteering);
       steeringZone.addEventListener('pointercancel', endSteering);
+      steeringZone.addEventListener('lostpointercapture', (e) => {
+        if (steeringPointerId !== null && (e.pointerId === undefined || e.pointerId === steeringPointerId)) {
+          resetSteeringInput();
+        }
+      });
       window.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) updateSteeringFromClientPoint(e.clientX, e.clientY); });
       window.addEventListener('pointerup', endSteering);
       window.addEventListener('pointercancel', endSteering);
@@ -2266,6 +2335,7 @@
         gasButtonKeyHeld = false;
         gasPointerIds.clear();
         updateGasVisual();
+        resetSteeringInput();
       }
       function isTextInputFocused(target) {
         const el = target || document.activeElement;
@@ -2342,6 +2412,7 @@
         else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
       });
       window.addEventListener('blur', clearDrivingInputs);
+      document.addEventListener('visibilitychange', () => { if (document.hidden) clearDrivingInputs(); });
 
       setInterval(() => {
         if (!serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
