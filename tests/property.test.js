@@ -2395,3 +2395,127 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.ok(!startLightsMarkup.includes('sr-only'), '#startLights must not hide #startLightsLabel with .sr-only');
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
 });
+
+// PROP-22 (security): WebSocket upgrade Origin header validation against Host and ALLOWED_ORIGINS
+test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host and ALLOWED_ORIGINS', async () => {
+  // 1. Unit checks for parseAllowedOrigins & isWebSocketOriginAllowed
+  const parsedAllowed = srv.parseAllowedOrigins('https://Race.Example.com:443, http://localhost:3000, *, not-a-url, ftp://bad.example, https://with-path.example/x');
+  assert.deepEqual([...parsedAllowed].sort(), ['http://localhost:3000', 'https://race.example.com']);
+  assert.equal(srv.parseAllowedOrigins('').size, 0);
+  assert.equal(srv.parseAllowedOrigins(undefined).size, 0);
+
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000', host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://example.com', host: 'EXAMPLE.COM:443' } }, new Set()), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://race.example.com', host: 'internal:8080' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://untrusted.example', host: '127.0.0.1:3000', 'x-forwarded-host': 'untrusted.example' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'null', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: '', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'file:///tmp/index.html', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://user:pass@127.0.0.1:3000', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000/path', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000' } }, new Set()), false);
+
+  const expectAccepted = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, headers ? { headers } : undefined);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('unexpected-response', (_req, res) => {
+      reject(new Error(`Expected upgrade accepted, got HTTP ${res.statusCode}`));
+    });
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  const expectRejected403 = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers });
+    let gotStatus = null;
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ type: 'join', name: 'origin-check-probe' }));
+      ws.close();
+      reject(new Error(`Expected HTTP 403 rejection for Origin=${JSON.stringify(headers.Origin)}, but connection opened`));
+    });
+    ws.on('unexpected-response', (_req, res) => {
+      gotStatus = res.statusCode;
+      res.resume();
+      ws.terminate();
+      resolve(gotStatus);
+    });
+    ws.on('error', (err) => {
+      if (gotStatus === null) reject(err);
+    });
+  });
+
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  // 2. Default server (no ALLOWED_ORIGINS): same-origin & missing Origin accepted, cross-origin/invalid rejected with 403
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    for (const badOrigin of [
+      'https://untrusted.example',
+      `http://127.0.0.1:${port + 1}`,
+      'null',
+      '',
+      'not-a-url',
+      'file:///tmp/exploit.html',
+      `http://127.0.0.1:${port}/evil`
+    ]) {
+      const status = await expectRejected403(port, { Origin: badOrigin });
+      assert.equal(status, 403, `Expected 403 for Origin=${JSON.stringify(badOrigin)}, got ${status}`);
+    }
+    assert.equal(app.wss.clients.size, 0, 'Rejected upgrades must not leave active WS clients');
+    assert.equal(app.engine.getState().players.length, 0, 'Rejected upgrades must not create players');
+
+    const sameOrigin = await expectAccepted(port, { Origin: `http://127.0.0.1:${port}` });
+    try {
+      sameOrigin.ws.send(JSON.stringify({ type: 'join', name: 'SameOrigin' }));
+      const w = await waitFor(sameOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'SameOrigin');
+    } finally {
+      sameOrigin.ws.close();
+    }
+
+    const noOrigin = await expectAccepted(port);
+    try {
+      noOrigin.ws.send(JSON.stringify({ type: 'join', name: 'NoOrigin' }));
+      const w = await waitFor(noOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'NoOrigin');
+    } finally {
+      noOrigin.ws.close();
+    }
+  } finally {
+    await app.close();
+  }
+
+  // 3. Server with ALLOWED_ORIGINS allowlist
+  const appAllow = srv.createAppServer(undefined, {
+    ALLOWED_ORIGINS: 'https://race.example.com, https://staging.example.com:8443'
+  });
+  await new Promise((resolve) => appAllow.server.listen(0, '127.0.0.1', resolve));
+  const allowPort = appAllow.server.address().port;
+  try {
+    const allowed1 = await expectAccepted(allowPort, { Origin: 'https://race.example.com' });
+    allowed1.ws.close();
+
+    const allowed2 = await expectAccepted(allowPort, { Origin: 'https://staging.example.com:8443' });
+    allowed2.ws.close();
+
+    const sameOrigin = await expectAccepted(allowPort, { Origin: `http://127.0.0.1:${allowPort}` });
+    sameOrigin.ws.close();
+
+    const rejected = await expectRejected403(allowPort, { Origin: 'https://untrusted.example' });
+    assert.equal(rejected, 403);
+  } finally {
+    await appAllow.close();
+  }
+});
