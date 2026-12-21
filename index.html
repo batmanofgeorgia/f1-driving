@@ -136,15 +136,18 @@
     #leaderboard { position: fixed; top: 92px; right: 8px; width: 152px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
     #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-    #startLights { position: fixed; top: 30%; left: 50%; transform: translate(-50%, -50%); display: none; gap: 10px; pointer-events: none; z-index: 25; }
-    #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #334155; border: 2px solid rgba(255, 255, 255, 0.35); }
-    #startLights .light.on { background: #e11d2e; box-shadow: 0 0 18px rgba(225, 29, 46, 0.9); }
+    #startLights { position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
+    #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
+    #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
+    #startLights .light.on { background: #ff4d5a; border: 3px solid #ffffff; box-shadow: 0 0 16px rgba(255, 77, 90, 0.85); }
+    #startLightsLabel { font-size: 13px; font-weight: 800; color: #f8fafc; letter-spacing: 0.3px; line-height: 1.2; text-align: center; }
     #countdownBanner { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: #f5c518; text-shadow: 0 6px 22px rgba(0, 0, 0, 0.9); pointer-events: none; z-index: 25; display: none; }
     #steeringZone { position: fixed; left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; height: 68vh; z-index: 30; touch-action: none; }
     #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.2; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
     #steeringWheel.held { opacity: 0.6; }
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: #ffffff; background-color: rgba(15, 23, 42, 0.78); background-image: linear-gradient(180deg, rgba(51, 65, 85, 0.78) 0%, rgba(30, 41, 59, 0.80) 50%, rgba(15, 23, 42, 0.84) 100%); border: 3px solid #cbd5e1; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.25), 0 8px 18px rgba(0, 0, 0, 0.75); letter-spacing: 1px; }
     #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.5px; }
+    #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.88); background-image: linear-gradient(180deg, rgba(22, 101, 52, 0.88) 0%, rgba(15, 23, 42, 0.90) 100%); border-color: #22c55e; }
     .results-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
     .result-row { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
@@ -223,6 +226,12 @@
             <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
             <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
           </div>
+        </div>
+        <div class="guest-only" style="display:none;">
+          <label class="checkbox-row">
+            <input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>
+            <span>Povolit klávesové zkratky WASD během závodu</span>
+          </label>
         </div>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
         <div id="guestLobbyNotice" style="text-align:center; font-size:12.5px; color:#94a3b8; display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
@@ -310,6 +319,10 @@
           <input type="checkbox" id="fpsToggleInput">
           <span>Zobrazovat FPS a stavy/s během závodu</span>
         </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>
+          <span>Povolit klávesové zkratky WASD během závodu</span>
+        </label>
       </div>
 
       <!-- TAB 3: TRATĚ (host-only) -->
@@ -392,7 +405,7 @@
     </div>
     <canvas id="minimapCanvas" width="160" height="90" role="img" aria-label="Minimapa tratě a polohy vozů"></canvas>
     <div id="leaderboard" role="region" aria-label="Pořadí jezdců"></div>
-    <div id="startLights" role="status" aria-live="polite"><span id="startLightsLabel" class="sr-only"></span><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div><div class="light" aria-hidden="true"></div></div>
+    <div id="startLights" role="status" aria-live="polite"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
     <div id="countdownBanner" role="status" aria-live="polite"></div>
     <div id="steeringZone" aria-hidden="true"></div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
@@ -718,6 +731,30 @@
         showFpsDebug = Boolean(e.target.checked);
         $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
       });
+
+      const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';
+      let wasdShortcutsEnabled = true;
+      try {
+        const storedWasd = localStorage.getItem(WASD_SHORTCUTS_KEY);
+        if (storedWasd === 'false') wasdShortcutsEnabled = false;
+        else if (storedWasd === 'true') wasdShortcutsEnabled = true;
+      } catch {}
+
+      function applyWasdShortcutsPref(persist = false) {
+        document.querySelectorAll('.wasd-toggle-input').forEach(cb => {
+          cb.checked = wasdShortcutsEnabled;
+        });
+        if (screens.race) screens.race.classList.toggle('wasd-disabled', !wasdShortcutsEnabled);
+        if (!wasdShortcutsEnabled) clearDrivingInputs();
+        if (persist) {
+          try { localStorage.setItem(WASD_SHORTCUTS_KEY, String(wasdShortcutsEnabled)); } catch {}
+        }
+      }
+      document.querySelectorAll('.wasd-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
+        wasdShortcutsEnabled = Boolean(e.target.checked);
+        applyWasdShortcutsPref(true);
+      }));
+      applyWasdShortcutsPref(false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
@@ -1631,6 +1668,7 @@
         syncSeg('.weather-btn', b => b.dataset.weather === (lobbyState.weather || 'sunny'), () => !isHost);
         syncSeg('.biome-btn', b => b.dataset.biome === (lobbyState.biome || 'europe'), () => !isHost);
         syncSeg('.sound-preset-btn', b => b.dataset.soundPreset === soundPreset, () => false);
+        document.querySelectorAll('.wasd-toggle-input').forEach(cb => { cb.checked = wasdShortcutsEnabled; });
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
 
@@ -2151,9 +2189,14 @@
         return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
       }
       function getDrivingAction(e) {
-        if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') return 'left';
-        if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') return 'right';
-        if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') return 'up';
+        if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') return 'left';
+        if (e.code === 'ArrowRight' || e.key === 'ArrowRight') return 'right';
+        if (e.code === 'ArrowUp' || e.code === 'Space' || e.key === 'ArrowUp' || e.key === ' ') return 'up';
+        if (wasdShortcutsEnabled) {
+          if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A') return 'left';
+          if (e.code === 'KeyD' || e.key === 'd' || e.key === 'D') return 'right';
+          if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W') return 'up';
+        }
         return null;
       }
       gasPedal.addEventListener('pointerdown', (e) => {
