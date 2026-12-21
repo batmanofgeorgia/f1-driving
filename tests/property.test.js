@@ -1973,6 +1973,164 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
+test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey and useServiceRole fails closed when unset', async () => {
+  const http = require('node:http');
+  const ANON_KEY = 'anon-inert-marker-key';
+  const SERVICE_KEY = 'service-role-inert-marker-key';
+  const VALID_USER_TOKEN = 'valid-user-jwt-marker';
+  const EXPIRED_USER_TOKEN = 'expired-user-jwt-marker';
+  const PUBLIC_TRACK_ID = '00000000-0000-4000-8000-000000000042';
+  const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+  const restRequests = [];
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      if (req.headers.authorization === `Bearer ${VALID_USER_TOKEN}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: USER_ID, email: 'racer@example.com', user_metadata: { full_name: 'Racer' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_token' }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      restRequests.push({
+        method: req.method,
+        search: u.search,
+        apikey: req.headers.apikey,
+        authorization: req.headers.authorization
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        {
+          id: PUBLIC_TRACK_ID,
+          owner_id: USER_ID,
+          owner_name: 'Racer',
+          name: 'Public Circuit',
+          map_size: 'standard',
+          biome: 'europe',
+          length: 1200,
+          is_public: true,
+          created_at: '2026-01-01T00:00:00.000Z',
+          points: [{ x: 100, y: 100 }]
+        }
+      ]));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockSb.address().port;
+  const mockUrl = `http://127.0.0.1:${mockPort}`;
+
+  const appWithServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+  });
+  await new Promise((resolve) => appWithServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appPort = appWithServiceKey.server.address().port;
+
+  const appWithoutServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY
+  });
+  await new Promise((resolve) => appWithoutServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appNoSvcPort = appWithoutServiceKey.server.address().port;
+
+  try {
+    // 1. Unauthenticated GET /api/tracks uses SUPABASE_ANON_KEY in both apikey and Authorization
+    restRequests.length = 0;
+    const unauthRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, { method: 'GET' });
+    assert.equal(unauthRes.status, 200);
+    const unauthData = await unauthRes.json();
+    assert.equal(unauthData.publicTracks.length, 1);
+    assert.equal(unauthData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 2. Unauthenticated GET /api/tracks/:id also uses SUPABASE_ANON_KEY
+    restRequests.length = 0;
+    const unauthByIdRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks/${PUBLIC_TRACK_ID}`, { method: 'GET' });
+    assert.equal(unauthByIdRes.status, 200);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 3. Expired/invalid Bearer token falls back to SUPABASE_ANON_KEY so public gallery still loads
+    restRequests.length = 0;
+    const expiredRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${EXPIRED_USER_TOKEN}` }
+    });
+    assert.equal(expiredRes.status, 200);
+    const expiredData = await expiredRes.json();
+    assert.equal(expiredData.publicTracks.length, 1);
+    assert.equal(expiredData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 4. Valid user Bearer token passes anonKey as apikey and user JWT as Authorization
+    restRequests.length = 0;
+    const authRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${VALID_USER_TOKEN}` }
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(restRequests.length, 2);
+    for (const req of restRequests) {
+      assert.equal(req.apikey, ANON_KEY);
+      assert.equal(req.authorization, `Bearer ${VALID_USER_TOKEN}`);
+    }
+
+    // 5. Unauthenticated GET /api/tracks works when SUPABASE_SERVICE_ROLE_KEY is unset
+    restRequests.length = 0;
+    const noSvcRes = await fetch(`http://127.0.0.1:${appNoSvcPort}/api/tracks`, { method: 'GET' });
+    assert.equal(noSvcRes.status, 200);
+    assert.equal((await noSvcRes.json()).publicTracks.length, 1);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 6. Explicit useServiceRole: true uses service key when set and fails closed when unset
+    restRequests.length = 0;
+    const sbWithSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+    });
+    await sbWithSvc.rest('tracks?is_public=eq.true', { useServiceRole: true });
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, SERVICE_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${SERVICE_KEY}`);
+
+    restRequests.length = 0;
+    const sbWithoutSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY
+    });
+    await assert.rejects(
+      () => sbWithoutSvc.rest('tracks?is_public=eq.true', { useServiceRole: true }),
+      /service role/i
+    );
+    assert.equal(restRequests.length, 0, 'Fail-closed useServiceRole must not issue upstream HTTP request');
+  } finally {
+    appWithServiceKey.server.closeAllConnections();
+    appWithoutServiceKey.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await appWithServiceKey.close();
+    await appWithoutServiceKey.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-23 (a11y): Visible #favTrackName label, #lobbyTrackCanvas text alternatives & dynamic updates, and QR SVG title ordering
 test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for canvas preview and QR SVG', () => {
   const vm = require('vm');
@@ -2306,4 +2464,3 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'document visibilitychange when hidden must call clearDrivingInputs()'
   );
 });
-
