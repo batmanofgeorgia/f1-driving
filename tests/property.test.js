@@ -1973,6 +1973,310 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-22 (security): Centralized HTTP security headers, strict HTML CSP with SHA-256 hashes, SVG sandbox CSP, and conditional HSTS
+test('PROP-22 [security]: HTTP responses include centralized security headers, strict HTML CSP, SVG sandbox CSP, and conditional HSTS', async () => {
+  const crypto = require('node:crypto');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-sec-headers-'));
+
+  const app = srv.createAppServer();
+  const appWithSupabase = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'https://demo-project.supabase.co/',
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  });
+  const appMissingHtml = srv.createAppServer([path.join(tmpDir, 'missing.html')]);
+
+  await Promise.all([
+    new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appWithSupabase.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appMissingHtml.server.listen(0, '127.0.0.1', resolve))
+  ]);
+
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const sbBaseUrl = `http://127.0.0.1:${appWithSupabase.server.address().port}`;
+  const missingBaseUrl = `http://127.0.0.1:${appMissingHtml.server.address().port}`;
+
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const assertBaseHeaders = (headers, label) => {
+    assert.equal(headers['x-content-type-options'], 'nosniff', `${label}: X-Content-Type-Options`);
+    assert.equal(headers['x-frame-options'], 'DENY', `${label}: X-Frame-Options`);
+    assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy`);
+  };
+
+  try {
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
+    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
+    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
+    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
+
+    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+      const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+      assert.equal(r.status, 200);
+      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
+      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+
+      const csp = r.headers['content-security-policy'];
+      assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
+      assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
+      assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
+      assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
+      assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
+      assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
+      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
+      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
+      const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
+      assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+    }
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    const rSbHtml = await httpGet(`${sbBaseUrl}/`);
+    assert.equal(rSbHtml.status, 200);
+    assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.ok(
+      rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
+      'CSP connect-src must include configured Supabase origin'
+    );
+
+    // 3. API JSON responses (200 /api/config and 503 /api/tracks when Supabase disabled)
+    for (const [apiPath, expectedStatus] of [['/api/config', 200], ['/api/tracks', 503]]) {
+      const rApi = await httpGet(`${baseUrl}${apiPath}`);
+      assert.equal(rApi.status, expectedStatus);
+      assertBaseHeaders(rApi.headers, apiPath);
+      assert.equal(rApi.headers['cache-control'], 'no-store');
+      assert.equal(rApi.headers['strict-transport-security'], undefined);
+    }
+
+    // 4. /icon.svg includes baseline headers + restrictive SVG CSP on both 200 and 304
+    const rSvg = await httpGet(`${baseUrl}/icon.svg`);
+    assert.equal(rSvg.status, 200);
+    assertBaseHeaders(rSvg.headers, '/icon.svg');
+    assert.ok(rSvg.headers['content-security-policy'].includes("default-src 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes('sandbox'));
+    assert.ok(rSvg.headers.etag);
+
+    const rSvg304 = await httpGet(`${baseUrl}/icon.svg`, { 'If-None-Match': rSvg.headers.etag });
+    assert.equal(rSvg304.status, 304);
+    assertBaseHeaders(rSvg304.headers, '/icon.svg 304');
+    assert.ok(rSvg304.headers['content-security-policy'].includes("default-src 'none'"));
+
+    // 5. Static WebP asset includes baseline headers on both 200 and 304 while preserving ETag & Cache-Control
+    const rHero = await httpGet(`${baseUrl}/hero.webp`);
+    assert.equal(rHero.status, 200);
+    assertBaseHeaders(rHero.headers, '/hero.webp');
+    assert.match(rHero.headers['cache-control'], /immutable/);
+    assert.ok(rHero.headers.etag);
+
+    const rHero304 = await httpGet(`${baseUrl}/hero.webp`, { 'If-None-Match': rHero.headers.etag });
+    assert.equal(rHero304.status, 304);
+    assertBaseHeaders(rHero304.headers, '/hero.webp 304');
+    assert.equal(rHero304.headers.etag, rHero.headers.etag);
+
+    // 6. 404 and 500 error responses include baseline security headers
+    const r404 = await httpGet(`${baseUrl}/nonexistent-route`);
+    assert.equal(r404.status, 404);
+    assertBaseHeaders(r404.headers, '404');
+
+    const r500 = await httpGet(`${missingBaseUrl}/`);
+    assert.equal(r500.status, 500);
+    assertBaseHeaders(r500.headers, '500');
+
+    // 7. Conditional HSTS via X-Forwarded-Proto: https and via encrypted socket
+    const rHttps = await httpGet(`${baseUrl}/`, { 'X-Forwarded-Proto': 'https' });
+    assert.equal(rHttps.status, 200);
+    assert.equal(rHttps.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const rHttpsApi = await httpGet(`${baseUrl}/api/config`, { 'X-Forwarded-Proto': 'https, http' });
+    assert.equal(rHttpsApi.status, 200);
+    assert.equal(rHttpsApi.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    // Direct TLS socket.encrypted check via request listener
+    const directTlsHeaders = await new Promise((resolve) => {
+      const fn = app.server.listeners('request')[0];
+      fn({ url: '/api/config', method: 'GET', headers: {}, socket: { encrypted: true } }, {
+        writeHead(_sc, h) { resolve(h); },
+        end() {}
+      });
+    });
+    assert.equal(directTlsHeaders['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains');
+  } finally {
+    app.server.closeAllConnections();
+    appWithSupabase.server.closeAllConnections();
+    appMissingHtml.server.closeAllConnections();
+    await Promise.all([app.close(), appWithSupabase.close(), appMissingHtml.close()]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
+test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey and useServiceRole fails closed when unset', async () => {
+  const http = require('node:http');
+  const ANON_KEY = 'anon-inert-marker-key';
+  const SERVICE_KEY = 'service-role-inert-marker-key';
+  const VALID_USER_TOKEN = 'valid-user-jwt-marker';
+  const EXPIRED_USER_TOKEN = 'expired-user-jwt-marker';
+  const PUBLIC_TRACK_ID = '00000000-0000-4000-8000-000000000042';
+  const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+  const restRequests = [];
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      if (req.headers.authorization === `Bearer ${VALID_USER_TOKEN}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: USER_ID, email: 'racer@example.com', user_metadata: { full_name: 'Racer' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_token' }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      restRequests.push({
+        method: req.method,
+        search: u.search,
+        apikey: req.headers.apikey,
+        authorization: req.headers.authorization
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        {
+          id: PUBLIC_TRACK_ID,
+          owner_id: USER_ID,
+          owner_name: 'Racer',
+          name: 'Public Circuit',
+          map_size: 'standard',
+          biome: 'europe',
+          length: 1200,
+          is_public: true,
+          created_at: '2026-01-01T00:00:00.000Z',
+          points: [{ x: 100, y: 100 }]
+        }
+      ]));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockSb.address().port;
+  const mockUrl = `http://127.0.0.1:${mockPort}`;
+
+  const appWithServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+  });
+  await new Promise((resolve) => appWithServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appPort = appWithServiceKey.server.address().port;
+
+  const appWithoutServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY
+  });
+  await new Promise((resolve) => appWithoutServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appNoSvcPort = appWithoutServiceKey.server.address().port;
+
+  try {
+    // 1. Unauthenticated GET /api/tracks uses SUPABASE_ANON_KEY in both apikey and Authorization
+    restRequests.length = 0;
+    const unauthRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, { method: 'GET' });
+    assert.equal(unauthRes.status, 200);
+    const unauthData = await unauthRes.json();
+    assert.equal(unauthData.publicTracks.length, 1);
+    assert.equal(unauthData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 2. Unauthenticated GET /api/tracks/:id also uses SUPABASE_ANON_KEY
+    restRequests.length = 0;
+    const unauthByIdRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks/${PUBLIC_TRACK_ID}`, { method: 'GET' });
+    assert.equal(unauthByIdRes.status, 200);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 3. Expired/invalid Bearer token falls back to SUPABASE_ANON_KEY so public gallery still loads
+    restRequests.length = 0;
+    const expiredRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${EXPIRED_USER_TOKEN}` }
+    });
+    assert.equal(expiredRes.status, 200);
+    const expiredData = await expiredRes.json();
+    assert.equal(expiredData.publicTracks.length, 1);
+    assert.equal(expiredData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 4. Valid user Bearer token passes anonKey as apikey and user JWT as Authorization
+    restRequests.length = 0;
+    const authRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${VALID_USER_TOKEN}` }
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(restRequests.length, 2);
+    for (const req of restRequests) {
+      assert.equal(req.apikey, ANON_KEY);
+      assert.equal(req.authorization, `Bearer ${VALID_USER_TOKEN}`);
+    }
+
+    // 5. Unauthenticated GET /api/tracks works when SUPABASE_SERVICE_ROLE_KEY is unset
+    restRequests.length = 0;
+    const noSvcRes = await fetch(`http://127.0.0.1:${appNoSvcPort}/api/tracks`, { method: 'GET' });
+    assert.equal(noSvcRes.status, 200);
+    assert.equal((await noSvcRes.json()).publicTracks.length, 1);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 6. Explicit useServiceRole: true uses service key when set and fails closed when unset
+    restRequests.length = 0;
+    const sbWithSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+    });
+    await sbWithSvc.rest('tracks?is_public=eq.true', { useServiceRole: true });
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, SERVICE_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${SERVICE_KEY}`);
+
+    restRequests.length = 0;
+    const sbWithoutSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY
+    });
+    await assert.rejects(
+      () => sbWithoutSvc.rest('tracks?is_public=eq.true', { useServiceRole: true }),
+      /service role/i
+    );
+    assert.equal(restRequests.length, 0, 'Fail-closed useServiceRole must not issue upstream HTTP request');
+  } finally {
+    appWithServiceKey.server.closeAllConnections();
+    appWithoutServiceKey.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await appWithServiceKey.close();
+    await appWithoutServiceKey.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-23 (a11y): Visible #favTrackName label, #lobbyTrackCanvas text alternatives & dynamic updates, and QR SVG title ordering
 test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for canvas preview and QR SVG', () => {
   const vm = require('vm');
@@ -2062,34 +2366,35 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
 });
 
-// PROP-24 (a11y): Semantic HUD alerts, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
-test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
+// PROP-24 (a11y): Centralized persistent SR announcers, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
+test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
+  const vm = require('vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Cross-screen banners have live region roles
-  for (const id of ['joinError', 'lobbyError', 'drawError']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
-      `#${id} must declare role="alert" and aria-live="assertive"`
-    );
-  }
+  // 1. Two persistent empty live regions directly inside <main> outside all .screen sections
+  const mainOpenMatch = INDEX_HTML.match(/<main>([\s\S]*?)<section\s+id="joinScreen"/);
+  assert.ok(mainOpenMatch, '<main> must open before #joinScreen');
+  const topMainMarkup = mainOpenMatch[1];
   assert.ok(
-    /<div\s+id="lobbyInfo"[^>]*role="status"[^>]*aria-live="polite"/.test(INDEX_HTML),
-    '#lobbyInfo must declare role="status" and aria-live="polite"'
+    topMainMarkup.includes('<div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>'),
+    '#srAlertAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="alert", aria-live="assertive", aria-atomic="true", and empty initial text'
+  );
+  assert.ok(
+    topMainMarkup.includes('<div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. Race HUD alerts live regions (assertive, polite, and off for high-frequency counters)
-  for (const id of ['hudOffWarn', 'hudExplodedWarn', 'hudReconnect']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
-      `#${id} must declare role="alert" and aria-live="assertive"`
-    );
-  }
-  for (const id of ['hudSlipBadge', 'hudQual', 'startLights', 'countdownBanner']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="status"[^>]*aria-live="polite"`).test(INDEX_HTML),
-      `#${id} must declare role="status" and aria-live="polite"`
-    );
+  // 2. None of the 11 visual-only display:none banners/HUD containers carry duplicate live-region roles
+  const visualOnlyIds = [
+    'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
+    'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
+    'hudReconnect', 'startLights', 'countdownBanner'
+  ];
+  for (const id of visualOnlyIds) {
+    const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `#${id} container must exist`);
+    assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
+    assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
   }
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
@@ -2101,6 +2406,83 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
     INDEX_HTML.includes('Startovní světla ${lightsOn} z 5'),
     'updateHUD must update #startLights accessible text on each light step'
   );
+
+  // 2b. All 11 status flows route through announceStatus and transition deduplication works in a vm sandbox
+  assert.match(INDEX_HTML, /function showBannerError[\s\S]*?announceStatus\(msg,\s*'assertive',\s*\{\s*repeat:\s*true\s*\}\)/, 'showBannerError must announce assertively with repeat: true');
+  assert.match(INDEX_HTML, /function showLobbyInfo[\s\S]*?announceStatus\(msg,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLobbyInfo must announce politely with repeat: true');
+  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must announce #hudReconnect assertively');
+  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(isOffNow \? 'MIMO TRAŤ' : '',\s*'assertive',\s*\{\s*key:\s*'hudOffWarn'\s*\}\)/, 'updateHUD must throttle #hudOffWarn to MIMO TRAŤ on entry');
+
+  const announceBlockMatch = INDEX_HTML.match(
+    /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(announceBlockMatch, 'announceStatus and resetHudAnnouncements helpers must exist');
+
+  const alertWrites = [];
+  const statusWrites = [];
+  let alertText = '';
+  let statusText = '';
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const makeAnnouncerNode = (writes, getText, setText) => ({
+    get textContent() { return getText(); },
+    set textContent(v) { const s = String(v); setText(s); writes.push(s); }
+  });
+  const announceSandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); }
+  };
+  const flushRaf = () => {
+    const callbacks = Array.from(rafQueue.values());
+    rafQueue.clear();
+    for (const cb of callbacks) cb();
+  };
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}; this.announceStatus = announceStatus; this.resetHudAnnouncements = resetHudAnnouncements;`,
+    announceSandbox
+  );
+
+  // Polite vs assertive routing and transition deduplication
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
+  assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
+  assert.equal(statusWrites.length, 1);
+  // Repeated 100 ms ticks while active must not re-announce
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), false);
+  assert.equal(statusWrites.length, 1);
+
+  // Assertive off-track entry, deduplication, reset, and re-entry clear+RAF re-announcement
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), true);
+  assert.equal(alertText, 'MIMO TRAŤ');
+  assert.equal(alertWrites.length, 1);
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), false);
+  assert.equal(alertWrites.length, 1);
+  // Leaving off-track resets key without mutating the live region
+  assert.equal(announceSandbox.announceStatus('', 'assertive', { key: 'hudOffWarn' }), false);
+  assert.equal(alertWrites.length, 1);
+  // Re-entering off-track with identical text clears node then writes on next animation frame
+  assert.equal(announceSandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), true);
+  assert.equal(alertText, '');
+  flushRaf();
+  assert.equal(alertText, 'MIMO TRAŤ');
+
+  // repeat: true always clears synchronously and writes on next animation frame
+  const prevAlertWrites = alertWrites.length;
+  assert.equal(announceSandbox.announceStatus('Neplatná trať.', 'assertive', { repeat: true }), true);
+  assert.equal(alertText, '');
+  assert.equal(alertWrites.length, prevAlertWrites + 1);
+  flushRaf();
+  assert.equal(alertText, 'Neplatná trať.');
+  assert.equal(alertWrites.length, prevAlertWrites + 2);
+
+  // resetHudAnnouncements clears HUD keys so next race announces fresh state
+  announceSandbox.resetHudAnnouncements();
+  assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
 
   // 3. Canvases, leaderboard, and decorative elements
   for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {
@@ -2170,7 +2552,6 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   );
 
   // Behavioral check: autoGasEnabled engages gasPressed only during active countdown/race and is preserved by clearDrivingInputs()
-  const vm = require('node:vm');
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(gasHelpersMatch, 'isRaceInputActive, updateGasVisual, and clearDrivingInputs must exist');
   const pedalClasses = new Set();
@@ -2317,5 +2698,545 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
 });
 
+// PROP-26 (a11y): #lobbyScreen reserves scroll-padding-bottom clearance for .sticky-footer (WCAG 2.2 SC 2.4.11)
+test('PROP-26 [a11y]: #lobbyScreen declares scroll-padding-bottom >= 84px alongside .sticky-footer', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
+  const stickyFooterMatch = styleBlock.match(/\.sticky-footer\s*\{([^}]*)\}/);
+  assert.ok(stickyFooterMatch, '.sticky-footer CSS rule must exist');
+  assert.ok(/position\s*:\s*sticky\b/.test(stickyFooterMatch[1]), '.sticky-footer must declare position: sticky');
 
+  const lobbyRules = [...styleBlock.matchAll(/#lobbyScreen(?:\.active)?\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(lobbyRules.length > 0, '#lobbyScreen CSS rule must exist');
+
+  const scrollPadMatch = lobbyRules
+    .map((rule) => rule.match(/scroll-padding-bottom\s*:\s*([^;]+)/))
+    .find(Boolean);
+  assert.ok(scrollPadMatch, '#lobbyScreen must declare scroll-padding-bottom');
+
+  const scrollPadValue = scrollPadMatch[1].trim();
+  const pxMatches = [...scrollPadValue.matchAll(/(\d+(?:\.\d+)?)px\b/g)].map((m) => Number(m[1]));
+  const maxPx = pxMatches.length ? Math.max(...pxMatches) : 0;
+  assert.ok(
+    maxPx >= 84,
+    `#lobbyScreen scroll-padding-bottom must reserve at least 84px for .sticky-footer clearance (found: ${scrollPadValue})`
+  );
+  assert.ok(
+    /env\(\s*safe-area-inset-bottom\b/.test(scrollPadValue),
+    `#lobbyScreen scroll-padding-bottom should account for env(safe-area-inset-bottom) (found: ${scrollPadValue})`
+  );
+});
+
+// PROP-22 (security): WebSocket upgrade Origin header validation against Host and ALLOWED_ORIGINS
+test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host and ALLOWED_ORIGINS', async () => {
+  // 1. Unit checks for parseAllowedOrigins & isWebSocketOriginAllowed
+  const parsedAllowed = srv.parseAllowedOrigins('https://Race.Example.com:443, http://localhost:3000, *, not-a-url, ftp://bad.example, https://with-path.example/x');
+  assert.deepEqual([...parsedAllowed].sort(), ['http://localhost:3000', 'https://race.example.com']);
+  assert.equal(srv.parseAllowedOrigins('').size, 0);
+  assert.equal(srv.parseAllowedOrigins(undefined).size, 0);
+
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000', host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://example.com', host: 'EXAMPLE.COM:443' } }, new Set()), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://race.example.com', host: 'internal:8080' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://untrusted.example', host: '127.0.0.1:3000', 'x-forwarded-host': 'untrusted.example' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'null', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: '', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'file:///tmp/index.html', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://user:pass@127.0.0.1:3000', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000/path', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000' } }, new Set()), false);
+
+  const expectAccepted = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, headers ? { headers } : undefined);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('unexpected-response', (_req, res) => {
+      reject(new Error(`Expected upgrade accepted, got HTTP ${res.statusCode}`));
+    });
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  const expectRejected403 = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers });
+    let gotStatus = null;
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ type: 'join', name: 'origin-check-probe' }));
+      ws.close();
+      reject(new Error(`Expected HTTP 403 rejection for Origin=${JSON.stringify(headers.Origin)}, but connection opened`));
+    });
+    ws.on('unexpected-response', (_req, res) => {
+      gotStatus = res.statusCode;
+      res.resume();
+      ws.terminate();
+      resolve(gotStatus);
+    });
+    ws.on('error', (err) => {
+      if (gotStatus === null) reject(err);
+    });
+  });
+
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  // 2. Default server (no ALLOWED_ORIGINS): same-origin & missing Origin accepted, cross-origin/invalid rejected with 403
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    for (const badOrigin of [
+      'https://untrusted.example',
+      `http://127.0.0.1:${port + 1}`,
+      'null',
+      '',
+      'not-a-url',
+      'file:///tmp/exploit.html',
+      `http://127.0.0.1:${port}/evil`
+    ]) {
+      const status = await expectRejected403(port, { Origin: badOrigin });
+      assert.equal(status, 403, `Expected 403 for Origin=${JSON.stringify(badOrigin)}, got ${status}`);
+    }
+    assert.equal(app.wss.clients.size, 0, 'Rejected upgrades must not leave active WS clients');
+    assert.equal(app.engine.getState().players.length, 0, 'Rejected upgrades must not create players');
+
+    const sameOrigin = await expectAccepted(port, { Origin: `http://127.0.0.1:${port}` });
+    try {
+      sameOrigin.ws.send(JSON.stringify({ type: 'join', name: 'SameOrigin' }));
+      const w = await waitFor(sameOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'SameOrigin');
+    } finally {
+      sameOrigin.ws.close();
+    }
+
+    const noOrigin = await expectAccepted(port);
+    try {
+      noOrigin.ws.send(JSON.stringify({ type: 'join', name: 'NoOrigin' }));
+      const w = await waitFor(noOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'NoOrigin');
+    } finally {
+      noOrigin.ws.close();
+    }
+  } finally {
+    await app.close();
+  }
+
+  // 3. Server with ALLOWED_ORIGINS allowlist
+  const appAllow = srv.createAppServer(undefined, {
+    ALLOWED_ORIGINS: 'https://race.example.com, https://staging.example.com:8443'
+  });
+  await new Promise((resolve) => appAllow.server.listen(0, '127.0.0.1', resolve));
+  const allowPort = appAllow.server.address().port;
+  try {
+    const allowed1 = await expectAccepted(allowPort, { Origin: 'https://race.example.com' });
+    allowed1.ws.close();
+
+    const allowed2 = await expectAccepted(allowPort, { Origin: 'https://staging.example.com:8443' });
+    allowed2.ws.close();
+
+    const sameOrigin = await expectAccepted(allowPort, { Origin: `http://127.0.0.1:${allowPort}` });
+    sameOrigin.ws.close();
+
+    const rejected = await expectRejected403(allowPort, { Origin: 'https://untrusted.example' });
+    assert.equal(rejected, 403);
+  } finally {
+    await appAllow.close();
+  }
+});
+
+// PROP-26: Guard track smoothing collapse, spatial grid capacity growth, and WebSocket draw error handling
+test('PROP-26 [stability]: Smoothing collapse returns clean validation error, spatial grid grows safely, and WS draw never crashes server', async () => {
+  const collapsePoints = Array.from({ length: 180 }, (_, i) => ({ x: 500, y: i % 2 === 0 ? 500 : 505 }));
+
+  // 1. Unit test: oscillating points that pass initial length (>=100) but collapse after 10 smoothing passes
+  for (const mapSize of ['standard', 'large']) {
+    const { w, h } = srv.MAP_SIZES[mapSize];
+    const res = srv.buildAndValidateTrackForWorld(collapsePoints, w, h);
+    assert.equal(res.ok, false, `Collapsed track must fail validation on ${mapSize}`);
+    assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
+    assert.ok(
+      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected MIN_TRACK_LENGTH error message, got: ${JSON.stringify(res.errors)}`
+    );
+  }
+
+  // 2. Unit test: spatial grid capacity growth when segments span > TRACK_N * 4 grid cells
+  const bigW = 40000, bigH = 40000;
+  const bigCircle = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.cos(a) * 15000, y: bigH / 2 + Math.sin(a) * 15000 };
+  });
+  const bigRes = srv.buildAndValidateTrackForWorld(bigCircle, bigW, bigH);
+  assert.equal(bigRes.ok, true, `Large-span valid track must succeed after spatial grid growth: ${JSON.stringify(bigRes.errors)}`);
+  assert.equal(bigRes.track.center.length, srv.TRACK_N);
+
+  const bigFig8 = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.sin(a) * 15000, y: bigH / 2 + Math.sin(2 * a) * 12000 };
+  });
+  const bigFig8Res = srv.buildAndValidateTrackForWorld(bigFig8, bigW, bigH);
+  assert.equal(bigFig8Res.ok, false, 'Large-span self-intersecting track must still be rejected');
+  assert.ok(bigFig8Res.errors.some(e => e.includes('kříží') || e.includes('blízko')));
+
+  // 3. Live WebSocket integration test: collapsed draw returns trackError, server stays alive & serves other clients
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const c1 = await connectWs();
+    const c2 = await connectWs();
+
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'verifier' }));
+    const w1 = await waitFor(c1.msgs, m => m.type === 'welcome');
+    assert.equal(w1.isHost, true);
+
+    c2.ws.send(JSON.stringify({ type: 'join', name: 'guest' }));
+    const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
+    assert.equal(w2.isHost, false);
+
+    // Send collapsing 180-point track
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
+    assert.ok(
+      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
+    );
+    assert.equal(app.engine.getState().trackData, null);
+
+    // Server must remain healthy and accept a valid track, broadcasting it to both clients
+    const validTrack = makeParametricTrack(makeRng(2525));
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
+    const t1 = await waitFor(c1.msgs, m => m.type === 'track');
+    const t2 = await waitFor(c2.msgs, m => m.type === 'track');
+    assert.equal(t1.center.length, srv.TRACK_N);
+    assert.equal(t2.center.length, srv.TRACK_N);
+
+    // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
+    for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
+      c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    }
+    const rateErr = await waitFor(
+      c1.msgs,
+      m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))
+    );
+    assert.ok(rateErr, 'Expected drawLimiter trackError on rapid draw burst');
+  } finally {
+    for (const ws of openSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    app.server.closeAllConnections();
+    await app.close();
+  }
+});
+
+// PROP-26 [perf]: Guard race-start track bakes with key and skid-mark dirty flag
+test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake once after skid marks, and rebake on key changes', () => {
+  const vm = require('node:vm');
+
+  // 1. Verify wiring in index.html
+  assert.match(
+    INDEX_HTML,
+    /let\s+bakedWorldCanvas\s*=\s*null,\s*bakedWorldKey\s*=\s*null,\s*bakedWorldDirty\s*=\s*false/,
+    'bakedWorldDirty must be declared beside bakedWorldCanvas and bakedWorldKey'
+  );
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!msg\.hasTrack\)\s*\{[^}]*bakedWorldDirty\s*=\s*false/,
+    'Track clear in lobby handler must reset bakedWorldDirty = false'
+  );
+  const raceMetaMatch = INDEX_HTML.match(/else if \(msg\.type === 'raceMeta'\) \{([\s\S]*?)\n\s*\} else if \(msg\.type === 'lobby'\)/);
+  assert.ok(raceMetaMatch, 'Could not locate raceMeta handler in index.html');
+  assert.ok(
+    raceMetaMatch[1].includes('ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false)'),
+    'raceMeta handler must guard track baking via ensureTrackBaked(..., false)'
+  );
+  assert.ok(
+    !raceMetaMatch[1].includes('bakeRealistic3DTrack('),
+    'raceMeta handler must not call bakeRealistic3DTrack directly'
+  );
+
+  const stateMatch = INDEX_HTML.match(/else if \(msg\.type === 'state'\) \{([\s\S]*?)if \(\(msg\.phase === 'countdown' \|\| msg\.phase === 'race'\)/);
+  assert.ok(stateMatch, 'Could not locate state handler bake section in index.html');
+  assert.ok(
+    stateMatch[1].includes('ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition)'),
+    'state handler must call ensureTrackBaked with isPhaseTransition as clearSkids'
+  );
+  assert.ok(
+    !stateMatch[1].includes('bakeRealistic3DTrack('),
+    'state handler must not call bakeRealistic3DTrack directly'
+  );
+
+  // 2. Extract actual ensureTrackBaked and paintSkidMark functions from index.html and run behavioral checks
+  const ensureStart = INDEX_HTML.indexOf('function ensureTrackBaked(');
+  const bakeStart = INDEX_HTML.indexOf('function bakeRealistic3DTrack(');
+  assert.ok(ensureStart !== -1 && bakeStart > ensureStart, 'Could not locate ensureTrackBaked in index.html');
+  const ensureCode = INDEX_HTML.slice(ensureStart, bakeStart);
+
+  const skidCode = '';
+
+  const bakeSnippet = INDEX_HTML.slice(bakeStart, bakeStart + 600);
+  assert.ok(bakeSnippet.includes('bakedWorldDirty = false;'), 'bakeRealistic3DTrack must reset bakedWorldDirty = false');
+
+  const mockCtx = { fillStyle: '', beginPath() {}, arc() {}, fill() {} };
+  const makeMockCanvas = (w, h) => ({ width: w, height: h, getContext: () => mockCtx });
+  const dummyTrack = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
+
+  const sandbox = {
+    Math,
+    TAU: Math.PI * 2,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    bakeCalls: [],
+    bakeRealistic3DTrack(td, weather, biome) {
+      const w = weather || 'sunny';
+      const b = biome || 'europe';
+      sandbox.bakedWorldCanvas = makeMockCanvas(sandbox.WORLD_W, sandbox.WORLD_H);
+      sandbox.bakedWorldKey = `${w}|${b}|${sandbox.WORLD_W}`;
+      sandbox.bakedWorldDirty = false;
+      sandbox.bakeCalls.push({ w, b, worldW: sandbox.WORLD_W });
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${ensureCode}\n${skidCode}\n;globalThis.__api = { ensureTrackBaked };`,
+    sandbox
+  );
+  const { ensureTrackBaked } = sandbox.__api;
+
+  // Lobby bakes track initially
+  sandbox.bakeRealistic3DTrack(dummyTrack, 'sunny', 'europe');
+  assert.equal(sandbox.bakeCalls.length, 1);
+  assert.equal(sandbox.bakedWorldDirty, false);
+
+  // Clean race start: raceMeta (clearSkids=false) + state countdown (clearSkids=true) -> 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'Clean race start must trigger 0 additional bakes');
+
+  // Skid marks now use an immutable ring buffer without mutating bakedWorldCanvas; test dirty flag directly
+  assert.equal(sandbox.bakedWorldDirty, false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1);
+
+  // Marking canvas dirty directly tests ensureTrackBaked's dirty-rebake path
+  sandbox.bakedWorldDirty = true;
+
+  // raceMeta (clearSkids=false) skips rebake; state phase transition (clearSkids=true) rebakes exactly once
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'clearSkids=false must not rebake dirty track when key matches');
+  assert.equal(sandbox.bakedWorldDirty, true);
+
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), true);
+  assert.equal(sandbox.bakeCalls.length, 2, 'Dirty track must rebake exactly once on phase transition');
+  assert.equal(sandbox.bakedWorldDirty, false, 'Rebake must reset bakedWorldDirty = false');
+
+  // Subsequent transitions/ticks on clean track trigger 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 2);
+
+  // Weather change forces rebake even when clean and clearSkids=false
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'europe', false), true);
+  assert.equal(sandbox.bakeCalls.length, 3);
+  assert.equal(sandbox.bakedWorldKey, 'rain|europe|1600');
+
+  // Biome change forces rebake
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 4);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|1600');
+
+  // World size change forces rebake
+  sandbox.WORLD_W = 2400;
+  sandbox.WORLD_H = 1350;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 5);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|2400');
+
+  // Missing bakedWorldCanvas forces rebake
+  sandbox.bakedWorldCanvas = null;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 6);
+});
+
+// PROP-26 (perf): Skid marks use a zero-GC ring buffer and viewport-culled batched rendering without mutating bakedWorldCanvas
+test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutating bakedWorldCanvas and reset between races', () => {
+  const vm = require('vm');
+
+  // 1. Extract constants, ring buffer declaration, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
+  const skidConstMatch = INDEX_HTML.match(/\bSKID_MAX\s*=\s*(\d+)/);
+  assert.ok(skidConstMatch, 'SKID_MAX constant must be defined in index.html');
+  const SKID_MAX = Number(skidConstMatch[1]);
+  assert.ok(SKID_MAX >= 400 && SKID_MAX % 2 === 0, `SKID_MAX must be an even positive bound, got ${SKID_MAX}`);
+
+  const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[^}]*\}/);
+  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer and clearSkidMarks must exist');
+
+  const paintMatch = INDEX_HTML.match(/function paintSkidMark\(car\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(paintMatch, 'paintSkidMark must exist');
+  assert.ok(!paintMatch[0].includes('bakedWorldCanvas'), 'paintSkidMark must not reference or mutate bakedWorldCanvas');
+  assert.ok(!paintMatch[0].includes('getContext'), 'paintSkidMark must not call getContext on any canvas');
+
+  const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
+
+  // 2. Execute extracted functions in a vm sandbox with a throwing bakedWorldCanvas trap
+  let bakedMutated = false;
+  const sandbox = {
+    TAU: Math.PI * 2,
+    SKID_MAX,
+    Float32Array,
+    Uint8Array,
+    Math,
+    bakedWorldCanvas: {
+      getContext() {
+        bakedMutated = true;
+        throw new Error('bakedWorldCanvas must stay immutable after baking');
+      }
+    }
+  };
+  vm.runInNewContext(
+    `${ringDeclMatch[0]}
+     ${paintMatch[0]}
+     ${renderMatch[0]}
+     this.paintSkidMark = paintSkidMark;
+     this.renderSkidMarks = renderSkidMarks;
+     this.clearSkidMarks = clearSkidMarks;
+     this.getState = () => ({ skidHead, skidCount, skidX, skidY, skidOff });`,
+    sandbox
+  );
+
+  // 3. Sliding predicate & early-exit guards
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.38, speedKmh: 90, off: false });
+  assert.equal(sandbox.getState().skidCount, 0, 'steer === 0.38 on-track must not record skid marks');
+
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.5, speedKmh: 75, off: false });
+  assert.equal(sandbox.getState().skidCount, 0, 'speedKmh === 75 on-track must not record skid marks');
+
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0, speedKmh: 40, off: true });
+  assert.equal(sandbox.getState().skidCount, 0, 'speedKmh === 40 off-track must not record skid marks');
+
+  for (const flag of ['exploded', 'eliminated', 'finished']) {
+    sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.9, speedKmh: 150, off: true, [flag]: true });
+    assert.equal(sandbox.getState().skidCount, 0, `${flag} car must not record skid marks`);
+  }
+
+  // Valid on-track slide -> 2 rear-wheel marks with exact geometry
+  const h = 0.6;
+  sandbox.paintSkidMark({ x: 300, y: 400, heading: h, steer: -0.5, speedKmh: 110, off: false });
+  let st = sandbox.getState();
+  assert.equal(bakedMutated, false, 'paintSkidMark must never touch bakedWorldCanvas');
+  assert.equal(st.skidCount, 2);
+  const bx = 300 - Math.cos(h) * 12, by = 400 - Math.sin(h) * 12;
+  const dx = Math.sin(h) * 8.5, dy = Math.cos(h) * 8.5;
+  assert.ok(Math.abs(st.skidX[0] - (bx + dx)) < 1e-3 && Math.abs(st.skidY[0] - (by - dy)) < 1e-3, 'Left rear wheel position must match');
+  assert.ok(Math.abs(st.skidX[1] - (bx - dx)) < 1e-3 && Math.abs(st.skidY[1] - (by + dy)) < 1e-3, 'Right rear wheel position must match');
+  assert.equal(st.skidOff[0], 0);
+  assert.equal(st.skidOff[1], 0);
+
+  // Valid off-track slide far away -> 2 off-track marks
+  sandbox.paintSkidMark({ x: 1200, y: 700, heading: 0, steer: 0, speedKmh: 60, off: true });
+  st = sandbox.getState();
+  assert.equal(st.skidCount, 4);
+  assert.equal(st.skidOff[2], 1);
+  assert.equal(st.skidOff[3], 1);
+
+  // 4. Viewport culling & batched rendering
+  const makeMockCtx = () => {
+    const fills = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    const ctx = {
+      fillStyle: '',
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() { fills.push({ fillStyle: ctx.fillStyle, arcs: currentArcs.slice(), moves: currentMoves.slice() }); }
+    };
+    return { ctx, fills };
+  };
+
+  // Camera focused near (300, 400) with hw=150, hh=150 -> only the 2 on-track marks are visible
+  const mCulled = makeMockCtx();
+  sandbox.renderSkidMarks(mCulled.ctx, { x: 300, y: 400 }, 150, 150);
+  assert.equal(mCulled.fills.length, 1, 'Only visible on-track batch should call fill()');
+  assert.equal(mCulled.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mCulled.fills[0].arcs.length, 2);
+  assert.equal(mCulled.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(mCulled.fills[0].arcs[i].r, 2.3);
+    assert.ok(Math.abs(mCulled.fills[0].moves[i].x - (mCulled.fills[0].arcs[i].x + 2.3)) < 1e-4);
+    assert.ok(Math.abs(mCulled.fills[0].moves[i].y - mCulled.fills[0].arcs[i].y) < 1e-4);
+  }
+
+  // Fallback camera (camC === null, hw=1e9, hh=1e9) -> both on-track and off-track batches render
+  const mFull = makeMockCtx();
+  sandbox.renderSkidMarks(mFull.ctx, null, 1e9, 1e9);
+  assert.equal(mFull.fills.length, 2, 'Both on-track and off-track batches must render when camC is null');
+  assert.equal(mFull.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mFull.fills[0].arcs.length, 2);
+  assert.equal(mFull.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
+  assert.equal(mFull.fills[1].arcs.length, 2);
+
+  // 5. Ring buffer wrap-around overwrites oldest marks in O(1) without growing past SKID_MAX
+  sandbox.clearSkidMarks();
+  assert.equal(sandbox.getState().skidCount, 0);
+  assert.equal(sandbox.getState().skidHead, 0);
+
+  const mEmpty = makeMockCtx();
+  sandbox.renderSkidMarks(mEmpty.ctx, null, 1e9, 1e9);
+  assert.equal(mEmpty.fills.length, 0, 'Empty ring buffer must emit zero fill calls');
+
+  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity
+  for (let i = 0; i < totalCalls; i++) {
+    sandbox.paintSkidMark({ x: 10 + i, y: 20, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+  }
+  st = sandbox.getState();
+  assert.equal(st.skidCount, SKID_MAX, 'skidCount must clamp at SKID_MAX');
+  assert.equal(st.skidHead, 10, 'skidHead must wrap cleanly modulo SKID_MAX');
+  // Slot 0 was overwritten by call i = SKID_MAX / 2 (x = 10 + SKID_MAX/2, bx = x - 12)
+  assert.ok(Math.abs(st.skidX[0] - (10 + SKID_MAX / 2 - 12)) < 1e-3, 'Oldest slot must be overwritten on wrap');
+
+  // 6. Reset hooks and renderLoop ordering in index.html
+  assert.match(INDEX_HTML, /msg\.type === 'raceMeta'[\s\S]*?clearSkidMarks\(\);/, 'raceMeta must clear skid marks');
+  assert.match(INDEX_HTML, /if \(!msg\.hasTrack\)\s*\{[^}]*clearSkidMarks\(\);/, 'Clearing track on !msg.hasTrack must clear skid marks');
+  assert.match(INDEX_HTML, /msg\.type === 'track'[\s\S]*?clearSkidMarks\(\);/, 'Loading a new track must clear skid marks');
+  assert.match(
+    INDEX_HTML,
+    /if \(\(msg\.phase === 'countdown' && prevPhase !== 'countdown'\) \|\| msg\.isQualifying !== prevQual \|\| msg\.phase === 'lobby'\)\s*\{[\s\S]*?clearSkidMarks\(\);/,
+    'Countdown, qualifying, and lobby transitions must clear skid marks'
+  );
+  assert.match(
+    INDEX_HTML,
+    /const camC = spectateCenter \|\| focusCar, camZ = spectateCenter \? spectateZoom : zoom;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
+  );
+});
