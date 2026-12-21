@@ -2238,5 +2238,84 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
 });
 
+// PROP-26 (a11y): Scroll-safe flex centering, responsive minimum draw canvas height, and #finishScreen top-scroll/focus reset (WCAG 2.1 SC 1.4.10 Reflow)
+test('PROP-26 [a11y]: Scroll-safe screen flex centering, minimum #drawCanvas height, and #finishScreen scrollTop/focus reset', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Scroll-safe flex alignment on .screen.active & .screen > .card, and removal of #lobbyScreen.active workaround
+  const screenRule = styleBlock.match(/\.screen\s*\{[^}]*\}/)[0];
+  const screenActiveRule = styleBlock.match(/\.screen\.active\s*\{[^}]*\}/)[0];
+  const screenCardRule = styleBlock.match(/\.screen\s*>\s*\.card\s*\{[^}]*\}/);
+  const raceScreenRule = styleBlock.match(/#raceScreen\s*\{[^}]*\}/)[0];
+
+  assert.ok(/padding:\s*14px\s+14px\s+24px/.test(screenRule), '.screen must preserve 24px bottom padding across scrollable screens');
+  assert.ok(/justify-content:\s*flex-start/.test(screenActiveRule), '.screen.active must use justify-content: flex-start');
+  assert.ok(!/justify-content:\s*center/.test(screenActiveRule), '.screen.active must not use unsafe justify-content: center');
+  assert.ok(!/#lobbyScreen\.active\s*\{/.test(styleBlock), 'Screen-specific #lobbyScreen.active flex workaround must be removed');
+  assert.ok(screenCardRule && /margin:\s*auto\s+0/.test(screenCardRule[0]), '.screen > .card must use margin: auto 0 for scroll-safe centering');
+  assert.ok(/padding:\s*0/.test(raceScreenRule) && /overflow:\s*hidden/.test(raceScreenRule), '#raceScreen must stay locked to padding: 0 and overflow: hidden');
+
+  // 2. Responsive #drawScreen container and minimum #drawCanvas height
+  const drawContainerRule = styleBlock.match(/\.draw-container\s*\{[^}]*\}/)[0];
+  const drawCanvasWrapRule = styleBlock.match(/\.draw-canvas-wrap\s*\{[^}]*\}/)[0];
+  const drawCanvasRule = styleBlock.match(/#drawCanvas\s*\{[^}]*\}/)[0];
+
+  assert.ok(/min-height:\s*100%/.test(drawContainerRule), '.draw-container must use min-height: 100%');
+  assert.ok(!/(?:^|[;\s])height:\s*100%/.test(drawContainerRule), '.draw-container must not lock height: 100%');
+  assert.ok(/min-height:\s*clamp\(/.test(drawCanvasWrapRule), '.draw-canvas-wrap must define a responsive clamp() min-height');
+  assert.ok(!/min-height:\s*0\b/.test(drawCanvasWrapRule), '.draw-canvas-wrap must not use min-height: 0');
+  assert.ok(/width:\s*100%/.test(drawCanvasRule) && /aspect-ratio:\s*16\s*\/\s*9/.test(drawCanvasRule), '#drawCanvas must fill width at 16 / 9 aspect ratio');
+
+  // 3. showScreen resets activeScreen.scrollTop = 0 and focuses #finishTitle for both host and guest
+  const focusTargetsMatch = INDEX_HTML.match(/const SCREEN_FOCUS_TARGETS\s*=\s*\{[\s\S]*?\n      \};/);
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(focusTargetsMatch, 'SCREEN_FOCUS_TARGETS must exist');
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('activeScreen.scrollTop = 0;'), 'showScreen must reset activeScreen.scrollTop = 0');
+  assert.ok(/finish:\s*\(\)\s*=>\s*\$\('finishTitle'\)/.test(focusTargetsMatch[0]), 'SCREEN_FOCUS_TARGETS.finish must focus #finishTitle');
+
+  // Execute showScreen('finish') in a VM sandbox for both host and guest
+  const makeScreenEl = () => ({
+    scrollTop: 420,
+    active: false,
+    classList: { toggle(cls, on) { if (cls === 'active') this.active = on; } },
+    contains() { return true; },
+    querySelector() { return null; }
+  });
+  for (const hostFlag of [true, false]) {
+    let focusedId = null;
+    const finishTitle = { id: 'finishTitle', focus() { focusedId = 'finishTitle'; } };
+    const backToLobbyBtn = { id: 'backToLobbyBtn', focus() { focusedId = 'backToLobbyBtn'; } };
+    const screens = {
+      join: makeScreenEl(),
+      lobby: makeScreenEl(),
+      draw: makeScreenEl(),
+      race: makeScreenEl(),
+      finish: makeScreenEl()
+    };
+    const sandbox = {
+      screens,
+      qrModal: null,
+      isHost: hostFlag,
+      backToLobbyBtn,
+      lobbyState: { biome: 'europe' },
+      raceMeta: { biome: 'europe' },
+      $: (id) => (id === 'finishTitle' ? finishTitle : (id === 'backToLobbyBtn' ? backToLobbyBtn : null)),
+      isElementFocusable: (el) => Boolean(el),
+      clearDrivingInputs: () => {},
+      ensureCarSpritesLoaded: () => {},
+      renderCarModelGrid: () => {},
+      ensureBiomeAssetsLoaded: () => {},
+      resizeRaceCanvas: () => {},
+      closeQrModal: () => {}
+    };
+    vm.runInNewContext(`${focusTargetsMatch[0]}\n${showScreenMatch[0]}\nthis.showScreen = showScreen;`, sandbox);
+    sandbox.showScreen('finish');
+    assert.equal(screens.finish.scrollTop, 0, `showScreen('finish') must reset scrollTop to 0 (isHost=${hostFlag})`);
+    assert.equal(focusedId, 'finishTitle', `showScreen('finish') must focus #finishTitle (isHost=${hostFlag})`);
+  }
+});
+
 
 
