@@ -2798,3 +2798,143 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     await app.close();
   }
 });
+
+// PROP-26 [perf]: Guard race-start track bakes with key and skid-mark dirty flag
+test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake once after skid marks, and rebake on key changes', () => {
+  const vm = require('node:vm');
+
+  // 1. Verify wiring in index.html
+  assert.match(
+    INDEX_HTML,
+    /let\s+bakedWorldCanvas\s*=\s*null,\s*bakedWorldKey\s*=\s*null,\s*bakedWorldDirty\s*=\s*false/,
+    'bakedWorldDirty must be declared beside bakedWorldCanvas and bakedWorldKey'
+  );
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!msg\.hasTrack\)\s*\{[^}]*bakedWorldDirty\s*=\s*false/,
+    'Track clear in lobby handler must reset bakedWorldDirty = false'
+  );
+  const raceMetaMatch = INDEX_HTML.match(/else if \(msg\.type === 'raceMeta'\) \{([\s\S]*?)\n\s*\} else if \(msg\.type === 'lobby'\)/);
+  assert.ok(raceMetaMatch, 'Could not locate raceMeta handler in index.html');
+  assert.ok(
+    raceMetaMatch[1].includes('ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false)'),
+    'raceMeta handler must guard track baking via ensureTrackBaked(..., false)'
+  );
+  assert.ok(
+    !raceMetaMatch[1].includes('bakeRealistic3DTrack('),
+    'raceMeta handler must not call bakeRealistic3DTrack directly'
+  );
+
+  const stateMatch = INDEX_HTML.match(/else if \(msg\.type === 'state'\) \{([\s\S]*?)if \(\(msg\.phase === 'countdown' \|\| msg\.phase === 'race'\)/);
+  assert.ok(stateMatch, 'Could not locate state handler bake section in index.html');
+  assert.ok(
+    stateMatch[1].includes('ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition)'),
+    'state handler must call ensureTrackBaked with isPhaseTransition as clearSkids'
+  );
+  assert.ok(
+    !stateMatch[1].includes('bakeRealistic3DTrack('),
+    'state handler must not call bakeRealistic3DTrack directly'
+  );
+
+  // 2. Extract actual ensureTrackBaked and paintSkidMark functions from index.html and run behavioral checks
+  const ensureStart = INDEX_HTML.indexOf('function ensureTrackBaked(');
+  const bakeStart = INDEX_HTML.indexOf('function bakeRealistic3DTrack(');
+  assert.ok(ensureStart !== -1 && bakeStart > ensureStart, 'Could not locate ensureTrackBaked in index.html');
+  const ensureCode = INDEX_HTML.slice(ensureStart, bakeStart);
+
+  const skidStart = INDEX_HTML.indexOf('function paintSkidMark(');
+  const carDrawStart = INDEX_HTML.indexOf('function drawRealistic3DFormula1Car(');
+  assert.ok(skidStart !== -1 && carDrawStart > skidStart, 'Could not locate paintSkidMark in index.html');
+  const skidCode = INDEX_HTML.slice(skidStart, carDrawStart);
+
+  const bakeSnippet = INDEX_HTML.slice(bakeStart, bakeStart + 600);
+  assert.ok(bakeSnippet.includes('bakedWorldDirty = false;'), 'bakeRealistic3DTrack must reset bakedWorldDirty = false');
+
+  const mockCtx = { fillStyle: '', beginPath() {}, arc() {}, fill() {} };
+  const makeMockCanvas = (w, h) => ({ width: w, height: h, getContext: () => mockCtx });
+  const dummyTrack = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
+
+  const sandbox = {
+    Math,
+    TAU: Math.PI * 2,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    bakeCalls: [],
+    bakeRealistic3DTrack(td, weather, biome) {
+      const w = weather || 'sunny';
+      const b = biome || 'europe';
+      sandbox.bakedWorldCanvas = makeMockCanvas(sandbox.WORLD_W, sandbox.WORLD_H);
+      sandbox.bakedWorldKey = `${w}|${b}|${sandbox.WORLD_W}`;
+      sandbox.bakedWorldDirty = false;
+      sandbox.bakeCalls.push({ w, b, worldW: sandbox.WORLD_W });
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${ensureCode}\n${skidCode}\n;globalThis.__api = { ensureTrackBaked, paintSkidMark };`,
+    sandbox
+  );
+  const { ensureTrackBaked, paintSkidMark } = sandbox.__api;
+
+  // Lobby bakes track initially
+  sandbox.bakeRealistic3DTrack(dummyTrack, 'sunny', 'europe');
+  assert.equal(sandbox.bakeCalls.length, 1);
+  assert.equal(sandbox.bakedWorldDirty, false);
+
+  // Clean race start: raceMeta (clearSkids=false) + state countdown (clearSkids=true) -> 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'Clean race start must trigger 0 additional bakes');
+
+  // Non-sliding or inactive cars must not mark canvas dirty
+  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.1, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: false });
+  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: true, eliminated: false, finished: false });
+  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: false, eliminated: true, finished: false });
+  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: true });
+  assert.equal(sandbox.bakedWorldDirty, false, 'Non-sliding or inactive cars must not set bakedWorldDirty');
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1);
+
+  // Sliding car paints skid mark -> sets dirty flag
+  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.6, speedKmh: 110, off: false, exploded: false, eliminated: false, finished: false });
+  assert.equal(sandbox.bakedWorldDirty, true, 'Sliding car in paintSkidMark must set bakedWorldDirty = true');
+
+  // raceMeta (clearSkids=false) skips rebake; state phase transition (clearSkids=true) rebakes exactly once
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'clearSkids=false must not rebake dirty track when key matches');
+  assert.equal(sandbox.bakedWorldDirty, true);
+
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), true);
+  assert.equal(sandbox.bakeCalls.length, 2, 'Dirty track must rebake exactly once on phase transition');
+  assert.equal(sandbox.bakedWorldDirty, false, 'Rebake must reset bakedWorldDirty = false');
+
+  // Subsequent transitions/ticks on clean track trigger 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 2);
+
+  // Weather change forces rebake even when clean and clearSkids=false
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'europe', false), true);
+  assert.equal(sandbox.bakeCalls.length, 3);
+  assert.equal(sandbox.bakedWorldKey, 'rain|europe|1600');
+
+  // Biome change forces rebake
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 4);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|1600');
+
+  // World size change forces rebake
+  sandbox.WORLD_W = 2400;
+  sandbox.WORLD_H = 1350;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 5);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|2400');
+
+  // Missing bakedWorldCanvas forces rebake
+  sandbox.bakedWorldCanvas = null;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 6);
+});
