@@ -3684,3 +3684,110 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27 [perf]: Vertex-cached spatial index preserves exact Voronoi & cellFast equivalence on large maps and guards build latency
+test('PROP-27 [perf]: Vertex-cached spatial index preserves exact Voronoi & cellFast equivalence on large maps and guards build latency', () => {
+  const { performance } = require('node:perf_hooks');
+  const rng = makeRng(2727);
+  const { w, h } = srv.MAP_SIZES.large;
+  const eng = srv.createGameEngine();
+  eng.setConfig({ mapSize: 'large' });
+
+  function bruteNearest(td, x, y) {
+    const pts = td.center;
+    let bestIdx = 0, bestSq = Infinity;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      const dx = x - pts[i].x, dy = y - pts[i].y, dSq = dx * dx + dy * dy;
+      if (dSq < bestSq) { bestSq = dSq; bestIdx = i; }
+    }
+    const prev = (bestIdx + srv.TRACK_N - 1) % srv.TRACK_N;
+    const next = (bestIdx + 1) % srv.TRACK_N;
+    const dPrev = srv.distPointToSegment(x, y, pts[prev].x, pts[prev].y, pts[bestIdx].x, pts[bestIdx].y);
+    const dNext = srv.distPointToSegment(x, y, pts[bestIdx].x, pts[bestIdx].y, pts[next].x, pts[next].y);
+    return { idx: bestIdx, dist: Math.min(Math.sqrt(bestSq), dPrev, dNext) };
+  }
+
+  const tracks = [];
+  for (let attempts = 0; attempts < 30 && tracks.length < 5; attempts++) {
+    const built = eng.buildAndValidateTrack(makeParametricTrack(rng, w, h));
+    if (built.ok) tracks.push(built.track);
+  }
+  assert.equal(tracks.length, 5, 'Should generate 5 valid large tracks');
+
+  for (const track of tracks) {
+    delete track._spatial;
+    eng.setConfig({ trackData: track });
+    const sp = track._spatial;
+    assert.ok(sp, 'Spatial index must be built on setConfig');
+
+    // 1. Random queries across interior & out-of-bounds
+    for (let q = 0; q < 500; q++) {
+      const x = rng.float(-40, w + 40), y = rng.float(-40, h + 40);
+      const fast = eng.findNearestTrackPoint(x, y);
+      const ref = bruteNearest(track, x, y);
+      if (fast.idx !== ref.idx) {
+        const pFast = track.center[fast.idx], pRef = track.center[ref.idx];
+        const d1 = Math.hypot(x - pFast.x, y - pFast.y), d2 = Math.hypot(x - pRef.x, y - pRef.y);
+        assert.ok(Math.abs(d1 - d2) < 1e-7, `Large-map Voronoi mismatch at (${x},${y}): fast=${fast.idx} (${d1}) vs ref=${ref.idx} (${d2})`);
+      }
+      assert.ok(Math.abs(fast.dist - ref.dist) < 1e-9, `Large-map dist mismatch: ${fast.dist} vs ${ref.dist}`);
+    }
+
+    // 2. Coarse-block seam & world-boundary vertices (exercises vertex cache across block boundaries)
+    for (let gx = 0; gx <= w; gx += 128) {
+      for (let gy = 0; gy <= h; gy += 128) {
+        const fast = eng.findNearestTrackPoint(gx, gy);
+        const ref = bruteNearest(track, gx, gy);
+        if (fast.idx !== ref.idx) {
+          const pFast = track.center[fast.idx], pRef = track.center[ref.idx];
+          const d1 = Math.hypot(gx - pFast.x, gy - pFast.y), d2 = Math.hypot(gx - pRef.x, gy - pRef.y);
+          assert.ok(Math.abs(d1 - d2) < 1e-7, `Seam vertex mismatch at (${gx},${gy}): fast=${fast.idx} vs ref=${ref.idx}`);
+        }
+        assert.ok(Math.abs(fast.dist - ref.dist) < 1e-9, `Seam vertex dist mismatch at (${gx},${gy})`);
+      }
+    }
+
+    // 3. cellFast squared-threshold classification soundness across all corners & center
+    let checkedFast = 0;
+    for (let fy = 0; fy < sp.rows; fy++) {
+      for (let fx = 0; fx < sp.cols; fx++) {
+        const fast = sp.cellFast[fy * sp.cols + fx];
+        if (!fast) continue;
+        const code = fast >> 9;
+        const idx = fast & 0x1ff;
+        const x0 = fx * 16, y0 = fy * 16;
+        for (const [qx, qy] of [[x0, y0], [x0 + 16, y0], [x0, y0 + 16], [x0 + 16, y0 + 16], [x0 + 8, y0 + 8]]) {
+          if (qx > w || qy > h) continue;
+          const ref = bruteNearest(track, qx, qy);
+          if (code === 1) assert.ok(ref.dist <= srv.ROAD_HALF + 1e-6, `cellFast on-track false positive at (${qx},${qy}): dist=${ref.dist}`);
+          else if (code === 2) assert.ok(ref.dist >= srv.ROAD_HALF - 1e-6, `cellFast off-track false positive at (${qx},${qy}): dist=${ref.dist}`);
+          if (ref.idx !== idx) {
+            const pFast = track.center[idx], pRef = track.center[ref.idx];
+            assert.ok(Math.abs(Math.hypot(qx - pFast.x, qy - pFast.y) - Math.hypot(qx - pRef.x, qy - pRef.y)) < 1e-6);
+          }
+        }
+        checkedFast++;
+      }
+    }
+    assert.ok(checkedFast > 0, 'Large map should have fast-classified single cells');
+  }
+
+  // 4. Build latency guard on large maps (warmup + median of 9 builds)
+  for (let i = 0; i < 3; i++) {
+    const t = tracks[i % tracks.length];
+    delete t._spatial;
+    eng.setConfig({ trackData: t });
+  }
+  const times = [];
+  for (let i = 0; i < 9; i++) {
+    const t = tracks[i % tracks.length];
+    delete t._spatial;
+    const t0 = performance.now();
+    eng.setConfig({ trackData: t });
+    times.push(performance.now() - t0);
+  }
+  times.sort((a, b) => a - b);
+  const medianMs = times[Math.floor(times.length / 2)];
+  assert.ok(medianMs < 25, `Large-map spatial index build median ${medianMs.toFixed(2)}ms exceeded 25ms regression guard`);
+});
+

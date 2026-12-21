@@ -210,12 +210,19 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   }
 
   const R_FINE = 8 * Math.SQRT2, TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
+  const INNER_THRESH = ROAD_HALF - R_FINE - 1e-6;
+  const INNER_THRESH_SQ = INNER_THRESH > 0 ? INNER_THRESH * INNER_THRESH : -1;
+  const OUTER_THRESH = ROAD_HALF + R_FINE + 1e-6;
+  const OUTER_THRESH_SQ = OUTER_THRESH * OUTER_THRESH;
   const cols = (worldW >> 4) + 1, rows = (worldH >> 4) + 1;
+  const vCols = cols + 1;
   const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
   const numCells = cols * rows;
   const cellFast = new Uint16Array(numCells);
   const cellSingle = new Int16Array(numCells).fill(-1);
   const cellStart = new Uint32Array(numCells + 1);
+  const vertCache = new Int16Array(vCols * (rows + 1)).fill(-2);
+  const doms = new Int16Array(5);
   const coarseBuf = new Uint16Array(TRACK_N), coarseDists = new Float64Array(TRACK_N);
   let flatCap = numCells * 3, flatLen = 0;
   let cellList = new Uint16Array(flatCap);
@@ -233,37 +240,53 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   for (let cbY = 0; cbY < cRows; cbY++) {
     for (let cbX = 0; cbX < cCols; cbX++) {
       const bx = Math.min(worldW, (cbX * 8 + 4) * 16), by = Math.min(worldH, (cbY * 8 + 4) * 16);
-      let minCoarse = Infinity;
+      let minCoarseSq = Infinity;
       for (let i = 0; i < TRACK_N; i++) {
-        const d = Math.sqrt((bx - cx[i]) ** 2 + (by - cy[i]) ** 2);
-        coarseDists[i] = d;
-        if (d < minCoarse) minCoarse = d;
+        const dx = bx - cx[i], dy = by - cy[i], dSq = dx * dx + dy * dy;
+        coarseDists[i] = dSq;
+        if (dSq < minCoarseSq) minCoarseSq = dSq;
       }
       let cCount = 0;
-      const cutoff = minCoarse + TWO_R_COARSE;
-      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoff) coarseBuf[cCount++] = i;
+      const cutoff = Math.sqrt(minCoarseSq) + TWO_R_COARSE;
+      const cutoffSq = cutoff * cutoff;
+      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoffSq) coarseBuf[cCount++] = i;
 
-      const fyEnd = Math.min(rows, (cbY + 1) * 8), fxEnd = Math.min(cols, (cbX + 1) * 8);
-      for (let fy = cbY * 8; fy < fyEnd; fy++) {
+      const fyStart = cbY * 8, fxStart = cbX * 8;
+      const fyEnd = Math.min(rows, fyStart + 8), fxEnd = Math.min(cols, fxStart + 8);
+      for (let vy = fyStart; vy <= fyEnd; vy++) {
+        const vRow = vy * vCols, pyV = vy * 16;
+        for (let vx = fxStart; vx <= fxEnd; vx++) {
+          const vi = vRow + vx;
+          if (vertCache[vi] === -2) vertCache[vi] = nearestInCoarse(vx * 16, pyV, cCount);
+        }
+      }
+      for (let fy = fyStart; fy < fyEnd; fy++) {
         const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
-        for (let fx = cbX * 8; fx < fxEnd; fx++) {
+        const vRow0 = fy * vCols, vRow1 = vRow0 + vCols;
+        for (let fx = fxStart; fx < fxEnd; fx++) {
           const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
           const cellIdx = fy * cols + fx;
           cellStart[cellIdx] = flatLen;
-          const v00 = nearestInCoarse(x0, y0, cCount), v10 = nearestInCoarse(x1, y0, cCount);
-          const v01 = nearestInCoarse(x0, y1, cCount), v11 = nearestInCoarse(x1, y1, cCount);
+          const v00 = vertCache[vRow0 + fx], v10 = vertCache[vRow0 + fx + 1];
+          const v01 = vertCache[vRow1 + fx], v11 = vertCache[vRow1 + fx + 1];
           let single = -1;
           if (v00 >= 0 && v10 === v00 && v01 === v00 && v11 === v00) {
             single = v00;
             cellSingle[cellIdx] = single;
           } else {
-            let domC = coarseBuf[0], bestCenterSq = Infinity;
-            for (let k = 0; k < cCount; k++) {
-              const idx = coarseBuf[k], dSq = (px - cx[idx]) ** 2 + (py - cy[idx]) ** 2;
-              if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
+            let domLen = 0;
+            if (v00 >= 0) doms[domLen++] = v00;
+            if (v10 >= 0 && v10 !== v00) doms[domLen++] = v10;
+            if (v01 >= 0 && v01 !== v00 && v01 !== v10) doms[domLen++] = v01;
+            if (v11 >= 0 && v11 !== v00 && v11 !== v10 && v11 !== v01) doms[domLen++] = v11;
+            if (domLen === 0) {
+              let domC = coarseBuf[0], bestCenterSq = Infinity;
+              for (let k = 0; k < cCount; k++) {
+                const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
+                if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
+              }
+              doms[domLen++] = domC;
             }
-            const doms = [domC];
-            for (const dv of [v00, v10, v01, v11]) if (dv >= 0 && !doms.includes(dv)) doms.push(dv);
             if (flatLen + cCount > flatCap) {
               flatCap *= 2;
               const grown = new Uint16Array(flatCap);
@@ -272,11 +295,12 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
             for (let k = 0; k < cCount; k++) {
               const idx = coarseBuf[k], bxk = cx[idx], byk = cy[idx];
               let dominated = false;
-              for (let di = 0; di < doms.length; di++) {
+              for (let di = 0; di < domLen; di++) {
                 const dIdx = doms[di];
                 if (dIdx === idx) break;
                 const ax = cx[dIdx], ay = cy[dIdx], wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
-                if ((wx - bxk) ** 2 + (wy - byk) ** 2 > (wx - ax) ** 2 + (wy - ay) ** 2 + 1e-7) { dominated = true; break; }
+                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dominated = true; break; }
               }
               if (!dominated) cellList[flatLen++] = idx;
             }
@@ -288,13 +312,13 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
 
           if (single >= 0) {
             const prevI = single === 0 ? TRACK_N - 1 : single - 1;
-            const d0Sq = (px - cx[single]) ** 2 + (py - cy[single]) ** 2;
+            const d0x = px - cx[single], d0y = py - cy[single], d0Sq = d0x * d0x + d0y * d0y;
             const dPrevSq = distPointToSegmentSq(px, py, cx[prevI], cy[prevI], cx[single], cy[single]);
             const nextI = single === TRACK_N - 1 ? 0 : single + 1;
             const dNextSq = distPointToSegmentSq(px, py, cx[single], cy[single], cx[nextI], cy[nextI]);
-            const exactCenter = Math.sqrt(Math.min(d0Sq, dPrevSq, dNextSq));
-            if (exactCenter <= ROAD_HALF - R_FINE - 1e-6) cellFast[cellIdx] = (1 << 9) | single;
-            else if (exactCenter > ROAD_HALF + R_FINE + 1e-6) cellFast[cellIdx] = (2 << 9) | single;
+            const exactCenterSq = d0Sq < dPrevSq ? (d0Sq < dNextSq ? d0Sq : dNextSq) : (dPrevSq < dNextSq ? dPrevSq : dNextSq);
+            if (exactCenterSq <= INNER_THRESH_SQ) cellFast[cellIdx] = (1 << 9) | single;
+            else if (exactCenterSq > OUTER_THRESH_SQ) cellFast[cellIdx] = (2 << 9) | single;
           }
         }
       }
