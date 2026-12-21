@@ -1376,7 +1376,7 @@ function createGameEngine(options) {
 function createSupabaseClient(env = process.env) {
   const url = (env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = env.SUPABASE_ANON_KEY || '';
-  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || anonKey;
+  const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   const enabled = Boolean(url && anonKey);
 
   async function verifyUser(bearerToken) {
@@ -1396,11 +1396,16 @@ function createSupabaseClient(env = process.env) {
     }
   }
 
-  async function rest(pathAndQuery, { method = 'GET', body, token, prefer } = {}) {
+  async function rest(pathAndQuery, { method = 'GET', body, token, prefer, useServiceRole = false } = {}) {
     if (!enabled) throw new Error('Supabase není nakonfigurováno.');
+    if (useServiceRole && !serviceKey) {
+      throw new Error('Supabase service role klíč není nakonfigurován.');
+    }
+    const apiKey = useServiceRole ? serviceKey : anonKey;
+    const authToken = useServiceRole ? serviceKey : (token || anonKey);
     const headers = {
-      apikey: token ? anonKey : serviceKey,
-      Authorization: `Bearer ${token || serviceKey}`,
+      apikey: apiKey,
+      Authorization: `Bearer ${authToken}`,
       'Content-Type': 'application/json'
     };
     if (prefer) headers.Prefer = prefer;
@@ -1750,5 +1755,5 @@ module.exports = {
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, createGameEngine, createAppServer
+  getLateralOffsets, isCarActive, createGameEngine, createSupabaseClient, createAppServer
 };
