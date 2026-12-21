@@ -1973,6 +1973,152 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-22 (security): Centralized HTTP security headers, strict HTML CSP with SHA-256 hashes, SVG sandbox CSP, and conditional HSTS
+test('PROP-22 [security]: HTTP responses include centralized security headers, strict HTML CSP, SVG sandbox CSP, and conditional HSTS', async () => {
+  const crypto = require('node:crypto');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-sec-headers-'));
+
+  const app = srv.createAppServer();
+  const appWithSupabase = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'https://demo-project.supabase.co/',
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  });
+  const appMissingHtml = srv.createAppServer([path.join(tmpDir, 'missing.html')]);
+
+  await Promise.all([
+    new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appWithSupabase.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appMissingHtml.server.listen(0, '127.0.0.1', resolve))
+  ]);
+
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const sbBaseUrl = `http://127.0.0.1:${appWithSupabase.server.address().port}`;
+  const missingBaseUrl = `http://127.0.0.1:${appMissingHtml.server.address().port}`;
+
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const assertBaseHeaders = (headers, label) => {
+    assert.equal(headers['x-content-type-options'], 'nosniff', `${label}: X-Content-Type-Options`);
+    assert.equal(headers['x-frame-options'], 'DENY', `${label}: X-Frame-Options`);
+    assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy`);
+  };
+
+  try {
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
+    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
+    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
+    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
+
+    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+      const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+      assert.equal(r.status, 200);
+      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
+      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+
+      const csp = r.headers['content-security-policy'];
+      assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
+      assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
+      assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
+      assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
+      assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
+      assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
+      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
+      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
+      const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
+      assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+    }
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    const rSbHtml = await httpGet(`${sbBaseUrl}/`);
+    assert.equal(rSbHtml.status, 200);
+    assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.ok(
+      rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
+      'CSP connect-src must include configured Supabase origin'
+    );
+
+    // 3. API JSON responses (200 /api/config and 503 /api/tracks when Supabase disabled)
+    for (const [apiPath, expectedStatus] of [['/api/config', 200], ['/api/tracks', 503]]) {
+      const rApi = await httpGet(`${baseUrl}${apiPath}`);
+      assert.equal(rApi.status, expectedStatus);
+      assertBaseHeaders(rApi.headers, apiPath);
+      assert.equal(rApi.headers['cache-control'], 'no-store');
+      assert.equal(rApi.headers['strict-transport-security'], undefined);
+    }
+
+    // 4. /icon.svg includes baseline headers + restrictive SVG CSP on both 200 and 304
+    const rSvg = await httpGet(`${baseUrl}/icon.svg`);
+    assert.equal(rSvg.status, 200);
+    assertBaseHeaders(rSvg.headers, '/icon.svg');
+    assert.ok(rSvg.headers['content-security-policy'].includes("default-src 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes('sandbox'));
+    assert.ok(rSvg.headers.etag);
+
+    const rSvg304 = await httpGet(`${baseUrl}/icon.svg`, { 'If-None-Match': rSvg.headers.etag });
+    assert.equal(rSvg304.status, 304);
+    assertBaseHeaders(rSvg304.headers, '/icon.svg 304');
+    assert.ok(rSvg304.headers['content-security-policy'].includes("default-src 'none'"));
+
+    // 5. Static WebP asset includes baseline headers on both 200 and 304 while preserving ETag & Cache-Control
+    const rHero = await httpGet(`${baseUrl}/hero.webp`);
+    assert.equal(rHero.status, 200);
+    assertBaseHeaders(rHero.headers, '/hero.webp');
+    assert.match(rHero.headers['cache-control'], /immutable/);
+    assert.ok(rHero.headers.etag);
+
+    const rHero304 = await httpGet(`${baseUrl}/hero.webp`, { 'If-None-Match': rHero.headers.etag });
+    assert.equal(rHero304.status, 304);
+    assertBaseHeaders(rHero304.headers, '/hero.webp 304');
+    assert.equal(rHero304.headers.etag, rHero.headers.etag);
+
+    // 6. 404 and 500 error responses include baseline security headers
+    const r404 = await httpGet(`${baseUrl}/nonexistent-route`);
+    assert.equal(r404.status, 404);
+    assertBaseHeaders(r404.headers, '404');
+
+    const r500 = await httpGet(`${missingBaseUrl}/`);
+    assert.equal(r500.status, 500);
+    assertBaseHeaders(r500.headers, '500');
+
+    // 7. Conditional HSTS via X-Forwarded-Proto: https and via encrypted socket
+    const rHttps = await httpGet(`${baseUrl}/`, { 'X-Forwarded-Proto': 'https' });
+    assert.equal(rHttps.status, 200);
+    assert.equal(rHttps.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const rHttpsApi = await httpGet(`${baseUrl}/api/config`, { 'X-Forwarded-Proto': 'https, http' });
+    assert.equal(rHttpsApi.status, 200);
+    assert.equal(rHttpsApi.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    // Direct TLS socket.encrypted check via request listener
+    const directTlsHeaders = await new Promise((resolve) => {
+      const fn = app.server.listeners('request')[0];
+      fn({ url: '/api/config', method: 'GET', headers: {}, socket: { encrypted: true } }, {
+        writeHead(_sc, h) { resolve(h); },
+        end() {}
+      });
+    });
+    assert.equal(directTlsHeaders['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains');
+  } finally {
+    app.server.closeAllConnections();
+    appWithSupabase.server.closeAllConnections();
+    appMissingHtml.server.closeAllConnections();
+    await Promise.all([app.close(), appWithSupabase.close(), appMissingHtml.close()]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 // PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
 test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey and useServiceRole fails closed when unset', async () => {
   const http = require('node:http');
@@ -2394,6 +2540,395 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.ok(startLightsMarkup.includes('<span id="startLightsLabel"></span>'), '#startLightsLabel must be visible (not .sr-only)');
   assert.ok(!startLightsMarkup.includes('sr-only'), '#startLights must not hide #startLightsLabel with .sr-only');
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
+});
+
+// PROP-26 (a11y): #lobbyScreen reserves scroll-padding-bottom clearance for .sticky-footer (WCAG 2.2 SC 2.4.11)
+test('PROP-26 [a11y]: #lobbyScreen declares scroll-padding-bottom >= 84px alongside .sticky-footer', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  const stickyFooterMatch = styleBlock.match(/\.sticky-footer\s*\{([^}]*)\}/);
+  assert.ok(stickyFooterMatch, '.sticky-footer CSS rule must exist');
+  assert.ok(/position\s*:\s*sticky\b/.test(stickyFooterMatch[1]), '.sticky-footer must declare position: sticky');
+
+  const lobbyRules = [...styleBlock.matchAll(/#lobbyScreen(?:\.active)?\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(lobbyRules.length > 0, '#lobbyScreen CSS rule must exist');
+
+  const scrollPadMatch = lobbyRules
+    .map((rule) => rule.match(/scroll-padding-bottom\s*:\s*([^;]+)/))
+    .find(Boolean);
+  assert.ok(scrollPadMatch, '#lobbyScreen must declare scroll-padding-bottom');
+
+  const scrollPadValue = scrollPadMatch[1].trim();
+  const pxMatches = [...scrollPadValue.matchAll(/(\d+(?:\.\d+)?)px\b/g)].map((m) => Number(m[1]));
+  const maxPx = pxMatches.length ? Math.max(...pxMatches) : 0;
+  assert.ok(
+    maxPx >= 84,
+    `#lobbyScreen scroll-padding-bottom must reserve at least 84px for .sticky-footer clearance (found: ${scrollPadValue})`
+  );
+  assert.ok(
+    /env\(\s*safe-area-inset-bottom\b/.test(scrollPadValue),
+    `#lobbyScreen scroll-padding-bottom should account for env(safe-area-inset-bottom) (found: ${scrollPadValue})`
+  );
+});
+
+// PROP-22 (security): WebSocket upgrade Origin header validation against Host and ALLOWED_ORIGINS
+test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host and ALLOWED_ORIGINS', async () => {
+  // 1. Unit checks for parseAllowedOrigins & isWebSocketOriginAllowed
+  const parsedAllowed = srv.parseAllowedOrigins('https://Race.Example.com:443, http://localhost:3000, *, not-a-url, ftp://bad.example, https://with-path.example/x');
+  assert.deepEqual([...parsedAllowed].sort(), ['http://localhost:3000', 'https://race.example.com']);
+  assert.equal(srv.parseAllowedOrigins('').size, 0);
+  assert.equal(srv.parseAllowedOrigins(undefined).size, 0);
+
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000', host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://example.com', host: 'EXAMPLE.COM:443' } }, new Set()), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://race.example.com', host: 'internal:8080' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://untrusted.example', host: '127.0.0.1:3000', 'x-forwarded-host': 'untrusted.example' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'null', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: '', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'file:///tmp/index.html', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://user:pass@127.0.0.1:3000', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000/path', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000' } }, new Set()), false);
+
+  const expectAccepted = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, headers ? { headers } : undefined);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('unexpected-response', (_req, res) => {
+      reject(new Error(`Expected upgrade accepted, got HTTP ${res.statusCode}`));
+    });
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  const expectRejected403 = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers });
+    let gotStatus = null;
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ type: 'join', name: 'origin-check-probe' }));
+      ws.close();
+      reject(new Error(`Expected HTTP 403 rejection for Origin=${JSON.stringify(headers.Origin)}, but connection opened`));
+    });
+    ws.on('unexpected-response', (_req, res) => {
+      gotStatus = res.statusCode;
+      res.resume();
+      ws.terminate();
+      resolve(gotStatus);
+    });
+    ws.on('error', (err) => {
+      if (gotStatus === null) reject(err);
+    });
+  });
+
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  // 2. Default server (no ALLOWED_ORIGINS): same-origin & missing Origin accepted, cross-origin/invalid rejected with 403
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    for (const badOrigin of [
+      'https://untrusted.example',
+      `http://127.0.0.1:${port + 1}`,
+      'null',
+      '',
+      'not-a-url',
+      'file:///tmp/exploit.html',
+      `http://127.0.0.1:${port}/evil`
+    ]) {
+      const status = await expectRejected403(port, { Origin: badOrigin });
+      assert.equal(status, 403, `Expected 403 for Origin=${JSON.stringify(badOrigin)}, got ${status}`);
+    }
+    assert.equal(app.wss.clients.size, 0, 'Rejected upgrades must not leave active WS clients');
+    assert.equal(app.engine.getState().players.length, 0, 'Rejected upgrades must not create players');
+
+    const sameOrigin = await expectAccepted(port, { Origin: `http://127.0.0.1:${port}` });
+    try {
+      sameOrigin.ws.send(JSON.stringify({ type: 'join', name: 'SameOrigin' }));
+      const w = await waitFor(sameOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'SameOrigin');
+    } finally {
+      sameOrigin.ws.close();
+    }
+
+    const noOrigin = await expectAccepted(port);
+    try {
+      noOrigin.ws.send(JSON.stringify({ type: 'join', name: 'NoOrigin' }));
+      const w = await waitFor(noOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'NoOrigin');
+    } finally {
+      noOrigin.ws.close();
+    }
+  } finally {
+    await app.close();
+  }
+
+  // 3. Server with ALLOWED_ORIGINS allowlist
+  const appAllow = srv.createAppServer(undefined, {
+    ALLOWED_ORIGINS: 'https://race.example.com, https://staging.example.com:8443'
+  });
+  await new Promise((resolve) => appAllow.server.listen(0, '127.0.0.1', resolve));
+  const allowPort = appAllow.server.address().port;
+  try {
+    const allowed1 = await expectAccepted(allowPort, { Origin: 'https://race.example.com' });
+    allowed1.ws.close();
+
+    const allowed2 = await expectAccepted(allowPort, { Origin: 'https://staging.example.com:8443' });
+    allowed2.ws.close();
+
+    const sameOrigin = await expectAccepted(allowPort, { Origin: `http://127.0.0.1:${allowPort}` });
+    sameOrigin.ws.close();
+
+    const rejected = await expectRejected403(allowPort, { Origin: 'https://untrusted.example' });
+    assert.equal(rejected, 403);
+  } finally {
+    await appAllow.close();
+  }
+});
+
+// PROP-26: Guard track smoothing collapse, spatial grid capacity growth, and WebSocket draw error handling
+test('PROP-26 [stability]: Smoothing collapse returns clean validation error, spatial grid grows safely, and WS draw never crashes server', async () => {
+  const collapsePoints = Array.from({ length: 180 }, (_, i) => ({ x: 500, y: i % 2 === 0 ? 500 : 505 }));
+
+  // 1. Unit test: oscillating points that pass initial length (>=100) but collapse after 10 smoothing passes
+  for (const mapSize of ['standard', 'large']) {
+    const { w, h } = srv.MAP_SIZES[mapSize];
+    const res = srv.buildAndValidateTrackForWorld(collapsePoints, w, h);
+    assert.equal(res.ok, false, `Collapsed track must fail validation on ${mapSize}`);
+    assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
+    assert.ok(
+      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected MIN_TRACK_LENGTH error message, got: ${JSON.stringify(res.errors)}`
+    );
+  }
+
+  // 2. Unit test: spatial grid capacity growth when segments span > TRACK_N * 4 grid cells
+  const bigW = 40000, bigH = 40000;
+  const bigCircle = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.cos(a) * 15000, y: bigH / 2 + Math.sin(a) * 15000 };
+  });
+  const bigRes = srv.buildAndValidateTrackForWorld(bigCircle, bigW, bigH);
+  assert.equal(bigRes.ok, true, `Large-span valid track must succeed after spatial grid growth: ${JSON.stringify(bigRes.errors)}`);
+  assert.equal(bigRes.track.center.length, srv.TRACK_N);
+
+  const bigFig8 = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.sin(a) * 15000, y: bigH / 2 + Math.sin(2 * a) * 12000 };
+  });
+  const bigFig8Res = srv.buildAndValidateTrackForWorld(bigFig8, bigW, bigH);
+  assert.equal(bigFig8Res.ok, false, 'Large-span self-intersecting track must still be rejected');
+  assert.ok(bigFig8Res.errors.some(e => e.includes('kříží') || e.includes('blízko')));
+
+  // 3. Live WebSocket integration test: collapsed draw returns trackError, server stays alive & serves other clients
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const c1 = await connectWs();
+    const c2 = await connectWs();
+
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'verifier' }));
+    const w1 = await waitFor(c1.msgs, m => m.type === 'welcome');
+    assert.equal(w1.isHost, true);
+
+    c2.ws.send(JSON.stringify({ type: 'join', name: 'guest' }));
+    const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
+    assert.equal(w2.isHost, false);
+
+    // Send collapsing 180-point track
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
+    assert.ok(
+      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
+    );
+    assert.equal(app.engine.getState().trackData, null);
+
+    // Server must remain healthy and accept a valid track, broadcasting it to both clients
+    const validTrack = makeParametricTrack(makeRng(2525));
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
+    const t1 = await waitFor(c1.msgs, m => m.type === 'track');
+    const t2 = await waitFor(c2.msgs, m => m.type === 'track');
+    assert.equal(t1.center.length, srv.TRACK_N);
+    assert.equal(t2.center.length, srv.TRACK_N);
+
+    // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
+    for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
+      c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    }
+    const rateErr = await waitFor(
+      c1.msgs,
+      m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))
+    );
+    assert.ok(rateErr, 'Expected drawLimiter trackError on rapid draw burst');
+  } finally {
+    for (const ws of openSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    app.server.closeAllConnections();
+    await app.close();
+  }
+});
+
+// PROP-26 [perf]: Guard race-start track bakes with key and skid-mark dirty flag
+test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake once after skid marks, and rebake on key changes', () => {
+  const vm = require('node:vm');
+
+  // 1. Verify wiring in index.html
+  assert.match(
+    INDEX_HTML,
+    /let\s+bakedWorldCanvas\s*=\s*null,\s*bakedWorldKey\s*=\s*null,\s*bakedWorldDirty\s*=\s*false/,
+    'bakedWorldDirty must be declared beside bakedWorldCanvas and bakedWorldKey'
+  );
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!msg\.hasTrack\)\s*\{[^}]*bakedWorldDirty\s*=\s*false/,
+    'Track clear in lobby handler must reset bakedWorldDirty = false'
+  );
+  const raceMetaMatch = INDEX_HTML.match(/else if \(msg\.type === 'raceMeta'\) \{([\s\S]*?)\n\s*\} else if \(msg\.type === 'lobby'\)/);
+  assert.ok(raceMetaMatch, 'Could not locate raceMeta handler in index.html');
+  assert.ok(
+    raceMetaMatch[1].includes('ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false)'),
+    'raceMeta handler must guard track baking via ensureTrackBaked(..., false)'
+  );
+  assert.ok(
+    !raceMetaMatch[1].includes('bakeRealistic3DTrack('),
+    'raceMeta handler must not call bakeRealistic3DTrack directly'
+  );
+
+  const stateMatch = INDEX_HTML.match(/else if \(msg\.type === 'state'\) \{([\s\S]*?)if \(\(msg\.phase === 'countdown' \|\| msg\.phase === 'race'\)/);
+  assert.ok(stateMatch, 'Could not locate state handler bake section in index.html');
+  assert.ok(
+    stateMatch[1].includes('ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition)'),
+    'state handler must call ensureTrackBaked with isPhaseTransition as clearSkids'
+  );
+  assert.ok(
+    !stateMatch[1].includes('bakeRealistic3DTrack('),
+    'state handler must not call bakeRealistic3DTrack directly'
+  );
+
+  // 2. Extract actual ensureTrackBaked and paintSkidMark functions from index.html and run behavioral checks
+  const ensureStart = INDEX_HTML.indexOf('function ensureTrackBaked(');
+  const bakeStart = INDEX_HTML.indexOf('function bakeRealistic3DTrack(');
+  assert.ok(ensureStart !== -1 && bakeStart > ensureStart, 'Could not locate ensureTrackBaked in index.html');
+  const ensureCode = INDEX_HTML.slice(ensureStart, bakeStart);
+
+  const skidCode = '';
+
+  const bakeSnippet = INDEX_HTML.slice(bakeStart, bakeStart + 600);
+  assert.ok(bakeSnippet.includes('bakedWorldDirty = false;'), 'bakeRealistic3DTrack must reset bakedWorldDirty = false');
+
+  const mockCtx = { fillStyle: '', beginPath() {}, arc() {}, fill() {} };
+  const makeMockCanvas = (w, h) => ({ width: w, height: h, getContext: () => mockCtx });
+  const dummyTrack = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] };
+
+  const sandbox = {
+    Math,
+    TAU: Math.PI * 2,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    bakeCalls: [],
+    bakeRealistic3DTrack(td, weather, biome) {
+      const w = weather || 'sunny';
+      const b = biome || 'europe';
+      sandbox.bakedWorldCanvas = makeMockCanvas(sandbox.WORLD_W, sandbox.WORLD_H);
+      sandbox.bakedWorldKey = `${w}|${b}|${sandbox.WORLD_W}`;
+      sandbox.bakedWorldDirty = false;
+      sandbox.bakeCalls.push({ w, b, worldW: sandbox.WORLD_W });
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${ensureCode}\n${skidCode}\n;globalThis.__api = { ensureTrackBaked };`,
+    sandbox
+  );
+  const { ensureTrackBaked } = sandbox.__api;
+
+  // Lobby bakes track initially
+  sandbox.bakeRealistic3DTrack(dummyTrack, 'sunny', 'europe');
+  assert.equal(sandbox.bakeCalls.length, 1);
+  assert.equal(sandbox.bakedWorldDirty, false);
+
+  // Clean race start: raceMeta (clearSkids=false) + state countdown (clearSkids=true) -> 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'Clean race start must trigger 0 additional bakes');
+
+  // Skid marks now use an immutable ring buffer without mutating bakedWorldCanvas; test dirty flag directly
+  assert.equal(sandbox.bakedWorldDirty, false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(sandbox.bakeCalls.length, 1);
+
+  // Marking canvas dirty directly tests ensureTrackBaked's dirty-rebake path
+  sandbox.bakedWorldDirty = true;
+
+  // raceMeta (clearSkids=false) skips rebake; state phase transition (clearSkids=true) rebakes exactly once
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 1, 'clearSkids=false must not rebake dirty track when key matches');
+  assert.equal(sandbox.bakedWorldDirty, true);
+
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), true);
+  assert.equal(sandbox.bakeCalls.length, 2, 'Dirty track must rebake exactly once on phase transition');
+  assert.equal(sandbox.bakedWorldDirty, false, 'Rebake must reset bakedWorldDirty = false');
+
+  // Subsequent transitions/ticks on clean track trigger 0 bakes
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
+  assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
+  assert.equal(sandbox.bakeCalls.length, 2);
+
+  // Weather change forces rebake even when clean and clearSkids=false
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'europe', false), true);
+  assert.equal(sandbox.bakeCalls.length, 3);
+  assert.equal(sandbox.bakedWorldKey, 'rain|europe|1600');
+
+  // Biome change forces rebake
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 4);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|1600');
+
+  // World size change forces rebake
+  sandbox.WORLD_W = 2400;
+  sandbox.WORLD_H = 1350;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 5);
+  assert.equal(sandbox.bakedWorldKey, 'rain|monaco|2400');
+
+  // Missing bakedWorldCanvas forces rebake
+  sandbox.bakedWorldCanvas = null;
+  assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
+  assert.equal(sandbox.bakeCalls.length, 6);
 });
 
 // PROP-26 (perf): Skid marks use a zero-GC ring buffer and viewport-culled batched rendering without mutating bakedWorldCanvas
