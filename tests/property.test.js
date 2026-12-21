@@ -2078,19 +2078,31 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
     '#lobbyInfo must declare role="status" and aria-live="polite"'
   );
 
-  // 2. Race HUD alerts live regions (assertive, polite, and off for high-frequency counters)
-  for (const id of ['hudOffWarn', 'hudExplodedWarn', 'hudReconnect']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="alert"[^>]*aria-live="assertive"`).test(INDEX_HTML),
-      `#${id} must declare role="alert" and aria-live="assertive"`
-    );
+  // 2. Mounted SR-only race live regions and non-live visual HUD chips
+  const mainBeforeJoin = INDEX_HTML.match(/<main>[\s\S]*?<section id="joinScreen"/);
+  assert.ok(mainBeforeJoin, '<main> must precede #joinScreen');
+  assert.ok(
+    /<div\s+id="raceStatusAnnouncer"[^>]*class="sr-only"[^>]*role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/.test(mainBeforeJoin[0]),
+    '#raceStatusAnnouncer must be mounted directly inside <main> with .sr-only, role="status", aria-live="polite", aria-atomic="true"'
+  );
+  assert.ok(
+    /<div\s+id="raceAlertAnnouncer"[^>]*class="sr-only"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/.test(mainBeforeJoin[0]),
+    '#raceAlertAnnouncer must be mounted directly inside <main> with .sr-only, role="alert", aria-live="assertive", aria-atomic="true"'
+  );
+  for (const id of ['hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual', 'hudReconnect', 'startLights', 'countdownBanner']) {
+    const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
+    assert.ok(tagMatch, `#${id} must exist`);
+    assert.ok(!/\brole="(?:alert|status)"/.test(tagMatch[0]), `#${id} must not declare role="alert" or role="status"`);
+    assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare aria-live`);
   }
-  for (const id of ['hudSlipBadge', 'hudQual', 'startLights', 'countdownBanner']) {
-    assert.ok(
-      new RegExp(`<div\\s+id="${id}"[^>]*role="status"[^>]*aria-live="polite"`).test(INDEX_HTML),
-      `#${id} must declare role="status" and aria-live="polite"`
-    );
-  }
+  assert.ok(
+    /<div\s+id="countdownBanner"[^>]*\blang="en"/.test(INDEX_HTML),
+    '#countdownBanner must declare lang="en" for "GO!" on a lang="cs" document'
+  );
+  assert.ok(
+    /<span\s+id="hudPos"[^>]*aria-label="Pozice 1 z 2"/.test(INDEX_HTML),
+    '#hudPos must declare an expanded Czech aria-label'
+  );
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
       new RegExp(`<div\\s+id="${id}"[^>]*aria-live="off"`).test(INDEX_HTML),
@@ -2236,6 +2248,316 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.ok(startLightsMarkup.includes('<span id="startLightsLabel"></span>'), '#startLightsLabel must be visible (not .sr-only)');
   assert.ok(!startLightsMarkup.includes('sr-only'), '#startLights must not hide #startLightsLabel with .sr-only');
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
+});
+
+// PROP-26 (a11y): Mounted SR-only race announcer throttling, debounce, countdown, lap, reset, and reconnect behavior
+test('PROP-26 [a11y]: Race live-region announcer throttles off-track alerts, debounces position, and announces countdown/lap/reconnect transitions', () => {
+  const vm = require('node:vm');
+
+  const announcerBlockMatch = INDEX_HTML.match(
+    /const RACE_OFF_TRACK_ANNOUNCE_COOLDOWN_MS = 2000;[\s\S]*?function resetRaceAnnouncerState\(clearText = false\) \{[\s\S]*?\n      \}/
+  );
+  const openSocketMatch = INDEX_HTML.match(/function openSocket\(isReconnect\) \{[\s\S]*?\n      \}/);
+  const updateHudMatch = INDEX_HTML.match(/let lastHudUpdate = 0, lastStartLightsOn = 0;[\s\S]*?function updateHUD\(\) \{[\s\S]*?\n      \}/);
+
+  assert.ok(announcerBlockMatch, 'Race announcer helper block must exist in index.html');
+  assert.ok(openSocketMatch, 'openSocket() must exist in index.html');
+  assert.ok(updateHudMatch, 'updateHUD() must exist in index.html');
+
+  const makeEl = (id, initialText = '') => {
+    const attrs = new Map();
+    const classes = new Set();
+    let text = initialText;
+    const history = [];
+    return {
+      id,
+      style: { display: 'none', width: '' },
+      attrs,
+      history,
+      get textContent() { return text; },
+      set textContent(v) { text = String(v); history.push(text); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      classList: {
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => { if (force) classes.add(c); else classes.delete(c); },
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c)
+      },
+      querySelectorAll: () => []
+    };
+  };
+
+  const els = {
+    raceStatusAnnouncer: makeEl('raceStatusAnnouncer'),
+    raceAlertAnnouncer: makeEl('raceAlertAnnouncer'),
+    hudPos: makeEl('hudPos', 'P1/2'),
+    hudLap: makeEl('hudLap', 'Kolo 1/3'),
+    hudLapTime: makeEl('hudLapTime', '0:00.0'),
+    hudSpeed: makeEl('hudSpeed', '0 km/h'),
+    hudSpeedFill: makeEl('hudSpeedFill'),
+    hudOffLap: makeEl('hudOffLap'),
+    hudOffWarn: makeEl('hudOffWarn', 'MIMO TRAŤ'),
+    hudExplodedWarn: makeEl('hudExplodedWarn', 'VYBOUCHL JSI'),
+    hudQual: makeEl('hudQual', 'KVALIFIKACE – 1 kolo'),
+    hudSlipBadge: makeEl('hudSlipBadge', 'ZÁVĚTŘÍ +7%'),
+    hudReconnect: makeEl('hudReconnect', 'Připojování zpět do závodu…'),
+    startLights: makeEl('startLights'),
+    startLightsLabel: makeEl('startLightsLabel'),
+    countdownBanner: makeEl('countdownBanner'),
+    joinError: makeEl('joinError'),
+    playerNameInput: { value: 'Jezdec' },
+    raceScreen: makeEl('raceScreen')
+  };
+  const lightEls = Array.from({ length: 5 }, (_, i) => makeEl(`light-${i}`));
+  els.startLights.querySelectorAll = () => lightEls;
+
+  let nowMs = 1000;
+  let rafIdSeq = 0;
+  const rafQueue = new Map();
+  const sockets = [];
+  const sentMessages = [];
+  const pendingTimeouts = [];
+
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      sockets.push(this);
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+    emit(type, ev = {}) {
+      for (const fn of (this.listeners.get(type) || [])) fn(ev);
+    }
+    send(payload) {
+      sentMessages.push(JSON.parse(payload));
+    }
+  }
+
+  const sandbox = {
+    $: (id) => els[id],
+    raceStatusAnnouncer: els.raceStatusAnnouncer,
+    raceAlertAnnouncer: els.raceAlertAnnouncer,
+    hudPos: els.hudPos,
+    hudLap: els.hudLap,
+    hudLapTime: els.hudLapTime,
+    hudSpeed: els.hudSpeed,
+    hudSpeedFill: els.hudSpeedFill,
+    hudOffLap: els.hudOffLap,
+    hudOffWarn: els.hudOffWarn,
+    hudExplodedWarn: els.hudExplodedWarn,
+    startLightsEl: els.startLights,
+    startLightsLabel: els.startLightsLabel,
+    countdownBanner: els.countdownBanner,
+    joinError: els.joinError,
+    playerNameInput: els.playerNameInput,
+    screens: { race: els.raceScreen },
+    performance: { now: () => nowMs },
+    requestAnimationFrame: (cb) => {
+      const id = ++rafIdSeq;
+      rafQueue.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id); },
+    setTimeout: (cb, ms) => {
+      const handle = { cb, ms, cleared: false };
+      pendingTimeouts.push(handle);
+      return handle;
+    },
+    clearTimeout: (handle) => { if (handle) handle.cleared = true; },
+    window: { location: { protocol: 'http:', host: 'localhost:3000' } },
+    WebSocket: FakeWebSocket,
+    serverState: null,
+    myId: 1,
+    myCarModel: 'f1',
+    sessionToken: 'tok-123',
+    ws: null,
+    reconnectTimer: null,
+    reconnectAttempts: 0,
+    raceMeta: { mode: 'time', weather: 'sunny' },
+    lobbyState: { mode: 'time', weather: 'sunny' },
+    offTrackNearest: null,
+    goBannerUntil: 0,
+    wasMyCarOff: false,
+    lastOffHapticAt: 0,
+    lastCountdownNum: null,
+    gasPressed: false,
+    formatRaceTime: (s) => `${s || 0}s`,
+    vibrate: () => {},
+    updateLeaderboard: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    playTone: () => {},
+    handleServerMessage: () => {},
+    showScreen: () => {},
+    showBannerError: () => {}
+  };
+
+  vm.runInNewContext(
+    `${announcerBlockMatch[0]}\n${openSocketMatch[0]}\n${updateHudMatch[0]}\nthis.updateHUD = updateHUD; this.openSocket = openSocket; this.resetRaceAnnouncerState = resetRaceAnnouncerState; this.raceAnnouncerState = raceAnnouncerState;`,
+    sandbox
+  );
+
+  const flushRafs = () => {
+    const entries = Array.from(rafQueue.entries());
+    rafQueue.clear();
+    for (const [, cb] of entries) cb();
+  };
+
+  const makeCar = (overrides = {}) => ({
+    id: 1,
+    rank: 2,
+    lap: 1,
+    lapTime: 0,
+    speedKmh: 120,
+    slip: false,
+    off: false,
+    offSecondsLap: 0,
+    exploded: false,
+    eliminated: false,
+    finished: false,
+    ...overrides
+  });
+
+  // 1. Countdown lights 1..5 -> GO! ("Start!") -> Lap 1 -> Lap 2
+  sandbox.serverState = { phase: 'countdown', countdownT: 3.1, lapsTarget: 3, isQualifying: false, cars: [makeCar(), { id: 2, rank: 1, lap: 1 }] };
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Startovní světla 1 z 5');
+  assert.equal(els.hudPos.getAttribute('aria-label'), 'Pozice 2 z 2');
+
+  nowMs += 150;
+  sandbox.serverState.countdownT = 2.4;
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Startovní světla 2 z 5');
+
+  nowMs += 150;
+  sandbox.serverState.phase = 'race';
+  sandbox.goBannerUntil = nowMs + 900;
+  sandbox.updateHUD();
+  assert.equal(els.countdownBanner.textContent, 'GO!');
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Start!');
+
+  // Repeated tick during GO! window does not re-emit "Start!"
+  const statusCountDuringGo = els.raceStatusAnnouncer.history.length;
+  nowMs += 150;
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.history.length, statusCountDuringGo);
+
+  // After GO! banner expires, Lap 1 announces
+  nowMs = sandbox.goBannerUntil + 100;
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Kolo 1 z 3');
+
+  // Lap advance announces immediately
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2 });
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Kolo 2 z 3');
+
+  // 2. Off-track throttling: 100ms distance updates fire only 1 assertive "Mimo trať"
+  els.raceAlertAnnouncer.history.length = 0;
+  for (let step = 0; step < 6; step++) {
+    nowMs += 110;
+    sandbox.offTrackNearest = { dist: 100 + step * 15 };
+    sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2, off: true });
+    sandbox.updateHUD();
+  }
+  assert.equal(els.hudOffWarn.textContent, 'MIMO TRAŤ – 175 j.', 'Visual #hudOffWarn keeps live distance text');
+  assert.deepEqual(els.raceAlertAnnouncer.history, ['Mimo trať'], 'Continuous off-track updates must emit only one assertive alert');
+
+  // Brief return on-track and re-entry within 2000ms cooldown is suppressed
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2, off: false });
+  sandbox.updateHUD();
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2, off: true });
+  sandbox.updateHUD();
+  assert.deepEqual(els.raceAlertAnnouncer.history, ['Mimo trať'], 'Re-entering off-track within 2000ms cooldown must be suppressed');
+
+  // Return on-track and re-enter after >= 2000ms cooldown re-announces via clear + rAF write
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2, off: false });
+  sandbox.updateHUD();
+  nowMs += 2050;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2, off: true });
+  sandbox.updateHUD();
+  assert.equal(els.raceAlertAnnouncer.textContent, '', 'Repeating identical alert must clear live region before rAF');
+  flushRafs();
+  assert.equal(els.raceAlertAnnouncer.textContent, 'Mimo trať', 'rAF must re-write repeated alert text');
+  assert.deepEqual(els.raceAlertAnnouncer.history, ['Mimo trať', '', 'Mimo trať']);
+
+  // 3. Position debounce (1000ms): transient flicker is silent, sustained change announces
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 1, lap: 2, off: false });
+  sandbox.updateHUD();
+  assert.notEqual(els.raceStatusAnnouncer.textContent, 'Pozice 1 z 2', 'Position change must wait for 1000ms debounce');
+  assert.equal(els.hudPos.getAttribute('aria-label'), 'Pozice 1 z 2', '#hudPos aria-label updates immediately');
+
+  nowMs += 500;
+  sandbox.serverState.cars[0] = makeCar({ rank: 2, lap: 2 });
+  sandbox.updateHUD(); // reverted before 1000ms
+
+  nowMs += 600;
+  sandbox.updateHUD();
+  assert.notEqual(els.raceStatusAnnouncer.textContent, 'Pozice 1 z 2', 'Reverted position flicker must not announce');
+
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 1, lap: 2 });
+  sandbox.updateHUD();
+  nowMs += 1050;
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Pozice 1 z 2', 'Sustained position change >=1000ms must announce');
+
+  // 4. Slipstream, qualifying, exploded, and phase reset re-announcement
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 1, lap: 2, slip: true });
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Závětří +7%');
+
+  nowMs += 150;
+  sandbox.serverState.cars[0] = makeCar({ rank: 1, lap: 2, exploded: true });
+  sandbox.updateHUD();
+  assert.equal(els.raceAlertAnnouncer.textContent, 'Vybouchl jsi — sleduješ mapu');
+
+  // Reset between runs allows identical messages to announce again
+  sandbox.resetRaceAnnouncerState(true);
+  assert.equal(els.raceStatusAnnouncer.textContent, '');
+  assert.equal(els.raceAlertAnnouncer.textContent, '');
+  nowMs += 150;
+  sandbox.serverState = { phase: 'countdown', countdownT: 3.1, lapsTarget: 3, isQualifying: true, cars: [makeCar(), { id: 2, rank: 1, lap: 1 }] };
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Startovní světla 1 z 5');
+  nowMs += 150;
+  sandbox.updateHUD();
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Kvalifikace – 1 kolo');
+
+  // 5. Reconnect announcements in openSocket()
+  els.raceScreen.classList.add('active');
+  els.raceAlertAnnouncer.history.length = 0;
+  els.raceStatusAnnouncer.history.length = 0;
+  sandbox.openSocket(false);
+  const sock1 = sockets[0];
+  sock1.emit('close');
+  assert.equal(els.hudReconnect.style.display, 'block');
+  assert.deepEqual(els.raceAlertAnnouncer.history, ['Připojování zpět do závodu…']);
+
+  // Trigger reconnect attempt and fail once more — must not duplicate assertive alert
+  pendingTimeouts.at(-1).cb();
+  const sock2 = sockets[1];
+  sock2.emit('close');
+  assert.deepEqual(els.raceAlertAnnouncer.history, ['Připojování zpět do závodu…']);
+
+  // Next reconnect succeeds -> polite "Připojení obnoveno"
+  pendingTimeouts.at(-1).cb();
+  const sock3 = sockets[2];
+  sock3.emit('open');
+  assert.equal(els.hudReconnect.style.display, 'none');
+  assert.equal(els.raceStatusAnnouncer.textContent, 'Připojení obnoveno');
+  assert.ok(sentMessages.some(m => m.type === 'reconnect' && m.sessionToken === 'tok-123'));
 });
 
 
