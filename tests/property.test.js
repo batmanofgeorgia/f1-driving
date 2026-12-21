@@ -2694,3 +2694,107 @@ test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host
     await appAllow.close();
   }
 });
+
+// PROP-26: Guard track smoothing collapse, spatial grid capacity growth, and WebSocket draw error handling
+test('PROP-26 [stability]: Smoothing collapse returns clean validation error, spatial grid grows safely, and WS draw never crashes server', async () => {
+  const collapsePoints = Array.from({ length: 180 }, (_, i) => ({ x: 500, y: i % 2 === 0 ? 500 : 505 }));
+
+  // 1. Unit test: oscillating points that pass initial length (>=100) but collapse after 10 smoothing passes
+  for (const mapSize of ['standard', 'large']) {
+    const { w, h } = srv.MAP_SIZES[mapSize];
+    const res = srv.buildAndValidateTrackForWorld(collapsePoints, w, h);
+    assert.equal(res.ok, false, `Collapsed track must fail validation on ${mapSize}`);
+    assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
+    assert.ok(
+      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected MIN_TRACK_LENGTH error message, got: ${JSON.stringify(res.errors)}`
+    );
+  }
+
+  // 2. Unit test: spatial grid capacity growth when segments span > TRACK_N * 4 grid cells
+  const bigW = 40000, bigH = 40000;
+  const bigCircle = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.cos(a) * 15000, y: bigH / 2 + Math.sin(a) * 15000 };
+  });
+  const bigRes = srv.buildAndValidateTrackForWorld(bigCircle, bigW, bigH);
+  assert.equal(bigRes.ok, true, `Large-span valid track must succeed after spatial grid growth: ${JSON.stringify(bigRes.errors)}`);
+  assert.equal(bigRes.track.center.length, srv.TRACK_N);
+
+  const bigFig8 = Array.from({ length: 120 }, (_, i) => {
+    const a = (i / 120) * Math.PI * 2;
+    return { x: bigW / 2 + Math.sin(a) * 15000, y: bigH / 2 + Math.sin(2 * a) * 12000 };
+  });
+  const bigFig8Res = srv.buildAndValidateTrackForWorld(bigFig8, bigW, bigH);
+  assert.equal(bigFig8Res.ok, false, 'Large-span self-intersecting track must still be rejected');
+  assert.ok(bigFig8Res.errors.some(e => e.includes('kříží') || e.includes('blízko')));
+
+  // 3. Live WebSocket integration test: collapsed draw returns trackError, server stays alive & serves other clients
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const c1 = await connectWs();
+    const c2 = await connectWs();
+
+    c1.ws.send(JSON.stringify({ type: 'join', name: 'verifier' }));
+    const w1 = await waitFor(c1.msgs, m => m.type === 'welcome');
+    assert.equal(w1.isHost, true);
+
+    c2.ws.send(JSON.stringify({ type: 'join', name: 'guest' }));
+    const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
+    assert.equal(w2.isHost, false);
+
+    // Send collapsing 180-point track
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
+    assert.ok(
+      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
+    );
+    assert.equal(app.engine.getState().trackData, null);
+
+    // Server must remain healthy and accept a valid track, broadcasting it to both clients
+    const validTrack = makeParametricTrack(makeRng(2525));
+    c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
+    const t1 = await waitFor(c1.msgs, m => m.type === 'track');
+    const t2 = await waitFor(c2.msgs, m => m.type === 'track');
+    assert.equal(t1.center.length, srv.TRACK_N);
+    assert.equal(t2.center.length, srv.TRACK_N);
+
+    // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
+    for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
+      c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
+    }
+    const rateErr = await waitFor(
+      c1.msgs,
+      m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))
+    );
+    assert.ok(rateErr, 'Expected drawLimiter trackError on rapid draw burst');
+  } finally {
+    for (const ws of openSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    app.server.closeAllConnections();
+    await app.close();
+  }
+});
