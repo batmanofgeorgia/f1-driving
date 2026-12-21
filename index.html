@@ -32,7 +32,7 @@
     }
     .screen { display: none; width: 100%; height: 100%; position: absolute; top: 0; left: 0; overflow-y: auto; padding: 14px; }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 24px; }
+    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 24px; scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -169,12 +169,14 @@
 </head>
 <body>
   <main>
+  <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
+  <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <section id="joinScreen" class="screen active">
     <div class="card">
       <h1>F1 Driving</h1>
       <p class="subtitle">Online multiplayerové závody pro 1–8 hráčů — sólo proti AI i s kamarády</p>
       <img class="hero-img" src="/hero.webp" alt="F1 Driving">
-      <div id="joinError" class="error-banner" role="alert" aria-live="assertive"></div>
+      <div id="joinError" class="error-banner"></div>
       <div id="authStatusRow" class="auth-row" style="display:none;">
         <span id="authStatusText">Přihlášen</span>
         <button id="logoutBtn" type="button" class="btn btn-secondary btn-sm">Odhlásit</button>
@@ -190,8 +192,8 @@
     <div class="card">
       <h1>F1 Driving</h1>
       <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, slipstream, F1 okruhy a cloud tratě</p>
-      <div id="lobbyError" class="error-banner" role="alert" aria-live="assertive"></div>
-      <div id="lobbyInfo" class="info-banner" role="status" aria-live="polite"></div>
+      <div id="lobbyError" class="error-banner"></div>
+      <div id="lobbyInfo" class="info-banner"></div>
 
       <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
         <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
@@ -360,7 +362,7 @@
         <h1 class="draw-title">Editor tratě — nakresli smyčku nebo vyber okruh F1</h1>
         <div id="drawDimsLabel" style="font-size:12px; color:#94a3b8;">Svět 1600 × 900</div>
       </header>
-      <div id="drawError" class="error-banner" role="alert" aria-live="assertive"></div>
+      <div id="drawError" class="error-banner"></div>
       <div class="preset-row">
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
@@ -394,19 +396,19 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
       </div>
       <div class="hud-alerts">
-        <div id="hudSlipBadge" class="hud-chip slip" role="status" aria-live="polite" style="display:none;">ZÁVĚTŘÍ +7%</div>
+        <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
         <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať: 0.0 s</div>
-        <div id="hudOffWarn" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">MIMO TRAŤ</div>
-        <div id="hudExplodedWarn" class="hud-chip exploded-banner" role="alert" aria-live="assertive" style="display:none;">VYBOUCHL JSI</div>
-        <div id="hudQual" class="hud-chip" role="status" aria-live="polite" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
-        <div id="hudReconnect" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">Připojování zpět do závodu…</div>
+        <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
+        <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
+        <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
+        <div id="hudReconnect" class="hud-chip warn" style="display:none;">Připojování zpět do závodu…</div>
         <div id="hudDebug" class="hud-chip" aria-live="off" style="display:none;">– FPS · – stavů/s</div>
       </div>
     </div>
     <canvas id="minimapCanvas" width="160" height="90" role="img" aria-label="Minimapa tratě a polohy vozů"></canvas>
     <div id="leaderboard" role="region" aria-label="Pořadí jezdců"></div>
-    <div id="startLights" role="status" aria-live="polite"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
-    <div id="countdownBanner" role="status" aria-live="polite"></div>
+    <div id="startLights"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
+    <div id="countdownBanner"></div>
     <div id="steeringZone" aria-hidden="true"></div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
@@ -455,7 +457,7 @@
     (function () {
       'use strict';
 
-      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400;
+      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
       let WORLD_W = 1600, WORLD_H = 900;
       const $ = (id) => document.getElementById(id);
       const mkEl = (tag, cls, txt) => {
@@ -584,8 +586,9 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
-        if (name !== 'race' && typeof clearDrivingInputs === 'function') {
-          clearDrivingInputs();
+        if (name !== 'race') {
+          if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
+          if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
@@ -614,7 +617,7 @@
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
-      let bakedWorldCanvas = null, bakedWorldKey = null, turfPatternCanvas = null, asphaltPatternCanvas = null;
+      let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       let wasMyCarOff = false, lastOffHapticAt = 0;
@@ -627,6 +630,13 @@
       // Zero-GC swap-pop particle pool (PARTICLE_MAX = 400)
       const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', grow: 14 }));
       let particleCount = 0;
+
+      // Zero-GC skid mark ring buffer (SKID_MAX = 1600)
+      const skidX = new Float32Array(SKID_MAX);
+      const skidY = new Float32Array(SKID_MAX);
+      const skidOff = new Uint8Array(SKID_MAX);
+      let skidHead = 0, skidCount = 0;
+      function clearSkidMarks() { skidHead = 0; skidCount = 0; }
 
       const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
       let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
@@ -676,8 +686,63 @@
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
       }
-      function showBannerError(el, msg) { el.textContent = msg || ''; el.style.display = msg ? 'block' : 'none'; }
-      function showLobbyInfo(msg) { lobbyInfo.textContent = msg || ''; lobbyInfo.style.display = msg ? 'block' : 'none'; if (msg) setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000); }
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      const srAnnounceState = new Map();
+      const srAnnounceRaf = { assertive: 0, polite: 0 };
+      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+
+      function announceStatus(msg, politeness = 'polite', options = {}) {
+        const opts = options || {};
+        const level = politeness === 'assertive' ? 'assertive' : 'polite';
+        const target = level === 'assertive' ? srAlertAnnouncer : srStatusAnnouncer;
+        const text = msg == null ? '' : String(msg).trim();
+        const hasKey = typeof opts.key === 'string' && opts.key.length > 0;
+        if (!text) {
+          if (hasKey) srAnnounceState.delete(opts.key);
+          return false;
+        }
+        if (hasKey) {
+          if (!opts.repeat && srAnnounceState.get(opts.key) === text) return false;
+          srAnnounceState.set(opts.key, text);
+        }
+        if (!target) return false;
+        if (srAnnounceRaf[level] && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(srAnnounceRaf[level]);
+          srAnnounceRaf[level] = 0;
+        }
+        if (opts.repeat || target.textContent === text) {
+          target.textContent = '';
+          if (typeof requestAnimationFrame === 'function') {
+            srAnnounceRaf[level] = requestAnimationFrame(() => {
+              srAnnounceRaf[level] = 0;
+              target.textContent = text;
+            });
+          } else {
+            target.textContent = text;
+          }
+        } else {
+          target.textContent = text;
+        }
+        return true;
+      }
+
+      function resetHudAnnouncements() {
+        for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+      }
+
+      function showBannerError(el, msg) {
+        el.textContent = msg || '';
+        el.style.display = msg ? 'block' : 'none';
+        if (msg) announceStatus(msg, 'assertive', { repeat: true });
+      }
+      function showLobbyInfo(msg) {
+        lobbyInfo.textContent = msg || '';
+        lobbyInfo.style.display = msg ? 'block' : 'none';
+        if (msg) {
+          announceStatus(msg, 'polite', { repeat: true });
+          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
+        }
+      }
       function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch {} }
       function shadeHexColor(hex, pct) {
         const n = parseInt((hex || '#e11d2e').replace('#', ''), 16);
@@ -1312,6 +1377,7 @@
         sock.addEventListener('open', () => {
           reconnectAttempts = 0;
           $('hudReconnect').style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -1325,7 +1391,9 @@
           const inRace = screens.race.classList.contains('active') && sessionToken && myId !== null;
           if (inRace && reconnectAttempts < 10) {
             reconnectAttempts++;
-            $('hudReconnect').style.display = 'block';
+            const reconnectEl = $('hudReconnect');
+            reconnectEl.style.display = 'block';
+            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
             clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(() => openSocket(true), 1200);
           } else if (myId !== null) {
@@ -1333,6 +1401,7 @@
             lobbyState.biome = null; raceMeta.biome = null;
             knownCars.clear(); lastStateQual = null;
             $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
           }
@@ -1441,7 +1510,8 @@
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           ensureBiomeAssetsLoaded(raceMeta.biome);
-          if (trackData) bakeRealistic3DTrack(trackData, raceMeta.weather, raceMeta.biome);
+          clearSkidMarks();
+          if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
         } else if (msg.type === 'lobby') {
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           lobbyState = msg;
@@ -1453,7 +1523,7 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; rawDrawPoints = []; drawTrackPreview(lobbyTrackCanvas, null); }
+            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null); }
             if (screens.draw.classList.contains('active')) renderDrawCanvas();
           }
           const me = (msg.players || []).find(p => p.id === myId);
@@ -1468,6 +1538,7 @@
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
+          clearSkidMarks();
           bakeRealistic3DTrack(trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
@@ -1515,14 +1586,15 @@
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           ensureBiomeAssetsLoaded(activeBiome);
+          const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
-            if (trackData) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+            clearSkidMarks();
           }
-          if (trackData && bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
-            renderCars.clear(); particleCount = 0; wasMyCarOff = false; showScreen('race');
+            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
               const pPrev = trackData.center[trackData.center.length - 1], pNext = trackData.center[1];
               steeringHeading = Math.atan2(pNext.y - pPrev.y, pNext.x - pPrev.x);
@@ -1843,6 +1915,17 @@
         return asphaltPatternCanvas;
       }
 
+      function ensureTrackBaked(td, weather, biome, clearSkids = false) {
+        if (!td || !td.center || td.center.length < 3) return false;
+        const w = weather || 'sunny', b = biome || 'europe';
+        const key = `${w}|${b}|${WORLD_W}`;
+        if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+          bakeRealistic3DTrack(td, w, b);
+          return true;
+        }
+        return false;
+      }
+
       // Bake realistic 3D track with 3 Biomes (europe / desert / monaco), photographic textures, curvature curbs, gravel traps, real top-down props
       function bakeRealistic3DTrack(td, weather, biome) {
         if (!td || !td.center || td.center.length < 3) return;
@@ -1852,6 +1935,7 @@
         }
         const w = weather || 'sunny', b = biome || 'europe';
         bakedWorldKey = `${w}|${b}|${WORLD_W}`;
+        bakedWorldDirty = false;
         const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
         const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
         const ready = img => img && img.complete && img.naturalWidth > 0;
@@ -2295,11 +2379,17 @@
         hudPos.textContent = `P${myCar.rank}/${Math.max(2, cars.length)}`;
         const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
-        $('hudQual').style.display = raceMeta.isQualifying ? 'block' : 'none';
+        const hudQualEl = $('hudQual');
+        const showQual = Boolean(serverState.isQualifying);
+        hudQualEl.style.display = showQual ? 'block' : 'none';
+        announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
         hudLapTime.textContent = formatRaceTime(myCar.lapTime);
         hudSpeed.textContent = `${myCar.speedKmh} km/h`;
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
-        $('hudSlipBadge').style.display = (myCar.slip && !myCar.exploded && !myCar.eliminated) ? 'block' : 'none';
+        const hudSlipEl = $('hudSlipBadge');
+        const showSlip = Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
+        hudSlipEl.style.display = showSlip ? 'block' : 'none';
+        announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
@@ -2312,11 +2402,16 @@
         hudOffWarn.style.display = isOffNow ? 'block' : 'none';
         const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} j.` : 'MIMO TRAŤ';
         if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+        announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
         if (myCar.exploded || myCar.eliminated) {
           const nextExplodedText = myCar.exploded ? 'VYBOUCHL JSI — sleduješ mapu' : 'VYŘAZEN — sleduješ mapu';
           if (hudExplodedWarn.textContent !== nextExplodedText) hudExplodedWarn.textContent = nextExplodedText;
           hudExplodedWarn.style.display = 'block';
-        } else hudExplodedWarn.style.display = 'none';
+          announceStatus(nextExplodedText, 'assertive', { key: 'hudExplodedWarn' });
+        } else {
+          hudExplodedWarn.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudExplodedWarn' });
+        }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
         updateLeaderboard();
@@ -2332,9 +2427,11 @@
             const lightsText = `Startovní světla ${lightsOn} z 5`;
             if (startLightsLabel) startLightsLabel.textContent = lightsText;
             startLightsEl.setAttribute('aria-label', lightsText);
+            announceStatus(lightsText, 'polite', { key: 'startLights' });
           }
           countdownBanner.style.display = 'none';
           if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
           const cdNum = Math.ceil(serverState.countdownT);
           if (cdNum !== lastCountdownNum) { lastCountdownNum = cdNum; playTone(cdNum <= 1 ? 880 : 440, 0.18, 'sine', 0.15, 0); }
         } else if (hudNow < goBannerUntil) {
@@ -2344,8 +2441,10 @@
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
+          announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'block';
           if (countdownBanner.textContent !== 'GO!') countdownBanner.textContent = 'GO!';
+          announceStatus('GO!', 'polite', { key: 'countdownBanner' });
         } else {
           startLightsEl.style.display = 'none';
           if (lastStartLightsOn !== 0) {
@@ -2353,8 +2452,10 @@
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
+          announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'none';
           if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
         }
       }
 
@@ -2499,17 +2600,52 @@
       }
 
       function paintSkidMark(car) {
-        if (!bakedWorldCanvas || car.exploded || car.eliminated || car.finished) return;
+        if (!car || car.exploded || car.eliminated || car.finished) return;
         const sliding = (Math.abs(car.steer || 0) > 0.38 && car.speedKmh > 75) || (car.off && car.speedKmh > 40);
         if (!sliding) return;
-        const bctx = bakedWorldCanvas.getContext('2d');
         const cH = Math.cos(car.heading), sH = Math.sin(car.heading);
         const bx = car.x - cH * 12, by = car.y - sH * 12;
-        bctx.fillStyle = car.off ? 'rgba(60, 42, 22, 0.24)' : 'rgba(9, 13, 22, 0.22)';
-        for (const side of [-1, 1]) {
-          bctx.beginPath();
-          bctx.arc(bx - sH * (side * 8.5), by + cH * (side * 8.5), 2.3, 0, TAU);
-          bctx.fill();
+        const off = car.off ? 1 : 0;
+        const dx = sH * 8.5, dy = cH * 8.5;
+        skidX[skidHead] = bx + dx; skidY[skidHead] = by - dy; skidOff[skidHead] = off;
+        skidHead = (skidHead + 1) % SKID_MAX;
+        if (skidCount < SKID_MAX) skidCount++;
+        skidX[skidHead] = bx - dx; skidY[skidHead] = by + dy; skidOff[skidHead] = off;
+        skidHead = (skidHead + 1) % SKID_MAX;
+        if (skidCount < SKID_MAX) skidCount++;
+      }
+
+      function renderSkidMarks(ctx, camC, hw, hh) {
+        if (skidCount === 0) return;
+        const cx = camC ? camC.x : 0, cy = camC ? camC.y : 0;
+        let hasOn = false;
+        ctx.beginPath();
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] !== 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (Math.abs(x - cx) > hw || Math.abs(y - cy) > hh)) continue;
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
+          hasOn = true;
+        }
+        if (hasOn) {
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.22)';
+          ctx.fill();
+        }
+
+        let hasOff = false;
+        ctx.beginPath();
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] === 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (Math.abs(x - cx) > hw || Math.abs(y - cy) > hh)) continue;
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
+          hasOff = true;
+        }
+        if (hasOff) {
+          ctx.fillStyle = 'rgba(60, 42, 22, 0.24)';
+          ctx.fill();
         }
       }
 
@@ -2842,15 +2978,16 @@
           else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
 
           if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          const camC = spectateCenter || focusCar, camZ = spectateCenter ? spectateZoom : zoom;
+          const hw = camC ? cw / 2 / camZ + 60 : 1e9, hh = camC ? ch / 2 / camZ + 60 : 1e9;
           if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
             for (const car of renderCars.values()) paintSkidMark(car);
           }
           if (bakedWorldCanvas) ctx.drawImage(bakedWorldCanvas, 0, 0);
+          renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather);
 
-          const camC = spectateCenter || focusCar, camZ = spectateCenter ? spectateZoom : zoom;
-          const hw = camC ? cw / 2 / camZ + 60 : 1e9, hh = camC ? ch / 2 / camZ + 60 : 1e9;
           const fogHalfSq = (viewSpan / 2) ** 2;
           for (const car of renderCars.values()) {
             if (camC && (Math.abs(car.x - camC.x) > hw || Math.abs(car.y - camC.y) > hh)) continue;
