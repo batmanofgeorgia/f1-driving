@@ -14,11 +14,13 @@ const GITHUB_MAX_PR_FILES = 3000;
 const MAX_PR_FILE_PAGES = GITHUB_MAX_PR_FILES / PR_FILES_PER_PAGE;
 const PROTECTED_EXACT_PATHS = new Set(['package.json', 'package-lock.json', 'Dockerfile']);
 const PROTECTED_DIR_PREFIXES = ['.github/', 'tests/'];
+const TRUSTED_AUTHOR_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
 function getConfig() {
   const ownerRepo = process.env.GITHUB_REPOSITORY || '';
   const [owner, repo] = ownerRepo.split('/');
   return {
+    ownerRepo,
     owner,
     repo,
     token: process.env.GH_TOKEN || '',
@@ -117,12 +119,23 @@ async function markNeedsHuman(prNumber, reason) {
   log(`- PR #${prNumber}: marked \`${HUMAN_LABEL}\` (${reason})`);
 }
 
-function isEligibleStitchPr(pr) {
+function isEligibleStitchPr(pr, ownerRepo = getConfig().ownerRepo) {
   if (!pr || pr.state !== 'open' || pr.draft) return false;
+  if (typeof ownerRepo !== 'string' || ownerRepo.length === 0) return false;
   if (!pr.base || pr.base.ref !== 'main') return false;
   const headRef = pr.head && pr.head.ref ? pr.head.ref : '';
   if (!headRef.startsWith('stitch/')) return false;
   if (headRef === 'stitch/pr-assets') return false;
+
+  const headRepo = pr.head && pr.head.repo;
+  const baseRepo = pr.base && pr.base.repo;
+  if (!headRepo || !baseRepo) return false;
+  if (headRepo.id == null || baseRepo.id == null || headRepo.id !== baseRepo.id) return false;
+  if (headRepo.full_name !== ownerRepo || baseRepo.full_name !== ownerRepo) return false;
+  if (headRepo.fork !== false) return false;
+
+  if (!TRUSTED_AUTHOR_ASSOCIATIONS.has(pr.author_association)) return false;
+
   const labels = new Set((pr.labels || []).map((l) => l.name));
   if (labels.has(HUMAN_LABEL)) return false;
   return true;
@@ -170,35 +183,44 @@ function isProtectedPath(filePath) {
 }
 
 async function listAllPrFiles(prNumber, options = {}) {
-  const fetchJson = options.fetchJson || gh;
+  const fetchJson = options.fetchJson || options.gh || gh;
+  const config = getConfig();
+  const owner = options.owner || config.owner;
+  const repo = options.repo || config.repo;
+  const perPage = options.perPage || PR_FILES_PER_PAGE;
+  const maxPages = options.maxPages || MAX_PR_FILE_PAGES;
   const files = [];
-  for (let page = 1; page <= MAX_PR_FILE_PAGES; page++) {
+
+  for (let page = 1; page <= maxPages; page++) {
     const pageFiles = await fetchJson(
-      repoPath(`/pulls/${prNumber}/files?per_page=${PR_FILES_PER_PAGE}&page=${page}`)
+      `/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=${perPage}&page=${page}`
     );
     if (!Array.isArray(pageFiles)) {
       return { files, truncated: true };
     }
     files.push(...pageFiles);
-    if (pageFiles.length < PR_FILES_PER_PAGE) {
+    if (pageFiles.length < perPage) {
       return { files, truncated: false };
     }
   }
   return { files, truncated: true };
 }
 
-async function prTouchesWorkflows(prOrNumber, options = {}) {
+async function prTouchesProtectedPaths(prOrNumber, options = {}) {
   const isObj = typeof prOrNumber === 'object' && prOrNumber !== null;
   const prNumber = isObj ? prOrNumber.number : prOrNumber;
   const expectedChangedFiles = isObj ? prOrNumber.changed_files : options.changedFiles;
 
   if (expectedChangedFiles !== undefined) {
-    if (!Number.isInteger(expectedChangedFiles) || expectedChangedFiles < 0 || expectedChangedFiles > GITHUB_MAX_PR_FILES) {
+    if (!Number.isInteger(expectedChangedFiles) || expectedChangedFiles <= 0 || expectedChangedFiles > GITHUB_MAX_PR_FILES) {
       return true;
     }
   }
 
   const { files, truncated } = await listAllPrFiles(prNumber, options);
+  if (files.length === 0) {
+    return true;
+  }
   if (expectedChangedFiles !== undefined) {
     if (files.length !== expectedChangedFiles) {
       return true;
@@ -220,6 +242,8 @@ async function prTouchesWorkflows(prOrNumber, options = {}) {
   }
   return false;
 }
+
+const prTouchesWorkflows = prTouchesProtectedPaths;
 
 async function getVerifyStatus(headSha) {
   const runsRes = await gh(
@@ -263,7 +287,7 @@ async function askCopilot(prNumber, instruction, marker, reasonLabel) {
 }
 
 async function main() {
-  const { eventName, usingCopilotPat } = getConfig();
+  const { ownerRepo, eventName, usingCopilotPat } = getConfig();
   log(`### Stitch Automerge (${eventName})`);
   if (!usingCopilotPat) {
     log('> ⚠️ Secret `COPILOT_PAT` není nastaven — používá se výchozí `GITHUB_TOKEN` (čisté PR se sloučí, ale `@copilot` a řetězení `workflow_run` vyžadují `COPILOT_PAT`).');
@@ -273,7 +297,7 @@ async function main() {
   await ensureLabel(HUMAN_LABEL, 'd93f0b', 'Stitch PR needs manual intervention');
 
   const openPrs = await gh(repoPath('/pulls?state=open&base=main&sort=created&direction=asc&per_page=50'));
-  const stitchPrs = openPrs.filter(isEligibleStitchPr);
+  const stitchPrs = openPrs.filter((pr) => isEligibleStitchPr(pr, ownerRepo));
 
   if (eventName === 'schedule' || eventName === 'workflow_dispatch') {
     for (const pr of stitchPrs) {
@@ -300,13 +324,13 @@ async function main() {
 
   for (const stub of queuedPrs) {
     const pr = await getPrWithMergeability(stub.number);
-    if (pr.state !== 'open') continue;
+    if (!isEligibleStitchPr(pr, ownerRepo)) continue;
 
     // Security guardrail: never auto-merge PRs that modify protected CI, build, or test paths
-    if (await prTouchesWorkflows(pr)) {
+    if (await prTouchesProtectedPaths(pr)) {
       await markNeedsHuman(
         pr.number,
-        'PR upravuje chráněnou CI, build nebo testovací cestu (`.github/`, `tests/`, `package.json`, `package-lock.json`, `Dockerfile`) nebo má neúplný seznam změněných souborů — vyžaduje ruční schválení.'
+        'PR upravuje chráněnou CI, build nebo testovací cestu (`.github/`, `tests/`, `package.json`, `package-lock.json`, `Dockerfile`) nebo má prázdný/neúplný seznam změněných souborů — vyžaduje ruční schválení.'
       );
       continue;
     }
@@ -442,13 +466,16 @@ async function main() {
 }
 
 module.exports = {
+  TRUSTED_AUTHOR_ASSOCIATIONS,
   PR_FILES_PER_PAGE,
   GITHUB_MAX_PR_FILES,
+  MAX_PR_FILE_PAGES,
   PROTECTED_EXACT_PATHS,
   PROTECTED_DIR_PREFIXES,
   normalizeRepoPath,
   isProtectedPath,
   listAllPrFiles,
+  prTouchesProtectedPaths,
   prTouchesWorkflows,
   isEligibleStitchPr,
   main
