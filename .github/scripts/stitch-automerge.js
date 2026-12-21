@@ -8,21 +8,16 @@ const [OWNER, REPO] = OWNER_REPO.split('/');
 const TOKEN = process.env.GH_TOKEN || '';
 const EVENT_NAME = process.env.GITHUB_EVENT_NAME || 'schedule';
 const USING_COPILOT_PAT = process.env.USING_COPILOT_PAT === 'true';
+const API_BASE_URL = (process.env.GITHUB_API_URL || 'https://api.github.com').replace(/\/+$/, '');
 
 const QUEUE_LABEL = 'stitch-automerge';
 const HUMAN_LABEL = 'stitch-needs-human';
 const VERIFY_WORKFLOW_NAME = 'Verify Property Tests & Formal Proofs';
 const MAX_CONFLICT_RETRIES = 2;
 const MAX_TEST_FIX_RETRIES = 1;
-
-if (!OWNER || !REPO) {
-  console.error('Missing GITHUB_REPOSITORY (expected owner/repo).');
-  process.exit(1);
-}
-if (!TOKEN) {
-  console.error('Missing GH_TOKEN.');
-  process.exit(1);
-}
+const PR_FILES_PER_PAGE = 100;
+const MAX_PR_FILE_PAGES = 30;
+const TRUSTED_AUTHOR_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 
 const summaryLines = [];
 function log(msg) {
@@ -31,7 +26,7 @@ function log(msg) {
 }
 
 async function gh(path, options = {}) {
-  const url = path.startsWith('http') ? path : `https://api.github.com${path}`;
+  const url = path.startsWith('http') ? path : `${API_BASE_URL}${path}`;
   const res = await fetch(url, {
     method: options.method || 'GET',
     headers: {
@@ -107,12 +102,23 @@ async function markNeedsHuman(prNumber, reason) {
   log(`- PR #${prNumber}: marked \`${HUMAN_LABEL}\` (${reason})`);
 }
 
-function isEligibleStitchPr(pr) {
+function isEligibleStitchPr(pr, ownerRepo = OWNER_REPO) {
   if (!pr || pr.state !== 'open' || pr.draft) return false;
+  if (typeof ownerRepo !== 'string' || ownerRepo.length === 0) return false;
   if (!pr.base || pr.base.ref !== 'main') return false;
   const headRef = pr.head && pr.head.ref ? pr.head.ref : '';
   if (!headRef.startsWith('stitch/')) return false;
   if (headRef === 'stitch/pr-assets') return false;
+
+  const headRepo = pr.head && pr.head.repo;
+  const baseRepo = pr.base && pr.base.repo;
+  if (!headRepo || !baseRepo) return false;
+  if (headRepo.id == null || baseRepo.id == null || headRepo.id !== baseRepo.id) return false;
+  if (headRepo.full_name !== ownerRepo || baseRepo.full_name !== ownerRepo) return false;
+  if (headRepo.fork !== false) return false;
+
+  if (!TRUSTED_AUTHOR_ASSOCIATIONS.has(pr.author_association)) return false;
+
   const labels = new Set((pr.labels || []).map((l) => l.name));
   if (labels.has(HUMAN_LABEL)) return false;
   return true;
@@ -132,9 +138,45 @@ async function getPrWithMergeability(prNumber) {
   return pr;
 }
 
-async function prTouchesWorkflows(prNumber) {
-  const files = await gh(`/repos/${OWNER}/${REPO}/pulls/${prNumber}/files?per_page=100`);
-  return files.some((f) => f.filename && f.filename.startsWith('.github/workflows/'));
+function isProtectedPath(filename) {
+  if (typeof filename !== 'string' || filename.length === 0) return true;
+  const normalized = filename.replace(/^\.?\//, '');
+  if (normalized.split('/').includes('..')) return true;
+  return normalized === '.github' || normalized.startsWith('.github/');
+}
+
+async function prTouchesProtectedPaths(prNumber, options = {}) {
+  const ghFn = options.gh || gh;
+  const owner = options.owner || OWNER;
+  const repo = options.repo || REPO;
+  const perPage = options.perPage || PR_FILES_PER_PAGE;
+  const maxPages = options.maxPages || MAX_PR_FILE_PAGES;
+
+  let totalFiles = 0;
+  for (let page = 1; page <= maxPages; page++) {
+    const files = await ghFn(
+      `/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=${perPage}&page=${page}`
+    );
+    if (!Array.isArray(files)) return true;
+    if (files.length === 0) {
+      return totalFiles === 0;
+    }
+
+    totalFiles += files.length;
+    for (const f of files) {
+      if (!f || isProtectedPath(f.filename)) return true;
+      if (f.previous_filename != null && f.previous_filename !== '' && isProtectedPath(f.previous_filename)) {
+        return true;
+      }
+    }
+
+    if (files.length < perPage) {
+      return false;
+    }
+  }
+
+  // Hit pagination safety limit with a full page — fail closed on potentially truncated file list.
+  return true;
 }
 
 async function getVerifyStatus(headSha) {
@@ -187,7 +229,7 @@ async function main() {
   await ensureLabel(HUMAN_LABEL, 'd93f0b', 'Stitch PR needs manual intervention');
 
   const openPrs = await gh(`/repos/${OWNER}/${REPO}/pulls?state=open&base=main&sort=created&direction=asc&per_page=50`);
-  const stitchPrs = openPrs.filter(isEligibleStitchPr);
+  const stitchPrs = openPrs.filter((pr) => isEligibleStitchPr(pr, OWNER_REPO));
 
   if (EVENT_NAME === 'schedule' || EVENT_NAME === 'workflow_dispatch') {
     for (const pr of stitchPrs) {
@@ -214,11 +256,11 @@ async function main() {
 
   for (const stub of queuedPrs) {
     const pr = await getPrWithMergeability(stub.number);
-    if (pr.state !== 'open') continue;
+    if (!isEligibleStitchPr(pr, OWNER_REPO)) continue;
 
-    // Security guardrail: never auto-merge PRs that modify GitHub Actions workflows
-    if (await prTouchesWorkflows(pr.number)) {
-      await markNeedsHuman(pr.number, 'PR upravuje soubory v `.github/workflows/` — vyžaduje ruční schválení.');
+    // Security guardrail: never auto-merge PRs that modify .github/ files or return an empty/truncated file list
+    if (await prTouchesProtectedPaths(pr.number)) {
+      await markNeedsHuman(pr.number, 'PR upravuje chráněné soubory v `.github/` (nebo má prázdný/zkrácený seznam souborů) — vyžaduje ruční schválení.');
       continue;
     }
 
@@ -352,17 +394,38 @@ async function main() {
   }
 }
 
-main()
-  .catch((err) => {
-    console.error(err);
-    summaryLines.push(`\n❌ Chyba: ${err.message}`);
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    const summaryPath = process.env.GITHUB_STEP_SUMMARY;
-    if (summaryPath && summaryLines.length > 0) {
-      try {
-        fs.appendFileSync(summaryPath, summaryLines.join('\n') + '\n');
-      } catch {}
-    }
-  });
+if (require.main === module) {
+  if (!OWNER || !REPO) {
+    console.error('Missing GITHUB_REPOSITORY (expected owner/repo).');
+    process.exit(1);
+  }
+  if (!TOKEN) {
+    console.error('Missing GH_TOKEN.');
+    process.exit(1);
+  }
+
+  main()
+    .catch((err) => {
+      console.error(err);
+      summaryLines.push(`\n❌ Chyba: ${err.message}`);
+      process.exitCode = 1;
+    })
+    .finally(() => {
+      const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+      if (summaryPath && summaryLines.length > 0) {
+        try {
+          fs.appendFileSync(summaryPath, summaryLines.join('\n') + '\n');
+        } catch {}
+      }
+    });
+}
+
+module.exports = {
+  TRUSTED_AUTHOR_ASSOCIATIONS,
+  PR_FILES_PER_PAGE,
+  MAX_PR_FILE_PAGES,
+  isEligibleStitchPr,
+  isProtectedPath,
+  prTouchesProtectedPaths,
+  main
+};
