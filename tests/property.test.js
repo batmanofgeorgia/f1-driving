@@ -2542,6 +2542,35 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
 });
 
+// PROP-26 (a11y): #lobbyScreen reserves scroll-padding-bottom clearance for .sticky-footer (WCAG 2.2 SC 2.4.11)
+test('PROP-26 [a11y]: #lobbyScreen declares scroll-padding-bottom >= 84px alongside .sticky-footer', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  const stickyFooterMatch = styleBlock.match(/\.sticky-footer\s*\{([^}]*)\}/);
+  assert.ok(stickyFooterMatch, '.sticky-footer CSS rule must exist');
+  assert.ok(/position\s*:\s*sticky\b/.test(stickyFooterMatch[1]), '.sticky-footer must declare position: sticky');
+
+  const lobbyRules = [...styleBlock.matchAll(/#lobbyScreen(?:\.active)?\s*\{([^}]*)\}/g)].map((m) => m[1]);
+  assert.ok(lobbyRules.length > 0, '#lobbyScreen CSS rule must exist');
+
+  const scrollPadMatch = lobbyRules
+    .map((rule) => rule.match(/scroll-padding-bottom\s*:\s*([^;]+)/))
+    .find(Boolean);
+  assert.ok(scrollPadMatch, '#lobbyScreen must declare scroll-padding-bottom');
+
+  const scrollPadValue = scrollPadMatch[1].trim();
+  const pxMatches = [...scrollPadValue.matchAll(/(\d+(?:\.\d+)?)px\b/g)].map((m) => Number(m[1]));
+  const maxPx = pxMatches.length ? Math.max(...pxMatches) : 0;
+  assert.ok(
+    maxPx >= 84,
+    `#lobbyScreen scroll-padding-bottom must reserve at least 84px for .sticky-footer clearance (found: ${scrollPadValue})`
+  );
+  assert.ok(
+    /env\(\s*safe-area-inset-bottom\b/.test(scrollPadValue),
+    `#lobbyScreen scroll-padding-bottom should account for env(safe-area-inset-bottom) (found: ${scrollPadValue})`
+  );
+});
+
 // PROP-22 (security): WebSocket upgrade Origin header validation against Host and ALLOWED_ORIGINS
 test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host and ALLOWED_ORIGINS', async () => {
   // 1. Unit checks for parseAllowedOrigins & isWebSocketOriginAllowed
