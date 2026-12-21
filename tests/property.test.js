@@ -2501,10 +2501,23 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   );
   assert.ok(!/<span class="hud-sep"><\/span>/.test(INDEX_HTML), 'Decorative .hud-sep elements must have aria-hidden="true"');
 
-  // 4. #gasPedal button semantics, resting contrast, and focus-visible outlines
+  // 4. #gasPedal button semantics, accessible DOM spans, resting contrast, and focus-visible outlines
+  const gasPedalMarkupMatch = INDEX_HTML.match(/<button type="button" id="gasPedal" aria-pressed="false">([\s\S]*?)<\/button>/);
   assert.ok(
-    INDEX_HTML.includes('<button type="button" id="gasPedal" aria-pressed="false">PLYN</button>'),
-    '#gasPedal must be a semantic <button type="button" aria-pressed="false">PLYN</button>'
+    gasPedalMarkupMatch,
+    '#gasPedal must be a semantic <button type="button" id="gasPedal" aria-pressed="false">'
+  );
+  assert.ok(
+    gasPedalMarkupMatch[1].includes('<span class="gas-pedal-label">PLYN</span>'),
+    '#gasPedal must render PLYN as a real DOM span'
+  );
+  assert.ok(
+    gasPedalMarkupMatch[1].includes('<span id="gasPedalHint" class="gas-pedal-hint">W / ↑ / Mezerník</span>'),
+    '#gasPedal must render W / ↑ / Mezerník as a real DOM span'
+  );
+  assert.ok(
+    !/#gasPedal::after/.test(styleBlock),
+    'Silenced #gasPedal::after pseudo-element must be removed in favor of accessible DOM spans'
   );
   assert.ok(!INDEX_HTML.includes('<div id="gasPedal"'), 'div#gasPedal must be replaced with <button>');
   const gasRule = styleBlock.match(/#gasPedal\s*\{[^}]*\}/)[0];
@@ -2560,8 +2573,12 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     'Disabling WASD shortcuts must call clearDrivingInputs()'
   );
   assert.ok(
-    /#raceScreen\.wasd-disabled\s+#gasPedal::after\s*\{\s*content:\s*"↑"\s*\/\s*"";\s*\}/.test(styleBlock),
-    'Disabling WASD must update #gasPedal::after key hint to ↑'
+    INDEX_HTML.includes("gasPedalHint.textContent = wasdShortcutsEnabled ? 'W / ↑ / Mezerník' : '↑ / Mezerník'"),
+    'Disabling WASD must update #gasPedalHint text to ↑ / Mezerník'
+  );
+  assert.ok(
+    INDEX_HTML.includes("steeringHintKeys.textContent = wasdShortcutsEnabled ? 'A / D · ← / →' : '← / →'"),
+    'Disabling WASD must update #steeringHintKeys text to ← / →'
   );
 
   // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
@@ -3683,4 +3700,132 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-27 (a11y): Auto-gas single-pointer toggle (WCAG 2.5.1) and accessible driving control hints (WCAG 3.3.2)
+test('PROP-27 [a11y]: Auto-gas HUD/lobby sync, localStorage default false, updateGasVisual phase gating, Space guard & control hints', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. localStorage preference defaults to false with try/catch persistence
+  assert.ok(
+    INDEX_HTML.includes("const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';"),
+    'Auto-gas preference must use localStorage key f1DrivingAutoGasV11'
+  );
+  assert.ok(
+    /let autoGasEnabled = false;/.test(INDEX_HTML),
+    'autoGasEnabled must default to false'
+  );
+  assert.ok(
+    /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
+    'localStorage writes for autoGasEnabled must be wrapped in try/catch'
+  );
+
+  // 2. #autoGasToggleBtn inside .hud-bar next to #soundToggleBtn with pointer-events: auto, aria-pressed, and :focus-visible
+  assert.match(
+    INDEX_HTML,
+    /<div class="hud-bar">[\s\S]*?<button id="soundToggleBtn"[^>]*>Zvuk: ZAP<\/button>\s*<button id="autoGasToggleBtn" type="button"[^>]*aria-pressed="false"[^>]*style="pointer-events:auto;">Auto-plyn: VYP<\/button>[\s\S]*?<\/div>/,
+    '#autoGasToggleBtn must sit in .hud-bar next to #soundToggleBtn with pointer-events:auto and aria-pressed="false"'
+  );
+  assert.ok(/#autoGasToggleBtn:focus-visible/.test(styleBlock), '#autoGasToggleBtn must declare :focus-visible outline');
+  const autoGasClickMatch = INDEX_HTML.match(/autoGasToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(autoGasClickMatch && autoGasClickMatch[0].includes('autoGasToggleBtn.blur()'), '#autoGasToggleBtn click handler must call blur()');
+  assert.ok(
+    INDEX_HTML.includes("document.activeElement === soundToggleBtn || document.activeElement === autoGasToggleBtn"),
+    'Window Space handler must guard both #soundToggleBtn and #autoGasToggleBtn'
+  );
+
+  // 3. Synced host (#tabSettings) and guest (#tabRace .guest-only) checkboxes
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">\s*<span>Auto-plyn \(řízení jedním ukazatelem\)<\/span>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest Auto-plyn checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">\s*<span>Auto-plyn \(řízení jedním ukazatelem\)<\/span>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host Auto-plyn checkbox must exist inside #tabSettings'
+  );
+
+  // 4. updateGasVisual activates gasPressed for autoGasEnabled only during countdown or race, and always for manual holds
+  const updateGasMatch = INDEX_HTML.match(/function updateGasVisual\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateGasMatch, 'updateGasVisual function must exist');
+  const gasClasses = new Set();
+  const gasAttrs = {};
+  const sandbox = {
+    autoGasEnabled: false,
+    serverState: null,
+    gasPressed: false,
+    gasPointerIds: new Set(),
+    keysDown: { up: false },
+    gasButtonKeyHeld: false,
+    gasPedal: {
+      classList: {
+        toggle(cls, on) { if (on) gasClasses.add(cls); else gasClasses.delete(cls); }
+      },
+      setAttribute(k, v) { gasAttrs[k] = String(v); }
+    }
+  };
+  vm.runInNewContext(`${updateGasMatch[0]}; this.updateGasVisual = updateGasVisual;`, sandbox);
+
+  // Disabled auto-gas during race -> gasPressed false unless manual hold
+  sandbox.serverState = { phase: 'race' };
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, false);
+  assert.equal(gasAttrs['aria-pressed'], 'false');
+
+  // Enabled auto-gas during lobby/finish -> gasPressed false
+  sandbox.autoGasEnabled = true;
+  sandbox.serverState = { phase: 'lobby' };
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, false);
+  sandbox.serverState = { phase: 'finish' };
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, false);
+
+  // Enabled auto-gas during countdown and race -> gasPressed true
+  sandbox.serverState = { phase: 'countdown' };
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, true);
+  assert.equal(gasAttrs['aria-pressed'], 'true');
+  assert.ok(gasClasses.has('pressed') && gasClasses.has('auto-active'));
+
+  sandbox.serverState = { phase: 'race' };
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, true);
+
+  // Disabling auto-gas restores manual hold behavior
+  sandbox.autoGasEnabled = false;
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, false);
+  sandbox.gasPointerIds.add(1);
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, true);
+  sandbox.gasPointerIds.delete(1);
+  sandbox.keysDown.up = true;
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, true);
+  sandbox.keysDown.up = false;
+  sandbox.gasButtonKeyHeld = true;
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, true);
+  sandbox.gasButtonKeyHeld = false;
+  sandbox.updateGasVisual();
+  assert.equal(sandbox.gasPressed, false);
+
+  // 5. Accessible driving control hints on #joinScreen, #lobbyScreen, and #raceScreen
+  const expectedHint = 'Řízení: A / D, ← / → · Plyn: W / ↑ / Mezerník · 1 ukazatel: Auto-plyn';
+  assert.ok(
+    new RegExp(`<section id="joinScreen"[\\s\\S]*?${expectedHint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?<section id="lobbyScreen"`).test(INDEX_HTML),
+    '#joinScreen must include accessible driving controls hint'
+  );
+  assert.ok(
+    new RegExp(`<section id="lobbyScreen"[\\s\\S]*?${expectedHint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?<section id="drawScreen"`).test(INDEX_HTML),
+    '#lobbyScreen must include accessible driving controls hint'
+  );
+  assert.ok(
+    /<div id="steeringHint"[^>]*>[\s\S]*?A \/ D · ← \/ →[\s\S]*?<\/div>/.test(INDEX_HTML),
+    '#raceScreen must include compact #steeringHint caption anchored below #steeringWheel'
+  );
+  const steeringHintRule = styleBlock.match(/#steeringHint\s*\{[^}]*\}/)[0];
+  assert.ok(steeringHintRule.includes('pointer-events: none'), '#steeringHint must have pointer-events: none so it never blocks steering');
+  assert.ok(steeringHintRule.includes('var(--wheel-left)') && steeringHintRule.includes('var(--wheel-size)'), '#steeringHint must align with #steeringWheel geometry');
 });

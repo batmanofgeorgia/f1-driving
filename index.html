@@ -114,6 +114,9 @@
     .hud-speed-track { width: 46px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
     .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-autogas-btn.active { background: rgba(20, 83, 45, 0.92); border-color: #22c55e; color: #dcfce7; }
+    .controls-hint { margin-top: 10px; padding: 7px 10px; border-radius: 8px; background: rgba(9, 13, 22, 0.72); border: 1px solid #334155; color: #cbd5e1; font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center; }
+    .tab-pane .controls-hint { margin-top: 0; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -125,6 +128,7 @@
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
+    #autoGasToggleBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -148,9 +152,12 @@
     #steeringWheel.held { opacity: 0.78; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
     #steeringWheel.held #wheelThumbNub { opacity: 1; }
+    #steeringHint { position: fixed; left: var(--wheel-left); bottom: calc(clamp(4px, 0.8vw, 6px) + env(safe-area-inset-bottom, 0px)); width: var(--wheel-size); display: flex; justify-content: center; pointer-events: none; z-index: 31; }
+    #steeringHint .steering-hint-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: rgba(9, 13, 22, 0.78); border: 1px solid rgba(148, 163, 184, 0.35); color: #e2e8f0; font-size: 11px; font-weight: 700; line-height: 1.25; white-space: nowrap; letter-spacing: 0.3px; }
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: #ffffff; background-color: rgba(15, 23, 42, 0.78); background-image: linear-gradient(180deg, rgba(51, 65, 85, 0.78) 0%, rgba(30, 41, 59, 0.80) 50%, rgba(15, 23, 42, 0.84) 100%); border: 3px solid #cbd5e1; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.25), 0 8px 18px rgba(0, 0, 0, 0.75); letter-spacing: 1px; }
-    #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.5px; }
-    #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
+    .gas-pedal-auto { font-size: 11px; font-weight: 800; line-height: 1.2; letter-spacing: 0.4px; padding: 2px 8px; border-radius: 999px; background: rgba(20, 83, 45, 0.92); border: 1px solid #4ade80; color: #dcfce7; }
+    .gas-pedal-label { line-height: 1.05; }
+    .gas-pedal-hint { font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.4px; line-height: 1.2; text-align: center; padding: 0 6px; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.88); background-image: linear-gradient(180deg, rgba(22, 101, 52, 0.88) 0%, rgba(15, 23, 42, 0.90) 100%); border-color: #22c55e; }
     .results-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
     .result-row { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
@@ -188,6 +195,7 @@
       <label for="playerNameInput">Vaše jméno (max. 20 znaků):</label>
       <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="off">
       <button id="joinBtn" class="btn">Připojit se do lobby</button>
+      <p id="joinControlsHint" class="controls-hint">Řízení: A / D, ← / → · Plyn: W / ↑ / Mezerník · 1 ukazatel: Auto-plyn</p>
     </div>
   </section>
 
@@ -237,7 +245,12 @@
             <input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>
             <span>Povolit klávesové zkratky WASD během závodu</span>
           </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">
+            <span>Auto-plyn (řízení jedním ukazatelem)</span>
+          </label>
         </div>
+        <p id="lobbyControlsHint" class="controls-hint">Řízení: A / D, ← / → · Plyn: W / ↑ / Mezerník · 1 ukazatel: Auto-plyn</p>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
         <div id="guestLobbyNotice" style="text-align:center; font-size:12.5px; color:#94a3b8; display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       </div>
@@ -328,6 +341,10 @@
           <input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>
           <span>Povolit klávesové zkratky WASD během závodu</span>
         </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">
+          <span>Auto-plyn (řízení jedním ukazatelem)</span>
+        </label>
       </div>
 
       <!-- TAB 3: TRATĚ (host-only) -->
@@ -397,6 +414,7 @@
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
+        <button id="autoGasToggleBtn" type="button" class="hud-sound-btn hud-autogas-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
       </div>
       <div class="hud-alerts">
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
@@ -441,7 +459,8 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
-    <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
+    <div id="steeringHint" class="steering-hint"><span class="steering-hint-pill"><span class="sr-only">Řízení: </span><span id="steeringHintKeys">A / D · ← / →</span></span></div>
+    <button type="button" id="gasPedal" aria-pressed="false"><span id="gasPedalAutoBadge" class="gas-pedal-auto" hidden>Auto</span><span class="gas-pedal-label">PLYN</span><span id="gasPedalHint" class="gas-pedal-hint">W / ↑ / Mezerník</span></button>
   </section>
 
   <section id="finishScreen" class="screen">
@@ -686,10 +705,11 @@
       const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), gasPedal = $('gasPedal');
+      const gasPedalHint = $('gasPedalHint'), gasPedalAutoBadge = $('gasPedalAutoBadge'), steeringHintKeys = $('steeringHintKeys');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasToggleBtn = $('autoGasToggleBtn');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -828,6 +848,8 @@
           cb.checked = wasdShortcutsEnabled;
         });
         if (screens.race) screens.race.classList.toggle('wasd-disabled', !wasdShortcutsEnabled);
+        if (gasPedalHint) gasPedalHint.textContent = wasdShortcutsEnabled ? 'W / ↑ / Mezerník' : '↑ / Mezerník';
+        if (steeringHintKeys) steeringHintKeys.textContent = wasdShortcutsEnabled ? 'A / D · ← / →' : '← / →';
         if (!wasdShortcutsEnabled) clearDrivingInputs();
         if (persist) {
           try { localStorage.setItem(WASD_SHORTCUTS_KEY, String(wasdShortcutsEnabled)); } catch {}
@@ -838,6 +860,43 @@
         applyWasdShortcutsPref(true);
       }));
       applyWasdShortcutsPref(false);
+
+      const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
+      let autoGasEnabled = false;
+      let gasPedalHandledPointerToggle = false;
+      try {
+        const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
+        if (storedAutoGas === 'true') autoGasEnabled = true;
+        else if (storedAutoGas === 'false') autoGasEnabled = false;
+      } catch {}
+
+      function applyAutoGasPref(persist = false) {
+        document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => {
+          cb.checked = autoGasEnabled;
+        });
+        if (autoGasToggleBtn) {
+          autoGasToggleBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
+          autoGasToggleBtn.setAttribute('aria-pressed', String(autoGasEnabled));
+          autoGasToggleBtn.classList.toggle('active', autoGasEnabled);
+        }
+        if (gasPedalAutoBadge) gasPedalAutoBadge.hidden = !autoGasEnabled;
+        if (autoGasEnabled) gasPedalHandledPointerToggle = false;
+        if (typeof updateGasVisual === 'function') updateGasVisual();
+        if (persist) {
+          try { localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled)); } catch {}
+        }
+      }
+      document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
+        autoGasEnabled = Boolean(e.target.checked);
+        applyAutoGasPref(true);
+      }));
+      autoGasToggleBtn.addEventListener('click', () => {
+        ensureAudio();
+        autoGasEnabled = !autoGasEnabled;
+        applyAutoGasPref(true);
+        autoGasToggleBtn.blur();
+      });
+      applyAutoGasPref(false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
@@ -1551,7 +1610,10 @@
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
           updateLobbyUI();
-          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) showScreen('lobby');
+          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) {
+            if (serverState) serverState.phase = 'lobby';
+            showScreen('lobby');
+          }
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
@@ -1619,6 +1681,7 @@
               updateWheelVisual();
             }
           }
+          if (prevPhase !== msg.phase && typeof updateGasVisual === 'function') updateGasVisual();
           if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); }
 
           pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
@@ -1658,12 +1721,14 @@
           }
           updateHUD();
         } else if (msg.type === 'qualFinish') {
+          if (serverState) serverState.phase = 'qualPause';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           $('qualNote').style.display = 'block';
           renderResultsList(msg.results || [], true);
           showScreen('finish');
         } else if (msg.type === 'finish') {
+          if (serverState) serverState.phase = 'finish';
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
@@ -2329,8 +2394,14 @@
       window.addEventListener('pointercancel', endSteering);
 
       function updateGasVisual() {
-        gasPressed = gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
+        const autoGasActive = Boolean(
+          autoGasEnabled &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        );
+        gasPressed = autoGasActive || gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
         gasPedal.classList.toggle('pressed', gasPressed);
+        gasPedal.classList.toggle('auto-active', autoGasEnabled);
         gasPedal.setAttribute('aria-pressed', String(gasPressed));
       }
       function clearDrivingInputs() {
@@ -2360,9 +2431,28 @@
         return null;
       }
       gasPedal.addEventListener('pointerdown', (e) => {
-        ensureAudio(); e.preventDefault(); e.stopPropagation(); gasPointerIds.add(e.pointerId);
+        ensureAudio(); e.preventDefault(); e.stopPropagation();
+        if (autoGasEnabled) {
+          gasPedalHandledPointerToggle = true;
+          autoGasEnabled = false;
+          applyAutoGasPref(true);
+          return;
+        }
+        gasPedalHandledPointerToggle = false;
+        gasPointerIds.add(e.pointerId);
         try { gasPedal.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
+      });
+      gasPedal.addEventListener('click', () => {
+        if (gasPedalHandledPointerToggle) {
+          gasPedalHandledPointerToggle = false;
+          return;
+        }
+        if (autoGasEnabled) {
+          ensureAudio();
+          autoGasEnabled = false;
+          applyAutoGasPref(true);
+        }
       });
       const endGas = (e) => { if (gasPointerIds.delete(e.pointerId)) updateGasVisual(); };
       gasPedal.addEventListener('pointerup', endGas);
@@ -2375,6 +2465,13 @@
           e.preventDefault();
           e.stopPropagation();
           ensureAudio();
+          if (autoGasEnabled) {
+            if (!e.repeat) {
+              autoGasEnabled = false;
+              applyAutoGasPref(true);
+            }
+            return;
+          }
           gasButtonKeyHeld = true;
           updateGasVisual();
         }
@@ -2394,11 +2491,12 @@
         }
       });
 
+      const isHudToggleFocused = () => document.activeElement === soundToggleBtn || document.activeElement === autoGasToggleBtn;
       window.addEventListener('keydown', (e) => {
         if (!screens.race.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' ')) return;
+        if (isHudToggleFocused() && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -2409,7 +2507,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !(document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !(isHudToggleFocused() && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
