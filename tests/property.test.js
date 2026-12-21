@@ -2151,8 +2151,95 @@ test('PROP-24 [a11y]: Semantic HUD live regions, #gasPedal button/contrast, unif
   assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
-// PROP-25 (mobile): Safe-area insets, dynamic viewport height (dvh), overscroll/touch locks, and standalone PWA manifest
-test('PROP-25 [mobile]: Safe-area insets, dynamic viewport heights, touch locks, and standalone manifest', () => {
+// PROP-25 (a11y): Synced WASD shortcut toggle (SC 2.1.4) and high-contrast visible start lights (SC 1.4.1 / SC 1.4.11)
+test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and high-contrast visible #startLights', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Synced WASD checkbox toggles exist in both #tabSettings (host) and #tabRace .guest-only (guest)
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest WASD toggle checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host WASD toggle checkbox must exist in #tabSettings'
+  );
+  assert.ok(
+    INDEX_HTML.includes("const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';"),
+    'WASD shortcut preference must use localStorage key f1DrivingWasdShortcutsV11'
+  );
+  assert.ok(
+    /try\s*\{\s*localStorage\.setItem\(WASD_SHORTCUTS_KEY/.test(INDEX_HTML),
+    'localStorage writes for WASD preference must be wrapped in try/catch'
+  );
+  assert.ok(
+    /if \(!wasdShortcutsEnabled\) clearDrivingInputs\(\);/.test(INDEX_HTML),
+    'Disabling WASD shortcuts must call clearDrivingInputs()'
+  );
+  assert.ok(
+    /#raceScreen\.wasd-disabled\s+#gasPedal::after\s*\{\s*content:\s*"↑"\s*\/\s*"";\s*\}/.test(styleBlock),
+    'Disabling WASD must update #gasPedal::after key hint to ↑'
+  );
+
+  // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
+  const actionFnMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(actionFnMatch, 'getDrivingAction must exist');
+  const sandbox = { wasdShortcutsEnabled: true };
+  vm.runInNewContext(`${actionFnMatch[0]}; this.getDrivingAction = getDrivingAction;`, sandbox);
+
+  for (const [ev, expected] of [
+    [{ code: 'KeyW', key: 'w' }, 'up'],
+    [{ code: 'KeyA', key: 'a' }, 'left'],
+    [{ code: 'KeyD', key: 'd' }, 'right'],
+    [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
+    [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
+    [{ code: 'Space', key: ' ' }, 'up']
+  ]) {
+    assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD enabled, ${ev.code} should map to ${expected}`);
+  }
+
+  sandbox.wasdShortcutsEnabled = false;
+  for (const ev of [
+    { code: 'KeyW', key: 'w' },
+    { code: 'KeyW', key: 'W' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'KeyA', key: 'A' },
+    { code: 'KeyD', key: 'd' },
+    { code: 'KeyD', key: 'D' }
+  ]) {
+    assert.equal(sandbox.getDrivingAction(ev), null, `With WASD disabled, ${ev.code}/${ev.key} must be ignored`);
+  }
+  for (const [ev, expected] of [
+    [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
+    [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
+    [{ code: 'Space', key: ' ' }, 'up']
+  ]) {
+    assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD disabled, ${ev.code} must remain active`);
+  }
+
+  // 3. #startLights gantry, high-contrast lit/unlit circles, distinct borders, and visible #startLightsLabel
+  const startLightsRule = styleBlock.match(/#startLights\s*\{[^}]*\}/)[0];
+  const unlitRule = styleBlock.match(/#startLights\s+\.light\s*\{[^}]*\}/)[0];
+  const litRule = styleBlock.match(/#startLights\s+\.light\.on\s*\{[^}]*\}/)[0];
+  const labelRule = styleBlock.match(/#startLightsLabel\s*\{[^}]*\}/)[0];
+
+  assert.ok(startLightsRule.includes('rgba(9, 13, 22, 0.92)'), '#startLights must use dark translucent gantry background');
+  assert.ok(startLightsRule.includes('pointer-events: none'), '#startLights must keep pointer-events: none');
+  assert.ok(unlitRule.includes('#0f172a') && unlitRule.includes('2px dashed #94a3b8'), 'Unlit .light must use #0f172a fill and 2px dashed #94a3b8 border');
+  assert.ok(litRule.includes('#ff4d5a') && litRule.includes('3px solid #ffffff'), 'Lit .light.on must use #ff4d5a fill and 3px solid #ffffff border');
+  assert.ok(labelRule.includes('#f8fafc'), '#startLightsLabel must use #f8fafc text color');
+
+  const startLightsMarkup = INDEX_HTML.match(/<div id="startLights"[^>]*>[\s\S]*?<\/div>\s*\n/)[0];
+  assert.ok(startLightsMarkup.includes('<span id="startLightsLabel"></span>'), '#startLightsLabel must be visible (not .sr-only)');
+  assert.ok(!startLightsMarkup.includes('sr-only'), '#startLights must not hide #startLightsLabel with .sr-only');
+  assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
+});
+
+// PROP-26 (mobile): Safe-area insets, dynamic viewport height (dvh), overscroll/touch locks, and standalone PWA manifest
+test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks, and standalone manifest', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
   // 1. Viewport meta tag includes viewport-fit=cover while still allowing zoom
@@ -2242,5 +2329,4 @@ test('PROP-25 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   const textInputRule = styleBlock.match(/input\[type="text"\]\s*\{[^}]*\}/)[0];
   assert.ok(/user-select\s*:\s*text\b/.test(textInputRule), 'input[type="text"] must keep user-select: text');
 });
-
 
