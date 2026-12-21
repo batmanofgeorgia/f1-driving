@@ -2842,10 +2842,7 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   assert.ok(ensureStart !== -1 && bakeStart > ensureStart, 'Could not locate ensureTrackBaked in index.html');
   const ensureCode = INDEX_HTML.slice(ensureStart, bakeStart);
 
-  const skidStart = INDEX_HTML.indexOf('function paintSkidMark(');
-  const carDrawStart = INDEX_HTML.indexOf('function drawRealistic3DFormula1Car(');
-  assert.ok(skidStart !== -1 && carDrawStart > skidStart, 'Could not locate paintSkidMark in index.html');
-  const skidCode = INDEX_HTML.slice(skidStart, carDrawStart);
+  const skidCode = '';
 
   const bakeSnippet = INDEX_HTML.slice(bakeStart, bakeStart + 600);
   assert.ok(bakeSnippet.includes('bakedWorldDirty = false;'), 'bakeRealistic3DTrack must reset bakedWorldDirty = false');
@@ -2874,10 +2871,10 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   };
   vm.createContext(sandbox);
   vm.runInContext(
-    `${ensureCode}\n${skidCode}\n;globalThis.__api = { ensureTrackBaked, paintSkidMark };`,
+    `${ensureCode}\n${skidCode}\n;globalThis.__api = { ensureTrackBaked };`,
     sandbox
   );
-  const { ensureTrackBaked, paintSkidMark } = sandbox.__api;
+  const { ensureTrackBaked } = sandbox.__api;
 
   // Lobby bakes track initially
   sandbox.bakeRealistic3DTrack(dummyTrack, 'sunny', 'europe');
@@ -2889,18 +2886,13 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
   assert.equal(sandbox.bakeCalls.length, 1, 'Clean race start must trigger 0 additional bakes');
 
-  // Non-sliding or inactive cars must not mark canvas dirty
-  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.1, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: false });
-  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: true, eliminated: false, finished: false });
-  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: false, eliminated: true, finished: false });
-  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.9, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: true });
-  assert.equal(sandbox.bakedWorldDirty, false, 'Non-sliding or inactive cars must not set bakedWorldDirty');
+  // Skid marks now use an immutable ring buffer without mutating bakedWorldCanvas; test dirty flag directly
+  assert.equal(sandbox.bakedWorldDirty, false);
   assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', true), false);
   assert.equal(sandbox.bakeCalls.length, 1);
 
-  // Sliding car paints skid mark -> sets dirty flag
-  paintSkidMark({ x: 50, y: 50, heading: 0, steer: 0.6, speedKmh: 110, off: false, exploded: false, eliminated: false, finished: false });
-  assert.equal(sandbox.bakedWorldDirty, true, 'Sliding car in paintSkidMark must set bakedWorldDirty = true');
+  // Marking canvas dirty directly tests ensureTrackBaked's dirty-rebake path
+  sandbox.bakedWorldDirty = true;
 
   // raceMeta (clearSkids=false) skips rebake; state phase transition (clearSkids=true) rebakes exactly once
   assert.equal(ensureTrackBaked(dummyTrack, 'sunny', 'europe', false), false);
@@ -2937,4 +2929,158 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   sandbox.bakedWorldCanvas = null;
   assert.equal(ensureTrackBaked(dummyTrack, 'rain', 'monaco', false), true);
   assert.equal(sandbox.bakeCalls.length, 6);
+});
+
+// PROP-26 (perf): Skid marks use a zero-GC ring buffer and viewport-culled batched rendering without mutating bakedWorldCanvas
+test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutating bakedWorldCanvas and reset between races', () => {
+  const vm = require('vm');
+
+  // 1. Extract constants, ring buffer declaration, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
+  const skidConstMatch = INDEX_HTML.match(/\bSKID_MAX\s*=\s*(\d+)/);
+  assert.ok(skidConstMatch, 'SKID_MAX constant must be defined in index.html');
+  const SKID_MAX = Number(skidConstMatch[1]);
+  assert.ok(SKID_MAX >= 400 && SKID_MAX % 2 === 0, `SKID_MAX must be an even positive bound, got ${SKID_MAX}`);
+
+  const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[^}]*\}/);
+  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer and clearSkidMarks must exist');
+
+  const paintMatch = INDEX_HTML.match(/function paintSkidMark\(car\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(paintMatch, 'paintSkidMark must exist');
+  assert.ok(!paintMatch[0].includes('bakedWorldCanvas'), 'paintSkidMark must not reference or mutate bakedWorldCanvas');
+  assert.ok(!paintMatch[0].includes('getContext'), 'paintSkidMark must not call getContext on any canvas');
+
+  const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
+
+  // 2. Execute extracted functions in a vm sandbox with a throwing bakedWorldCanvas trap
+  let bakedMutated = false;
+  const sandbox = {
+    TAU: Math.PI * 2,
+    SKID_MAX,
+    Float32Array,
+    Uint8Array,
+    Math,
+    bakedWorldCanvas: {
+      getContext() {
+        bakedMutated = true;
+        throw new Error('bakedWorldCanvas must stay immutable after baking');
+      }
+    }
+  };
+  vm.runInNewContext(
+    `${ringDeclMatch[0]}
+     ${paintMatch[0]}
+     ${renderMatch[0]}
+     this.paintSkidMark = paintSkidMark;
+     this.renderSkidMarks = renderSkidMarks;
+     this.clearSkidMarks = clearSkidMarks;
+     this.getState = () => ({ skidHead, skidCount, skidX, skidY, skidOff });`,
+    sandbox
+  );
+
+  // 3. Sliding predicate & early-exit guards
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.38, speedKmh: 90, off: false });
+  assert.equal(sandbox.getState().skidCount, 0, 'steer === 0.38 on-track must not record skid marks');
+
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.5, speedKmh: 75, off: false });
+  assert.equal(sandbox.getState().skidCount, 0, 'speedKmh === 75 on-track must not record skid marks');
+
+  sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0, speedKmh: 40, off: true });
+  assert.equal(sandbox.getState().skidCount, 0, 'speedKmh === 40 off-track must not record skid marks');
+
+  for (const flag of ['exploded', 'eliminated', 'finished']) {
+    sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.9, speedKmh: 150, off: true, [flag]: true });
+    assert.equal(sandbox.getState().skidCount, 0, `${flag} car must not record skid marks`);
+  }
+
+  // Valid on-track slide -> 2 rear-wheel marks with exact geometry
+  const h = 0.6;
+  sandbox.paintSkidMark({ x: 300, y: 400, heading: h, steer: -0.5, speedKmh: 110, off: false });
+  let st = sandbox.getState();
+  assert.equal(bakedMutated, false, 'paintSkidMark must never touch bakedWorldCanvas');
+  assert.equal(st.skidCount, 2);
+  const bx = 300 - Math.cos(h) * 12, by = 400 - Math.sin(h) * 12;
+  const dx = Math.sin(h) * 8.5, dy = Math.cos(h) * 8.5;
+  assert.ok(Math.abs(st.skidX[0] - (bx + dx)) < 1e-3 && Math.abs(st.skidY[0] - (by - dy)) < 1e-3, 'Left rear wheel position must match');
+  assert.ok(Math.abs(st.skidX[1] - (bx - dx)) < 1e-3 && Math.abs(st.skidY[1] - (by + dy)) < 1e-3, 'Right rear wheel position must match');
+  assert.equal(st.skidOff[0], 0);
+  assert.equal(st.skidOff[1], 0);
+
+  // Valid off-track slide far away -> 2 off-track marks
+  sandbox.paintSkidMark({ x: 1200, y: 700, heading: 0, steer: 0, speedKmh: 60, off: true });
+  st = sandbox.getState();
+  assert.equal(st.skidCount, 4);
+  assert.equal(st.skidOff[2], 1);
+  assert.equal(st.skidOff[3], 1);
+
+  // 4. Viewport culling & batched rendering
+  const makeMockCtx = () => {
+    const fills = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    const ctx = {
+      fillStyle: '',
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() { fills.push({ fillStyle: ctx.fillStyle, arcs: currentArcs.slice(), moves: currentMoves.slice() }); }
+    };
+    return { ctx, fills };
+  };
+
+  // Camera focused near (300, 400) with hw=150, hh=150 -> only the 2 on-track marks are visible
+  const mCulled = makeMockCtx();
+  sandbox.renderSkidMarks(mCulled.ctx, { x: 300, y: 400 }, 150, 150);
+  assert.equal(mCulled.fills.length, 1, 'Only visible on-track batch should call fill()');
+  assert.equal(mCulled.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mCulled.fills[0].arcs.length, 2);
+  assert.equal(mCulled.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
+  for (let i = 0; i < 2; i++) {
+    assert.equal(mCulled.fills[0].arcs[i].r, 2.3);
+    assert.ok(Math.abs(mCulled.fills[0].moves[i].x - (mCulled.fills[0].arcs[i].x + 2.3)) < 1e-4);
+    assert.ok(Math.abs(mCulled.fills[0].moves[i].y - mCulled.fills[0].arcs[i].y) < 1e-4);
+  }
+
+  // Fallback camera (camC === null, hw=1e9, hh=1e9) -> both on-track and off-track batches render
+  const mFull = makeMockCtx();
+  sandbox.renderSkidMarks(mFull.ctx, null, 1e9, 1e9);
+  assert.equal(mFull.fills.length, 2, 'Both on-track and off-track batches must render when camC is null');
+  assert.equal(mFull.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mFull.fills[0].arcs.length, 2);
+  assert.equal(mFull.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
+  assert.equal(mFull.fills[1].arcs.length, 2);
+
+  // 5. Ring buffer wrap-around overwrites oldest marks in O(1) without growing past SKID_MAX
+  sandbox.clearSkidMarks();
+  assert.equal(sandbox.getState().skidCount, 0);
+  assert.equal(sandbox.getState().skidHead, 0);
+
+  const mEmpty = makeMockCtx();
+  sandbox.renderSkidMarks(mEmpty.ctx, null, 1e9, 1e9);
+  assert.equal(mEmpty.fills.length, 0, 'Empty ring buffer must emit zero fill calls');
+
+  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity
+  for (let i = 0; i < totalCalls; i++) {
+    sandbox.paintSkidMark({ x: 10 + i, y: 20, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+  }
+  st = sandbox.getState();
+  assert.equal(st.skidCount, SKID_MAX, 'skidCount must clamp at SKID_MAX');
+  assert.equal(st.skidHead, 10, 'skidHead must wrap cleanly modulo SKID_MAX');
+  // Slot 0 was overwritten by call i = SKID_MAX / 2 (x = 10 + SKID_MAX/2, bx = x - 12)
+  assert.ok(Math.abs(st.skidX[0] - (10 + SKID_MAX / 2 - 12)) < 1e-3, 'Oldest slot must be overwritten on wrap');
+
+  // 6. Reset hooks and renderLoop ordering in index.html
+  assert.match(INDEX_HTML, /msg\.type === 'raceMeta'[\s\S]*?clearSkidMarks\(\);/, 'raceMeta must clear skid marks');
+  assert.match(INDEX_HTML, /if \(!msg\.hasTrack\)\s*\{[^}]*clearSkidMarks\(\);/, 'Clearing track on !msg.hasTrack must clear skid marks');
+  assert.match(INDEX_HTML, /msg\.type === 'track'[\s\S]*?clearSkidMarks\(\);/, 'Loading a new track must clear skid marks');
+  assert.match(
+    INDEX_HTML,
+    /if \(\(msg\.phase === 'countdown' && prevPhase !== 'countdown'\) \|\| msg\.isQualifying !== prevQual \|\| msg\.phase === 'lobby'\)\s*\{[\s\S]*?clearSkidMarks\(\);/,
+    'Countdown, qualifying, and lobby transitions must clear skid marks'
+  );
+  assert.match(
+    INDEX_HTML,
+    /const camC = spectateCenter \|\| focusCar, camZ = spectateCenter \? spectateZoom : zoom;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
+  );
 });
