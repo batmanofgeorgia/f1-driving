@@ -1353,7 +1353,7 @@ function createGameEngine(options) {
 function createSupabaseClient(env = process.env) {
   const url = (env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = env.SUPABASE_ANON_KEY || '';
-  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || anonKey;
+  const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   const enabled = Boolean(url && anonKey);
 
   async function verifyUser(bearerToken) {
@@ -1373,11 +1373,16 @@ function createSupabaseClient(env = process.env) {
     }
   }
 
-  async function rest(pathAndQuery, { method = 'GET', body, token, prefer } = {}) {
+  async function rest(pathAndQuery, { method = 'GET', body, token, prefer, useServiceRole = false } = {}) {
     if (!enabled) throw new Error('Supabase není nakonfigurováno.');
+    if (useServiceRole && !serviceKey) {
+      throw new Error('Supabase service role klíč není nakonfigurován.');
+    }
+    const apiKey = useServiceRole ? serviceKey : anonKey;
+    const authToken = useServiceRole ? serviceKey : (token || anonKey);
     const headers = {
-      apikey: token ? anonKey : serviceKey,
-      Authorization: `Bearer ${token || serviceKey}`,
+      apikey: apiKey,
+      Authorization: `Bearer ${authToken}`,
       'Content-Type': 'application/json'
     };
     if (prefer) headers.Prefer = prefer;
@@ -1418,9 +1423,76 @@ function readJsonBody(req, maxBytes = 512 * 1024) {
   });
 }
 
-function sendJson(res, status, obj) {
+const BASE_SECURITY_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer'
+});
+
+const HSTS_HEADER_VALUE = 'max-age=31536000; includeSubDomains';
+const SVG_CSP_HEADER_VALUE = "default-src 'none'; frame-ancestors 'none'; sandbox";
+
+function isHttpsRequest(req) {
+  if (!req) return false;
+  if (req.socket && req.socket.encrypted) return true;
+  const xfp = req.headers && req.headers['x-forwarded-proto'];
+  if (typeof xfp === 'string') {
+    const firstProto = xfp.split(',')[0].trim().toLowerCase();
+    if (firstProto === 'https') return true;
+  }
+  return false;
+}
+
+function withSecurityHeaders(req, headers = {}) {
+  const merged = { ...BASE_SECURITY_HEADERS, ...headers };
+  if (isHttpsRequest(req)) {
+    merged['Strict-Transport-Security'] = HSTS_HEADER_VALUE;
+  }
+  return merged;
+}
+
+function computeInlineBlockHashes(htmlText, tagName) {
+  const hashes = [];
+  const re = new RegExp(`<${tagName}(\\b[^>]*)>([\\s\\S]*?)<\\/${tagName}>`, 'gi');
+  let match;
+  while ((match = re.exec(htmlText)) !== null) {
+    const attrs = match[1] || '';
+    if (tagName === 'script' && /\bsrc\s*=/i.test(attrs)) continue;
+    const content = match[2].replace(/\r\n?/g, '\n');
+    const hash = crypto.createHash('sha256').update(content, 'utf8').digest('base64');
+    hashes.push(`'sha256-${hash}'`);
+  }
+  return hashes;
+}
+
+function buildHtmlCsp(htmlCache, sb) {
+  const scriptSources = ["'self'", ...(htmlCache && htmlCache.scriptHashes ? htmlCache.scriptHashes : [])];
+  const styleSources = ["'self'", ...(htmlCache && htmlCache.styleHashes ? htmlCache.styleHashes : [])];
+  const connectSources = ["'self'", 'ws:', 'wss:'];
+  if (sb && sb.enabled && sb.url) {
+    try {
+      const origin = new URL(sb.url).origin;
+      if (origin && origin !== 'null' && !connectSources.includes(origin)) {
+        connectSources.push(origin);
+      }
+    } catch {}
+  }
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    `script-src ${scriptSources.join(' ')}`,
+    `style-src ${styleSources.join(' ')}`,
+    "style-src-attr 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    `connect-src ${connectSources.join(' ')}`
+  ].join('; ');
+}
+
+function sendJson(req, res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.writeHead(status, withSecurityHeaders(req, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }));
   res.end(body);
 }
 
@@ -1430,23 +1502,97 @@ function loadStaticHtmlCache(paths = indexHtmlPaths) {
   for (const p of paths) {
     try {
       const raw = fs.readFileSync(p);
-      return { raw, gzip: zlib.gzipSync(raw, { level: 9 }), br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }) };
+      const htmlText = raw.toString('utf8');
+      return {
+        raw,
+        gzip: zlib.gzipSync(raw, { level: 9 }),
+        br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }),
+        scriptHashes: computeInlineBlockHashes(htmlText, 'script'),
+        styleHashes: computeInlineBlockHashes(htmlText, 'style')
+      };
     } catch {}
   }
   return null;
 }
 
-function loadStaticAsset(relPath, contentType, cacheControl) {
+function loadStaticAsset(relPath, contentType, cacheControl, extraHeaders) {
   try {
     const raw = fs.readFileSync(path.join(__dirname, relPath));
     const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16)}"`;
-    return { raw, contentType, cacheControl, etag };
+    return { raw, contentType, cacheControl, etag, extraHeaders: extraHeaders || null };
   } catch {
     return null;
   }
 }
 
+function parseAllowedOrigins(raw) {
+  const allowed = new Set();
+  if (typeof raw !== 'string' || !raw.trim()) return allowed;
+  for (const part of raw.split(',')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !parsed.username && !parsed.password &&
+        parsed.pathname === '/' && !parsed.search && !parsed.hash
+      ) {
+        allowed.add(parsed.origin.toLowerCase());
+      }
+    } catch {}
+  }
+  return allowed;
+}
+
+function isWebSocketOriginAllowed(req, allowedOrigins) {
+  const headers = req && req.headers ? req.headers : {};
+  const origin = headers.origin;
+  if (origin === undefined) return true;
+  if (typeof origin !== 'string') return false;
+
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (
+    (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
+    parsedOrigin.username || parsedOrigin.password ||
+    parsedOrigin.pathname !== '/' || parsedOrigin.search || parsedOrigin.hash
+  ) {
+    return false;
+  }
+
+  if (allowedOrigins && allowedOrigins.has(parsedOrigin.origin.toLowerCase())) {
+    return true;
+  }
+
+  const hostHeader = headers.host;
+  if (typeof hostHeader !== 'string') return false;
+  const trimmedHost = hostHeader.trim();
+  if (!trimmedHost || /[\s/\\@?#]/.test(trimmedHost)) return false;
+
+  let expectedHostUrl;
+  try {
+    expectedHostUrl = new URL(`${parsedOrigin.protocol}//${trimmedHost}`);
+  } catch {
+    return false;
+  }
+  if (
+    expectedHostUrl.username || expectedHostUrl.password ||
+    expectedHostUrl.pathname !== '/' || expectedHostUrl.search || expectedHostUrl.hash
+  ) {
+    return false;
+  }
+
+  return parsedOrigin.host.toLowerCase() === expectedHostUrl.host.toLowerCase();
+}
+
 function createAppServer(customHtmlPaths, customEnv) {
+  const env = customEnv || process.env;
+  const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   let closed = false;
   let physTimer = null;
   let bcastTimer = null;
@@ -1481,12 +1627,13 @@ function createAppServer(customHtmlPaths, customEnv) {
   }
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers });
-  const sb = createSupabaseClient(customEnv || process.env);
+  const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
+  let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
     '/manifest.json': loadStaticAsset('public/manifest.json', 'application/manifest+json; charset=utf-8', 'public, max-age=3600'),
-    '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable')
+    '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable', { 'Content-Security-Policy': SVG_CSP_HEADER_VALUE })
   };
   const IMMUTABLE_WEBP = 'public, max-age=31536000, immutable';
   for (const id of VALID_CAR_MODELS) {
@@ -1508,7 +1655,7 @@ function createAppServer(customHtmlPaths, customEnv) {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (urlPath === '/api/config' && method === 'GET') {
-      return sendJson(res, 200, {
+      return sendJson(req, res, 200, {
         authEnabled: sb.enabled,
         supabaseUrl: sb.enabled ? sb.url : '',
         supabaseAnonKey: sb.enabled ? sb.anonKey : '',
@@ -1518,17 +1665,17 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
 
     if (!sb.enabled) {
-      return sendJson(res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
+      return sendJson(req, res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
     }
 
     try {
       if (urlPath === '/api/profile') {
         const user = await sb.verifyUser(token);
-        if (!user) return sendJson(res, 401, { error: 'Vyžadováno přihlášení.' });
+        if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'GET') {
           const rows = await sb.rest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=display_name,car_model,sound_preset`, { token });
           const prof = Array.isArray(rows) && rows[0] ? rows[0] : { display_name: user.name, car_model: 'f1', sound_preset: 'f1' };
-          return sendJson(res, 200, { id: user.id, email: user.email, ...prof });
+          return sendJson(req, res, 200, { id: user.id, email: user.email, ...prof });
         }
         if (method === 'PUT') {
           const body = await readJsonBody(req, 16 * 1024);
@@ -1541,7 +1688,7 @@ function createAppServer(customHtmlPaths, customEnv) {
             prefer: 'resolution=merge-duplicates,return=minimal',
             body: { id: user.id, display_name: displayName, car_model: carModel, sound_preset: soundPreset, updated_at: new Date().toISOString() }
           });
-          return sendJson(res, 200, { ok: true, display_name: displayName, car_model: carModel, sound_preset: soundPreset });
+          return sendJson(req, res, 200, { ok: true, display_name: displayName, car_model: carModel, sound_preset: soundPreset });
         }
       }
 
@@ -1555,19 +1702,19 @@ function createAppServer(customHtmlPaths, customEnv) {
         if (user) {
           myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token });
         }
-        return sendJson(res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
         const user = await sb.verifyUser(token);
-        if (!user) return sendJson(res, 401, { error: 'Pro uložení tratě se přihlaste přes Google.' });
+        if (!user) return sendJson(req, res, 401, { error: 'Pro uložení tratě se přihlaste přes Google.' });
         const body = await readJsonBody(req, 256 * 1024);
         const name = Array.from(String(body.name || '').trim()).slice(0, 30).join('');
-        if (!name) return sendJson(res, 400, { error: 'Zadejte název tratě.' });
+        if (!name) return sendJson(req, res, 400, { error: 'Zadejte název tratě.' });
         const ms = isValidMapSize(body.map_size) ? body.map_size : 'standard';
         const biome = VALID_BIOMES.includes(body.biome) ? body.biome : 'europe';
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
-        if (!validated.ok) return sendJson(res, 400, { error: validated.errors.join(' ') });
+        if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
         const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
         const inserted = await sb.rest('tracks', {
           method: 'POST',
@@ -1584,7 +1731,7 @@ function createAppServer(customHtmlPaths, customEnv) {
             is_public: Boolean(body.is_public)
           }
         });
-        return sendJson(res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
+        return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
       }
 
       const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
@@ -1598,34 +1745,34 @@ function createAppServer(customHtmlPaths, customEnv) {
           const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token: user ? token : undefined });
           const track = Array.isArray(rows) ? rows[0] : rows;
           if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
-            return sendJson(res, 404, { error: 'Trať nenalezena.' });
+            return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          return sendJson(res, 200, { track });
+          return sendJson(req, res, 200, { track });
         }
         const user = await sb.verifyUser(token);
-        if (!user) return sendJson(res, 401, { error: 'Vyžadováno přihlášení.' });
+        if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'PATCH') {
           const body = await readJsonBody(req, 8 * 1024);
           const patch = {};
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
-          if (Object.keys(patch).length === 0) return sendJson(res, 400, { error: 'Žádné pole ke změně.' });
+          if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
           const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
-          return sendJson(res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
+          return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
         }
         if (method === 'DELETE') {
           await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
-          return sendJson(res, 200, { ok: true });
+          return sendJson(req, res, 200, { ok: true });
         }
       }
 
-      return sendJson(res, 404, { error: 'API endpoint nenalezen.' });
+      return sendJson(req, res, 404, { error: 'API endpoint nenalezen.' });
     } catch (err) {
-      return sendJson(res, err.status || 500, { error: err.message || 'Chyba serveru.' });
+      return sendJson(req, res, err.status || 500, { error: err.message || 'Chyba serveru.' });
     }
   }
 
@@ -1638,28 +1785,41 @@ function createAppServer(customHtmlPaths, customEnv) {
     const asset = staticAssets[urlPath];
     if (asset) {
       if (req.headers && req.headers['if-none-match'] === asset.etag) {
-        res.writeHead(304, { ETag: asset.etag, 'Cache-Control': asset.cacheControl });
+        res.writeHead(304, withSecurityHeaders(req, { ETag: asset.etag, 'Cache-Control': asset.cacheControl, ...(asset.extraHeaders || {}) }));
         res.end();
         return;
       }
-      res.writeHead(200, { 'Content-Type': asset.contentType, 'Cache-Control': asset.cacheControl, ETag: asset.etag });
+      res.writeHead(200, withSecurityHeaders(req, { 'Content-Type': asset.contentType, 'Cache-Control': asset.cacheControl, ETag: asset.etag, ...(asset.extraHeaders || {}) }));
       res.end(asset.raw);
       return;
     }
     if (urlPath === '/' || urlPath === '/index.html') {
-      if (!htmlCache) htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
-      if (!htmlCache) { res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Chybi index.html'); return; }
+      if (!htmlCache) {
+        htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
+        htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
+      }
+      if (!htmlCache) { res.writeHead(500, withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' })); res.end('Chybi index.html'); return; }
       const ae = (req.headers && req.headers['accept-encoding']) || '';
-      if (ae.includes('br')) { res.writeHead(200, BR_H); res.end(htmlCache.br); }
-      else if (ae.includes('gzip')) { res.writeHead(200, GZ_H); res.end(htmlCache.gzip); }
-      else { res.writeHead(200, BASE_H); res.end(htmlCache.raw); }
+      if (ae.includes('br')) { res.writeHead(200, withSecurityHeaders(req, { ...BR_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.br); }
+      else if (ae.includes('gzip')) { res.writeHead(200, withSecurityHeaders(req, { ...GZ_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.gzip); }
+      else { res.writeHead(200, withSecurityHeaders(req, { ...BASE_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.raw); }
     } else {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(404, withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' }));
       res.end('404 Nenalezeno');
     }
   });
 
-  const wss = new WebSocketServer({ server, maxPayload: WS_MAX_PAYLOAD });
+  const wss = new WebSocketServer({
+    server,
+    maxPayload: WS_MAX_PAYLOAD,
+    verifyClient: (info, done) => {
+      if (isWebSocketOriginAllowed(info.req, allowedOrigins)) {
+        done(true);
+      } else {
+        done(false, 403, 'Forbidden');
+      }
+    }
+  });
 
   function startPingTimer() {
     if (closed || pingTimer) return;
@@ -1676,7 +1836,6 @@ function createAppServer(customHtmlPaths, customEnv) {
   function stopPingTimer() {
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
-
   wss.on('connection', (ws) => {
     ws.on('error', () => {});
     ws.on('close', () => {
@@ -1727,5 +1886,5 @@ module.exports = {
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, createGameEngine, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, createGameEngine, createSupabaseClient, createAppServer
 };

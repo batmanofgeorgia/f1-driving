@@ -1973,6 +1973,310 @@ test('PROP-22 [a11y]: Native <dialog> QR modal and live #inviteStatus preserve s
   );
 });
 
+// PROP-22 (security): Centralized HTTP security headers, strict HTML CSP with SHA-256 hashes, SVG sandbox CSP, and conditional HSTS
+test('PROP-22 [security]: HTTP responses include centralized security headers, strict HTML CSP, SVG sandbox CSP, and conditional HSTS', async () => {
+  const crypto = require('node:crypto');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-sec-headers-'));
+
+  const app = srv.createAppServer();
+  const appWithSupabase = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'https://demo-project.supabase.co/',
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  });
+  const appMissingHtml = srv.createAppServer([path.join(tmpDir, 'missing.html')]);
+
+  await Promise.all([
+    new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appWithSupabase.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appMissingHtml.server.listen(0, '127.0.0.1', resolve))
+  ]);
+
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const sbBaseUrl = `http://127.0.0.1:${appWithSupabase.server.address().port}`;
+  const missingBaseUrl = `http://127.0.0.1:${appMissingHtml.server.address().port}`;
+
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const assertBaseHeaders = (headers, label) => {
+    assert.equal(headers['x-content-type-options'], 'nosniff', `${label}: X-Content-Type-Options`);
+    assert.equal(headers['x-frame-options'], 'DENY', `${label}: X-Frame-Options`);
+    assert.equal(headers['referrer-policy'], 'no-referrer', `${label}: Referrer-Policy`);
+  };
+
+  try {
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
+    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
+    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
+    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
+
+    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+      const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+      assert.equal(r.status, 200);
+      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
+      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+
+      const csp = r.headers['content-security-policy'];
+      assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
+      assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
+      assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
+      assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
+      assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
+      assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
+      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
+      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
+      const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
+      assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+    }
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    const rSbHtml = await httpGet(`${sbBaseUrl}/`);
+    assert.equal(rSbHtml.status, 200);
+    assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.ok(
+      rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
+      'CSP connect-src must include configured Supabase origin'
+    );
+
+    // 3. API JSON responses (200 /api/config and 503 /api/tracks when Supabase disabled)
+    for (const [apiPath, expectedStatus] of [['/api/config', 200], ['/api/tracks', 503]]) {
+      const rApi = await httpGet(`${baseUrl}${apiPath}`);
+      assert.equal(rApi.status, expectedStatus);
+      assertBaseHeaders(rApi.headers, apiPath);
+      assert.equal(rApi.headers['cache-control'], 'no-store');
+      assert.equal(rApi.headers['strict-transport-security'], undefined);
+    }
+
+    // 4. /icon.svg includes baseline headers + restrictive SVG CSP on both 200 and 304
+    const rSvg = await httpGet(`${baseUrl}/icon.svg`);
+    assert.equal(rSvg.status, 200);
+    assertBaseHeaders(rSvg.headers, '/icon.svg');
+    assert.ok(rSvg.headers['content-security-policy'].includes("default-src 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes("frame-ancestors 'none'"));
+    assert.ok(rSvg.headers['content-security-policy'].includes('sandbox'));
+    assert.ok(rSvg.headers.etag);
+
+    const rSvg304 = await httpGet(`${baseUrl}/icon.svg`, { 'If-None-Match': rSvg.headers.etag });
+    assert.equal(rSvg304.status, 304);
+    assertBaseHeaders(rSvg304.headers, '/icon.svg 304');
+    assert.ok(rSvg304.headers['content-security-policy'].includes("default-src 'none'"));
+
+    // 5. Static WebP asset includes baseline headers on both 200 and 304 while preserving ETag & Cache-Control
+    const rHero = await httpGet(`${baseUrl}/hero.webp`);
+    assert.equal(rHero.status, 200);
+    assertBaseHeaders(rHero.headers, '/hero.webp');
+    assert.match(rHero.headers['cache-control'], /immutable/);
+    assert.ok(rHero.headers.etag);
+
+    const rHero304 = await httpGet(`${baseUrl}/hero.webp`, { 'If-None-Match': rHero.headers.etag });
+    assert.equal(rHero304.status, 304);
+    assertBaseHeaders(rHero304.headers, '/hero.webp 304');
+    assert.equal(rHero304.headers.etag, rHero.headers.etag);
+
+    // 6. 404 and 500 error responses include baseline security headers
+    const r404 = await httpGet(`${baseUrl}/nonexistent-route`);
+    assert.equal(r404.status, 404);
+    assertBaseHeaders(r404.headers, '404');
+
+    const r500 = await httpGet(`${missingBaseUrl}/`);
+    assert.equal(r500.status, 500);
+    assertBaseHeaders(r500.headers, '500');
+
+    // 7. Conditional HSTS via X-Forwarded-Proto: https and via encrypted socket
+    const rHttps = await httpGet(`${baseUrl}/`, { 'X-Forwarded-Proto': 'https' });
+    assert.equal(rHttps.status, 200);
+    assert.equal(rHttps.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    const rHttpsApi = await httpGet(`${baseUrl}/api/config`, { 'X-Forwarded-Proto': 'https, http' });
+    assert.equal(rHttpsApi.status, 200);
+    assert.equal(rHttpsApi.headers['strict-transport-security'], 'max-age=31536000; includeSubDomains');
+
+    // Direct TLS socket.encrypted check via request listener
+    const directTlsHeaders = await new Promise((resolve) => {
+      const fn = app.server.listeners('request')[0];
+      fn({ url: '/api/config', method: 'GET', headers: {}, socket: { encrypted: true } }, {
+        writeHead(_sc, h) { resolve(h); },
+        end() {}
+      });
+    });
+    assert.equal(directTlsHeaders['Strict-Transport-Security'], 'max-age=31536000; includeSubDomains');
+  } finally {
+    app.server.closeAllConnections();
+    appWithSupabase.server.closeAllConnections();
+    appMissingHtml.server.closeAllConnections();
+    await Promise.all([app.close(), appWithSupabase.close(), appMissingHtml.close()]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// PROP-22 (security): Unauthenticated Supabase REST calls default to anonKey (never service-role) and explicit useServiceRole fails closed
+test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey and useServiceRole fails closed when unset', async () => {
+  const http = require('node:http');
+  const ANON_KEY = 'anon-inert-marker-key';
+  const SERVICE_KEY = 'service-role-inert-marker-key';
+  const VALID_USER_TOKEN = 'valid-user-jwt-marker';
+  const EXPIRED_USER_TOKEN = 'expired-user-jwt-marker';
+  const PUBLIC_TRACK_ID = '00000000-0000-4000-8000-000000000042';
+  const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+  const restRequests = [];
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      if (req.headers.authorization === `Bearer ${VALID_USER_TOKEN}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: USER_ID, email: 'racer@example.com', user_metadata: { full_name: 'Racer' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_token' }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      restRequests.push({
+        method: req.method,
+        search: u.search,
+        apikey: req.headers.apikey,
+        authorization: req.headers.authorization
+      });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        {
+          id: PUBLIC_TRACK_ID,
+          owner_id: USER_ID,
+          owner_name: 'Racer',
+          name: 'Public Circuit',
+          map_size: 'standard',
+          biome: 'europe',
+          length: 1200,
+          is_public: true,
+          created_at: '2026-01-01T00:00:00.000Z',
+          points: [{ x: 100, y: 100 }]
+        }
+      ]));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const mockPort = mockSb.address().port;
+  const mockUrl = `http://127.0.0.1:${mockPort}`;
+
+  const appWithServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+  });
+  await new Promise((resolve) => appWithServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appPort = appWithServiceKey.server.address().port;
+
+  const appWithoutServiceKey = srv.createAppServer(undefined, {
+    SUPABASE_URL: mockUrl,
+    SUPABASE_ANON_KEY: ANON_KEY
+  });
+  await new Promise((resolve) => appWithoutServiceKey.server.listen(0, '127.0.0.1', resolve));
+  const appNoSvcPort = appWithoutServiceKey.server.address().port;
+
+  try {
+    // 1. Unauthenticated GET /api/tracks uses SUPABASE_ANON_KEY in both apikey and Authorization
+    restRequests.length = 0;
+    const unauthRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, { method: 'GET' });
+    assert.equal(unauthRes.status, 200);
+    const unauthData = await unauthRes.json();
+    assert.equal(unauthData.publicTracks.length, 1);
+    assert.equal(unauthData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 2. Unauthenticated GET /api/tracks/:id also uses SUPABASE_ANON_KEY
+    restRequests.length = 0;
+    const unauthByIdRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks/${PUBLIC_TRACK_ID}`, { method: 'GET' });
+    assert.equal(unauthByIdRes.status, 200);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 3. Expired/invalid Bearer token falls back to SUPABASE_ANON_KEY so public gallery still loads
+    restRequests.length = 0;
+    const expiredRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${EXPIRED_USER_TOKEN}` }
+    });
+    assert.equal(expiredRes.status, 200);
+    const expiredData = await expiredRes.json();
+    assert.equal(expiredData.publicTracks.length, 1);
+    assert.equal(expiredData.myTracks.length, 0);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 4. Valid user Bearer token passes anonKey as apikey and user JWT as Authorization
+    restRequests.length = 0;
+    const authRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${VALID_USER_TOKEN}` }
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(restRequests.length, 2);
+    for (const req of restRequests) {
+      assert.equal(req.apikey, ANON_KEY);
+      assert.equal(req.authorization, `Bearer ${VALID_USER_TOKEN}`);
+    }
+
+    // 5. Unauthenticated GET /api/tracks works when SUPABASE_SERVICE_ROLE_KEY is unset
+    restRequests.length = 0;
+    const noSvcRes = await fetch(`http://127.0.0.1:${appNoSvcPort}/api/tracks`, { method: 'GET' });
+    assert.equal(noSvcRes.status, 200);
+    assert.equal((await noSvcRes.json()).publicTracks.length, 1);
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, ANON_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
+
+    // 6. Explicit useServiceRole: true uses service key when set and fails closed when unset
+    restRequests.length = 0;
+    const sbWithSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
+    });
+    await sbWithSvc.rest('tracks?is_public=eq.true', { useServiceRole: true });
+    assert.equal(restRequests.length, 1);
+    assert.equal(restRequests[0].apikey, SERVICE_KEY);
+    assert.equal(restRequests[0].authorization, `Bearer ${SERVICE_KEY}`);
+
+    restRequests.length = 0;
+    const sbWithoutSvc = srv.createSupabaseClient({
+      SUPABASE_URL: mockUrl,
+      SUPABASE_ANON_KEY: ANON_KEY
+    });
+    await assert.rejects(
+      () => sbWithoutSvc.rest('tracks?is_public=eq.true', { useServiceRole: true }),
+      /service role/i
+    );
+    assert.equal(restRequests.length, 0, 'Fail-closed useServiceRole must not issue upstream HTTP request');
+  } finally {
+    appWithServiceKey.server.closeAllConnections();
+    appWithoutServiceKey.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await appWithServiceKey.close();
+    await appWithoutServiceKey.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-23 (a11y): Visible #favTrackName label, #lobbyTrackCanvas text alternatives & dynamic updates, and QR SVG title ordering
 test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for canvas preview and QR SVG', () => {
   const vm = require('vm');
@@ -2267,3 +2571,126 @@ test('PROP-26 [a11y]: #lobbyScreen declares scroll-padding-bottom >= 84px alongs
   );
 });
 
+// PROP-22 (security): WebSocket upgrade Origin header validation against Host and ALLOWED_ORIGINS
+test('PROP-22 [security]: WebSocket upgrade validates Origin header against Host and ALLOWED_ORIGINS', async () => {
+  // 1. Unit checks for parseAllowedOrigins & isWebSocketOriginAllowed
+  const parsedAllowed = srv.parseAllowedOrigins('https://Race.Example.com:443, http://localhost:3000, *, not-a-url, ftp://bad.example, https://with-path.example/x');
+  assert.deepEqual([...parsedAllowed].sort(), ['http://localhost:3000', 'https://race.example.com']);
+  assert.equal(srv.parseAllowedOrigins('').size, 0);
+  assert.equal(srv.parseAllowedOrigins(undefined).size, 0);
+
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000', host: '127.0.0.1:3000' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://example.com', host: 'EXAMPLE.COM:443' } }, new Set()), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://race.example.com', host: 'internal:8080' } }, parsedAllowed), true);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'https://untrusted.example', host: '127.0.0.1:3000', 'x-forwarded-host': 'untrusted.example' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'null', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: '', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'file:///tmp/index.html', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://user:pass@127.0.0.1:3000', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000/path', host: '127.0.0.1:3000' } }, new Set()), false);
+  assert.equal(srv.isWebSocketOriginAllowed({ headers: { origin: 'http://127.0.0.1:3000' } }, new Set()), false);
+
+  const expectAccepted = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, headers ? { headers } : undefined);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('unexpected-response', (_req, res) => {
+      reject(new Error(`Expected upgrade accepted, got HTTP ${res.statusCode}`));
+    });
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  const expectRejected403 = (port, headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`, { headers });
+    let gotStatus = null;
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ type: 'join', name: 'origin-check-probe' }));
+      ws.close();
+      reject(new Error(`Expected HTTP 403 rejection for Origin=${JSON.stringify(headers.Origin)}, but connection opened`));
+    });
+    ws.on('unexpected-response', (_req, res) => {
+      gotStatus = res.statusCode;
+      res.resume();
+      ws.terminate();
+      resolve(gotStatus);
+    });
+    ws.on('error', (err) => {
+      if (gotStatus === null) reject(err);
+    });
+  });
+
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  // 2. Default server (no ALLOWED_ORIGINS): same-origin & missing Origin accepted, cross-origin/invalid rejected with 403
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    for (const badOrigin of [
+      'https://untrusted.example',
+      `http://127.0.0.1:${port + 1}`,
+      'null',
+      '',
+      'not-a-url',
+      'file:///tmp/exploit.html',
+      `http://127.0.0.1:${port}/evil`
+    ]) {
+      const status = await expectRejected403(port, { Origin: badOrigin });
+      assert.equal(status, 403, `Expected 403 for Origin=${JSON.stringify(badOrigin)}, got ${status}`);
+    }
+    assert.equal(app.wss.clients.size, 0, 'Rejected upgrades must not leave active WS clients');
+    assert.equal(app.engine.getState().players.length, 0, 'Rejected upgrades must not create players');
+
+    const sameOrigin = await expectAccepted(port, { Origin: `http://127.0.0.1:${port}` });
+    try {
+      sameOrigin.ws.send(JSON.stringify({ type: 'join', name: 'SameOrigin' }));
+      const w = await waitFor(sameOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'SameOrigin');
+    } finally {
+      sameOrigin.ws.close();
+    }
+
+    const noOrigin = await expectAccepted(port);
+    try {
+      noOrigin.ws.send(JSON.stringify({ type: 'join', name: 'NoOrigin' }));
+      const w = await waitFor(noOrigin.msgs, (m) => m.type === 'welcome');
+      assert.equal(w.name, 'NoOrigin');
+    } finally {
+      noOrigin.ws.close();
+    }
+  } finally {
+    await app.close();
+  }
+
+  // 3. Server with ALLOWED_ORIGINS allowlist
+  const appAllow = srv.createAppServer(undefined, {
+    ALLOWED_ORIGINS: 'https://race.example.com, https://staging.example.com:8443'
+  });
+  await new Promise((resolve) => appAllow.server.listen(0, '127.0.0.1', resolve));
+  const allowPort = appAllow.server.address().port;
+  try {
+    const allowed1 = await expectAccepted(allowPort, { Origin: 'https://race.example.com' });
+    allowed1.ws.close();
+
+    const allowed2 = await expectAccepted(allowPort, { Origin: 'https://staging.example.com:8443' });
+    allowed2.ws.close();
+
+    const sameOrigin = await expectAccepted(allowPort, { Origin: `http://127.0.0.1:${allowPort}` });
+    sameOrigin.ws.close();
+
+    const rejected = await expectRejected403(allowPort, { Origin: 'https://untrusted.example' });
+    assert.equal(rejected, 403);
+  } finally {
+    await appAllow.close();
+  }
+});

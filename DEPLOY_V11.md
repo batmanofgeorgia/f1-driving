@@ -7,7 +7,6 @@
 3. V **Project Settings -> API** si zkopíruj:
    - `Project URL` (`SUPABASE_URL`)
    - `anon public` klíč (`SUPABASE_ANON_KEY`)
-   - `service_role` klíč (`SUPABASE_SERVICE_ROLE_KEY`)
 
 ## 2. Zapnutí Google Sign-In
 
@@ -39,7 +38,7 @@ gcloud run deploy f1-driving \
   --max-instances=1 \
   --timeout=3600 \
   --cpu-boost \
-  --set-env-vars="SUPABASE_URL=https://<TVUJ-PROJEKT>.supabase.co,SUPABASE_ANON_KEY=<ANON_KEY>,SUPABASE_SERVICE_ROLE_KEY=<SERVICE_ROLE_KEY>"
+  --set-env-vars="SUPABASE_URL=https://<TVUJ-PROJEKT>.supabase.co,SUPABASE_ANON_KEY=<ANON_KEY>"
 ```
 
 ## 4. Push na GitHub
