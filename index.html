@@ -30,6 +30,7 @@
       --btn-green-hover: #166534;
       --input-border: #94a3b8;
       --control-border: #7c8ca3;
+      --touch-min: 44px;
     }
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
@@ -45,7 +46,7 @@
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; padding: 10px 13px; font-size: 15.5px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]:focus { border-color: #e11d2e; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
@@ -55,10 +56,10 @@
     .btn-green { background: var(--btn-green-bg); }
     .btn-green:not(:disabled):hover { background: var(--btn-green-hover); }
     .btn-google { background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); color: #0f172a; border-color: #cbd5e1; margin-bottom: 8px; }
-    .btn-sm { padding: 7px 10px; font-size: 12.5px; width: auto; }
+    .btn-sm { min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 12px; font-size: 13px; width: auto; }
     .auth-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 8px 11px; margin-bottom: 10px; font-size: 13px; }
     .lobby-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; background: #090d16; padding: 4px; border-radius: 10px; border: 1px solid #334155; }
-    .tab-btn { padding: 8px 6px 5px; font-size: 13px; font-weight: 500; border-radius: 7px; border: none; border-bottom: 3px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; }
+    .tab-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 8px 7px; font-size: 13.5px; font-weight: 500; border-radius: 7px; border: none; border-bottom: 3px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; }
     .tab-btn.active { background: linear-gradient(180deg, #334155, #1e293b); color: #f5c518; font-weight: 800; border-bottom: 3px solid #f5c518; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
     .tab-pane { display: none; flex-direction: column; gap: 10px; }
     .tab-pane.active { display: flex; }
@@ -80,8 +81,8 @@
     .car-card canvas { width: 54px; height: 30px; display: block; }
     .car-card img { width: 66px; height: 36px; object-fit: contain; display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72)); }
     .segmented-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .seg-btn { padding: 8px 6px; font-size: 12.5px; font-weight: 500; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; text-align: center; min-width: 0; }
-    .seg-btn.selected { border: 3px solid #f5c518; padding: 6.5px 4.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #ffffff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
+    .seg-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 6px; font-size: 13px; font-weight: 500; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; text-align: center; }
+    .seg-btn.selected { border: 3px solid #f5c518; padding: 8.5px 4.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #ffffff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .seg-btn.selected::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
     .seg-btn.bot-count-btn { padding: 8px 2px; }
     .seg-btn.bot-count-btn.selected { padding: 6.5px 0.5px; }
@@ -97,8 +98,8 @@
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-row-sub { font-size: 11px; color: #94a3b8; }
-    .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin-bottom: 8px; cursor: pointer; }
-    .checkbox-row input { width: 16px; height: 16px; accent-color: #f5c518; }
+    .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
+    .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
     .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
     .lobby-status-pill { display: inline-flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; border-radius: 999px; padding: 4px 11px; font-size: 12px; font-weight: 700; color: #e2e8f0; max-width: 100%; text-align: center; }
     .lobby-status-pill[hidden] { display: none; }
@@ -151,7 +152,7 @@
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; min-height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 8px; padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
@@ -300,7 +301,7 @@
         <button id="logoutBtn" type="button" class="btn btn-secondary btn-sm">Odhlásit</button>
       </div>
       <button id="googleLoginBtn" type="button" class="btn btn-google" style="display:none;">Přihlásit se přes Google (ukládání tratí)</button>
-      <label for="playerNameInput">Vaše jméno (max. 20 znaků):</label>
+      <label for="playerNameInput">Tvé jméno (max. 20 znaků):</label>
       <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="off">
       <button id="joinBtn" class="btn">Připojit se do lobby</button>
     </div>
@@ -309,7 +310,7 @@
   <section id="lobbyScreen" class="screen">
     <div class="card">
       <h1>F1 Driving</h1>
-      <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, slipstream, F1 okruhy a cloud tratě</p>
+      <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, závětří, F1 okruhy a cloud tratě</p>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
 
@@ -367,7 +368,7 @@
       <div id="tabSettings" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnSettings">
         <div>
           <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(8, 1fr);">
+          <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="0">0</button>
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="1">1</button>
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="2">2</button>
@@ -380,7 +381,7 @@
         </div>
         <div>
           <h2 class="section-title" id="botDiffTitle">Obtížnost AI botů</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(4, 1fr);">
+          <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(2, 1fr);">
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="easy">Lehká</button>
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="medium">Střední</button>
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="hard">Těžká</button>
@@ -1234,7 +1235,32 @@
         return data;
       }
 
+      const GUEST_PREFS_KEY = 'f1DrivingGuestPrefsV11';
+
+      function readLocalPrefs() {
+        try {
+          const raw = localStorage.getItem(GUEST_PREFS_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function writeLocalPrefs() {
+        const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+        try {
+          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
+            display_name,
+            car_model: myCarModel,
+            sound_preset: soundPreset
+          }));
+        } catch {}
+      }
+
       async function saveProfilePrefs() {
+        writeLocalPrefs();
         if (!authToken || !appConfig.authEnabled) return;
         try {
           await apiFetch('/api/profile', {
@@ -1245,6 +1271,19 @@
       }
 
       async function initConfigAndAuth() {
+        const localPrefs = readLocalPrefs();
+        if (localPrefs) {
+          if (typeof localPrefs.display_name === 'string' && localPrefs.display_name.trim()) {
+            playerNameInput.value = localPrefs.display_name.trim().slice(0, 20);
+          }
+          if (typeof localPrefs.car_model === 'string' && CAR_MODEL_BY_ID[localPrefs.car_model]) {
+            myCarModel = localPrefs.car_model;
+          }
+          if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESETS[localPrefs.sound_preset]) {
+            soundPreset = localPrefs.sound_preset;
+          }
+        }
+        applySoundPreset();
         stripAuthHash();
         try { appConfig = await apiFetch('/api/config'); } catch {}
         const callbackStatus = await handleOAuthCallback();
@@ -1885,6 +1924,8 @@
         openSocket(false);
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
+      playerNameInput.addEventListener('input', writeLocalPrefs);
+      playerNameInput.addEventListener('change', writeLocalPrefs);
       playerNameInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { ensureAudio(); connectAndJoin(); }
       });
@@ -2208,11 +2249,11 @@
           const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
           if (p.disconnected) modelEl.style.color = '#fbbf24';
           meta.append(
-            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (vy)' : '')),
+            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
             modelEl
           );
           item.append(dot, meta);
-          if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOST'));
+          if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOSTITEL'));
           else if (p.isBot) {
             const b = mkEl('span', 'host-badge', 'AI');
             b.style.background = 'linear-gradient(180deg, #38bdf8, #0284c7)'; b.style.color = '#090d16';
@@ -3686,7 +3727,7 @@
         for (const car of sorted) {
           const row = mkEl('li', 'lb-row'), dot = mkColorDot('lb-dot', car.color || '#fff');
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
-          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (vy)' : ''} · ${status}`;
+          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''} · ${status}`;
           if (car.id === myId) row.style.fontWeight = '900';
           row.append(dot, mkEl('span', '', lbText));
           rows.push(row);
@@ -3772,8 +3813,8 @@
           }
           announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'block';
-          if (countdownBanner.textContent !== 'GO!') countdownBanner.textContent = 'GO!';
-          announceStatus('GO!', 'polite', { key: 'countdownBanner' });
+          if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
+          announceStatus('START!', 'polite', { key: 'countdownBanner' });
         } else {
           startLightsEl.style.display = 'none';
           if (lastStartLightsOn !== 0) {
