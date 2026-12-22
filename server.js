@@ -2303,7 +2303,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
         if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
         const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
-        const inserted = await sb.rest('tracks', {
+        const inserted = await sb.rest(`tracks?select=${TRACK_META_SELECT}`, {
           method: 'POST',
           token,
           prefer: 'return=representation',
@@ -2344,7 +2344,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
-          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
+          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
