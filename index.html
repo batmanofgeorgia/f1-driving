@@ -606,7 +606,7 @@
       <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
-      <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
+      <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
       <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
     </div>
   </section>
@@ -779,6 +779,9 @@
         if (name !== 'draw') {
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+        }
+        if (name !== 'finish') {
+          if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
         }
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
@@ -1022,6 +1025,20 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+      }
+
+      function syncFinishStatusAnnouncement() {
+        const finishActive = Boolean(screens && screens.finish && screens.finish.classList && screens.finish.classList.contains('active'));
+        if (finishActive) {
+          const qualNoteEl = $('qualNote');
+          if (qualNoteEl && qualNoteEl.style.display !== 'none') {
+            return announceStatus(qualNoteEl.textContent, 'polite', { key: 'finishStatus' });
+          }
+          if (!isHost && finishGuestWait && finishGuestWait.style.display !== 'none') {
+            return announceStatus(finishGuestWait.textContent, 'polite', { key: 'finishStatus' });
+          }
+        }
+        return announceStatus('', 'polite', { key: 'finishStatus' });
       }
 
       function showBannerError(el, msg) {
@@ -2398,6 +2415,7 @@
           renderResultsList(msg.results || [], true);
           serverState = null;
           showScreen('finish');
+          syncFinishStatusAnnouncement();
           syncClientLoops();
         } else if (msg.type === 'finish') {
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
@@ -2407,6 +2425,7 @@
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
+          syncFinishStatusAnnouncement();
           syncClientLoops();
         }
       }
@@ -2514,6 +2533,7 @@
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';
+        syncFinishStatusAnnouncement();
         if (!hudExitArmed) resetHudExitConfirm();
       }
 
