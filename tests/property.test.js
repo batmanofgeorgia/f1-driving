@@ -5489,7 +5489,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
 
   // 3. Index.html HUD invariants
   assert.ok(INDEX_HTML.includes('<span id="hudPos">P1/1</span>'), '#hudPos must default to P1/1');
-  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Časovka in solo races');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in solo races');
   assert.match(INDEX_HTML, /<div id="hudWrongWay"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*style="display:none;"[^>]*>ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts with role="alert", aria-live="assertive", and ŠPATNÝ SMĚR');
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
@@ -5904,6 +5904,87 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29: Inline mode rules, contextual solo notices, qualifying summary pill, explosion HUD label, and tangent-based wrong-way hysteresis
+test('PROP-29: Inline mode rules, solo settings banner +1 bot, qualifying summary pill, explosion off-track label, and tangent-based wrong-way hysteresis', () => {
+  const rng = makeRng(2929);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  // 1. Tangent-based wrong-way hysteresis: brief spin / low speed must NOT trigger wrongWay; sustained >=0.4s reverse MUST trigger bit 32
+  const hostWs = makeMockSocket(eng);
+  hostWs.clientSend({ type: 'join', name: 'TangentHost' });
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal' });
+  hostWs.clientSend({ type: 'start' });
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const p0 = eng.getState().players[0];
+
+  // Brief backward blip (15 ticks = 0.25s < 0.4s) must not trigger wrongWay
+  for (let i = 0; i < 15; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.car.heading = Math.atan2(-tang.ty, -tang.tx);
+    p0.car.cosH = Math.cos(p0.car.heading);
+    p0.car.sinH = Math.sin(p0.car.heading);
+    p0.inputHeading = p0.car.heading;
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, false, 'Brief backward motion (< 0.4s) must not trigger wrongWay');
+
+  // Continue reversing to reach sustained >= 0.4s (30 more ticks = 45 total)
+  for (let i = 0; i < 30; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.inputHeading = Math.atan2(-tang.ty, -tang.tx);
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, true, 'Sustained backward motion (>= 0.4s) against track tangent must set wrongWay');
+  hostWs.inbox.length = 0;
+  eng.broadcastState();
+  const revState = hostWs.inbox.find(m => m.type === 'state');
+  assert.ok(revState && (revState.cars[0][7] & 32) === 32, 'serializeCarTuple must set bit 32 when wrongWay is true');
+
+  // Low-speed crawl backwards (< 25 u/s) must not raise wrongWay from scratch
+  p0.car.wrongWay = false;
+  p0.car.wrongWayTicks = 0;
+  p0.car.vx = -5 * track.tangents[p0.car.trackIdx].tx;
+  p0.car.vy = -5 * track.tangents[p0.car.trackIdx].ty;
+  p0.car.speed = 5;
+  p0.inputGas = false;
+  for (let i = 0; i < 40; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Low-speed backward jitter must not trigger wrongWay');
+
+  // 2. Contextual solo lockout banner & +1 bot action inside #tabSettings
+  const tabSettingsBlock = INDEX_HTML.match(/<div id="tabSettings"[\s\S]*?<!-- TAB 3: TRATĚ/);
+  assert.ok(tabSettingsBlock, '#tabSettings block must exist');
+  assert.ok(tabSettingsBlock[0].includes('id="soloSettingsBanner"'), '#soloSettingsBanner must live inside #tabSettings');
+  assert.ok(tabSettingsBlock[0].includes('id="addOneBotBtn"'), '#addOneBotBtn must live inside #soloSettingsBanner');
+  assert.ok(tabSettingsBlock[0].includes('+1 bot'), '#addOneBotBtn must display +1 bot');
+  assert.ok(tabSettingsBlock[0].includes('id="modeRuleCaption"'), '#modeRuleCaption must live inside #tabSettings below Herní režim');
+  assert.ok(tabSettingsBlock[0].includes('id="qualSoloNote"'), '#qualSoloNote must live inside #tabSettings below Kvalifikace před závodem');
+  assert.ok(INDEX_HTML.includes("addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"), '#addOneBotBtn must send bots: 1 when host clicks');
+
+  // 3. Dynamic mode rule captions for all three modes + solo mode
+  assert.ok(INDEX_HTML.includes('MODE_RULE_CAPTIONS'), 'MODE_RULE_CAPTIONS must be defined');
+  assert.ok(INDEX_HTML.includes('SOLO_MODE_RULE_CAPTION'), 'SOLO_MODE_RULE_CAPTION must be defined');
+  assert.ok(INDEX_HTML.includes("time: 'Časovka: 3 kola na nejlepší celkový čas.'"), 'Časovka rule caption must explain 3-lap time race');
+  assert.ok(INDEX_HTML.includes('Vyřazování: po každém kole vypadávají'), 'Vyřazování rule caption must explain lap elimination');
+  assert.ok(INDEX_HTML.includes('Výbuch: při srážce dvou aut vybouchne'), 'Výbuch rule caption must explain off-track collision explosion');
+
+  // 4. Qualifying summary pill in #summaryPills when qualifying && >= 2 cars
+  assert.ok(
+    INDEX_HTML.includes("if (lobbyState.qualifying && list.length >= 2)") &&
+    INDEX_HTML.includes("mkEl('span', 'pill', 'Kvalifikace (1 kolo)')"),
+    'updateLobbyUI must append Kvalifikace (1 kolo) pill when qualifying is enabled with >= 2 cars'
+  );
+
+  // 5. Explosion off-track HUD label, solo rank, and assertive wrong-way announcement
+  assert.ok(INDEX_HTML.includes('Mimo trať (výbuch): 0.0 s'), '#hudOffLap default text must include explosion context');
+  assert.ok(INDEX_HTML.includes('`Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`'), 'updateHUD must format #hudOffLap with explosion context');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in 1-car solo races');
+  assert.ok(INDEX_HTML.includes("announceStatus(showWrongWay ? 'ŠPATNÝ SMĚR' : '', 'assertive', { key: 'hudWrongWay' })"), 'updateHUD must announce ŠPATNÝ SMĚR assertively via announceStatus');
+  assert.ok(INDEX_HTML.includes("'hudWrongWay'"), 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding

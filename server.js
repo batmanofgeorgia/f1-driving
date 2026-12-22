@@ -1077,17 +1077,20 @@ function createGameEngine(options) {
         if (nextDist > maxAllowed) nextDist = maxAllowed;
         if (nextDist > 360) nextDist = 360;
         c.lapDistance = nextDist;
+      }
 
-        if (stepDelta < 0) {
-          c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + Math.min(3, -stepDelta) * 5);
-          if (c.wrongWayTicks >= 30) c.wrongWay = true;
-        } else if (stepDelta > 0) {
-          c.wrongWayTicks = 0;
-          c.wrongWay = false;
-        } else if (c.wrongWayTicks > 0) {
-          c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 15 ? 2 : 0.5));
-          if (c.wrongWayTicks === 0) c.wrongWay = false;
-        }
+      const tangX = sp.tx[c.trackIdx], tangY = sp.ty[c.trackIdx];
+      const velDot = c.vx * tangX + c.vy * tangY;
+      const headDot = fx * tangX + fy * tangY;
+      if (c.speed > 25 && velDot < -20 && headDot < -0.35) {
+        c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + 1);
+        if (c.wrongWayTicks >= 24) c.wrongWay = true;
+      } else if (velDot > 15 && headDot > 0.2) {
+        c.wrongWayTicks = 0;
+        c.wrongWay = false;
+      } else if (c.wrongWayTicks > 0) {
+        c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 25 ? 2 : 1));
+        if (c.wrongWayTicks === 0) c.wrongWay = false;
       }
 
       if (!c.off) {
