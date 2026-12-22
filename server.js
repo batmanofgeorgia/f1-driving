@@ -1775,6 +1775,25 @@ function createAppServer(customHtmlPaths, customEnv) {
       });
     }
 
+    if (urlPath === '/api/lobby-status' && method === 'GET') {
+      const st = engine.getState();
+      const players = Array.isArray(st.players) ? st.players : [];
+      const humanCount = players.filter(p => !p.isBot).length;
+      const totalPlayers = players.length;
+      const maxPlayers = 8;
+      const phase = st.gamePhase;
+      const hasTrack = Boolean(st.trackData);
+      const canJoin = phase === 'lobby' && humanCount < maxPlayers;
+      return sendJson(req, res, 200, {
+        phase,
+        humanCount,
+        totalPlayers,
+        maxPlayers,
+        hasTrack,
+        canJoin
+      });
+    }
+
     if (!sb.enabled) {
       return sendJson(req, res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
     }
