@@ -156,12 +156,19 @@ def verify_layout(screenshot_dir: str | None = None):
                         f"#joinScreen titleTop={join_metrics['titleTop']} < 0 at {vw}x{vh}"
                     )
                     if vw == 390 and vh == 844:
-                        top_gap = join_metrics["cardTop"]
-                        bottom_gap = join_metrics["vh"] - join_metrics["cardBottom"]
-                        assert top_gap > 20 and abs(top_gap - bottom_gap) <= 2.5, (
-                            f"#joinScreen short card should stay vertically centered at 390x844 "
-                            f"(top_gap={top_gap}, bottom_gap={bottom_gap})"
+                        join_btn_metrics = page.evaluate("""() => {
+                            const rect = document.getElementById('joinBtn').getBoundingClientRect();
+                            return { top: rect.top, bottom: rect.bottom, cy: (rect.top + rect.bottom) / 2, h: rect.height, w: rect.width, vh: window.innerHeight };
+                        }""")
+                        assert join_btn_metrics["cy"] >= 380, (
+                            f"#joinBtn cy={join_btn_metrics['cy']} < 380 on 390x844 portrait"
                         )
+                        assert join_btn_metrics["vh"] - join_btn_metrics["bottom"] <= 28, (
+                            f"#joinBtn not anchored near bottom edge on 390x844 (bottom={join_btn_metrics['bottom']}, vh={join_btn_metrics['vh']})"
+                        )
+                        assert join_btn_metrics["h"] >= 44 and join_btn_metrics["w"] >= 44
+                        if screenshot_dir:
+                            page.screenshot(path=os.path.join(screenshot_dir, "join-390x844.png"))
                     if screenshot_dir and (vw, vh) == (844, 390):
                         page.screenshot(path=os.path.join(screenshot_dir, "join-844x390.png"))
                     print(
@@ -208,22 +215,25 @@ def verify_layout(screenshot_dir: str | None = None):
                         f"titleTop={fin_metrics['titleTop']:.1f}"
                     )
 
-                    # Check short #finishScreen (1 racer) stays vertically centered on 390x844
+                    # Check short #finishScreen (1 racer) anchors #backToLobbyBtn to bottom on 390x844 portrait
                     if (vw, vh) == (390, 844):
                         populate_finish_screen(page, 1)
                         short_fin = page.evaluate("""() => {
-                            const cRect = document.querySelector('#finishScreen > .card').getBoundingClientRect();
-                            return { cardTop: cRect.top, cardBottom: cRect.bottom, vh: window.innerHeight };
+                            const btn = document.getElementById('backToLobbyBtn').getBoundingClientRect();
+                            return { top: btn.top, bottom: btn.bottom, cy: (btn.top + btn.bottom) / 2, h: btn.height, w: btn.width, vh: window.innerHeight };
                         }""")
-                        top_gap = short_fin["cardTop"]
-                        bottom_gap = short_fin["vh"] - short_fin["cardBottom"]
-                        assert top_gap > 50 and abs(top_gap - bottom_gap) <= 2.5, (
-                            f"#finishScreen(1) should stay centered at 390x844 "
-                            f"(top_gap={top_gap}, bottom_gap={bottom_gap})"
+                        assert short_fin["cy"] >= 380, (
+                            f"#backToLobbyBtn cy={short_fin['cy']} < 380 on 390x844 portrait"
                         )
+                        assert short_fin["vh"] - short_fin["bottom"] <= 28, (
+                            f"#backToLobbyBtn not anchored near bottom edge on 390x844 (bottom={short_fin['bottom']}, vh={short_fin['vh']})"
+                        )
+                        assert short_fin["h"] >= 44 and short_fin["w"] >= 44
+                        if screenshot_dir:
+                            page.screenshot(path=os.path.join(screenshot_dir, "finish-1-390x844.png"))
                         print(
-                            f"PASS finishScreen(1) centered 390x844: "
-                            f"top_gap={top_gap:.1f}, bottom_gap={bottom_gap:.1f}"
+                            f"PASS finishScreen(1) bottom-anchored 390x844: "
+                            f"cy={short_fin['cy']:.1f}, bottom={short_fin['bottom']:.1f}"
                         )
 
                     ctx.close()
@@ -319,6 +329,189 @@ def verify_layout(screenshot_dir: str | None = None):
                 )
 
                 guest_ctx.close()
+
+                # 3. Verify 390x844 portrait thumb-reach & non-overlap across lobby, draw, and race screens
+                p_page = host_page
+                p_page.set_viewport_size({"width": 390, "height": 844})
+                p_page.wait_for_timeout(150)
+                p_page.wait_for_selector("#lobbyScreen.active", timeout=5000)
+                p_page.wait_for_selector("#hostLobbyControls", state="visible", timeout=5000)
+
+                # 3a. Lobby controls thumb reach & >= 44px touch targets
+                lobby_controls = p_page.evaluate("""() => {
+                    const ids = ['tabBtnRace', 'tabBtnSettings', 'tabBtnTracks', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+                    return ids.map(id => {
+                        const r = document.getElementById(id).getBoundingClientRect();
+                        return { id, w: r.width, h: r.height, top: r.top, bottom: r.bottom, cy: (r.top + r.bottom) / 2 };
+                    });
+                }""")
+                for ctrl in lobby_controls:
+                    assert ctrl["cy"] >= 380, f"Lobby #{ctrl['id']} cy={ctrl['cy']:.1f} < 380 on 390x844"
+                    assert ctrl["w"] >= 44 and ctrl["h"] >= 44, (
+                        f"Lobby #{ctrl['id']} size {ctrl['w']:.1f}x{ctrl['h']:.1f} < 44x44"
+                    )
+                if screenshot_dir:
+                    p_page.screenshot(path=os.path.join(screenshot_dir, "lobby-host-390x844.png"))
+                print(
+                    "PASS lobbyScreen thumb-reach 390x844: "
+                    + ", ".join(f"{c['id']}={c['cy']:.0f}px" for c in lobby_controls)
+                )
+
+                # 3b. Draw screen bottom toolbar & passive top status pill
+                p_page.click("#openDrawBtn")
+                p_page.wait_for_selector("#drawScreen.active", timeout=5000)
+                draw_metrics = p_page.evaluate("""() => {
+                    const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
+                        const r = b.getBoundingClientRect();
+                        return { label: b.textContent.trim(), w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
+                    });
+                    const zoomR = document.getElementById('resetZoomBtn').getBoundingClientRect();
+                    const controls = Array.from(document.querySelectorAll('.draw-controls .btn')).map(b => {
+                        const r = b.getBoundingClientRect();
+                        return { id: b.id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
+                    });
+                    const pill = document.getElementById('drawStatusPill');
+                    const pillR = pill.getBoundingClientRect();
+                    const wrapR = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
+                    return {
+                        presets,
+                        zoom: { w: zoomR.width, h: zoomR.height, cy: (zoomR.top + zoomR.bottom) / 2 },
+                        controls,
+                        pillTopOffset: pillR.top - wrapR.top,
+                        pillPointerEvents: getComputedStyle(pill).pointerEvents,
+                    };
+                }""")
+                for pr in draw_metrics["presets"]:
+                    assert pr["cy"] >= 380, f"Preset {pr['label']} cy={pr['cy']:.1f} < 380"
+                    assert pr["w"] >= 44 and pr["h"] >= 44
+                assert draw_metrics["zoom"]["cy"] >= 380, f"#resetZoomBtn cy={draw_metrics['zoom']['cy']:.1f} < 380"
+                assert draw_metrics["zoom"]["w"] >= 44 and draw_metrics["zoom"]["h"] >= 44
+                for dc in draw_metrics["controls"]:
+                    assert dc["cy"] >= 380, f"Draw #{dc['id']} cy={dc['cy']:.1f} < 380"
+                    assert dc["w"] >= 44 and dc["h"] >= 44
+                assert 0 <= draw_metrics["pillTopOffset"] <= 24, (
+                    f".draw-status-pill not at top of .draw-canvas-wrap (offset={draw_metrics['pillTopOffset']})"
+                )
+                assert draw_metrics["pillPointerEvents"] == "none", (
+                    f".draw-status-pill should be passive pointer-events:none, got {draw_metrics['pillPointerEvents']}"
+                )
+                if screenshot_dir:
+                    p_page.screenshot(path=os.path.join(screenshot_dir, "draw-390x844.png"))
+                print(
+                    f"PASS drawScreen thumb-reach 390x844: zoomCy={draw_metrics['zoom']['cy']:.0f}px, "
+                    f"presetsCy={[round(x['cy']) for x in draw_metrics['presets']]}"
+                )
+
+                # Load Monza preset, save track, and start race to inspect #raceScreen
+                p_page.click('.preset-track-btn[data-preset="monza"]')
+                p_page.wait_for_selector("#saveTrackBtn:not([disabled])", timeout=5000)
+                p_page.click("#saveTrackBtn")
+                p_page.wait_for_selector("#lobbyScreen.active", timeout=5000)
+                p_page.wait_for_selector("#startRaceBtn:not([disabled])", timeout=5000)
+                p_page.click("#startRaceBtn")
+                p_page.wait_for_selector("#raceScreen.active", timeout=5000)
+                p_page.wait_for_timeout(300)
+
+                # 3c. Race HUD non-overlap and closed Ovládání pill placement
+                race_closed = p_page.evaluate("""() => {
+                    const rect = id => {
+                        const r = document.getElementById(id).getBoundingClientRect();
+                        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
+                    };
+                    const hudBar = document.querySelector('.hud-bar').getBoundingClientRect();
+                    const lb = rect('leaderboard');
+                    const wheel = rect('steeringWheel');
+                    const gas = rect('gasPedal');
+                    const menuBtn = rect('raceMenuBtn');
+                    const popover = document.getElementById('raceMenuPopover');
+                    const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                    return {
+                        hudBar: { left: hudBar.left, right: hudBar.right, top: hudBar.top, bottom: hudBar.bottom, h: hudBar.height },
+                        lb,
+                        hudOverlapsLb: overlaps(hudBar, lb),
+                        hudRightVsLbLeft: lb.left - hudBar.right,
+                        menuBtn,
+                        menuOverlapsWheel: overlaps(menuBtn, wheel),
+                        menuOverlapsGas: overlaps(menuBtn, gas),
+                        popoverHidden: popover.hidden,
+                        hudBarHasButtons: document.querySelectorAll('.hud-bar button').length,
+                    };
+                }""")
+                assert race_closed["hudBarHasButtons"] == 0, ".hud-bar must not contain action buttons"
+                assert not race_closed["hudOverlapsLb"], (
+                    f".hud-bar overlaps #leaderboard (hud={race_closed['hudBar']}, lb={race_closed['lb']})"
+                )
+                assert race_closed["hudRightVsLbLeft"] >= 0, (
+                    f".hud-bar extends horizontally past #leaderboard left edge (gap={race_closed['hudRightVsLbLeft']})"
+                )
+                assert race_closed["menuBtn"]["cy"] >= 380, f"#raceMenuBtn cy={race_closed['menuBtn']['cy']:.1f} < 380"
+                assert race_closed["menuBtn"]["w"] >= 44 and race_closed["menuBtn"]["h"] >= 44
+                assert not race_closed["menuOverlapsWheel"], "#raceMenuBtn overlaps #steeringWheel"
+                assert not race_closed["menuOverlapsGas"], "#raceMenuBtn overlaps #gasPedal"
+                assert race_closed["popoverHidden"], "#raceMenuPopover should be hidden initially"
+                if screenshot_dir:
+                    p_page.screenshot(path=os.path.join(screenshot_dir, "race-closed-390x844.png"))
+                print(
+                    f"PASS raceScreen(closed) 390x844: hudGapToLb={race_closed['hudRightVsLbLeft']:.1f}px, "
+                    f"menuCy={race_closed['menuBtn']['cy']:.0f}px"
+                )
+
+                # 3d. Open Ovládání popover, check 44px buttons, aria-pressed, two-tap exit, outside tap & Escape
+                p_page.click("#raceMenuBtn")
+                race_open = p_page.evaluate("""() => {
+                    const ids = ['soundToggleBtn', 'autoGasBtn', 'hudExitBtn'];
+                    const popR = document.getElementById('raceMenuPopover').getBoundingClientRect();
+                    const wheelR = document.getElementById('steeringWheel').getBoundingClientRect();
+                    const gasR = document.getElementById('gasPedal').getBoundingClientRect();
+                    const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                    return {
+                        expanded: document.getElementById('raceMenuBtn').getAttribute('aria-expanded'),
+                        popoverHidden: document.getElementById('raceMenuPopover').hidden,
+                        popOverlapsWheel: overlaps(popR, wheelR),
+                        popOverlapsGas: overlaps(popR, gasR),
+                        buttons: ids.map(id => {
+                            const el = document.getElementById(id);
+                            const r = el.getBoundingClientRect();
+                            return { id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2, text: el.textContent.trim(), pressed: el.getAttribute('aria-pressed') };
+                        }),
+                    };
+                }""")
+                assert race_open["expanded"] == "true" and not race_open["popoverHidden"]
+                assert not race_open["popOverlapsWheel"], "Open #raceMenuPopover overlaps #steeringWheel"
+                assert not race_open["popOverlapsGas"], "Open #raceMenuPopover overlaps #gasPedal"
+                for b in race_open["buttons"]:
+                    assert b["w"] >= 44 and b["h"] >= 44, f"#{b['id']} size {b['w']}x{b['h']} < 44x44"
+                    assert b["cy"] >= 380, f"#{b['id']} cy={b['cy']:.1f} < 380"
+                if screenshot_dir:
+                    p_page.screenshot(path=os.path.join(screenshot_dir, "race-open-390x844.png"))
+
+                # Toggle sound & auto-gas aria-pressed, arm exit confirmation
+                p_page.click("#soundToggleBtn")
+                assert p_page.get_attribute("#soundToggleBtn", "aria-pressed") == "false"
+                p_page.click("#autoGasBtn")
+                assert p_page.get_attribute("#autoGasBtn", "aria-pressed") == "true"
+                p_page.click("#hudExitBtn")
+                assert p_page.text_content("#hudExitBtn").strip() == "Potvrdit?"
+
+                # Outside tap closes popover and resets exit confirmation
+                p_page.mouse.click(20, 200)
+                assert p_page.evaluate("() => document.getElementById('raceMenuPopover').hidden") is True
+                assert p_page.text_content("#hudExitBtn").strip() == "Lobby"
+
+                # Re-open and close with Escape
+                p_page.click("#raceMenuBtn")
+                assert p_page.evaluate("() => document.getElementById('raceMenuPopover').hidden") is False
+                p_page.keyboard.press("Escape")
+                assert p_page.evaluate("() => document.getElementById('raceMenuPopover').hidden") is True
+                print("PASS raceScreen(open/close/escape/aria/confirm) 390x844")
+
+                # 3e. Landscape 844x390 race screen check
+                p_page.set_viewport_size({"width": 844, "height": 390})
+                p_page.wait_for_timeout(150)
+                p_page.click("#raceMenuBtn")
+                if screenshot_dir:
+                    p_page.screenshot(path=os.path.join(screenshot_dir, "race-open-844x390.png"))
+                p_page.keyboard.press("Escape")
                 host_ctx.close()
             finally:
                 browser.close()
