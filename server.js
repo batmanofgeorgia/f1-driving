@@ -43,6 +43,7 @@ const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
 const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
+const WS_STATE_BACKPRESSURE_BYTES = 8 * 1024;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
 const WS_MAX_CONNECTIONS_PER_IP = 12;
@@ -505,6 +506,9 @@ function createGameEngine(options) {
   const unjoinedTimeoutMs = options && Number.isFinite(options.wsUnjoinedTimeoutMs) && options.wsUnjoinedTimeoutMs > 0
     ? options.wsUnjoinedTimeoutMs
     : WS_UNJOINED_TIMEOUT_MS;
+  const stateBackpressureBytes = options && Number.isFinite(options.wsStateBackpressureBytes) && options.wsStateBackpressureBytes >= 0
+    ? options.wsStateBackpressureBytes
+    : WS_STATE_BACKPRESSURE_BYTES;
   const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
@@ -523,6 +527,9 @@ function createGameEngine(options) {
     lastCountdownCeil = -1;
     forceFullStateBroadcast = false;
     frozenBroadcastIds.clear();
+    for (let i = 0; i < players.length; i++) {
+      if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
+    }
   }
 
   function setGamePhase(nextPhase) {
@@ -691,6 +698,35 @@ function createGameEngine(options) {
   function broadcastRaw(jsonStr) {
     for (let i = 0; i < openWsList.length; i++) {
       if (openWsList[i].readyState === WebSocket.OPEN) openWsList[i].send(jsonStr);
+    }
+  }
+
+  function broadcastFullStateRaw(jsonStr) {
+    for (let i = 0; i < openWsList.length; i++) {
+      const ws = openWsList[i];
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(jsonStr);
+        ws.needsFullState = false;
+      }
+    }
+  }
+
+  function broadcastRaceState(tickJson) {
+    let recoveryJson = null;
+    for (let i = 0; i < openWsList.length; i++) {
+      const ws = openWsList[i];
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      if ((ws.bufferedAmount || 0) > stateBackpressureBytes) {
+        ws.needsFullState = true;
+        continue;
+      }
+      if (ws.needsFullState) {
+        if (recoveryJson === null) recoveryJson = buildFullStateJson();
+        ws.send(recoveryJson);
+        ws.needsFullState = false;
+      } else {
+        ws.send(tickJson);
+      }
     }
   }
 
@@ -1231,7 +1267,7 @@ function createGameEngine(options) {
         lastCountdownLight = lightsOn;
         lastCountdownCeil = cdNum;
         forceFullStateBroadcast = false;
-        broadcastRaw(buildFullStateJson());
+        broadcastFullStateRaw(buildFullStateJson());
         return;
       }
       if (lightsOn === lastCountdownLight && cdNum === lastCountdownCeil) return;
@@ -1252,7 +1288,7 @@ function createGameEngine(options) {
       }
       lastBroadcastPhase = gamePhase;
       forceFullStateBroadcast = false;
-      broadcastRaw(json);
+      broadcastFullStateRaw(json);
       return;
     }
 
@@ -1272,11 +1308,10 @@ function createGameEngine(options) {
       includedCars++;
       if (isFrozen) frozenBroadcastIds.add(c.id);
     }
-    if (includedCars < totalCars) {
-      broadcastRaw(`{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`);
-    } else {
-      broadcastRaw(`{"type":"state","phase":"race","cars":[${carsJson}]}`);
-    }
+    const tickJson = includedCars < totalCars
+      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`
+      : `{"type":"state","phase":"race","cars":[${carsJson}]}`;
+    broadcastRaceState(tickJson);
   }
 
   function removeDisconnectedPlayer(targetPlayer) {
@@ -1340,6 +1375,7 @@ function createGameEngine(options) {
     }
 
     ws.isAlive = true;
+    ws.needsFullState = false;
     if (typeof ws.on === 'function') {
       ws.on('error', () => {});
       ws.on('pong', () => { ws.isAlive = true; });
@@ -1387,7 +1423,10 @@ function createGameEngine(options) {
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
-          if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(buildFullStateJson());
+            ws.needsFullState = false;
+          }
         }
         return;
       }
@@ -2158,6 +2197,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const wsUnjoinedTimeoutMs = Number.isFinite(opts.wsUnjoinedTimeoutMs) && opts.wsUnjoinedTimeoutMs > 0
     ? opts.wsUnjoinedTimeoutMs
     : WS_UNJOINED_TIMEOUT_MS;
+  const envBackpressureBytes = env.WS_STATE_BACKPRESSURE_BYTES !== undefined ? Number(env.WS_STATE_BACKPRESSURE_BYTES) : NaN;
+  const wsStateBackpressureBytes = Number.isFinite(opts.wsStateBackpressureBytes) && opts.wsStateBackpressureBytes >= 0
+    ? opts.wsStateBackpressureBytes
+    : (Number.isFinite(envBackpressureBytes) && envBackpressureBytes >= 0 ? envBackpressureBytes : WS_STATE_BACKPRESSURE_BYTES);
   const trustProxy = Boolean(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
@@ -2194,7 +2237,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
   }
 
-  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs });
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
   const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
@@ -2501,7 +2544,7 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
