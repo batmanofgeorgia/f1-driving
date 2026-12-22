@@ -142,6 +142,8 @@
     .hud-chip.warn { background: rgba(225, 29, 46, 0.94); border-color: #fca5a5; }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
+    .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
+    .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 136px; height: 77px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 152px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
     #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
@@ -245,6 +247,7 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="reconnectBanner" class="reconnect-banner" role="status" aria-live="polite" aria-atomic="true" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
       <h1>F1 Driving</h1>
@@ -711,10 +714,73 @@
         if (target) target.focus();
       }
 
+      const SESSION_TOKEN_KEY = 'f1_session_token';
+      const DRAW_DRAFT_KEY = 'f1_draw_draft';
+      const MAX_TRACK_RAW_POINTS = 5000;
+      const MAX_RECONNECT_ATTEMPTS = 16;
+      function saveSessionToken(tok) {
+        sessionToken = tok || null;
+        try {
+          if (sessionToken) sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
+          else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        } catch {}
+      }
+      function loadSessionToken() {
+        try {
+          const v = sessionStorage.getItem(SESSION_TOKEN_KEY);
+          return typeof v === 'string' && v.length > 0 ? v : null;
+        } catch { return null; }
+      }
+      function clearSessionToken() {
+        sessionToken = null;
+        try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
+      }
+      function saveDrawDraft() {
+        try {
+          if (!Array.isArray(rawDrawPoints) || rawDrawPoints.length === 0) {
+            sessionStorage.removeItem(DRAW_DRAFT_KEY);
+            return;
+          }
+          const capped = rawDrawPoints.slice(0, MAX_TRACK_RAW_POINTS).map(p => ({
+            x: Math.round(p.x * 10) / 10,
+            y: Math.round(p.y * 10) / 10
+          }));
+          sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
+            mapSize: lobbyState.mapSize || 'standard',
+            points: capped
+          }));
+        } catch {}
+      }
+      function loadDrawDraft() {
+        try {
+          const raw = sessionStorage.getItem(DRAW_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          const expectedMap = lobbyState.mapSize || 'standard';
+          if (!parsed || parsed.mapSize !== expectedMap || !Array.isArray(parsed.points)) return null;
+          const pts = [];
+          const limit = Math.min(parsed.points.length, MAX_TRACK_RAW_POINTS);
+          for (let i = 0; i < limit; i++) {
+            const p = parsed.points[i];
+            if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push({ x: p.x, y: p.y });
+          }
+          return pts.length > 0 ? pts : null;
+        } catch { return null; }
+      }
+      function clearDrawDraft() {
+        try { sessionStorage.removeItem(DRAW_DRAFT_KEY); } catch {}
+      }
+      function restoreDrawDraftIfNeeded() {
+        if (rawDrawPoints.length === 0) {
+          const draft = loadDrawDraft();
+          if (draft) rawDrawPoints = draft;
+        }
+      }
+
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
-      let reconnectTimer = null, reconnectAttempts = 0;
+      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+      let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false;
       let trackData = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -1510,14 +1576,61 @@
 
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+      function isInSessionScreen() {
+        return screens.lobby.classList.contains('active')
+          || screens.draw.classList.contains('active')
+          || screens.race.classList.contains('active')
+          || screens.finish.classList.contains('active');
+      }
+      function setReconnectStatusVisible(visible) {
+        const reconnectEl = $('hudReconnect');
+        const bannerEl = $('reconnectBanner');
+        if (visible) {
+          if (screens.race.classList.contains('active')) {
+            if (bannerEl) bannerEl.style.display = 'none';
+            reconnectEl.style.display = 'block';
+            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
+          } else {
+            reconnectEl.style.display = 'none';
+            if (bannerEl) bannerEl.style.display = 'block';
+          }
+        } else {
+          reconnectEl.style.display = 'none';
+          if (bannerEl) bannerEl.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
+        }
+      }
+      function resetSessionToJoin(errorMsg) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        pendingTrackSave = false;
+        const oldWs = ws;
+        ws = null;
+        myId = null; isHost = false;
+        clearSessionToken();
+        lobbyState.biome = null; raceMeta.biome = null;
+        knownCars.clear(); lastStateQual = null;
+        setReconnectStatusVisible(false);
+        updateEngineSound(0, false, false); updateRainSound('sunny', false);
+        if (oldWs && (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING)) {
+          try { oldWs.close(); } catch {}
+        }
+        showScreen('join');
+        if (errorMsg) showBannerError(joinError, errorMsg);
+      }
       function openSocket(isReconnect) {
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
         const sock = new WebSocket(url);
         ws = sock;
         sock.addEventListener('open', () => {
+          if (ws !== sock) { try { sock.close(); } catch {} return; }
           reconnectAttempts = 0;
-          $('hudReconnect').style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudReconnect' });
+          if (!isReconnect) setReconnectStatusVisible(false);
+          else {
+            $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
+          }
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -1525,36 +1638,54 @@
             sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
           }
         });
-        sock.addEventListener('message', (ev) => { try { handleServerMessage(JSON.parse(ev.data)); } catch {} });
+        sock.addEventListener('message', (ev) => {
+          if (ws !== sock) return;
+          try { handleServerMessage(JSON.parse(ev.data)); } catch {}
+        });
         sock.addEventListener('close', () => {
           if (ws !== sock) return;
-          const inRace = screens.race.classList.contains('active') && sessionToken && myId !== null;
-          if (inRace && reconnectAttempts < 10) {
+          const canReconnect = isInSessionScreen() && Boolean(sessionToken);
+          if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
-            const reconnectEl = $('hudReconnect');
-            reconnectEl.style.display = 'block';
-            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
+            setReconnectStatusVisible(true);
             clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(() => openSocket(true), 1200);
-          } else if (myId !== null) {
-            myId = null; sessionToken = null;
-            lobbyState.biome = null; raceMeta.biome = null;
-            knownCars.clear(); lastStateQual = null;
-            $('hudReconnect').style.display = 'none';
-            updateEngineSound(0, false, false); updateRainSound('sunny', false);
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-            showScreen('join');
-            showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
+            const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              if (sessionToken && isInSessionScreen()) openSocket(true);
+            }, delayMs);
+          } else if (myId !== null || sessionToken) {
+            resetSessionToJoin('Spojení se serverem bylo ukončeno.');
           }
         });
         sock.addEventListener('error', () => {
-          if (!screens.race.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          if (ws !== sock) return;
+          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
         });
       }
+      function recoverConnectionIfNeeded() {
+        if (!sessionToken) return;
+        if (!isInSessionScreen() && myId === null) return;
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        setReconnectStatusVisible(true);
+        openSocket(true);
+      }
+      window.addEventListener('pageshow', recoverConnectionIfNeeded);
+      window.addEventListener('online', recoverConnectionIfNeeded);
       function connectAndJoin() {
         showBannerError(joinError, '');
         clearTimeout(reconnectTimer);
-        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        clearSessionToken();
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          const oldWs = ws;
+          ws = null;
+          try { oldWs.close(); } catch {}
+        }
         saveProfilePrefs();
         openSocket(false);
       }
@@ -1632,10 +1763,20 @@
         if (msg.type === 'welcome') {
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
-          if (msg.sessionToken) sessionToken = msg.sessionToken;
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setReconnectStatusVisible(false);
           updateLobbyUI();
           if (screens.join.classList.contains('active')) showScreen('lobby');
+          else if (screens.draw.classList.contains('active')) {
+            restoreDrawDraftIfNeeded();
+            renderDrawCanvas();
+          }
         } else if (msg.type === 'error') {
+          const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
+          if (isExpired) {
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+            return;
+          }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
         } else if (msg.type === 'raceMeta') {
@@ -1664,7 +1805,7 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null); }
+            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null); }
             if (screens.draw.classList.contains('active')) renderDrawCanvas();
           }
           const me = (msg.players || []).find(p => p.id === myId);
@@ -1684,8 +1825,20 @@
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
-          if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          if (pendingTrackSave) {
+            pendingTrackSave = false;
+            rawDrawPoints = [];
+            clearDrawDraft();
+            if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          } else if (screens.draw.classList.contains('active')) {
+            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack) {
+              renderDrawCanvas();
+            } else {
+              showScreen('lobby', openDrawBtn);
+            }
+          }
         } else if (msg.type === 'trackError') {
+          pendingTrackSave = false;
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
@@ -1836,12 +1989,15 @@
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
         for (const p of list) {
-          const item = mkEl('li', 'player-item');
+          const item = mkEl('li', p.disconnected ? 'player-item player-disconnected' : 'player-item');
           const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
+          const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
+          const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
+          if (p.disconnected) modelEl.style.color = '#fbbf24';
           meta.append(
             mkEl('span', 'player-name', p.name + (p.id === myId ? ' (vy)' : '')),
-            mkEl('span', 'player-model', (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name)
+            modelEl
           );
           item.append(dot, meta);
           if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOST'));
@@ -1932,7 +2088,7 @@
         if (navigator.share) { try { await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl }); } catch {} }
       });
 
-      openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); showScreen('draw'); renderDrawCanvas(); } });
+      openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); restoreDrawDraftIfNeeded(); showScreen('draw'); renderDrawCanvas(); } });
       startRaceBtn.addEventListener('click', () => { if (isHost) { ensureAudio(); sendMsg({ type: 'start' }); } });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
@@ -1976,6 +2132,7 @@
       document.querySelectorAll('.preset-track-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          saveDrawDraft();
           showBannerError(drawError, '');
           renderDrawCanvas();
         });
@@ -2000,14 +2157,19 @@
         const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
         if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) { rawDrawPoints.push(pt); renderDrawCanvas(); }
       });
-      const stopDrawingTrack = () => { if (isDrawingTrack) { isDrawingTrack = false; renderDrawCanvas(); } };
+      const stopDrawingTrack = () => { if (isDrawingTrack) { isDrawingTrack = false; saveDrawDraft(); renderDrawCanvas(); } };
       drawCanvas.addEventListener('pointerup', stopDrawingTrack);
       drawCanvas.addEventListener('pointercancel', stopDrawingTrack);
 
-      $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
+      $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; clearDrawDraft(); showBannerError(drawError, ''); renderDrawCanvas(); });
       $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby', openDrawBtn));
       $('saveTrackBtn').addEventListener('click', () => {
         if (rawDrawPoints.length < 6) return showBannerError(drawError, 'Nejprve nakresli trať nebo vyber některý z F1 okruhů.');
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          recoverConnectionIfNeeded();
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+        }
+        pendingTrackSave = true;
         sendMsg({ type: 'draw', raw: rawDrawPoints });
       });
 
@@ -2548,7 +2710,7 @@
         else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
       });
       window.addEventListener('blur', clearDrivingInputs);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) clearDrivingInputs(); });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) clearDrivingInputs(); else recoverConnectionIfNeeded(); });
 
       setInterval(() => {
         if (!serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;

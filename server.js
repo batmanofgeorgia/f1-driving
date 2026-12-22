@@ -41,6 +41,7 @@ const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
+const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
@@ -687,7 +688,11 @@ function createGameEngine(options) {
     if (gamePhase === 'lobby') syncBots();
     broadcast({
       type: 'lobby',
-      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isHost: p.isHost, isBot: Boolean(p.isBot) })),
+      players: players.map(p => ({
+        id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1',
+        isHost: p.isHost, isBot: Boolean(p.isBot),
+        disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
+      })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
       mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
     });
@@ -1294,7 +1299,7 @@ function createGameEngine(options) {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
-          sendTo(ws, { type: 'error', message: 'Relace vypršela. Připojte se znovu.' });
+          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připojte se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
@@ -1306,7 +1311,7 @@ function createGameEngine(options) {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
@@ -1415,20 +1420,19 @@ function createGameEngine(options) {
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
-      if (inActiveRace) {
-        joinedPlayer.ws = null;
-        joinedPlayer.inputGas = false;
-        joinedPlayer.disconnectedAt = Date.now();
-        refreshOpenWs();
-        const target = joinedPlayer;
-        target.reconnectTimer = setTimeout(() => {
-          target.reconnectTimer = null;
-          if (!target.ws) removeDisconnectedPlayer(target);
-        }, RECONNECT_GRACE_MS);
-        target.reconnectTimer.unref();
-      } else {
-        removeDisconnectedPlayer(joinedPlayer);
-      }
+      const graceMs = inActiveRace ? RECONNECT_GRACE_MS : LOBBY_RECONNECT_GRACE_MS;
+      joinedPlayer.ws = null;
+      joinedPlayer.inputGas = false;
+      joinedPlayer.disconnectedAt = Date.now();
+      refreshOpenWs();
+      if (!inActiveRace) broadcastLobby();
+      const target = joinedPlayer;
+      if (target.reconnectTimer) { clearTimeout(target.reconnectTimer); target.reconnectTimer = null; }
+      target.reconnectTimer = setTimeout(() => {
+        target.reconnectTimer = null;
+        if (!target.ws) removeDisconnectedPlayer(target);
+      }, graceMs);
+      target.reconnectTimer.unref();
     });
   }
 
@@ -1990,7 +1994,7 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,

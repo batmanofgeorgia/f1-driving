@@ -112,6 +112,17 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
   const rng = makeRng(202);
   const adversarialNames = ['', '   ', 'Hráč', '[BOT] Verstappen', '[BOT] Hamilton', '🏎️🔥ČeskýJezdec1234567890Extra', 'Alfa'];
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
   for (let run = 0; run < 40; run++) {
     const eng = srv.createGameEngine();
     const clients = [];
@@ -125,7 +136,13 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         else assert.equal(last.type, 'error');
       } else if (op === 2 && clients.length > 0) {
         const idx = rng.int(0, clients.length - 1);
+        const beforeTimers = capturedGraceTimers.length;
         clients.splice(idx, 1)[0].disconnect();
+        // Verify player is held during lobby grace, then expire timer to test cleanup/failover
+        assert.equal(capturedGraceTimers.length, beforeTimers + 1, 'Lobby disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+        const entry = capturedGraceTimers.pop();
+        clearTimeout(entry.handle);
+        entry.fn();
       } else if (op === 3 && clients.length > 0) {
         clients[0].clientSend({ type: 'bots', count: rng.int(-2, 12) });
       } else if (op === 4 && clients.length > 0) {
@@ -159,6 +176,11 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         }
       }
     }
+    eng.clearAllReconnectTimers();
+  }
+  } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
   }
 });
 
@@ -574,6 +596,16 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     throw new Error('Timed out waiting for WS message');
   };
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
   const c1 = await connectWs();
   const c2 = await connectWs();
   try {
@@ -585,8 +617,17 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // Host failover when HostA disconnects
+    // HostA disconnects in lobby: retains isHost during LOBBY_RECONNECT_GRACE_MS, then fails over to GuestB on expiry
     c1.ws.close();
+    const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
+    const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
+    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during lobby grace window');
+    assert.equal(c2.msgs.some(m => m.type === 'welcome' && m.isHost === true), false, 'GuestB must not be promoted before grace expires');
+    assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+    const graceEntry = capturedGraceTimers.pop();
+    clearTimeout(graceEntry.handle);
+    graceEntry.fn();
+
     const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
     assert.equal(promoted.name, 'GuestB');
 
@@ -602,6 +643,8 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     c2.ws.send(JSON.stringify({ type: 'toLobby' }));
     await waitFor(c2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
   } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
     c1.ws.close();
     c2.ws.close();
     await app.close();
@@ -3805,6 +3848,128 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-27: Lobby & finish 60s reconnect grace, solo host preservation, visibility/online recovery & draw draft persistence
+test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired session handling & client recovery', () => {
+  assert.equal(srv.RECONNECT_GRACE_MS, 15000, 'Active race reconnect grace must remain 15000 ms');
+  assert.equal(srv.LOBBY_RECONNECT_GRACE_MS, 60000, 'Lobby reconnect grace must be 60000 ms');
+
+  const origSetTimeout = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.RECONNECT_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      captured.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
+    // 1. Solo host disconnects in lobby, retains isHost, trackData, and settings, and reconnects within 60s
+    const eng1 = srv.createGameEngine();
+    const host1 = makeMockSocket(eng1);
+    host1.clientSend({ type: 'join', name: 'SoloHost', carModel: 'ferrari' });
+    const w1 = host1.inbox.find(m => m.type === 'welcome');
+    assert.ok(w1 && w1.isHost && w1.sessionToken);
+
+    host1.clientSend({ type: 'bots', count: 2 });
+    host1.clientSend({ type: 'mode', mode: 'elimination' });
+    host1.clientSend({ type: 'weather', weather: 'rain' });
+    host1.clientSend({ type: 'biome', biome: 'monaco' });
+    host1.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2701)) });
+    assert.ok(eng1.getState().trackData, 'Track must be saved before disconnect');
+
+    captured.length = 0;
+    host1.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Solo lobby disconnect must use 60000 ms grace');
+    const stDuringGrace = eng1.getState();
+    assert.equal(stDuringGrace.players.filter(p => !p.isBot).length, 1, 'Solo host seat must be preserved during grace');
+    assert.equal(stDuringGrace.players.find(p => !p.isBot).isHost, true, 'Solo host must keep isHost during grace');
+    assert.ok(stDuringGrace.trackData, 'Track data must survive solo host disconnect');
+    assert.equal(stDuringGrace.gameMode, 'elimination');
+    assert.equal(stDuringGrace.gameWeather, 'rain');
+    assert.equal(stDuringGrace.gameBiome, 'monaco');
+    assert.equal(stDuringGrace.botCountTarget, 2);
+
+    // Reconnect with same sessionToken before grace expires
+    const host1Re = makeMockSocket(eng1);
+    host1Re.clientSend({ type: 'reconnect', sessionToken: w1.sessionToken });
+    const w1Re = host1Re.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(w1Re && w1Re.isHost === true && w1Re.id === w1.id && w1Re.carModel === 'ferrari');
+    const trackRe = host1Re.inbox.find(m => m.type === 'track');
+    assert.ok(trackRe && trackRe.reconnected === true, 'Reconnect track payload must carry reconnected: true');
+    const lobbyRe = host1Re.inbox.find(m => m.type === 'lobby');
+    assert.ok(lobbyRe && lobbyRe.mode === 'elimination' && lobbyRe.weather === 'rain' && lobbyRe.biome === 'monaco' && lobbyRe.botCount === 2);
+    assert.equal(lobbyRe.players.find(p => p.id === w1.id).disconnected, false);
+
+    // Firing stale timer after reconnect must be a no-op
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
+    eng1.clearAllReconnectTimers();
+
+    // 2. Multi-player finish phase disconnect preserves host until 60s grace expires, then transfers host; expired token returns session_expired
+    const eng2 = srv.createGameEngine();
+    const h2 = makeMockSocket(eng2);
+    const g2 = makeMockSocket(eng2);
+    h2.clientSend({ type: 'join', name: 'FinishHost' });
+    const wh2 = h2.inbox.find(m => m.type === 'welcome');
+    g2.clientSend({ type: 'join', name: 'FinishGuest' });
+    const wg2 = g2.inbox.find(m => m.type === 'welcome');
+    eng2.setConfig({ gamePhase: 'finish' });
+
+    captured.length = 0;
+    g2.inbox.length = 0;
+    h2.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
+    const finishGraceLobby = g2.inbox.find(m => m.type === 'lobby');
+    assert.ok(finishGraceLobby, 'Remaining player must receive lobby update on disconnect');
+    const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
+    assert.equal(discHost.isHost, true, 'Host must keep isHost in finish phase during grace');
+    assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not become host before grace expires');
+
+    // Expire finish grace timer -> guest becomes host, old sessionToken is expired
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    const promotedG2 = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(promotedG2 && promotedG2.id === wg2.id, 'Guest must become host once grace expires');
+
+    const expiredSock = makeMockSocket(eng2);
+    expiredSock.clientSend({ type: 'reconnect', sessionToken: wh2.sessionToken });
+    const expiredErr = expiredSock.inbox.find(m => m.type === 'error');
+    assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
+    eng2.clearAllReconnectTimers();
+
+    // 3. Active race disconnect still uses RECONNECT_GRACE_MS (15000 ms)
+    const eng3 = srv.createGameEngine();
+    const r3 = makeMockSocket(eng3);
+    r3.clientSend({ type: 'join', name: 'RaceDriver' });
+    eng3.setConfig({ gamePhase: 'race' });
+    captured.length = 0;
+    r3.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.RECONNECT_GRACE_MS, 'Active race disconnect must keep 15000 ms grace');
+    clearTimeout(captured[0].handle);
+    eng3.clearAllReconnectTimers();
+  } finally {
+    for (const t of captured) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 4. Client static invariants for sessionStorage, visibility/pageshow/online recovery, non-blocking banner, and draw draft persistence
+  assert.ok(INDEX_HTML.includes('id="reconnectBanner"') && INDEX_HTML.includes('pointer-events: none'), 'Non-blocking #reconnectBanner must be present');
+  assert.ok(INDEX_HTML.includes("const SESSION_TOKEN_KEY = 'f1_session_token'"), 'Client must persist sessionToken in sessionStorage');
+  assert.ok(INDEX_HTML.includes("const DRAW_DRAFT_KEY = 'f1_draw_draft'"), 'Client must persist track draft in sessionStorage');
+  assert.ok(INDEX_HTML.includes('const MAX_TRACK_RAW_POINTS = 5000'), 'Client must cap persisted draw points at MAX_TRACK_RAW_POINTS');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('pageshow', recoverConnectionIfNeeded)"), 'Client must recover connection on pageshow');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('online', recoverConnectionIfNeeded)"), 'Client must recover connection on online');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?recoverConnectionIfNeeded\(\)/, 'Client must recover connection on visibilitychange');
+  assert.ok(INDEX_HTML.includes("msg.code === 'session_expired'"), 'Client must handle session_expired error by resetting to joinScreen');
+  assert.ok(INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack'), 'Reconnect track payload must not kick user out of drawScreen');
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
