@@ -280,6 +280,8 @@
       .checkbox-row input:focus-visible,
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
+      #resetZoomBtn:focus-visible,
+      #dismissHintBtn:focus-visible,
       #autoGasBtn:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
@@ -2608,6 +2610,7 @@
 
       const undoTrackBtn = $('undoTrackBtn');
       const clearTrackBtn = $('clearTrackBtn');
+      const cancelDrawBtn = $('cancelDrawBtn');
       const saveTrackBtn = $('saveTrackBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const drawStatusPill = $('drawStatusPill');
@@ -2617,7 +2620,17 @@
 
       if (dismissHintBtn && orientationHint) {
         dismissHintBtn.addEventListener('click', () => {
+          if (document.activeElement && orientationHint.contains(document.activeElement)) {
+            let nextFocus = [resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn]
+              .find((el) => isElementFocusable(el));
+            if (!nextFocus) {
+              const fallback = SCREEN_FOCUS_TARGETS.draw();
+              if (isElementFocusable(fallback)) nextFocus = fallback;
+            }
+            if (nextFocus) nextFocus.focus();
+          }
           orientationHint.classList.add('dismissed');
+          announceStatus('Nápověda k orientaci zavřena', 'polite', { key: 'orientationHint', repeat: true });
           if (screens.draw.classList.contains('active')) {
             resizeDrawCanvas();
             renderDrawCanvas();

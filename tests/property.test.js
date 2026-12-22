@@ -2970,7 +2970,7 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
     assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
   }
-  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible']) {
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible', '#resetZoomBtn:focus-visible', '#dismissHintBtn:focus-visible']) {
     assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
   }
 });
@@ -4221,6 +4221,104 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
   assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+
+  // 1b. Portrait orientation hint dismissal must move focus before hiding #orientationHint and announce politely
+  const hintBlockStart = INDEX_HTML.indexOf('if (dismissHintBtn && orientationHint) {');
+  const hintBlockEnd = INDEX_HTML.indexOf('function cloneDrawPoints(', hintBlockStart);
+  assert.ok(hintBlockStart !== -1 && hintBlockEnd > hintBlockStart, 'Could not locate dismissHintBtn handler block');
+  const hintBlock = INDEX_HTML.slice(hintBlockStart, hintBlockEnd);
+
+  function runDismissHintScenario({ focusableIds, activeElementId }) {
+    const events = [];
+    const announced = [];
+    let resized = 0;
+    let rendered = 0;
+    const makeBtn = (id) => ({
+      id,
+      disabled: !focusableIds.includes(id),
+      isConnected: true,
+      focus() {
+        events.push(`focus:${id}`);
+        doc.activeElement = this;
+      }
+    });
+    const resetZoomBtn = makeBtn('resetZoomBtn');
+    const undoTrackBtn = makeBtn('undoTrackBtn');
+    const clearTrackBtn = makeBtn('clearTrackBtn');
+    const cancelDrawBtn = makeBtn('cancelDrawBtn');
+    const saveTrackBtn = makeBtn('saveTrackBtn');
+    const presetBtn = makeBtn('presetMonza');
+    const dismissHintBtn = {
+      id: 'dismissHintBtn',
+      listeners: {},
+      addEventListener(ev, fn) { this.listeners[ev] = fn; }
+    };
+    const orientationHint = {
+      id: 'orientationHint',
+      dismissed: false,
+      classList: {
+        add(cls) {
+          if (cls === 'dismissed') {
+            orientationHint.dismissed = true;
+            events.push('hide:orientationHint');
+          }
+        }
+      },
+      contains(el) { return el === dismissHintBtn || el === orientationHint; }
+    };
+    const byId = { resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn, presetMonza: presetBtn, dismissHintBtn, orientationHint };
+    const doc = { activeElement: byId[activeElementId] || null };
+    const hintSandbox = {
+      document: doc,
+      dismissHintBtn,
+      orientationHint,
+      resetZoomBtn,
+      undoTrackBtn,
+      clearTrackBtn,
+      cancelDrawBtn,
+      saveTrackBtn,
+      screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+      isElementFocusable: (el) => Boolean(el && !el.disabled && el.isConnected),
+      SCREEN_FOCUS_TARGETS: { draw: () => presetBtn },
+      announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); },
+      resizeDrawCanvas: () => { resized++; },
+      renderDrawCanvas: () => { rendered++; }
+    };
+    vm.createContext(hintSandbox);
+    vm.runInContext(hintBlock, hintSandbox);
+    assert.equal(typeof dismissHintBtn.listeners.click, 'function', 'dismissHintBtn must register a click listener');
+    dismissHintBtn.listeners.click();
+    return { events, announced, activeId: doc.activeElement ? doc.activeElement.id : null, dismissed: orientationHint.dismissed, resized, rendered };
+  }
+
+  // Empty editor: only #cancelDrawBtn is enabled; focus moves to #cancelDrawBtn BEFORE hiding #orientationHint
+  const emptyRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(emptyRes.events, ['focus:cancelDrawBtn', 'hide:orientationHint'], 'Focus must move to #cancelDrawBtn before hiding #orientationHint on an empty editor');
+  assert.equal(emptyRes.activeId, 'cancelDrawBtn');
+  assert.equal(emptyRes.dismissed, true);
+  assert.equal(emptyRes.resized, 1);
+  assert.equal(emptyRes.rendered, 1);
+  assert.equal(emptyRes.announced.length, 1);
+  assert.equal(emptyRes.announced[0].politeness, 'polite');
+  assert.equal(emptyRes.announced[0].opts.repeat, true);
+  assert.ok(typeof emptyRes.announced[0].opts.key === 'string' && emptyRes.announced[0].opts.key.length > 0);
+
+  // Zoomed editor: #resetZoomBtn is enabled and receives focus first
+  const zoomedRes = runDismissHintScenario({ focusableIds: ['resetZoomBtn', 'undoTrackBtn', 'cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(zoomedRes.events, ['focus:resetZoomBtn', 'hide:orientationHint'], 'Zoomed editor must focus #resetZoomBtn before hiding #orientationHint');
+
+  // Drawn/preset editor (not zoomed): #undoTrackBtn receives focus
+  const drawnRes = runDismissHintScenario({ focusableIds: ['undoTrackBtn', 'clearTrackBtn', 'cancelDrawBtn', 'saveTrackBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(drawnRes.events, ['focus:undoTrackBtn', 'hide:orientationHint'], 'Editor with track points must focus #undoTrackBtn before hiding #orientationHint');
+
+  // Fallback: when no trailing control is focusable, fall back to SCREEN_FOCUS_TARGETS.draw()
+  const fallbackRes = runDismissHintScenario({ focusableIds: ['presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(fallbackRes.events, ['focus:presetMonza', 'hide:orientationHint'], 'Must fall back to SCREEN_FOCUS_TARGETS.draw() when no trailing control is focusable');
+
+  // Touch/pointer dismissal when focus is elsewhere: must not steal focus
+  const outsideFocusRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'presetMonza' });
+  assert.deepEqual(outsideFocusRes.events, ['hide:orientationHint'], 'Must not move focus when activeElement is outside #orientationHint');
+  assert.equal(outsideFocusRes.activeId, 'presetMonza');
 
   // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
   const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
