@@ -434,7 +434,7 @@ test('PROP-11..15 [v8-v9.5]: Off-track arrow/fog anti-cheat, ±PI angle interpol
 
   // PROP-14 (v9.4 + v10): Zero innerHTML anywhere in codebase + IME Enter guard + v10 lobby invite button
   assert.equal(INDEX_HTML.includes('.innerHTML'), false, 'index.html must use replaceChildren(), never innerHTML');
-  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v11/);
+  assert.equal(INDEX_HTML.includes('id="versionSubtitle"'), false, '#versionSubtitle changelog banner must be removed from lobby');
   assert.match(INDEX_HTML, /id="inviteBtn"/);
   assert.equal(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').includes('.innerHTML'), false);
   const shouldJoinOnKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
@@ -2503,7 +2503,7 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   previewSandbox.drawTrackPreview(mockCanvas, { center: [{ x: 0, y: 0 }], length: 2456.4 });
   assert.ok(mockAttrs['aria-label'].includes('připravena'), 'Ready track preview aria-label must describe ready state');
   assert.ok(mockAttrs['aria-label'].includes('Monako'), 'Ready track preview aria-label must include active biome');
-  assert.ok(mockAttrs['aria-label'].includes('2456 j.'), 'Ready track preview aria-label must include rounded track length');
+  assert.ok(mockAttrs['aria-label'].includes('2456 m'), 'Ready track preview aria-label must include rounded track length in meters');
   assert.equal(mockCanvas.textContent, mockAttrs['aria-label'], 'Ready track preview fallback text must match aria-label');
 
   // 4. Clearing trackData on map size switch with !msg.hasTrack refreshes #lobbyTrackCanvas preview
@@ -2850,15 +2850,9 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Synced WASD checkbox toggles exist in both #tabSettings (host) and #tabRace .guest-only (guest)
-  assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest WASD toggle checkbox must exist inside .guest-only in #tabRace'
-  );
-  assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host WASD toggle checkbox must exist in #tabSettings'
-  );
+  // 1. Desktop WASD/FPS toggles are removed from mobile lobby DOM while silent keyboard support remains
+  assert.equal(INDEX_HTML.includes('id="wasdToggleGuest"'), false, 'Guest WASD toggle checkbox must be removed from lobby');
+  assert.equal(INDEX_HTML.includes('id="wasdToggleHost"'), false, 'Host WASD toggle checkbox must be removed from lobby');
   assert.ok(
     INDEX_HTML.includes("const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';"),
     'WASD shortcut preference must use localStorage key f1DrivingWasdShortcutsV11'
@@ -2871,9 +2865,10 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     /if \(!wasdShortcutsEnabled\) clearDrivingInputs\(\);/.test(INDEX_HTML),
     'Disabling WASD shortcuts must call clearDrivingInputs()'
   );
-  assert.ok(
-    /#raceScreen\.wasd-disabled\s+#gasPedal::after\s*\{\s*content:\s*"↑"\s*\/\s*"";\s*\}/.test(styleBlock),
-    'Disabling WASD must update #gasPedal::after key hint to ↑'
+  assert.equal(
+    /#gasPedal::after/.test(styleBlock),
+    false,
+    '#gasPedal::after desktop keyboard hint must be removed'
   );
 
   // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
@@ -4452,14 +4447,8 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
-  assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
-  );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
 });
 
 // PROP-27 (security): readJsonBody rejects non-object JSON with 400 and handleApi/createSupabaseClient.rest sanitize upstream & runtime errors
@@ -5605,8 +5594,8 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
   // 3. Informal Czech copy with zero formal or English leaks
   assert.ok(INDEX_HTML.includes('Tvé jméno (max. 20 znaků):'), 'Join label must use informal Czech "Tvé jméno"');
   assert.ok(!INDEX_HTML.includes('Vaše jméno'), 'Formal "Vaše jméno" must not appear');
-  assert.ok(INDEX_HTML.includes('3 biomy, závětří, F1 okruhy'), 'Lobby subtitle must use "závětří"');
-  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby subtitle');
+  assert.ok(INDEX_HTML.includes('ZÁVĚTŘÍ +7%'), 'Slipstream HUD badge must use Czech "ZÁVĚTŘÍ"');
+  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby');
   assert.ok(INDEX_HTML.includes("p.id === myId ? ' (ty)' : ''"), 'Lobby player list must use "(ty)"');
   assert.ok(INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''"), 'Race leaderboard must use "(ty)"');
   assert.ok(!INDEX_HTML.includes('(vy)'), 'Formal "(vy)" must not appear');
@@ -5938,13 +5927,52 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
+});
+
+// PROP-29 (mobile UX): Strip desktop controls, changelog banner, pixel dimensions, j. units, and Supabase setup jargon
+test('PROP-29 [mobile ux]: Lobby, draw editor, and race HUD strip desktop controls and engineering jargon', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  const bodyMatch = INDEX_HTML.match(/<body[\s\S]*?<script>/i);
+  assert.ok(bodyMatch, 'HTML body markup must exist');
+  const bodyMarkup = bodyMatch[0];
+
+  // 1. Removed desktop/developer DOM controls and changelog banner
+  for (const removedId of ['versionSubtitle', 'fpsToggleInput', 'wasdToggleHost', 'wasdToggleGuest']) {
+    assert.equal(INDEX_HTML.includes(`id="${removedId}"`), false, `#${removedId} must be removed from index.html`);
+  }
+
+  // 2. #hudDebug is gated by ?debug=1 and has no default FPS/stavů/s placeholder text
+  assert.ok(INDEX_HTML.includes("new URLSearchParams(window.location.search).get('debug') === '1'"), 'showFpsDebug must be gated on ?debug=1');
+  assert.equal(bodyMarkup.includes('FPS'), false, 'Default HTML markup must not contain FPS text');
+  assert.equal(bodyMarkup.includes('stavů/s'), false, 'Default HTML markup must not contain stavů/s text');
+
+  // 3. #gasPedal::after is removed
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after must be removed');
+
+  // 4. Map size buttons and #drawDimsLabel use friendly labels without pixel dimensions
+  assert.match(INDEX_HTML, /data-map-size="standard">Standardní<\/button>/);
+  assert.match(INDEX_HTML, /data-map-size="large">Velká<\/button>/);
+  assert.match(INDEX_HTML, /id="drawDimsLabel"[^>]*>Mapa: Standardní<\/div>/);
+  assert.equal(INDEX_HTML.includes('1600 × 900'), false, 'index.html must not expose 1600 × 900 pixel dimensions');
+  assert.equal(INDEX_HTML.includes('2400 × 1350'), false, 'index.html must not expose 2400 × 1350 pixel dimensions');
+
+  // 5. No abstract j. unit strings or raw Supabase env var instructions in index.html
+  assert.equal(/\bj\./.test(INDEX_HTML), false, 'index.html must not contain abstract j. unit strings');
+  assert.equal(INDEX_HTML.includes('SUPABASE_URL'), false, 'index.html must not expose SUPABASE_URL');
+  assert.equal(INDEX_HTML.includes('SUPABASE_ANON_KEY'), false, 'index.html must not expose SUPABASE_ANON_KEY');
+
+  // 6. #tabBtnTracks and #tabTracks default to hidden and auto-switch to #tabRace when authEnabled is false
+  assert.match(INDEX_HTML, /id="tabBtnTracks"[^>]*\bhidden\b/);
+  assert.match(INDEX_HTML, /id="tabTracks"[^>]*\bhidden\b/);
   assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
+    INDEX_HTML.includes("if (target === 'tracks' && !appConfig.authEnabled) target = 'race';"),
+    'activateLobbyTab must redirect tracks tab to race when authEnabled is false'
   );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  assert.ok(
+    INDEX_HTML.includes("activateLobbyTab('race')"),
+    'updateAuthUI must switch away from #tabTracks to #tabRace when authEnabled resolves to false'
+  );
 });
 
