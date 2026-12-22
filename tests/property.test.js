@@ -3500,7 +3500,9 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
     assert.ok(screenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `.screen padding must include env(safe-area-inset-${edge}, 0px)`);
   }
   const lobbyActiveRule = styleBlock.match(/#lobbyScreen\.active\s*\{[^}]*\}/)[0];
-  assert.ok(/padding-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(lobbyActiveRule), '#lobbyScreen.active must include safe-area-inset-bottom padding');
+  assert.ok(/padding-bottom\s*:\s*0\b/.test(lobbyActiveRule), '#lobbyScreen.active must use padding-bottom: 0 so .sticky-footer sits flush at bottom');
+  const lobbyCardRule = styleBlock.match(/#lobbyScreen\s*>\s*\.card\s*\{[^}]*\}/)[0];
+  assert.ok(/margin-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(lobbyCardRule), '#lobbyScreen > .card must include safe-area-inset-bottom margin-bottom');
 
   const stickyFooterRule = styleBlock.match(/\.sticky-footer\s*\{[^}]*\}/)[0];
   assert.ok(/padding\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(stickyFooterRule), '.sticky-footer must include safe-area-inset-bottom padding');
@@ -3683,4 +3685,32 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-27: Safe flex-start + auto-margin centering for scrollable screens and flush sticky footer
+test('PROP-27 [mobile layout]: .screen.active avoids top flex clipping and .sticky-footer sits flush with opaque bottom bleed', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  const screenActiveRule = styleBlock.match(/\.screen\.active\s*\{[^}]*\}/)[0];
+  assert.ok(/justify-content\s*:\s*flex-start\b/.test(screenActiveRule), '.screen.active must use justify-content: flex-start to prevent negative top overflow');
+
+  const centeredCardsRule = styleBlock.match(/#joinScreen\s*>\s*\.card\s*,\s*#finishScreen\s*>\s*\.card\s*\{[^}]*\}/);
+  assert.ok(centeredCardsRule, '#joinScreen > .card, #finishScreen > .card rule must exist');
+  assert.ok(/margin\s*:\s*auto\s+0\b/.test(centeredCardsRule[0]), 'join/finish cards must use margin: auto 0 for safe vertical centering');
+  assert.ok(/flex-shrink\s*:\s*0\b/.test(centeredCardsRule[0]), 'join/finish cards must set flex-shrink: 0');
+
+  const lobbyActiveRule = styleBlock.match(/#lobbyScreen\.active\s*\{[^}]*\}/)[0];
+  assert.ok(/padding-bottom\s*:\s*0\b/.test(lobbyActiveRule), '#lobbyScreen.active must set padding-bottom: 0');
+
+  const lobbyCardRule = styleBlock.match(/#lobbyScreen\s*>\s*\.card\s*\{[^}]*\}/);
+  assert.ok(lobbyCardRule, '#lobbyScreen > .card rule must exist');
+  assert.ok(/margin-bottom\s*:\s*calc\(24px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(lobbyCardRule[0]), '#lobbyScreen > .card must preserve 24px + safe-area-inset-bottom spacing');
+  assert.ok(/flex-shrink\s*:\s*0\b/.test(lobbyCardRule[0]), '#lobbyScreen > .card must set flex-shrink: 0');
+
+  const stickyFooterRule = styleBlock.match(/\.sticky-footer\s*\{[^}]*\}/)[0];
+  assert.ok(/bottom\s*:\s*0\b/.test(stickyFooterRule), '.sticky-footer must anchor at bottom: 0');
+  assert.ok(/margin\s*:\s*10px\s+-18px\s+-18px\b/.test(stickyFooterRule), '.sticky-footer must bleed horizontally and to bottom of .card padding');
+  assert.ok(/padding\s*:\s*10px\s+18px\s+calc\(14px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(stickyFooterRule), '.sticky-footer must pad 18px horizontally and 14px + safe-area at bottom');
+  assert.ok(/border-radius\s*:\s*0\s+0\s+16px\s+16px\b/.test(stickyFooterRule), '.sticky-footer must round bottom corners to match .card');
+  assert.ok(/background\s*:\s*#0f172a\b/.test(stickyFooterRule), '.sticky-footer must use opaque #0f172a background');
 });
