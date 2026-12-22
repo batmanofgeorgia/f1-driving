@@ -12,8 +12,8 @@
     html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: #0b0f19; color: #f9fafb; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     main { width: 100%; height: 100%; height: 100dvh; position: relative; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn { touch-action: manipulation; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .draw-zoom-btn, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .draw-zoom-btn { touch-action: manipulation; }
     :root {
       --wheel-size: clamp(96px, 32vmin, 148px);
       --wheel-left: calc(clamp(10px, 3.5vmin, 44px) + env(safe-area-inset-left, 0px));
@@ -125,8 +125,8 @@
     .orientation-hint-close { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; background: transparent; border: none; border-radius: 8px; color: #94a3b8; font-size: 18px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
     .orientation-hint-close:hover { color: #ffffff; }
     .draw-canvas-wrap { position: relative; flex: 1; min-height: 220px; display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
-    .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
-    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: calc(100% - 122px); padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: center; justify-content: flex-start; gap: 6px; pointer-events: none; }
+    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: 100%; padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .draw-status-pill .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .draw-status-pill.is-valid { background: rgba(6, 78, 59, 0.92); border: 1px solid rgba(52, 211, 153, 0.6); color: #6ee7b7; }
     .draw-status-pill.is-valid .status-dot { background: #34d399; }
@@ -134,10 +134,17 @@
     .draw-status-pill.is-invalid .status-dot { background: #f87171; }
     .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
     .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
-    .draw-zoom-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 11px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(148, 163, 184, 0.45); color: #e2e8f0; font-size: 11.5px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; }
-    .draw-zoom-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.95); border-color: #94a3b8; }
-    .draw-zoom-btn:disabled { opacity: 0.72; cursor: default; }
+    .draw-zoom-bar { display: grid; grid-template-columns: 1fr 1fr 1fr 1.45fr; gap: 6px; }
+    .draw-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 10px; border-radius: 10px; background: linear-gradient(180deg, #333f54 0%, #263040 100%); border: 1px solid #45536b; color: #f1f5f9; font-size: 13.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); transition: background-color 0.15s, border-color 0.15s, opacity 0.15s, transform 0.08s; white-space: nowrap; }
+    .draw-zoom-btn.draw-zoom-step { font-size: 18px; line-height: 1; }
+    .draw-zoom-btn:hover:not(:disabled) { background: linear-gradient(180deg, #3d4c66 0%, #2d394c 100%); border-color: #64748b; }
+    .draw-zoom-btn:active:not(:disabled) { transform: scale(0.97); }
+    .draw-zoom-btn:disabled { background: #273142; border-color: #354156; color: rgba(148, 163, 184, 0.65); box-shadow: none; cursor: not-allowed; opacity: 0.72; }
+    .draw-mode-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.8); color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.15); }
+    .draw-mode-btn[aria-pressed="true"]:hover:not(:disabled) { background: rgba(16, 185, 129, 0.24); border-color: #34d399; }
     #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
+    #drawCanvas.is-pan-mode { cursor: grab; }
+    #drawCanvas.is-pan-mode.is-panning { cursor: grabbing; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
     .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
@@ -168,7 +175,11 @@
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
+    .draw-zoom-btn:focus-visible,
+    #zoomOutBtn:focus-visible,
     #resetZoomBtn:focus-visible,
+    #zoomInBtn:focus-visible,
+    #drawPanModeBtn:focus-visible,
     #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
     .hud-exit-btn:focus-visible,
@@ -268,8 +279,12 @@
       #gasPedal.pressed::after { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
+      .draw-zoom-btn { background: ButtonFace; background-image: none; color: ButtonText; border: 1px solid ButtonText; box-shadow: none; }
+      .draw-mode-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .draw-zoom-btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       input[type="text"]:focus-visible,
       .btn:focus-visible,
+      .draw-zoom-btn:focus-visible,
       #inviteBtn:focus-visible,
       #qrBtn:focus-visible,
       #qrModal button:focus-visible,
@@ -520,9 +535,14 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
           </div>
-          <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Obnovit přiblížení na 1×" disabled>1,0×</button>
         </div>
         <canvas id="drawCanvas" width="1600" height="900"></canvas>
+      </div>
+      <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
+        <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
+        <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
+        <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
+        <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
       </div>
       <div class="draw-controls">
         <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
@@ -779,6 +799,7 @@
         if (name !== 'draw') {
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+          if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
@@ -883,8 +904,10 @@
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
       let isPinchingDraw = false, drawPinchStart = null;
+      let drawInteractionMode = 'draw';
+      let isSinglePanningDraw = false, drawPanPointerId = null, drawPanStart = null;
       let drawZoom = 1, drawPanX = 0, drawPanY = 0;
-      const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3;
+      const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3, DRAW_ZOOM_STEP = 0.5;
       const DRAW_SNAP_RADIUS = 68;
       const DRAW_UNDO_MAX = 25;
       const DRAW_TRACK_N = 360, DRAW_MIN_TRACK_LENGTH = 700, DRAW_MIN_SELF_DIST = 96, DRAW_MIN_SELF_DIST_SQ = DRAW_MIN_SELF_DIST * DRAW_MIN_SELF_DIST, DRAW_MAX_RAW_POINTS = 5000;
@@ -2246,7 +2269,7 @@
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
             if (!msg.hasTrack) {
               trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
-              rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
+              rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             }
             if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
@@ -2562,6 +2585,7 @@
         if (isHost) {
           showBannerError(drawError, '');
           cancelClearConfirm();
+          setDrawInteractionMode('draw');
           restoreDrawDraftIfNeeded();
           showScreen('draw');
         }
@@ -2609,7 +2633,10 @@
       const undoTrackBtn = $('undoTrackBtn');
       const clearTrackBtn = $('clearTrackBtn');
       const saveTrackBtn = $('saveTrackBtn');
+      const zoomOutBtn = $('zoomOutBtn');
       const resetZoomBtn = $('resetZoomBtn');
+      const zoomInBtn = $('zoomInBtn');
+      const drawPanModeBtn = $('drawPanModeBtn');
       const drawStatusPill = $('drawStatusPill');
       const drawStatusText = $('drawStatusText');
       const orientationHint = $('orientationHint');
@@ -2668,17 +2695,79 @@
         drawPanY = Math.max(-maxPanY, Math.min(maxPanY, drawPanY));
       }
 
+      function clearSinglePanState() {
+        isSinglePanningDraw = false;
+        drawPanPointerId = null;
+        drawPanStart = null;
+        if (drawCanvas) drawCanvas.classList.remove('is-panning');
+      }
+
+      function setDrawInteractionMode(mode, shouldRender = false) {
+        drawInteractionMode = mode === 'pan' ? 'pan' : 'draw';
+        if (drawInteractionMode === 'draw') {
+          clearSinglePanState();
+        } else {
+          pendingDraw = null;
+          drawPointerId = null;
+        }
+        if (drawCanvas) {
+          drawCanvas.classList.toggle('is-pan-mode', drawInteractionMode === 'pan');
+          if (drawInteractionMode !== 'pan') drawCanvas.classList.remove('is-panning');
+        }
+        updateZoomPillUI();
+        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
       function updateZoomPillUI() {
-        if (!resetZoomBtn) return;
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
-        resetZoomBtn.textContent = zoomed ? `${label} · Reset` : label;
-        resetZoomBtn.disabled = !zoomed;
-        resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+        if (resetZoomBtn) {
+          resetZoomBtn.textContent = label;
+          resetZoomBtn.disabled = !zoomed;
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+        }
+        if (zoomOutBtn) {
+          zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+        }
+        if (zoomInBtn) {
+          zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        }
+        if (drawPanModeBtn) {
+          const isPan = drawInteractionMode === 'pan';
+          drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+          drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+          drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+        }
+      }
+
+      function stepDrawZoom(delta, shouldRender = true) {
+        const prevZoom = drawZoom;
+        const nextZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, Math.round((drawZoom + delta) * 10) / 10));
+        if (prevZoom > 0 && nextZoom !== prevZoom) {
+          const ratio = nextZoom / prevZoom;
+          drawZoom = nextZoom;
+          drawPanX *= ratio;
+          drawPanY *= ratio;
+        } else {
+          drawZoom = nextZoom;
+        }
+        clampDrawPan();
+        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
+        updateZoomPillUI();
+        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
       }
 
       function resetDrawZoom(shouldRender = true) {
         drawZoom = 1; drawPanX = 0; drawPanY = 0;
+        if (drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
         updateZoomPillUI();
         if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
       }
@@ -2993,8 +3082,27 @@
         });
       });
 
+      if (zoomOutBtn) {
+        zoomOutBtn.addEventListener('click', () => stepDrawZoom(-DRAW_ZOOM_STEP, true));
+      }
       if (resetZoomBtn) {
         resetZoomBtn.addEventListener('click', () => resetDrawZoom(true));
+      }
+      if (zoomInBtn) {
+        zoomInBtn.addEventListener('click', () => stepDrawZoom(DRAW_ZOOM_STEP, true));
+      }
+      if (drawPanModeBtn) {
+        drawPanModeBtn.addEventListener('click', () => {
+          if (drawInteractionMode === 'pan') {
+            setDrawInteractionMode('draw');
+            return;
+          }
+          cancelClearConfirm();
+          if (drawZoom <= 1.01) {
+            stepDrawZoom(1.5 - drawZoom, false);
+          }
+          setDrawInteractionMode('pan', true);
+        });
       }
 
       function beginPinchZoom() {
@@ -3023,6 +3131,9 @@
 
         // Two fingers down while idle or before stroke committed -> enter pinch-zoom/pan
         if (drawActivePointers.size === 2) {
+          if (isSinglePanningDraw) {
+            clearSinglePanState();
+          }
           if (pendingDraw) {
             pendingDraw = null;
             drawPointerId = null;
@@ -3039,6 +3150,20 @@
         }
 
         if (drawActivePointers.size > 2 || isPinchingDraw) return;
+
+        if (drawInteractionMode === 'pan') {
+          cancelClearConfirm();
+          isSinglePanningDraw = true;
+          drawPanPointerId = e.pointerId;
+          drawPanStart = {
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startPanX: drawPanX,
+            startPanY: drawPanY
+          };
+          drawCanvas.classList.add('is-panning');
+          return;
+        }
 
         // First pointer down: stage as pendingDraw until drag threshold is crossed
         cancelClearConfirm();
@@ -3069,6 +3194,16 @@
           const newScale = baseScale * drawZoom;
           drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
           drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
+          clampDrawPan();
+          updateZoomPillUI();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (isSinglePanningDraw && drawPanStart && e.pointerId === drawPanPointerId) {
+          e.preventDefault();
+          drawPanX = drawPanStart.startPanX + (e.clientX - drawPanStart.startClientX);
+          drawPanY = drawPanStart.startPanY + (e.clientY - drawPanStart.startClientY);
           clampDrawPan();
           updateZoomPillUI();
           renderDrawCanvas();
@@ -3115,6 +3250,11 @@
           return;
         }
 
+        if (isSinglePanningDraw && e.pointerId === drawPanPointerId) {
+          clearSinglePanState();
+          return;
+        }
+
         if (e.pointerId !== drawPointerId) return;
 
         if (pendingDraw) {
@@ -3153,6 +3293,11 @@
         drawPanX = cx - viewW * 0.5 - (wx - WORLD_W * 0.5) * newScale;
         drawPanY = cy - viewH * 0.5 - (wy - WORLD_H * 0.5) * newScale;
         clampDrawPan();
+        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
         updateZoomPillUI();
         renderDrawCanvas();
       }, { passive: false });
