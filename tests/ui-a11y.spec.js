@@ -1,0 +1,617 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { test, expect } = require('@playwright/test');
+const AxeBuilder = require('@axe-core/playwright').default;
+const { createAppServer } = require('../server');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const BASELINE_PATH = path.join(__dirname, 'a11y-baseline.json');
+const REPORT_DIR = path.join(ROOT_DIR, 'test-results');
+const REPORT_PATH = path.join(REPORT_DIR, 'a11y-report.json');
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const UPDATE_BASELINE = process.env.UPDATE_A11Y_BASELINE === '1';
+
+function loadBaseline() {
+  if (!fs.existsSync(BASELINE_PATH)) {
+    return { version: 1, exemptions: { axe: [], keyboard: [], contrast: [] } };
+  }
+  const parsed = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
+  return {
+    version: parsed.version || 1,
+    exemptions: {
+      axe: Array.isArray(parsed.exemptions?.axe) ? parsed.exemptions.axe : [],
+      keyboard: Array.isArray(parsed.exemptions?.keyboard) ? parsed.exemptions.keyboard : [],
+      contrast: Array.isArray(parsed.exemptions?.contrast) ? parsed.exemptions.contrast : [],
+    },
+  };
+}
+
+function saveBaseline(findings) {
+  const uniqueSorted = (arr) => Array.from(new Set(arr)).sort();
+  const payload = {
+    version: 1,
+    description:
+      'Tracked baseline ratchet of known pre-existing accessibility findings. New violations outside this file fail CI immediately; remove entries as defects are fixed.',
+    exemptions: {
+      axe: uniqueSorted(findings.axe.map((f) => f.key)),
+      keyboard: uniqueSorted(findings.keyboard.map((f) => f.key)),
+      contrast: uniqueSorted(findings.contrast.map((f) => f.key)),
+    },
+  };
+  fs.writeFileSync(BASELINE_PATH, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+}
+
+async function runAxeAudit(page, stateName) {
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+  const violations = [];
+  for (const violation of results.violations) {
+    for (const node of violation.nodes) {
+      const selector = Array.isArray(node.target) ? node.target.join(' ') : String(node.target || '');
+      violations.push({
+        key: `axe::${stateName}::${violation.id}::${selector}`,
+        state: stateName,
+        rule: violation.id,
+        impact: violation.impact || 'unknown',
+        selector,
+        help: violation.help,
+        failureSummary: node.failureSummary || violation.description,
+      });
+    }
+  }
+  return {
+    passesCount: results.passes.length,
+    incompleteCount: results.incomplete.length,
+    violations,
+  };
+}
+
+async function runContrastAudit(page, stateName, rootSelector) {
+  return page.evaluate(
+    ({ state, rootSel }) => {
+      function parseRgba(str) {
+        if (!str || str === 'transparent' || str === 'none') return null;
+        const m = str.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return {
+          r: Math.max(0, Math.min(255, Number(m[1]))),
+          g: Math.max(0, Math.min(255, Number(m[2]))),
+          b: Math.max(0, Math.min(255, Number(m[3]))),
+          a: m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4]))),
+        };
+      }
+
+      function extractGradientColors(bgImage) {
+        if (!bgImage || !bgImage.includes('gradient(')) return [];
+        const matches = bgImage.match(/rgba?\([^)]+\)/gi) || [];
+        return matches.map(parseRgba).filter(Boolean);
+      }
+
+      function composite(fg, bg) {
+        const a = fg.a + bg.a * (1 - fg.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+          g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+          b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+          a,
+        };
+      }
+
+      function luminance({ r, g, b }) {
+        const toLin = (c) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      }
+
+      function contrastRatio(c1, c2) {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        const lighter = Math.max(l1, l2);
+        const darker = Math.min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+      }
+
+      function fmtColor(c) {
+        return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+      }
+
+      function getStableSelector(el) {
+        if (el.id) return `#${el.id}`;
+        const parts = [];
+        let cur = el;
+        while (cur && cur.nodeType === 1 && parts.length < 4) {
+          if (cur.id) {
+            parts.unshift(`#${cur.id}`);
+            break;
+          }
+          let seg = cur.tagName.toLowerCase();
+          const dataAttrs = ['data-tab', 'data-preset', 'data-bots', 'data-bot-diff', 'data-mode', 'data-speed', 'data-weather', 'data-biome', 'data-map-size', 'data-qualifying', 'data-sound-preset', 'data-model'];
+          let matchedAttr = false;
+          for (const attr of dataAttrs) {
+            if (cur.hasAttribute(attr)) {
+              seg += `[${attr}="${cur.getAttribute(attr)}"]`;
+              matchedAttr = true;
+              break;
+            }
+          }
+          if (!matchedAttr && cur.classList && cur.classList.length > 0) {
+            seg += `.${cur.classList[0]}`;
+          }
+          parts.unshift(seg);
+          cur = cur.parentElement;
+        }
+        return parts.join(' > ');
+      }
+
+      function isVisible(el) {
+        if (!el || el.nodeType !== 1) return false;
+        if (el.classList.contains('sr-only')) return false;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          const cs = getComputedStyle(cur);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+            return false;
+          }
+          cur = cur.parentElement;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      }
+
+      function resolveBackgroundCandidates(el) {
+        const chain = [];
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let base = { r: 11, g: 15, b: 25, a: 1 }; // #0b0f19 page backdrop
+        for (let i = 0; i < chain.length - 1; i++) {
+          const cs = getComputedStyle(chain[i]);
+          const bg = parseRgba(cs.backgroundColor);
+          if (bg && bg.a > 0) base = composite(bg, base);
+          const gradColors = extractGradientColors(cs.backgroundImage);
+          if (gradColors.length > 0) {
+            base = composite(gradColors[0], base);
+          }
+        }
+        const selfCs = getComputedStyle(el);
+        const selfBg = parseRgba(selfCs.backgroundColor);
+        const baseWithSelfBg = selfBg && selfBg.a > 0 ? composite(selfBg, base) : base;
+        const gradColors = extractGradientColors(selfCs.backgroundImage);
+        if (gradColors.length > 0) {
+          return gradColors.map((stop) => composite(stop, baseWithSelfBg));
+        }
+        return [baseWithSelfBg];
+      }
+
+      const root = document.querySelector(rootSel);
+      if (!root) return { checked: [], failures: [] };
+
+      const targetSelector = [
+        'button',
+        'input[type="text"]',
+        'a[href]',
+        '[role="tab"]',
+        'label',
+        '.section-title',
+        '.subtitle',
+        '.pill',
+        '.hud-chip',
+        '.hud-bar > span',
+        '#gasPedal',
+        '#drawDimsLabel',
+        '#drawStatusText',
+        '#qrUrlLabel',
+        '#versionSubtitle',
+      ].join(', ');
+
+      const nodes = Array.from(root.querySelectorAll(targetSelector));
+      const seen = new Set();
+      const checked = [];
+      const failures = [];
+
+      for (const el of nodes) {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        if (!isVisible(el)) continue;
+
+        const text = (el.tagName === 'INPUT' ? el.value || el.placeholder : el.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!text) continue;
+
+        const selector = getStableSelector(el);
+        if (seen.has(selector)) continue;
+        seen.add(selector);
+
+        const cs = getComputedStyle(el);
+        const fgRaw = parseRgba(cs.color);
+        if (!fgRaw) continue;
+
+        const bgCandidates = resolveBackgroundCandidates(el);
+        let worstRatio = Infinity;
+        let worstBg = bgCandidates[0];
+        let worstFg = fgRaw;
+
+        for (const bg of bgCandidates) {
+          const effFg = composite({ ...fgRaw, a: fgRaw.a * parseFloat(cs.opacity || '1') }, bg);
+          const ratio = contrastRatio(effFg, bg);
+          if (ratio < worstRatio) {
+            worstRatio = ratio;
+            worstBg = bg;
+            worstFg = effFg;
+          }
+        }
+
+        const fontSize = parseFloat(cs.fontSize) || 14;
+        const fontWeight = parseInt(cs.fontWeight, 10) || 400;
+        const isLargeText = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+        const required = isLargeText ? 3.0 : 4.5;
+        const roundedRatio = Math.round(worstRatio * 100) / 100;
+        const pass = worstRatio >= required;
+
+        const entry = {
+          key: `contrast::${state}::${selector}`,
+          state,
+          selector,
+          text: text.slice(0, 60),
+          ratio: roundedRatio,
+          required,
+          fg: fmtColor(worstFg),
+          bg: fmtColor(worstBg),
+          fontSize,
+          fontWeight,
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
+      }
+
+      return { checked, failures };
+    },
+    { state: stateName, rootSel: rootSelector }
+  );
+}
+
+async function checkFocusVisible(page, stateName, selector) {
+  const locator = page.locator(selector);
+  await expect(locator).toBeVisible();
+
+  // Trigger keyboard modality so :focus-visible matches as in real keyboard navigation
+  await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (el) el.blur();
+  }, selector);
+  await page.keyboard.press('Tab');
+
+  // Ensure the target control receives keyboard-triggered focus
+  const isAlreadyTarget = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), selector);
+  if (!isAlreadyTarget) {
+    // Tab up to 25 times looking for the target within the active screen
+    for (let i = 0; i < 25; i++) {
+      const hit = await page.evaluate((sel) => document.activeElement === document.querySelector(sel), selector);
+      if (hit) break;
+      await page.keyboard.press('Tab');
+    }
+  }
+
+  const info = await page.evaluate((sel) => {
+    const target = document.querySelector(sel);
+    const active = document.activeElement;
+    if (!target) return { found: false };
+    if (active !== target) {
+      target.focus({ focusVisible: true });
+    }
+    const cs = getComputedStyle(target);
+    const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+    const hasOutline = cs.outlineStyle !== 'none' && outlineWidth >= 1;
+    const hasBoxShadow = Boolean(cs.boxShadow && cs.boxShadow !== 'none');
+    const matchesFocusVisible = typeof target.matches === 'function' ? target.matches(':focus-visible') : false;
+    return {
+      found: true,
+      reachedViaTab: active === target,
+      matchesFocusVisible,
+      outlineStyle: cs.outlineStyle,
+      outlineWidth,
+      outlineColor: cs.outlineColor,
+      hasOutline,
+      hasBoxShadow,
+      pass: matchesFocusVisible && (hasOutline || hasBoxShadow),
+    };
+  }, selector);
+
+  return {
+    key: `keyboard::${stateName}::focus-visible::${selector}`,
+    state: stateName,
+    check: 'focus-visible',
+    selector,
+    pass: Boolean(info.pass),
+    details: info,
+  };
+}
+
+async function checkFocusInsideContainer(page, stateName, checkName, containerSelector) {
+  const info = await page.evaluate((sel) => {
+    const container = document.querySelector(sel);
+    const active = document.activeElement;
+    const activeDesc = active
+      ? `${active.tagName.toLowerCase()}${active.id ? '#' + active.id : ''}`
+      : 'null';
+    return {
+      containerFound: Boolean(container),
+      inside: Boolean(container && active && container.contains(active)),
+      activeElement: activeDesc,
+    };
+  }, containerSelector);
+
+  return {
+    key: `keyboard::${stateName}::${checkName}`,
+    state: stateName,
+    check: checkName,
+    selector: containerSelector,
+    pass: Boolean(info.inside),
+    details: info,
+  };
+}
+
+test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
+  let app;
+  let baseUrl;
+  let baseline;
+  const report = {
+    generatedAt: null,
+    wcagTags: WCAG_TAGS,
+    states: {},
+    summary: {
+      statesAudited: 0,
+      axeViolations: 0,
+      keyboardFailures: 0,
+      contrastFailures: 0,
+      newRegressions: 0,
+      exemptedFindings: 0,
+      staleExemptions: 0,
+    },
+    regressions: [],
+    exempted: [],
+    staleExemptions: [],
+  };
+
+  test.beforeAll(async () => {
+    baseline = loadBaseline();
+    app = createAppServer();
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  test.afterAll(async () => {
+    report.generatedAt = new Date().toISOString();
+    fs.mkdirSync(REPORT_DIR, { recursive: true });
+    fs.writeFileSync(REPORT_PATH, JSON.stringify(report, null, 2) + '\n', 'utf8');
+
+    if (app) {
+      for (const ws of app.wss.clients) {
+        try {
+          ws.terminate();
+        } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') {
+        app.server.closeAllConnections();
+      }
+      await app.close();
+      app = null;
+    }
+  });
+
+  test('audits all 7 UI states for WCAG 2.1 AA, keyboard/focus behavior, and color contrast', async ({ page }) => {
+    const allFindings = { axe: [], keyboard: [], contrast: [] };
+
+    async function auditState(stateName, rootSelector, keyboardChecks) {
+      const axe = await runAxeAudit(page, stateName);
+      const contrast = await runContrastAudit(page, stateName, rootSelector);
+      const keyboard = [];
+      for (const fn of keyboardChecks) {
+        keyboard.push(await fn());
+      }
+
+      const kbFailures = keyboard.filter((k) => !k.pass);
+      allFindings.axe.push(...axe.violations);
+      allFindings.keyboard.push(...kbFailures);
+      allFindings.contrast.push(...contrast.failures);
+
+      report.states[stateName] = {
+        rootSelector,
+        axe: {
+          passes: axe.passesCount,
+          incomplete: axe.incompleteCount,
+          violationsCount: axe.violations.length,
+          violations: axe.violations,
+        },
+        keyboard: {
+          checksCount: keyboard.length,
+          failuresCount: kbFailures.length,
+          checks: keyboard,
+        },
+        contrast: {
+          checkedCount: contrast.checked.length,
+          failuresCount: contrast.failures.length,
+          failures: contrast.failures,
+          checked: contrast.checked,
+        },
+      };
+    }
+
+    // 1. join
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#joinScreen.active')).toBeVisible();
+    await expect(page.locator('#joinBtn')).toBeVisible();
+    await auditState('join', '#joinScreen.active', [
+      () => checkFocusVisible(page, 'join', '#playerNameInput'),
+      () => checkFocusVisible(page, 'join', '#joinBtn'),
+    ]);
+
+    // 2. lobby_race
+    await page.fill('#playerNameInput', 'A11yHost');
+    await page.click('#joinBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    await expect(page.locator('#tabRace.active')).toBeVisible();
+    await expect(page.locator('#playersList li').first()).toBeVisible();
+    await auditState('lobby_race', '#lobbyScreen.active', [
+      () => checkFocusInsideContainer(page, 'lobby_race', 'screen-transition-focus', '#lobbyScreen'),
+      () => checkFocusVisible(page, 'lobby_race', '#qrBtn'),
+    ]);
+
+    // 3. qr_modal
+    await page.click('#qrBtn');
+    await expect(page.locator('#qrModal')).toBeVisible();
+    await expect(page.locator('#qrContainer svg')).toBeVisible();
+    await expect(page.locator('#closeQrBtn')).toBeVisible();
+    await auditState('qr_modal', '#qrModal', [
+      () => checkFocusInsideContainer(page, 'qr_modal', 'modal-initial-focus', '#qrModal'),
+      async () => {
+        await page.keyboard.press('Tab');
+        const afterTab = await checkFocusInsideContainer(page, 'qr_modal', 'modal-focus-trap', '#qrModal');
+        await page.keyboard.press('Shift+Tab');
+        const afterShiftTab = await checkFocusInsideContainer(page, 'qr_modal', 'modal-focus-trap', '#qrModal');
+        return {
+          key: 'keyboard::qr_modal::modal-focus-trap',
+          state: 'qr_modal',
+          check: 'modal-focus-trap',
+          selector: '#qrModal',
+          pass: afterTab.pass && afterShiftTab.pass,
+          details: { afterTab: afterTab.details, afterShiftTab: afterShiftTab.details },
+        };
+      },
+      () => checkFocusVisible(page, 'qr_modal', '#closeQrBtn'),
+      async () => {
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#qrModal')).toBeHidden();
+        const restoredToQrBtn = await page.evaluate(() => document.activeElement === document.getElementById('qrBtn'));
+        const activeDesc = await page.evaluate(() => {
+          const el = document.activeElement;
+          return el ? `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}` : 'null';
+        });
+        return {
+          key: 'keyboard::qr_modal::escape-dismiss-restore-focus',
+          state: 'qr_modal',
+          check: 'escape-dismiss-restore-focus',
+          selector: '#qrBtn',
+          pass: restoredToQrBtn,
+          details: { restoredToQrBtn, activeElement: activeDesc },
+        };
+      },
+    ]);
+
+    // 4. lobby_settings
+    await page.click('#tabBtnSettings');
+    await expect(page.locator('#tabSettings.active')).toBeVisible();
+    await auditState('lobby_settings', '#lobbyScreen.active', [
+      () => checkFocusVisible(page, 'lobby_settings', '.bot-count-btn[data-bots="0"]'),
+    ]);
+
+    // 5. lobby_tracks
+    await page.click('#tabBtnTracks');
+    await expect(page.locator('#tabTracks.active')).toBeVisible();
+    await auditState('lobby_tracks', '#lobbyScreen.active', [
+      () => checkFocusVisible(page, 'lobby_tracks', '#favTrackName'),
+    ]);
+
+    // 6. track_editor
+    await page.click('#openDrawBtn');
+    await expect(page.locator('#drawScreen.active')).toBeVisible();
+    await expect(page.locator('#drawCanvas')).toBeVisible();
+    await auditState('track_editor', '#drawScreen.active', [
+      () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
+      () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
+    ]);
+
+    // Select preset circuit, save track, return to lobby, verify transition focus
+    await page.click('.preset-track-btn[data-preset="monza"]');
+    await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+    await page.click('#saveTrackBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    await expect(page.locator('#startRaceBtn')).toBeEnabled();
+
+    // 7. race_hud
+    await page.click('#startRaceBtn');
+    await expect(page.locator('#raceScreen.active')).toBeVisible();
+    await expect(page.locator('#gasPedal')).toBeVisible();
+    await expect(page.locator('#hudPos')).toBeVisible();
+    await expect(page.locator('#soundToggleBtn')).toBeVisible();
+    await auditState('race_hud', '#raceScreen.active', [
+      () => checkFocusInsideContainer(page, 'race_hud', 'screen-transition-focus', '#raceScreen'),
+      () => checkFocusVisible(page, 'race_hud', '#soundToggleBtn'),
+      () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
+    ]);
+
+    // Explicitly verify #gasPedal was included in race_hud contrast check
+    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal');
+    expect(gasContrast, '#gasPedal must be evaluated by race_hud contrast audit').toBeTruthy();
+
+    if (UPDATE_BASELINE) {
+      saveBaseline(allFindings);
+    }
+
+    const activeBaseline = UPDATE_BASELINE ? loadBaseline() : baseline;
+    const exemptSets = {
+      axe: new Set(activeBaseline.exemptions.axe),
+      keyboard: new Set(activeBaseline.exemptions.keyboard),
+      contrast: new Set(activeBaseline.exemptions.contrast),
+    };
+
+    const currentKeys = {
+      axe: new Set(allFindings.axe.map((f) => f.key)),
+      keyboard: new Set(allFindings.keyboard.map((f) => f.key)),
+      contrast: new Set(allFindings.contrast.map((f) => f.key)),
+    };
+
+    for (const category of ['axe', 'keyboard', 'contrast']) {
+      for (const finding of allFindings[category]) {
+        if (exemptSets[category].has(finding.key)) {
+          report.exempted.push({ category, ...finding });
+        } else {
+          report.regressions.push({ category, ...finding });
+        }
+      }
+      for (const key of exemptSets[category]) {
+        if (!currentKeys[category].has(key)) {
+          report.staleExemptions.push({ category, key });
+        }
+      }
+    }
+
+    report.summary = {
+      statesAudited: Object.keys(report.states).length,
+      axeViolations: allFindings.axe.length,
+      keyboardFailures: allFindings.keyboard.length,
+      contrastFailures: allFindings.contrast.length,
+      newRegressions: report.regressions.length,
+      exemptedFindings: report.exempted.length,
+      staleExemptions: report.staleExemptions.length,
+    };
+
+    expect(report.summary.statesAudited).toBe(7);
+
+    if (report.regressions.length > 0) {
+      const formatted = report.regressions
+        .map((r) => {
+          if (r.category === 'axe') {
+            return `[axe] [${r.state}] rule=${r.rule} (${r.impact}) selector="${r.selector}": ${r.help}`;
+          }
+          if (r.category === 'contrast') {
+            return `[contrast] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (fg=${r.fg}, bg=${r.bg}, text="${r.text}")`;
+          }
+          return `[keyboard] [${r.state}] check=${r.check} selector="${r.selector}": ${JSON.stringify(r.details)}`;
+        })
+        .join('\n');
+      throw new Error(`Accessibility regressions detected (${report.regressions.length}):\n${formatted}`);
+    }
+  });
+});
