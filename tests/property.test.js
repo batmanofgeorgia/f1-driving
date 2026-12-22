@@ -3684,3 +3684,199 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27 [E2E]: One-tap rematch, guest rematchReady/leave, and preset track propagation
+test('PROP-27 [E2E]: Host one-tap rematch, guest rematchReady/leave, phase guards, and preset propagation', async () => {
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  try {
+    const connectWs = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      const msgs = [];
+      ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+      ws.on('open', () => resolve({ ws, msgs }));
+      ws.on('error', reject);
+    });
+    const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const found = msgs.find(pred);
+        if (found) return found;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out waiting for WS message');
+    };
+
+    const host = await connectWs();
+    host.ws.send(JSON.stringify({ type: 'join', name: 'Hostik', carModel: 'f1' }));
+    const wHost = await waitFor(host.msgs, m => m.type === 'welcome');
+    assert.equal(wHost.isHost, true);
+
+    const guest = await connectWs();
+    guest.ws.send(JSON.stringify({ type: 'join', name: 'Karel', carModel: 'ferrari' }));
+    const wGuest = await waitFor(guest.msgs, m => m.type === 'welcome');
+    assert.equal(wGuest.isHost, false);
+
+    // Draw preset track ('monza') and verify propagation in track & lobby
+    const rawPts = makeParametricTrack(makeRng(2701));
+    host.ws.send(JSON.stringify({ type: 'draw', raw: rawPts, preset: 'monza' }));
+    const trk = await waitFor(host.msgs, m => m.type === 'track' && m.preset === 'monza');
+    assert.equal(trk.preset, 'monza');
+    const lobPreset = await waitFor(guest.msgs, m => m.type === 'lobby' && m.preset === 'monza');
+    assert.equal(lobPreset.preset, 'monza');
+
+    // Rematch must be ignored in lobby phase
+    host.ws.send(JSON.stringify({ type: 'rematch' }));
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(app.engine.getPhase(), 'lobby', 'rematch must be ignored during lobby');
+
+    // Start race -> verify raceMeta carries preset
+    host.ws.send(JSON.stringify({ type: 'start' }));
+    const meta1 = await waitFor(host.msgs, m => m.type === 'raceMeta' && m.preset === 'monza');
+    assert.equal(meta1.preset, 'monza');
+    assert.equal(app.engine.getPhase(), 'countdown');
+
+    // Rematch must be ignored during countdown & qualPause
+    host.ws.send(JSON.stringify({ type: 'rematch' }));
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(app.engine.getPhase(), 'countdown');
+    app.engine.setConfig({ gamePhase: 'qualPause' });
+    host.ws.send(JSON.stringify({ type: 'rematch' }));
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(app.engine.getPhase(), 'qualPause', 'rematch must be ignored during qualPause');
+
+    // Finish the race and verify finish payload includes preset and speed
+    host.msgs.length = 0;
+    guest.msgs.length = 0;
+    app.engine.setConfig({ gamePhase: 'race' });
+    app.engine.finishRace();
+    const finHost = await waitFor(host.msgs, m => m.type === 'finish');
+    assert.equal(finHost.preset, 'monza');
+    assert.equal(finHost.speed, 'normal');
+    assert.equal(app.engine.getPhase(), 'finish');
+
+    // Guest toggles rematchReady -> visible to both host and guest
+    host.msgs.length = 0;
+    guest.ws.send(JSON.stringify({ type: 'rematchReady', ready: true }));
+    const lobReady = await waitFor(host.msgs, m => m.type === 'lobby' && m.players.some(p => p.id === wGuest.id && p.rematchReady === true));
+    assert.equal(lobReady.players.find(p => p.id === wGuest.id).rematchReady, true);
+
+    // Guest cannot trigger rematch
+    guest.ws.send(JSON.stringify({ type: 'rematch' }));
+    await new Promise(r => setTimeout(r, 40));
+    assert.equal(app.engine.getPhase(), 'finish', 'Guest must not be able to trigger rematch');
+
+    // Host triggers rematch -> skips lobby, resets rematchReady, enters countdown directly
+    host.msgs.length = 0;
+    guest.msgs.length = 0;
+    host.ws.send(JSON.stringify({ type: 'rematch' }));
+    const rematchMeta = await waitFor(guest.msgs, m => m.type === 'raceMeta' && m.preset === 'monza');
+    assert.equal(rematchMeta.preset, 'monza');
+    const rematchState = await waitFor(guest.msgs, m => m.type === 'state' && m.phase === 'countdown');
+    assert.equal(rematchState.phase, 'countdown');
+    assert.equal(app.engine.getPhase(), 'countdown');
+    const sawLobbyPhase = guest.msgs.some(m => m.type === 'lobby' && m.phase === 'lobby');
+    assert.equal(sawLobbyPhase, false, 'Rematch must skip lobby phase completely');
+    const lobAfterRematch = await waitFor(host.msgs, m => m.type === 'lobby' && m.phase === 'countdown');
+    assert.equal(lobAfterRematch.players.every(p => p.rematchReady === false), true, 'Rematch must reset rematchReady flags');
+
+    // Finish again, then guest disconnects cleanly (Opustit) -> removed immediately from lobby
+    app.engine.setConfig({ gamePhase: 'race' });
+    app.engine.finishRace();
+    host.msgs.length = 0;
+    guest.ws.close();
+    const lobAfterLeave = await waitFor(host.msgs, m => m.type === 'lobby' && m.players.length === 1);
+    assert.equal(lobAfterLeave.players[0].id, wHost.id);
+
+    // Return to lobby, draw custom track (no preset) -> preset becomes null
+    host.ws.send(JSON.stringify({ type: 'toLobby' }));
+    await waitFor(host.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
+    host.msgs.length = 0;
+    host.ws.send(JSON.stringify({ type: 'draw', raw: rawPts, preset: 'not-a-preset' }));
+    const lobCustom = await waitFor(host.msgs, m => m.type === 'lobby' && m.hasTrack === true);
+    assert.equal(lobCustom.preset, null, 'Invalid/custom preset must normalize to null');
+
+    host.ws.close();
+  } finally {
+    await app.close();
+  }
+});
+
+// PROP-27 [UI & Storage]: Stacked mobile result cards, finish controls, and localStorage lap records
+test('PROP-27 [UI & Storage]: Stacked result cards, finish controls, focus/reduced-motion, and localStorage lap records', () => {
+  const vm = require('vm');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+  // Finish screen elements & 2x2 metric grid CSS
+  assert.ok(html.includes('id="rematchBtn"'), '#rematchBtn must exist on #finishScreen');
+  assert.ok(html.includes('id="backToLobbyBtn"'), '#backToLobbyBtn must exist on #finishScreen');
+  assert.ok(html.includes('id="finishReadyBtn"'), '#finishReadyBtn must exist on #finishScreen');
+  assert.ok(html.includes('id="finishLeaveBtn"'), '#finishLeaveBtn must exist on #finishScreen');
+  assert.ok(html.includes('id="finishReadySummary"'), '#finishReadySummary must exist on #finishScreen');
+  assert.ok(html.includes('id="finishRecordPill"'), '#finishRecordPill must exist on #finishScreen');
+  assert.ok(!html.includes('id="finishGuestWait"'), 'Static #finishGuestWait must be replaced by interactive guest controls');
+  assert.ok(html.includes('grid-template-columns: repeat(2, minmax(0, 1fr))'), '.result-metrics must use a 2-column grid');
+  assert.ok(html.includes('Nový rekord!'), 'New record badge text must be present');
+
+  // Extract and execute lap record helpers in a sandboxed VM with mock localStorage
+  const startMarker = "const LAP_RECORDS_KEY = 'f1DrivingLapRecordsV1';";
+  const endMarker = 'function base64UrlEncode(bytes)';
+  const startIdx = html.indexOf(startMarker);
+  const endIdx = html.indexOf(endMarker, startIdx);
+  assert.ok(startIdx > 0 && endIdx > startIdx, 'Lap record helpers must exist alongside AUTH_TOKEN_KEY');
+  const snippet = html.slice(startIdx, endIdx);
+
+  const store = new Map();
+  const mockLS = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); }
+  };
+  const ctx = vm.createContext({ localStorage: mockLS, Date, Math, Number, Object, Array, JSON });
+  vm.runInContext(`${snippet}\nthis.exports = { LAP_RECORDS_KEY, PRESET_NAMES, loadLapRecords, saveLapRecords, getLapRecord, recordLapIfBest };`, ctx);
+  const { LAP_RECORDS_KEY, getLapRecord, recordLapIfBest } = ctx.exports;
+
+  // All 4 presets persist by circuit + speed tier
+  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    const r1 = recordLapIfBest(preset, 'normal', 25.4, 'f1');
+    assert.equal(r1.isNewRecord, true, `${preset} first valid lap must set a new record`);
+    assert.equal(r1.bestLap, 25.4);
+
+    const rSlower = recordLapIfBest(preset, 'normal', 26.1, 'f1');
+    assert.equal(rSlower.isNewRecord, false, `${preset} slower lap must not beat record`);
+    assert.equal(rSlower.bestLap, 25.4);
+
+    const rFaster = recordLapIfBest(preset, 'normal', 24.18, 'ferrari');
+    assert.equal(rFaster.isNewRecord, true, `${preset} faster lap must beat previous record`);
+    assert.equal(rFaster.bestLap, 24.18);
+    assert.equal(getLapRecord(preset, 'normal'), 24.18);
+
+    // Different speed tier is stored independently
+    assert.equal(getLapRecord(preset, 'fast'), null);
+    const rFast = recordLapIfBest(preset, 'fast', 19.5, 'f1');
+    assert.equal(rFast.isNewRecord, true);
+    assert.equal(getLapRecord(preset, 'fast'), 19.5);
+    assert.equal(getLapRecord(preset, 'normal'), 24.18);
+  }
+  assert.ok(store.has(LAP_RECORDS_KEY), 'Records must be stored under LAP_RECORDS_KEY');
+
+  // Custom track (null preset) skips writes cleanly
+  const snapBefore = store.get(LAP_RECORDS_KEY);
+  const rCustom = recordLapIfBest(null, 'normal', 10.0, 'f1');
+  assert.equal(rCustom.isNewRecord, false);
+  assert.equal(rCustom.bestLap, null);
+  assert.equal(store.get(LAP_RECORDS_KEY), snapBefore);
+
+  // Private-browsing / quota error localStorage never throws
+  const brokenCtx = vm.createContext({
+    localStorage: {
+      getItem: () => { throw new Error('SecurityError'); },
+      setItem: () => { throw new Error('QuotaExceededError'); }
+    },
+    Date, Math, Number, Object, Array, JSON
+  });
+  vm.runInContext(`${snippet}\nthis.exports = { getLapRecord, recordLapIfBest };`, brokenCtx);
+  assert.equal(brokenCtx.exports.getLapRecord('monza', 'normal'), null);
+  assert.doesNotThrow(() => brokenCtx.exports.recordLapIfBest('monza', 'normal', 22.5, 'f1'));
+});
+

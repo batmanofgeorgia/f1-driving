@@ -101,6 +101,7 @@ const VALID_MODES = ['time', 'elimination', 'explosion'];
 const VALID_SPEEDS = ['slow', 'normal', 'fast'];
 const VALID_WEATHERS = ['sunny', 'rain', 'foggy'];
 const VALID_BIOMES = ['europe', 'desert', 'monaco'];
+const VALID_PRESETS = ['monza', 'monaco', 'silverstone', 'redbull'];
 const VALID_BOT_DIFFICULTIES = ['easy', 'medium', 'hard', 'mixed'];
 const MIXED_TIERS = ['hard', 'medium', 'easy', 'hard', 'medium', 'easy', 'medium'];
 const BOT_DRIVER_NAMES = [
@@ -479,7 +480,7 @@ function createGameEngine(options) {
   let players = [], openWsList = [];
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
-  let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
+  let gamePhase = 'lobby', trackData = null, trackPreset = null, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
@@ -667,6 +668,10 @@ function createGameEngine(options) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msgObj));
   }
 
+  function resetRematchReadyFlags() {
+    for (let i = 0; i < players.length; i++) players[i].rematchReady = false;
+  }
+
   function buildRaceMetaPayload() {
     return {
       type: 'raceMeta',
@@ -674,6 +679,7 @@ function createGameEngine(options) {
       speed: gameSpeed,
       weather: gameWeather,
       biome: gameBiome,
+      preset: trackPreset,
       isQualifying: isQualifyingRace,
       lapsTarget: isQualifyingRace ? 1 : TOTAL_LAPS,
       mapSize,
@@ -687,9 +693,12 @@ function createGameEngine(options) {
     if (gamePhase === 'lobby') syncBots();
     broadcast({
       type: 'lobby',
-      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isHost: p.isHost, isBot: Boolean(p.isBot) })),
+      players: players.map(p => ({
+        id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1',
+        isHost: p.isHost, isBot: Boolean(p.isBot), rematchReady: Boolean(p.rematchReady)
+      })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), preset: trackPreset, phase: gamePhase
     });
   }
 
@@ -778,8 +787,9 @@ function createGameEngine(options) {
       };
     });
     isQualifyingRace = false; qualifyingOrder = null;
+    resetRematchReadyFlags();
     broadcastState();
-    broadcast({ type: 'finish', mode: gameMode, results: lastResults });
+    broadcast({ type: 'finish', mode: gameMode, speed: gameSpeed, preset: trackPreset, results: lastResults });
     broadcastLobby();
   }
 
@@ -1241,6 +1251,7 @@ function createGameEngine(options) {
       for (const p of players) p.isHost = false;
       const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
       newHost.isHost = true;
+      newHost.rematchReady = false;
       sendTo(newHost.ws, {
         type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
         carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
@@ -1306,11 +1317,12 @@ function createGameEngine(options) {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, preset: trackPreset });
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
           if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          if (gamePhase === 'finish') sendTo(ws, { type: 'finish', mode: gameMode, speed: gameSpeed, preset: trackPreset, results: lastResults });
         }
         return;
       }
@@ -1329,7 +1341,7 @@ function createGameEngine(options) {
         const sessionToken = crypto.randomBytes(16).toString('hex');
         joinedPlayer = {
           id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
-          isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
+          isBot: false, rematchReady: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
         players.push(joinedPlayer);
@@ -1339,7 +1351,7 @@ function createGameEngine(options) {
           type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color,
           carModel: joinedPlayer.carModel, name: joinedPlayer.name, sessionToken
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, preset: trackPreset });
         broadcastLobby();
         return;
       }
@@ -1357,9 +1369,31 @@ function createGameEngine(options) {
         broadcastLobby();
         return;
       }
+      if (msg.type === 'rematchReady' && gamePhase === 'finish' && !joinedPlayer.isHost) {
+        joinedPlayer.rematchReady = typeof msg.ready === 'boolean' ? msg.ready : !joinedPlayer.rematchReady;
+        broadcastLobby();
+        return;
+      }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
+        clearQualTimer(); resetRematchReadyFlags(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
+        return;
+      }
+      if (msg.type === 'rematch') {
+        if (gamePhase !== 'finish') return;
+        syncBots();
+        if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
+        if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
+        if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
+        clearQualTimer();
+        resetRematchReadyFlags();
+        isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
+        qualifyingOrder = null;
+        setGamePhase('countdown');
+        setupRaceStart(null);
+        broadcastLobby();
+        broadcast(buildRaceMetaPayload());
+        broadcastState();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1380,31 +1414,35 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; broadcastLobby();
+        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; trackPreset = null; broadcastLobby();
       } else if (msg.type === 'draw') {
         if (!drawLimiter.take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
           return;
         }
         const prevTrack = trackData;
+        const prevPreset = trackPreset;
         try {
           const v = buildAndValidateTrack(msg.raw);
           if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
           trackData = v.track;
+          trackPreset = (typeof msg.preset === 'string' && VALID_PRESETS.includes(msg.preset)) ? msg.preset : null;
           ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
+          trackPreset = prevPreset;
           console.error('Failed to validate or index drawn track:', err);
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
           return;
         }
-        broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, preset: trackPreset });
         broadcastLobby();
       } else if (msg.type === 'start') {
         syncBots();
         if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
         if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
         if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
+        resetRematchReadyFlags();
         isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
         qualifyingOrder = null; setGamePhase('countdown');
         setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
@@ -1439,11 +1477,12 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, trackPreset, countdownT, raceTime, currentEliminationLap, lastResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
       if (patch.trackData !== undefined) { trackData = patch.trackData; if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH); }
+      if (patch.trackPreset !== undefined) trackPreset = (typeof patch.trackPreset === 'string' && VALID_PRESETS.includes(patch.trackPreset)) ? patch.trackPreset : null;
       if (patch.players !== undefined) { players = patch.players; refreshOpenWs(); resetBroadcastTracking(); }
       if (patch.botCountTarget !== undefined) botCountTarget = patch.botCountTarget;
       if (patch.botDifficulty !== undefined) botDifficulty = patch.botDifficulty;
@@ -1994,7 +2033,7 @@ module.exports = {
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
-  CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
+  CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, VALID_PRESETS, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, createGameEngine, createSupabaseClient, createAppServer

@@ -34,6 +34,8 @@
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
     #lobbyScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #finishScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #finishScreen .card { margin: auto 0; max-width: 440px; }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -152,11 +154,38 @@
     #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.5px; }
     #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.88); background-image: linear-gradient(180deg, rgba(22, 101, 52, 0.88) 0%, rgba(15, 23, 42, 0.90) 100%); border-color: #22c55e; }
-    .results-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
-    .result-row { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-    .result-main { display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 700; }
-    .result-status { margin-left: auto; font-weight: 800; color: #f5c518; }
-    .result-laps { font-size: 12px; color: #94a3b8; }
+    .finish-header { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; margin-bottom: 12px; }
+    .finish-header h1 { margin-bottom: 0; }
+    .finish-meta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+    .finish-circuit-meta { font-size: 13.5px; color: #94a3b8; font-weight: 500; }
+    .finish-record-pill { display: inline-flex; align-items: center; gap: 4px; background: #090d16; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; padding: 2px 8px; font-size: 12px; font-weight: 700; color: #f5c518; font-variant-numeric: tabular-nums; }
+    .results-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0 14px; }
+    .result-row { background: #090d16; border: 1px solid #334155; border-radius: 12px; padding: 13px; display: flex; flex-direction: column; gap: 10px; }
+    .result-row.is-winner, .result-row.is-record { border-color: rgba(245, 197, 24, 0.55); }
+    .result-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+    .result-driver { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+    .result-pos { font-size: 20px; font-weight: 800; color: #94a3b8; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .result-row.is-winner .result-pos { color: #f5c518; }
+    .result-ident { display: flex; flex-direction: column; min-width: 0; }
+    .result-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .result-name { font-size: 15.5px; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .result-model { font-size: 11.5px; font-weight: 500; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .result-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-shrink: 0; }
+    .result-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .record-badge { display: inline-flex; align-items: center; background: rgba(245, 197, 24, 0.15); border: 1px solid rgba(245, 197, 24, 0.55); color: #f5c518; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .ready-pill { display: inline-flex; align-items: center; background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.5); color: #86efac; border-radius: 999px; padding: 1px 7px; font-size: 10.5px; font-weight: 700; white-space: nowrap; flex-shrink: 0; }
+    .result-status { font-size: 19px; font-weight: 800; color: #f8fafc; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .result-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .result-metric { background: #161e2e; border: 1px solid rgba(71, 85, 105, 0.45); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .result-metric-label { font-size: 11px; font-weight: 600; color: #94a3b8; }
+    .result-metric-val { font-size: 15px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .result-metric-val.is-muted { color: #94a3b8; }
+    .result-laps { font-size: 11.5px; color: #94a3b8; text-align: center; font-variant-numeric: tabular-nums; padding-top: 8px; border-top: 1px solid rgba(71, 85, 105, 0.35); line-height: 1.45; }
+    .finish-footer { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+    .finish-ready-summary { font-size: 12.5px; font-weight: 600; color: #94a3b8; text-align: center; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
+    .finish-actions { display: flex; flex-direction: column; gap: 8px; }
+    .finish-action-btn { min-height: 48px; }
+    .btn-ready-active { background: linear-gradient(180deg, #166534 0%, #14532d 100%); border-color: #22c55e; color: #dcfce7; }
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
@@ -446,11 +475,27 @@
 
   <section id="finishScreen" class="screen">
     <div class="card">
-      <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
-      <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
-      <div id="resultsList" class="results-list"></div>
-      <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
-      <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+      <header class="finish-header">
+        <h1 id="finishTitle" tabindex="-1">Výsledky závodu</h1>
+        <div id="finishMeta" class="finish-meta" style="display:none;">
+          <span id="finishCircuitMeta" class="finish-circuit-meta"></span>
+          <span id="finishRecordPill" class="finish-record-pill" style="display:none;"></span>
+        </div>
+        <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
+      </header>
+      <div id="finishError" class="error-banner"></div>
+      <section id="resultsList" class="results-list" aria-label="Pořadí jezdců"></section>
+      <footer id="finishFooter" class="finish-footer">
+        <p id="finishReadySummary" class="finish-ready-summary" style="display:none;"></p>
+        <div id="finishHostActions" class="finish-actions" style="display:none;">
+          <button id="rematchBtn" type="button" class="btn btn-green finish-action-btn">Závodit znovu</button>
+          <button id="backToLobbyBtn" type="button" class="btn btn-secondary finish-action-btn">Zpět do lobby</button>
+        </div>
+        <div id="finishGuestActions" class="finish-actions" style="display:none;">
+          <button id="finishReadyBtn" type="button" class="btn btn-green finish-action-btn" aria-pressed="false">Připraven</button>
+          <button id="finishLeaveBtn" type="button" class="btn btn-secondary finish-action-btn">Opustit</button>
+        </div>
+      </footer>
     </div>
   </section>
   </main>
@@ -591,7 +636,16 @@
           : $('inviteBtn')),
         draw: () => screens.draw.querySelector('.preset-track-btn'),
         race: () => screens.race,
-        finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
+        finish: () => {
+          if (isHost) {
+            if (isElementFocusable(rematchBtn)) return rematchBtn;
+            if (isElementFocusable(backToLobbyBtn)) return backToLobbyBtn;
+          } else {
+            if (isElementFocusable(finishReadyBtn)) return finishReadyBtn;
+            if (isElementFocusable(finishLeaveBtn)) return finishLeaveBtn;
+          }
+          return $('finishTitle');
+        }
       };
       function showScreen(name, focusTarget) {
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
@@ -625,8 +679,10 @@
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
       let reconnectTimer = null, reconnectAttempts = 0;
       let trackData = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
-      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, preset: null, phase: 'lobby' };
+      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, preset: null, players: new Map() };
+      let lastFinishState = null;
+      let intentionalLeave = false;
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
@@ -678,7 +734,7 @@
       let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
       const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
 
-      const joinError = $('joinError'), lobbyError = $('lobbyError'), lobbyInfo = $('lobbyInfo'), drawError = $('drawError');
+      const joinError = $('joinError'), lobbyError = $('lobbyError'), lobbyInfo = $('lobbyInfo'), drawError = $('drawError'), finishError = $('finishError');
       const playerNameInput = $('playerNameInput'), joinBtn = $('joinBtn');
       const playerCountLabel = $('playerCountLabel'), playersList = $('playersList');
       const trackStatusLabel = $('trackStatusLabel'), lobbyTrackCanvas = $('lobbyTrackCanvas');
@@ -689,7 +745,10 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), rematchBtn = $('rematchBtn'), soundToggleBtn = $('soundToggleBtn');
+      const finishHostActions = $('finishHostActions'), finishGuestActions = $('finishGuestActions');
+      const finishReadySummary = $('finishReadySummary'), finishReadyBtn = $('finishReadyBtn'), finishLeaveBtn = $('finishLeaveBtn');
+      const finishMeta = $('finishMeta'), finishCircuitMeta = $('finishCircuitMeta'), finishRecordPill = $('finishRecordPill');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -703,6 +762,16 @@
       function formatRaceTime(sec) {
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
+      }
+      function formatLapTime(sec) {
+        const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), remVal = s % 60;
+        const rem = remVal.toFixed(2);
+        return mins + ':' + (remVal < 10 ? '0' + rem : rem);
+      }
+      function formatGapTime(sec) {
+        const s = Math.max(0, Number(sec) || 0);
+        if (s >= 60) return '+' + formatLapTime(s);
+        return '+' + s.toFixed(2) + ' s';
       }
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
@@ -843,6 +912,65 @@
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
+      const LAP_RECORDS_KEY = 'f1DrivingLapRecordsV1';
+      const PRESET_NAMES = {
+        monza: 'Monza',
+        monaco: 'Monako',
+        silverstone: 'Silverstone',
+        redbull: 'Red Bull Ring'
+      };
+
+      function loadLapRecords() {
+        try {
+          const raw = localStorage.getItem(LAP_RECORDS_KEY);
+          if (!raw) return {};
+          const parsed = JSON.parse(raw);
+          return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+        } catch {
+          return {};
+        }
+      }
+
+      function saveLapRecords(records) {
+        try {
+          localStorage.setItem(LAP_RECORDS_KEY, JSON.stringify(records));
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      function getLapRecordKey(presetKey, speedTier) {
+        if (!presetKey || !Object.prototype.hasOwnProperty.call(PRESET_NAMES, presetKey)) return null;
+        const tier = typeof speedTier === 'string' && speedTier ? speedTier : 'normal';
+        return `${presetKey}:${tier}`;
+      }
+
+      function getLapRecord(presetKey, speedTier) {
+        const key = getLapRecordKey(presetKey, speedTier);
+        if (!key) return null;
+        const records = loadLapRecords();
+        const entry = records[key];
+        const val = (entry && typeof entry === 'object') ? Number(entry.bestLap) : Number(entry);
+        return (Number.isFinite(val) && val > 0) ? val : null;
+      }
+
+      function recordLapIfBest(presetKey, speedTier, lapSec, carModel) {
+        const key = getLapRecordKey(presetKey, speedTier);
+        if (!key) return { isNewRecord: false, bestLap: null, prevBest: null };
+        const prev = getLapRecord(presetKey, speedTier);
+        const rounded = Math.round(Number(lapSec) * 100) / 100;
+        if (!Number.isFinite(rounded) || rounded <= 0) {
+          return { isNewRecord: false, bestLap: prev, prevBest: prev };
+        }
+        if (prev === null || rounded < prev) {
+          const records = loadLapRecords();
+          records[key] = { bestLap: rounded, carModel: carModel || 'f1', updatedAt: Date.now() };
+          saveLapRecords(records);
+          return { isNewRecord: true, bestLap: rounded, prevBest: prev };
+        }
+        return { isNewRecord: false, bestLap: prev, prevBest: prev };
+      }
 
       function base64UrlEncode(bytes) {
         let bin = '';
@@ -1080,7 +1208,7 @@
               if (!isHost) return;
               showBannerError(lobbyError, '');
               if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-              const doDraw = () => sendMsg({ type: 'draw', raw: points });
+              const doDraw = () => { selectedPresetKey = null; sendMsg({ type: 'draw', raw: points, preset: null }); };
               if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
                 sendMsg({ type: 'mapSize', mapSize: t.map_size });
                 setTimeout(doDraw, 350);
@@ -1415,13 +1543,15 @@
             clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(() => openSocket(true), 1200);
           } else if (myId !== null) {
-            myId = null; sessionToken = null;
+            const wasIntentionalLeave = intentionalLeave;
+            intentionalLeave = false;
+            myId = null; sessionToken = null; lastFinishState = null;
             lobbyState.biome = null; raceMeta.biome = null;
             knownCars.clear(); lastStateQual = null;
             $('hudReconnect').style.display = 'none';
             announceStatus('', 'assertive', { key: 'hudReconnect' });
             showScreen('join');
-            showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
+            if (!wasIntentionalLeave) showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
           }
         });
         sock.addEventListener('error', () => {
@@ -1513,7 +1643,11 @@
           updateLobbyUI();
           if (screens.join.classList.contains('active')) showScreen('lobby');
         } else if (msg.type === 'error') {
-          const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
+          const target = myId === null
+            ? joinError
+            : (screens.draw.classList.contains('active')
+              ? drawError
+              : (screens.finish.classList.contains('active') ? finishError : lobbyError));
           showBannerError(target, msg.message);
         } else if (msg.type === 'raceMeta') {
           raceMeta.mode = msg.mode || lobbyState.mode;
@@ -1525,6 +1659,7 @@
           raceMeta.worldH = msg.worldH || WORLD_H;
           raceMeta.isQualifying = Boolean(msg.isQualifying);
           raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
+          raceMeta.preset = msg.preset !== undefined ? msg.preset : (lobbyState.preset || null);
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           ensureBiomeAssetsLoaded(raceMeta.biome);
@@ -1659,16 +1794,39 @@
           updateHUD();
         } else if (msg.type === 'qualFinish') {
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
-          $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
+          showBannerError(finishError, '');
+          $('finishTitle').textContent = 'Kvalifikace — startovní rošt';
           $('qualNote').style.display = 'block';
-          renderResultsList(msg.results || [], true);
+          const presetKey = raceMeta.preset || lobbyState.preset || null;
+          const speedTier = raceMeta.speed || lobbyState.speed || 'normal';
+          lastFinishState = { results: msg.results || [], isQual: true, presetKey, speedTier, isNewRecord: false, recordBestLap: null };
+          renderResultsList(lastFinishState.results, true, lastFinishState);
+          updateFinishControls();
           showScreen('finish');
         } else if (msg.type === 'finish') {
-          $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
+          showBannerError(finishError, '');
+          $('finishTitle').textContent = 'Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
-          renderResultsList(msg.results || [], false);
+          const presetKey = msg.preset !== undefined ? msg.preset : (raceMeta.preset || lobbyState.preset || null);
+          const speedTier = msg.speed || raceMeta.speed || lobbyState.speed || 'normal';
+          const results = msg.results || [];
+          const myRes = results.find(r => r.id === myId);
+          let recordOutcome = { isNewRecord: false, bestLap: getLapRecord(presetKey, speedTier), prevBest: null };
+          if (presetKey && myRes && typeof myRes.bestLap === 'number' && myRes.bestLap > 0) {
+            recordOutcome = recordLapIfBest(presetKey, speedTier, myRes.bestLap, myRes.carModel);
+          }
+          lastFinishState = {
+            results,
+            isQual: false,
+            presetKey,
+            speedTier,
+            isNewRecord: Boolean(recordOutcome.isNewRecord),
+            recordBestLap: recordOutcome.bestLap
+          };
+          renderResultsList(results, false, lastFinishState);
+          updateFinishControls();
           showScreen('finish');
         }
       }
@@ -1771,8 +1929,42 @@
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
-        backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-        finishGuestWait.style.display = isHost ? 'none' : 'block';
+        updateFinishControls();
+        if (screens.finish && screens.finish.classList.contains('active') && lastFinishState && !lastFinishState.isQual) {
+          renderResultsList(lastFinishState.results, false, lastFinishState);
+        }
+      }
+
+      function updateFinishControls() {
+        const list = lobbyState.players || [];
+        const humanGuests = list.filter(p => !p.isBot && !p.isHost);
+        const readyGuests = humanGuests.filter(p => Boolean(p.rematchReady));
+        const isQualPause = Boolean(lastFinishState && lastFinishState.isQual);
+        const me = list.find(p => p.id === myId);
+        const myReady = Boolean(me && me.rematchReady);
+
+        if (!isQualPause && humanGuests.length > 0) {
+          finishReadySummary.textContent = `Hosté připraveni: ${readyGuests.length} / ${humanGuests.length}`;
+          finishReadySummary.style.display = 'block';
+        } else {
+          finishReadySummary.textContent = '';
+          finishReadySummary.style.display = 'none';
+        }
+
+        if (isHost) {
+          finishHostActions.style.display = 'flex';
+          finishGuestActions.style.display = 'none';
+          const canRematch = !isQualPause && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time');
+          rematchBtn.style.display = isQualPause ? 'none' : 'inline-flex';
+          rematchBtn.disabled = !canRematch;
+          backToLobbyBtn.style.display = 'inline-flex';
+        } else {
+          finishHostActions.style.display = 'none';
+          finishGuestActions.style.display = isQualPause ? 'none' : 'flex';
+          finishReadyBtn.textContent = myReady ? 'Připraven ✓' : 'Připraven';
+          finishReadyBtn.setAttribute('aria-pressed', myReady ? 'true' : 'false');
+          finishReadyBtn.classList.toggle('btn-ready-active', myReady);
+        }
       }
 
       const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
@@ -1811,7 +2003,34 @@
 
       openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); showScreen('draw'); renderDrawCanvas(); } });
       startRaceBtn.addEventListener('click', () => { if (isHost) { ensureAudio(); sendMsg({ type: 'start' }); } });
+      rematchBtn.addEventListener('click', () => {
+        if (!isHost) return;
+        showBannerError(finishError, '');
+        ensureAudio();
+        sendMsg({ type: 'rematch' });
+      });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
+      finishReadyBtn.addEventListener('click', () => {
+        if (isHost) return;
+        const me = (lobbyState.players || []).find(p => p.id === myId);
+        const nextReady = !(me && me.rematchReady);
+        sendMsg({ type: 'rematchReady', ready: nextReady });
+      });
+      finishLeaveBtn.addEventListener('click', () => {
+        clearTimeout(reconnectTimer);
+        intentionalLeave = true;
+        showBannerError(joinError, '');
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          ws.close();
+        } else {
+          intentionalLeave = false;
+          myId = null; sessionToken = null; lastFinishState = null;
+          knownCars.clear(); lastStateQual = null;
+          showScreen('join');
+        }
+      });
+
+      let selectedPresetKey = null;
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
@@ -1852,7 +2071,8 @@
 
       document.querySelectorAll('.preset-track-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          selectedPresetKey = btn.dataset.preset || null;
+          rawDrawPoints = buildPresetPoints(selectedPresetKey);
           showBannerError(drawError, '');
           renderDrawCanvas();
         });
@@ -1868,6 +2088,7 @@
       }
       drawCanvas.addEventListener('pointerdown', (e) => {
         e.preventDefault(); drawCanvas.setPointerCapture(e.pointerId);
+        selectedPresetKey = null;
         isDrawingTrack = true; rawDrawPoints = [getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY)];
         showBannerError(drawError, ''); renderDrawCanvas();
       });
@@ -1881,11 +2102,11 @@
       drawCanvas.addEventListener('pointerup', stopDrawingTrack);
       drawCanvas.addEventListener('pointercancel', stopDrawingTrack);
 
-      $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
+      $('clearTrackBtn').addEventListener('click', () => { selectedPresetKey = null; rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
       $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby', openDrawBtn));
       $('saveTrackBtn').addEventListener('click', () => {
         if (rawDrawPoints.length < 6) return showBannerError(drawError, 'Nejprve nakresli trať nebo vyber některý z F1 okruhů.');
-        sendMsg({ type: 'draw', raw: rawDrawPoints });
+        sendMsg({ type: 'draw', raw: rawDrawPoints, preset: selectedPresetKey });
       });
 
       function renderDrawCanvas() {
@@ -3189,32 +3410,104 @@
       }
       requestAnimationFrame(renderLoop);
 
-      function renderResultsList(results, isQual) {
+      function renderResultsList(results, isQual, meta) {
+        const info = meta || {};
+        const presetKey = info.presetKey || null;
+        const presetLabel = (presetKey && PRESET_NAMES[presetKey]) ? PRESET_NAMES[presetKey] : 'Vlastní trať';
+        const lapsCount = isQual ? 1 : (raceMeta.lapsTarget || 3);
+        const lapsWord = lapsCount === 1 ? 'kolo' : (lapsCount >= 2 && lapsCount <= 4 ? 'kola' : 'kol');
+        finishCircuitMeta.textContent = `${presetLabel} · ${lapsCount} ${lapsWord}`;
+        finishMeta.style.display = 'flex';
+        if (!isQual && presetKey && typeof info.recordBestLap === 'number' && info.recordBestLap > 0) {
+          finishRecordPill.textContent = `Rekord: ${formatLapTime(info.recordBestLap)}`;
+          finishRecordPill.style.display = 'inline-flex';
+        } else {
+          finishRecordPill.textContent = '';
+          finishRecordPill.style.display = 'none';
+        }
+
+        const readyById = new Map();
+        for (const p of (lobbyState.players || [])) {
+          if (!p.isBot && !p.isHost && p.rematchReady) readyById.set(p.id, true);
+        }
+
         resultsList.replaceChildren();
         for (const r of results) {
-          const row = mkEl('div', 'result-row'), main = mkEl('div', 'result-main');
-          const dot = mkEl('span', 'color-dot'); dot.style.backgroundColor = r.color;
+          const isMe = r.id === myId;
+          const isWinner = r.position === 1 && !isQual && r.status === 'finished';
+          const isNewRec = Boolean(!isQual && isMe && info.isNewRecord);
+          const row = mkEl('article', 'result-row' + (isWinner ? ' is-winner' : '') + (isNewRec ? ' is-record' : ''));
+
+          const main = mkEl('div', 'result-main');
+          const driver = mkEl('div', 'result-driver');
+          const posEl = mkEl('span', 'result-pos', `${r.position}.`);
+          const dot = mkEl('span', 'color-dot');
+          dot.setAttribute('aria-hidden', 'true');
+          dot.style.backgroundColor = r.color;
+
+          const ident = mkEl('div', 'result-ident');
+          ident.append(
+            mkEl('span', 'result-name', r.name + (isMe ? ' (vy)' : '')),
+            mkEl('span', 'result-model', (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name)
+          );
+          driver.append(posEl, dot, ident);
+
+          const right = mkEl('div', 'result-right');
           const statusSpan = mkEl('span', 'result-status');
           if (isQual) {
             statusSpan.style.color = '#f5c518';
-            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : 'nedojel (podle postupu)';
-          } else if (r.status === 'exploded') { statusSpan.textContent = 'vybouchl'; statusSpan.style.color = '#f87171'; }
-          else if (r.status === 'eliminated') { statusSpan.textContent = 'vyřazen'; statusSpan.style.color = '#fb923c'; }
-          else if (r.status === 'unfinished') { statusSpan.textContent = 'nedojel'; statusSpan.style.color = '#94a3b8'; }
-          else { statusSpan.textContent = formatRaceTime(r.totalTime); statusSpan.style.color = '#f5c518'; }
-          const mName = (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name;
-          main.append(mkEl('span', '', `${r.position}.`), dot, mkEl('span', '', `${r.name} (${mName})`), statusSpan);
+            statusSpan.textContent = r.totalTime ? formatLapTime(r.totalTime) : 'nedojel';
+          } else if (r.status === 'exploded') {
+            statusSpan.textContent = 'vybouchl';
+            statusSpan.style.color = '#f87171';
+          } else if (r.status === 'eliminated') {
+            statusSpan.textContent = 'vyřazen';
+            statusSpan.style.color = '#fb923c';
+          } else if (r.status === 'unfinished') {
+            statusSpan.textContent = 'nedojel';
+            statusSpan.style.color = '#94a3b8';
+          } else {
+            statusSpan.textContent = formatLapTime(r.totalTime);
+            statusSpan.style.color = isWinner ? '#f5c518' : '#f8fafc';
+          }
+          right.appendChild(statusSpan);
+          main.append(driver, right);
           row.appendChild(main);
+          if (isNewRec || (!isQual && readyById.has(r.id))) {
+            const badges = mkEl('div', 'result-badges');
+            if (isNewRec) badges.appendChild(mkEl('span', 'record-badge', 'Nový rekord!'));
+            if (!isQual && readyById.has(r.id)) badges.appendChild(mkEl('span', 'ready-pill', 'Připraven'));
+            row.appendChild(badges);
+          }
 
           if (!isQual) {
-            const lapsTxt = Array.isArray(r.lapTimes) && r.lapTimes.length > 0
-              ? 'Časy kol: ' + r.lapTimes.map((t, i) => `${i + 1}. kolo ${formatRaceTime(t)}`).join(' | ')
-              : 'Časy kol: žádná dokončená kola';
-            const gapTxt = (r.gapToWinner === null || r.gapToWinner === undefined) ? '—' : ('+' + formatRaceTime(r.gapToWinner));
-            row.append(
-              mkEl('div', 'result-laps', lapsTxt),
-              mkEl('div', 'result-laps', `Nejlepší kolo: ${r.bestLap ? formatRaceTime(r.bestLap) : '—'} | Max rychlost: ${r.maxSpeedKmh || 0} km/h | Mimo trať celkem: ${r.offSecondsTotal || 0} s | Mezera k vítězi: ${gapTxt}`)
+            const metrics = mkEl('div', 'result-metrics');
+            const makeMetric = (label, value, muted = false) => {
+              const cell = mkEl('div', 'result-metric');
+              cell.append(
+                mkEl('span', 'result-metric-label', label),
+                mkEl('span', 'result-metric-val' + (muted ? ' is-muted' : ''), value)
+              );
+              return cell;
+            };
+            const bestTxt = r.bestLap ? formatLapTime(r.bestLap) : '—';
+            const speedTxt = `${r.maxSpeedKmh || 0} km/h`;
+            const offTxt = `${r.offSecondsTotal || 0} s`;
+            const isNoGap = r.gapToWinner === null || r.gapToWinner === undefined || (r.position === 1 && r.gapToWinner === 0);
+            const gapTxt = isNoGap ? '—' : formatGapTime(r.gapToWinner);
+
+            metrics.append(
+              makeMetric('Nejlepší kolo', bestTxt, !r.bestLap),
+              makeMetric('Max rychlost', speedTxt),
+              makeMetric('Mimo trať', offTxt),
+              makeMetric('Mezera', gapTxt, isNoGap)
             );
+            row.appendChild(metrics);
+
+            const lapsTxt = Array.isArray(r.lapTimes) && r.lapTimes.length > 0
+              ? r.lapTimes.map((t, i) => `${i + 1}. kolo ${formatLapTime(t)}`).join(' · ')
+              : 'Žádná dokončená kola';
+            row.appendChild(mkEl('p', 'result-laps', lapsTxt));
           }
           resultsList.appendChild(row);
         }
