@@ -5906,6 +5906,121 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-29 (mobile ergonomics): Enhanced Auto-plyn full-width steering, hold-to-coast #gasPedal, and lower-zone toggle sync
+test('PROP-29 [mobile ergonomics]: Auto-plyn expands #steeringZone to full width, turns #gasPedal into hold-to-coast, and syncs #autoGasLowerBtn', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. Full-width #steeringZone and resting wheel / coast pedal layout under #raceScreen.auto-gas-active
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#steeringZone\s*\{[^}]*width:\s*100%[^}]*max-width:\s*none/.test(styleBlock),
+    '#raceScreen.auto-gas-active #steeringZone must expand to full width without max-width cap'
+  );
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#gasPedal\s*\{[^}]*left:\s*var\(--wheel-left\)/.test(styleBlock),
+    '#raceScreen.auto-gas-active #gasPedal must move to bottom-left so right-thumb steering is unobstructed'
+  );
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#gasPedal\.coasting\s*\{[^}]*background-color:\s*rgba\(\s*180,\s*83,\s*9/.test(styleBlock),
+    '#gasPedal.coasting must apply distinct amber active coasting styling'
+  );
+
+  // 2. Lower-zone #autoGasLowerBtn markup, 44px touch target, coarse-pointer visibility, and pointer isolation
+  assert.ok(
+    /<button\s+type="button"\s+id="autoGasLowerBtn"\s+aria-pressed="false">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
+    '#autoGasLowerBtn must be a semantic button inside #raceScreen with Czech default label'
+  );
+  const lowerBtnRule = styleBlock.match(/\n\s*#autoGasLowerBtn\s*\{[^}]*\}/)[0];
+  assert.ok(
+    /min-height:\s*var\(--touch-min\)/.test(lowerBtnRule) && /min-width:\s*var\(--touch-min\)/.test(lowerBtnRule),
+    '#autoGasLowerBtn must meet >= 44px touch target size via --touch-min'
+  );
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(
+    coarseMatch && /#autoGasLowerBtn\s*\{[^}]*display:\s*inline-flex/.test(coarseMatch[0]),
+    '@media (pointer: coarse) must display #autoGasLowerBtn'
+  );
+  assert.ok(
+    /applyAutoGasPref[\s\S]*?screens\.race\.classList\.toggle\('auto-gas-active',\s*autoGasEnabled\)/.test(INDEX_HTML),
+    'applyAutoGasPref must toggle auto-gas-active on #raceScreen'
+  );
+  assert.ok(
+    /applyAutoGasPref[\s\S]*?autoGasLowerBtn\.setAttribute\('aria-pressed',\s*String\(autoGasEnabled\)\)/.test(INDEX_HTML),
+    'applyAutoGasPref must sync #autoGasLowerBtn aria-pressed'
+  );
+  assert.ok(
+    /autoGasLowerBtn\.addEventListener\('pointerdown'[\s\S]*?stopPropagation\(\)/.test(INDEX_HTML) ||
+    /const isolateAutoGasPointer = \(e\) => \{ e\.stopPropagation\(\); \};[\s\S]*?autoGasLowerBtn\.addEventListener\('pointerdown', isolateAutoGasPointer\)/.test(INDEX_HTML),
+    '#autoGasLowerBtn must stopPropagation on pointerdown to prevent starting a steering drag'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture'/.test(INDEX_HTML),
+    '#gasPedal must handle lostpointercapture so coasting cannot stick on'
+  );
+
+  // 3. Behavioral VM check: holding #gasPedal in Auto-plyn overrides gasPressed to false (coasting) and releases cleanly
+  const vm = require('node:vm');
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch, 'isRaceInputActive, updateGasVisual, and clearDrivingInputs must exist');
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+  const gasSandbox = {
+    screens: { race: { classList: { active: true, contains(c) { return c === 'active' && this.active; } } } },
+    serverState: { phase: 'race' },
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: 'PLYN',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(`${gasHelpersMatch[0]}; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`, gasSandbox);
+
+  // Auto-plyn active at rest -> gasPressed true, label UBRAT PLYN
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, true, 'Auto-plyn must accelerate by default during race');
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(gasSandbox.gasPedal.textContent, 'UBRAT PLYN');
+
+  // Holding #gasPedal pointer -> gasPressed false, coasting true, label PLACHTĚNÍ
+  gasSandbox.gasPointerIds.add(7);
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Holding #gasPedal under Auto-plyn must coast (gasPressed = false)');
+  assert.equal(pedalClasses.has('coasting'), true);
+  assert.equal(gasSandbox.gasPedal.textContent, 'PLACHTĚNÍ');
+
+  // Releasing pointer -> gasPressed returns to true, coasting false
+  gasSandbox.gasPointerIds.delete(7);
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, true, 'Releasing #gasPedal under Auto-plyn must resume throttle');
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(gasSandbox.gasPedal.textContent, 'UBRAT PLYN');
+
+  // Holding via keyboard Space/Enter on focused #gasPedal -> coasts, cleared by clearDrivingInputs()
+  gasSandbox.gasButtonKeyHeld = true;
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Holding focused #gasPedal via keyboard must coast');
+  assert.equal(pedalClasses.has('coasting'), true);
+  gasSandbox.clearDrivingInputs();
+  assert.equal(gasSandbox.gasButtonKeyHeld, false);
+  assert.equal(gasSandbox.gasPressed, true, 'clearDrivingInputs during active race must release stuck coasting');
+  assert.equal(pedalClasses.has('coasting'), false);
+
+  // Disabling Auto-plyn returns manual PLYN + keyboard gas behavior
+  gasSandbox.autoGasEnabled = false;
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false);
+  assert.equal(gasSandbox.gasPedal.textContent, 'PLYN');
+  gasSandbox.keysDown.up = true;
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, true, 'Keyboard gas must remain functional when Auto-plyn is disabled');
+  assert.equal(pedalClasses.has('coasting'), false);
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
