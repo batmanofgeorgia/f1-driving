@@ -41,6 +41,8 @@ const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
+const LOBBY_RECONNECT_GRACE_MS = 30000;
+const NO_HUMAN_FINISH_SEC = 5;
 const WS_PING_INTERVAL_MS = 10000;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
@@ -475,15 +477,22 @@ function pickCarModelColor(modelId, fallbackIdx) {
 
 function createGameEngine(options) {
   const onPhaseChange = options && typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
+  const activeGraceMs = options && Number.isFinite(options.reconnectGraceMs) && options.reconnectGraceMs >= 0
+    ? options.reconnectGraceMs : RECONNECT_GRACE_MS;
+  const lobbyGraceMs = options && Number.isFinite(options.lobbyReconnectGraceMs) && options.lobbyReconnectGraceMs >= 0
+    ? options.lobbyReconnectGraceMs : LOBBY_RECONNECT_GRACE_MS;
+  const noHumanFinishSec = options && Number.isFinite(options.noHumanFinishSec) && options.noHumanFinishSec > 0
+    ? options.noHumanFinishSec : NO_HUMAN_FINISH_SEC;
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
-  let players = [], openWsList = [];
+  let players = [], spectators = [], openWsList = [];
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
-  let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
+  let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0, noHumanActiveTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
   const frozenBroadcastIds = new Set();
+  const readyPlayerIds = new Set();
 
   function resetBroadcastTracking() {
     lastBroadcastPhase = null;
@@ -511,6 +520,10 @@ function createGameEngine(options) {
       const ws = players[i].ws;
       if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
     }
+    for (let i = 0; i < spectators.length; i++) {
+      const ws = spectators[i].ws;
+      if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
+    }
   }
 
   function clearQualTimer() {
@@ -521,6 +534,68 @@ function createGameEngine(options) {
     for (const p of players) {
       if (p.reconnectTimer) { clearTimeout(p.reconnectTimer); p.reconnectTimer = null; }
     }
+    for (const s of spectators) {
+      if (s.reconnectTimer) { clearTimeout(s.reconnectTimer); s.reconnectTimer = null; }
+    }
+  }
+
+  function getReadyPlayerIds() {
+    const validIds = new Set();
+    for (const p of players) {
+      if (!p.isBot && !p.isHost) validIds.add(p.id);
+    }
+    for (const s of spectators) {
+      validIds.add(s.id);
+    }
+    const out = [];
+    for (const id of readyPlayerIds) {
+      if (validIds.has(id)) out.push(id);
+      else readyPlayerIds.delete(id);
+    }
+    return out;
+  }
+
+  function buildReadyStatePayload() {
+    const readyIds = getReadyPlayerIds();
+    const totalGuests = players.filter(p => !p.isBot && !p.isHost).length + spectators.length;
+    return { type: 'readyState', readyIds, readyCount: readyIds.length, totalGuests };
+  }
+
+  function broadcastReadyState() {
+    broadcast(buildReadyStatePayload());
+  }
+
+  function promoteSpectators() {
+    if (spectators.length === 0) return false;
+    let promotedAny = false;
+    const remaining = [];
+    for (const s of spectators) {
+      const humanCount = players.filter(p => !p.isBot).length;
+      if (humanCount >= 8) {
+        remaining.push(s);
+        continue;
+      }
+      s.isSpectator = false;
+      s.isHost = humanCount === 0;
+      s.car = null;
+      players.push(s);
+      promotedAny = true;
+      sendTo(s.ws, {
+        type: 'welcome', id: s.id, isHost: s.isHost, color: s.color,
+        carModel: s.carModel || 'f1', name: s.name, sessionToken: s.sessionToken, promoted: true
+      });
+      if (trackData) {
+        sendTo(s.ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+      }
+    }
+    spectators = remaining;
+    if (promotedAny) {
+      const totalHumans = players.filter(p => !p.isBot).length;
+      if (totalHumans + botCountTarget > 8) botCountTarget = Math.max(0, 8 - totalHumans);
+      syncBots();
+      refreshOpenWs();
+    }
+    return promotedAny;
   }
 
   function ensureSpatial() {
@@ -704,8 +779,9 @@ function createGameEngine(options) {
       ordered = gridOrder.map(id => byId.get(id)).filter(Boolean);
       for (const p of players) if (!ordered.includes(p)) ordered.push(p);
     }
-    countdownT = COUNTDOWN_DURATION; raceTime = 0; currentEliminationLap = 1;
+    countdownT = COUNTDOWN_DURATION; raceTime = 0; noHumanActiveTime = 0; currentEliminationLap = 1;
     explosionOrderCounter = 0; eliminationOrderCounter = 0; lastResults = [];
+    readyPlayerIds.clear();
     resetBroadcastTracking();
 
     ordered.forEach((p, idx) => {
@@ -778,8 +854,10 @@ function createGameEngine(options) {
       };
     });
     isQualifyingRace = false; qualifyingOrder = null;
+    readyPlayerIds.clear();
+    const readyPayload = buildReadyStatePayload();
     broadcastState();
-    broadcast({ type: 'finish', mode: gameMode, results: lastResults });
+    broadcast({ type: 'finish', mode: gameMode, results: lastResults, readyIds: readyPayload.readyIds, readyCount: readyPayload.readyCount, totalGuests: readyPayload.totalGuests });
     broadcastLobby();
   }
 
@@ -924,13 +1002,18 @@ function createGameEngine(options) {
 
     raceTime += DT;
     if (isQualifyingRace && raceTime > 75) { finishQualifying(); return; }
-    if (!isQualifyingRace && raceTime > 120) {
+    if (!isQualifyingRace) {
       let anyHuman = false;
       for (let i = 0; i < players.length; i++) {
         const p = players[i];
         if (!p.isBot && isCarActive(p.car)) { anyHuman = true; break; }
       }
-      if (!anyHuman) { finishRace(); return; }
+      if (!anyHuman) {
+        noHumanActiveTime += DT;
+        if (noHumanActiveTime >= noHumanFinishSec || raceTime > 120) { finishRace(); return; }
+      } else {
+        noHumanActiveTime = 0;
+      }
     }
 
     const speedScale = SPEED_SCALES[gameSpeed] || 1.0;
@@ -1229,18 +1312,36 @@ function createGameEngine(options) {
   function removeDisconnectedPlayer(targetPlayer) {
     if (!targetPlayer) return;
     if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
+    readyPlayerIds.delete(targetPlayer.id);
+    if (targetPlayer.isSpectator) {
+      spectators = spectators.filter(s => s.id !== targetPlayer.id);
+      refreshOpenWs();
+      if (gamePhase === 'finish') broadcastReadyState();
+      return;
+    }
     const wasHost = targetPlayer.isHost;
     players = players.filter(p => p.id !== targetPlayer.id);
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
-      clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
-      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null;
+      clearQualTimer();
+      isQualifyingRace = false; qualifyingOrder = null;
+      if (spectators.length > 0) {
+        players = [];
+        setGamePhase('lobby');
+        promoteSpectators();
+        broadcastLobby();
+        return;
+      }
+      clearAllReconnectTimers(); players = []; spectators = []; openWsList.length = 0;
+      readyPlayerIds.clear();
+      setGamePhase('lobby');
       return;
     }
     if (wasHost) {
       for (const p of players) p.isHost = false;
       const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
       newHost.isHost = true;
+      readyPlayerIds.delete(newHost.id);
       sendTo(newHost.ws, {
         type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
         carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
@@ -1252,6 +1353,7 @@ function createGameEngine(options) {
       updateCarRankings();
       checkRaceEndConditions();
     }
+    if (gamePhase === 'finish') broadcastReadyState();
     broadcastLobby();
   }
 
@@ -1293,8 +1395,30 @@ function createGameEngine(options) {
       if (msg.type === 'reconnect' && typeof msg.sessionToken === 'string') {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
-        if (!existing) {
+        const existingSpec = !existing ? spectators.find(s => s.sessionToken === msg.sessionToken) : null;
+        if (!existing && !existingSpec) {
           sendTo(ws, { type: 'error', message: 'Relace vypršela. Připojte se znovu.' });
+          return;
+        }
+        if (existingSpec) {
+          if (existingSpec.reconnectTimer) { clearTimeout(existingSpec.reconnectTimer); existingSpec.reconnectTimer = null; }
+          existingSpec.ws = ws;
+          existingSpec.disconnectedAt = null;
+          joinedPlayer = existingSpec;
+          refreshOpenWs();
+          sendTo(ws, {
+            type: 'spectate', id: existingSpec.id, color: existingSpec.color,
+            carModel: existingSpec.carModel || 'f1', name: existingSpec.name,
+            sessionToken: existingSpec.sessionToken, phase: gamePhase, reconnected: true
+          });
+          if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
+          sendTo(ws, buildRaceMetaPayload());
+          if (gamePhase === 'countdown' || gamePhase === 'race') {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          } else if (gamePhase === 'finish') {
+            const rp = buildReadyStatePayload();
+            sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, readyIds: rp.readyIds, readyCount: rp.readyCount, totalGuests: rp.totalGuests });
+          }
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
@@ -1306,30 +1430,60 @@ function createGameEngine(options) {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
           if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          if (gamePhase === 'finish') {
+            const rp = buildReadyStatePayload();
+            sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, readyIds: rp.readyIds, readyCount: rp.readyCount, totalGuests: rp.totalGuests });
+          }
         }
         return;
       }
 
       if (msg.type === 'join') {
         if (joinedPlayer) return;
-        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkejte prosím na další hru.' }); return; }
         const humanPlayers = players.filter(p => !p.isBot);
-        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
+        const totalHumans = humanPlayers.length + spectators.length;
+        if (totalHumans >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
-        const usedModels = new Set(humanPlayers.map(p => p.carModel));
-        const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
-        const color = pickCarModelColor(carModel, humanPlayers.length);
+        const usedModels = new Set(humanPlayers.concat(spectators).map(p => p.carModel));
+        const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[totalHumans % CAR_MODELS.length]).id;
+        const color = pickCarModelColor(carModel, totalHumans);
         const sessionToken = crypto.randomBytes(16).toString('hex');
+
+        if (gamePhase !== 'lobby') {
+          const spec = {
+            id: nextPlayerId++, name: cleanName, color, carModel, isHost: false,
+            isBot: false, isSpectator: true, ws, car: null, inputHeading: 0, inputGas: false,
+            sessionToken, reconnectTimer: null, disconnectedAt: null
+          };
+          spectators.push(spec);
+          joinedPlayer = spec;
+          refreshOpenWs();
+          sendTo(ws, {
+            type: 'spectate', id: spec.id, color: spec.color,
+            carModel: spec.carModel, name: spec.name, sessionToken, phase: gamePhase
+          });
+          if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+          sendTo(ws, buildRaceMetaPayload());
+          if (gamePhase === 'countdown' || gamePhase === 'race') {
+            if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          } else if (gamePhase === 'finish') {
+            const rp = buildReadyStatePayload();
+            sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, readyIds: rp.readyIds, readyCount: rp.readyCount, totalGuests: rp.totalGuests });
+            broadcastReadyState();
+          }
+          return;
+        }
+
         joinedPlayer = {
           id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
-          isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
+          isBot: false, isSpectator: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
         players.push(joinedPlayer);
@@ -1345,6 +1499,21 @@ function createGameEngine(options) {
       }
 
       if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíte připojit do lobby.' }); return; }
+      if (msg.type === 'leave') {
+        const target = joinedPlayer;
+        joinedPlayer = null;
+        removeDisconnectedPlayer(target);
+        sendTo(ws, { type: 'left' });
+        return;
+      }
+      if (msg.type === 'ready' && gamePhase === 'finish' && !joinedPlayer.isHost) {
+        const nextReady = typeof msg.ready === 'boolean' ? msg.ready : !readyPlayerIds.has(joinedPlayer.id);
+        if (nextReady) readyPlayerIds.add(joinedPlayer.id);
+        else readyPlayerIds.delete(joinedPlayer.id);
+        broadcastReadyState();
+        return;
+      }
+      if (joinedPlayer.isSpectator) return;
       if (msg.type === 'input') {
         if (typeof msg.heading === 'number' && Number.isFinite(msg.heading)) joinedPlayer.inputHeading = normalizeAngle(msg.heading);
         joinedPlayer.inputGas = Boolean(msg.gas);
@@ -1359,7 +1528,23 @@ function createGameEngine(options) {
       }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null;
+        readyPlayerIds.clear();
+        promoteSpectators();
+        syncBots(); broadcastLobby();
+        return;
+      }
+      if (msg.type === 'rematch' && gamePhase === 'finish') {
+        clearQualTimer();
+        readyPlayerIds.clear();
+        promoteSpectators();
+        syncBots();
+        if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
+        if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
+        if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
+        isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
+        qualifyingOrder = null; setGamePhase('countdown');
+        setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1415,20 +1600,21 @@ function createGameEngine(options) {
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
-      if (inActiveRace) {
-        joinedPlayer.ws = null;
-        joinedPlayer.inputGas = false;
-        joinedPlayer.disconnectedAt = Date.now();
-        refreshOpenWs();
-        const target = joinedPlayer;
-        target.reconnectTimer = setTimeout(() => {
-          target.reconnectTimer = null;
-          if (!target.ws) removeDisconnectedPlayer(target);
-        }, RECONNECT_GRACE_MS);
-        target.reconnectTimer.unref();
-      } else {
-        removeDisconnectedPlayer(joinedPlayer);
+      const graceMs = inActiveRace ? activeGraceMs : lobbyGraceMs;
+      joinedPlayer.ws = null;
+      joinedPlayer.inputGas = false;
+      joinedPlayer.disconnectedAt = Date.now();
+      refreshOpenWs();
+      const target = joinedPlayer;
+      if (graceMs <= 0) {
+        removeDisconnectedPlayer(target);
+        return;
       }
+      target.reconnectTimer = setTimeout(() => {
+        target.reconnectTimer = null;
+        if (!target.ws) removeDisconnectedPlayer(target);
+      }, graceMs);
+      target.reconnectTimer.unref();
     });
   }
 
@@ -1438,8 +1624,9 @@ function createGameEngine(options) {
     clearAllReconnectTimers,
     getPhase: () => gamePhase,
     getState: () => ({
-      worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults
+      worldW, worldH, players, spectators, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, noHumanActiveTime,
+      currentEliminationLap, lastResults, readyPlayerIds: getReadyPlayerIds()
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
@@ -1701,7 +1888,7 @@ function isWebSocketOriginAllowed(req, allowedOrigins) {
   return parsedOrigin.host.toLowerCase() === expectedHostUrl.host.toLowerCase();
 }
 
-function createAppServer(customHtmlPaths, customEnv) {
+function createAppServer(customHtmlPaths, customEnv, engineOptions) {
   const env = customEnv || process.env;
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   let closed = false;
@@ -1737,7 +1924,7 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
   }
 
-  const engine = createGameEngine({ onPhaseChange: syncGameTimers });
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers, ...(engineOptions || {}) });
   const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
@@ -1990,7 +2177,7 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, NO_HUMAN_FINISH_SEC, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,

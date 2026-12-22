@@ -13,7 +13,7 @@
     main { width: 100%; height: 100%; height: 100dvh; position: relative; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     .btn, .tab-btn, .seg-btn, .car-card, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn { touch-action: manipulation; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn { touch-action: manipulation; }
     :root {
       --wheel-size: clamp(110px, 38vw, 160px);
       --wheel-left: calc(clamp(10px, 4vw, 52px) + env(safe-area-inset-left, 0px));
@@ -34,6 +34,7 @@
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
     #lobbyScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #finishScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -43,7 +44,7 @@
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; padding: 10px 13px; font-size: 15.5px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]:focus { border-color: #e11d2e; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
@@ -107,13 +108,28 @@
     .draw-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
+    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(166px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px; padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 8px; padding: 0 10px; min-height: 44px; min-width: 44px; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; }
+    .hud-exit-btn { background: rgba(153, 27, 27, 0.92); border: 1px solid #f87171; color: #ffffff; border-radius: 8px; padding: 0 11px; min-height: 44px; min-width: 44px; font-size: 12px; font-weight: 800; cursor: pointer; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; transition: background-color 0.12s ease, border-color 0.12s ease; }
+    .hud-exit-btn.confirming { background: #dc2626; border-color: #f5c518; color: #fef08a; box-shadow: 0 0 10px rgba(245, 197, 24, 0.45); }
+    .hud-spectate-banner { background: rgba(9, 13, 22, 0.90); border: 1.5px solid #f5c518; border-radius: 10px; padding: 8px 12px; color: #f8fafc; pointer-events: auto; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); max-width: 100%; }
+    .hud-spectate-title { font-size: 13px; font-weight: 800; color: #ffffff; line-height: 1.25; }
+    .hud-spectate-sub { font-size: 11.5px; font-weight: 600; color: #cbd5e1; margin-top: 2px; line-height: 1.25; }
+    #raceScreen.spectating #steeringWheel,
+    #raceScreen.spectating #steeringZone,
+    #raceScreen.spectating #gasPedal,
+    #raceScreen.spectating .hud-driver-only { display: none !important; }
+    .session-reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 55; background: rgba(153, 27, 27, 0.95); border: 1.5px solid #f5c518; color: #fef08a; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.7); display: none; text-align: center; max-width: calc(100vw - 24px); pointer-events: none; }
+    .finish-action-bar { flex-direction: column; gap: 8px; }
+    .finish-action-row { display: flex; gap: 8px; width: 100%; }
+    .finish-ready-badge { align-self: center; background: #090d16; border: 1px solid #f5c518; color: #fde047; border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 800; }
+    .finish-ready-badge.all-ready { border-color: #22c55e; color: #86efac; }
+    .btn.ready-active { background: var(--btn-green-bg); border-color: #86efac; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -124,7 +140,9 @@
     .seg-btn:focus-visible,
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
+    .hud-exit-btn:focus-visible,
     #soundToggleBtn:focus-visible,
+    #raceExitBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -386,17 +404,21 @@
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
     <div class="hud-top">
       <div class="hud-bar">
-        <span id="hudPos">P1/2</span>
-        <span class="hud-sep" aria-hidden="true"></span>
+        <span id="hudPos" class="hud-driver-only">P1/2</span>
+        <span class="hud-sep hud-driver-only" aria-hidden="true"></span>
         <span id="hudLap">Kolo 1/3</span>
-        <span class="hud-sep" aria-hidden="true"></span>
-        <span id="hudLapTime">0:00.0</span>
-        <span class="hud-sep" aria-hidden="true"></span>
-        <span class="hud-speed-wrap">
+        <span class="hud-sep hud-driver-only" aria-hidden="true"></span>
+        <span id="hudLapTime" class="hud-driver-only">0:00.0</span>
+        <span class="hud-sep hud-driver-only" aria-hidden="true"></span>
+        <span class="hud-speed-wrap hud-driver-only">
           <span id="hudSpeed">0 km/h</span>
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
+        <button id="raceExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;">Opustit</button>
+      </div>
+      <div id="spectateBanner" class="hud-spectate-banner" style="display:none;">
+        <div class="hud-spectate-title">Sleduješ závod · Další hra automaticky</div>
       </div>
       <div class="hud-alerts">
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
@@ -449,10 +471,21 @@
       <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <div id="resultsList" class="results-list"></div>
-      <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
-      <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+      <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele…</div>
+      <footer id="finishActionBar" class="sticky-footer finish-action-bar">
+        <div id="finishReadyBadge" class="finish-ready-badge" style="display:none;">Připraveno: 0/0</div>
+        <div id="finishHostActions" class="finish-action-row" style="display:none;">
+          <button id="rematchBtn" type="button" class="btn btn-green">Znovu závod</button>
+          <button id="backToLobbyBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
+        </div>
+        <div id="finishGuestActions" class="finish-action-row" style="display:none;">
+          <button id="readyNextBtn" type="button" class="btn btn-blue" aria-pressed="false">Připraven na další</button>
+          <button id="finishLeaveBtn" type="button" class="btn">Opustit hru</button>
+        </div>
+      </footer>
     </div>
   </section>
+  <div id="sessionReconnectBanner" class="session-reconnect-banner">Spojení přerušeno — obnovuji relaci…</div>
   </main>
 
   <dialog id="qrModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
@@ -591,7 +624,7 @@
           : $('inviteBtn')),
         draw: () => screens.draw.querySelector('.preset-track-btn'),
         race: () => screens.race,
-        finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
+        finish: () => (isHost && isElementFocusable(rematchBtn) ? rematchBtn : (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle')))
       };
       function showScreen(name, focusTarget) {
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
@@ -600,6 +633,7 @@
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
+          if (typeof resetHostExitConfirm === 'function') resetHostExitConfirm();
           camLookX = 0; camLookY = 0; camTrackedCarId = null;
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
@@ -620,10 +654,22 @@
         if (target) target.focus();
       }
 
+      const SESSION_TOKEN_KEY = 'f1DrivingSessionTokenV11';
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
+      let ws = null, myId = null, isHost = false, isSpectating = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
+      let explicitLeavePending = false, myReady = false, isQualifyingFinish = false, finishReadyCount = 0, finishTotalGuests = 0;
+      let hostExitConfirming = false, hostExitConfirmTimer = null;
       let reconnectTimer = null, reconnectAttempts = 0;
+      try { sessionToken = sessionStorage.getItem(SESSION_TOKEN_KEY) || null; } catch {}
+      function saveSessionToken(tok) {
+        sessionToken = tok || null;
+        try {
+          if (sessionToken) sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
+          else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        } catch {}
+      }
+      function clearSessionToken() { saveSessionToken(null); }
       let trackData = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -689,7 +735,10 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), rematchBtn = $('rematchBtn'), readyNextBtn = $('readyNextBtn'), finishLeaveBtn = $('finishLeaveBtn');
+      const finishHostActions = $('finishHostActions'), finishGuestActions = $('finishGuestActions'), finishReadyBadge = $('finishReadyBadge');
+      const finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), raceExitBtn = $('raceExitBtn');
+      const spectateBanner = $('spectateBanner'), sessionReconnectBanner = $('sessionReconnectBanner');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -1387,6 +1436,92 @@
       });
 
       // WebSocket + Auto-Reconnect
+      function setJoinButtonLoading(loading) {
+        if (!joinBtn) return;
+        joinBtn.disabled = Boolean(loading);
+        joinBtn.textContent = loading ? 'Připojování…' : 'Připojit se do lobby';
+        if (loading) joinBtn.setAttribute('aria-busy', 'true');
+        else joinBtn.removeAttribute('aria-busy');
+      }
+      function resetHostExitConfirm() {
+        hostExitConfirming = false;
+        if (hostExitConfirmTimer) { clearTimeout(hostExitConfirmTimer); hostExitConfirmTimer = null; }
+        if (raceExitBtn) raceExitBtn.classList.remove('confirming');
+        updateRaceExitBtn();
+      }
+      function updateRaceExitBtn() {
+        if (!raceExitBtn) return;
+        if (isHost && !isSpectating) {
+          raceExitBtn.textContent = hostExitConfirming ? 'Potvrdit?' : 'Ukončit';
+          raceExitBtn.setAttribute('aria-label', hostExitConfirming ? 'Potvrdit ukončení závodu a návrat do lobby' : 'Ukončit závod a vrátit se do lobby');
+        } else {
+          raceExitBtn.textContent = 'Opustit';
+          raceExitBtn.setAttribute('aria-label', 'Opustit hru');
+        }
+      }
+      function setSpectatingMode(active) {
+        isSpectating = Boolean(active);
+        if (screens.race) screens.race.classList.toggle('spectating', isSpectating);
+        if (spectateBanner) spectateBanner.style.display = isSpectating ? 'block' : 'none';
+        if (isSpectating) {
+          clearDrivingInputs();
+          updateEngineSound(0, false, false);
+        }
+        updateRaceExitBtn();
+      }
+      function hideReconnectBanners() {
+        $('hudReconnect').style.display = 'none';
+        if (sessionReconnectBanner) sessionReconnectBanner.style.display = 'none';
+        announceStatus('', 'assertive', { key: 'hudReconnect' });
+      }
+      function updateFinishActionBar() {
+        const showHost = isHost && !isSpectating;
+        if (finishHostActions) finishHostActions.style.display = showHost ? 'flex' : 'none';
+        if (finishGuestActions) finishGuestActions.style.display = showHost ? 'none' : 'flex';
+        if (rematchBtn) rematchBtn.style.display = (showHost && !isQualifyingFinish) ? 'inline-flex' : 'none';
+        if (backToLobbyBtn) backToLobbyBtn.style.display = showHost ? 'inline-flex' : 'none';
+        if (readyNextBtn) {
+          readyNextBtn.style.display = (!showHost && !isQualifyingFinish) ? 'inline-flex' : 'none';
+          readyNextBtn.classList.toggle('ready-active', myReady);
+          readyNextBtn.setAttribute('aria-pressed', String(myReady));
+          readyNextBtn.textContent = myReady ? 'Připraven ✓' : 'Připraven na další';
+        }
+        if (finishLeaveBtn) finishLeaveBtn.style.display = !showHost ? 'inline-flex' : 'none';
+        if (finishReadyBadge) {
+          const showBadge = showHost && !isQualifyingFinish && finishTotalGuests > 0;
+          finishReadyBadge.style.display = showBadge ? 'inline-block' : 'none';
+          finishReadyBadge.textContent = `Připraveno: ${finishReadyCount}/${finishTotalGuests}`;
+          finishReadyBadge.classList.toggle('all-ready', finishTotalGuests > 0 && finishReadyCount >= finishTotalGuests);
+        }
+        if (finishGuestWait) {
+          finishGuestWait.style.display = (!showHost && isQualifyingFinish) ? 'block' : 'none';
+        }
+      }
+      function leaveGame() {
+        explicitLeavePending = true;
+        clearTimeout(reconnectTimer);
+        resetHostExitConfirm();
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try { ws.send(JSON.stringify({ type: 'leave' })); } catch {}
+        }
+        const prevWs = ws;
+        ws = null;
+        if (prevWs && (prevWs.readyState === WebSocket.OPEN || prevWs.readyState === WebSocket.CONNECTING)) {
+          try { prevWs.close(); } catch {}
+        }
+        myId = null; isHost = false; myReady = false; finishReadyCount = 0; finishTotalGuests = 0;
+        clearSessionToken();
+        setSpectatingMode(false);
+        lobbyState.biome = null; raceMeta.biome = null;
+        knownCars.clear(); lastStateQual = null; serverState = null;
+        updateEngineSound(0, false, false); updateRainSound('sunny', false);
+        hideReconnectBanners();
+        setJoinButtonLoading(false);
+        showBannerError(joinError, '');
+        showScreen('join');
+        explicitLeavePending = false;
+      }
+
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
       function openSocket(isReconnect) {
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
@@ -1394,8 +1529,7 @@
         ws = sock;
         sock.addEventListener('open', () => {
           reconnectAttempts = 0;
-          $('hudReconnect').style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudReconnect' });
+          hideReconnectBanners();
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -1406,32 +1540,57 @@
         sock.addEventListener('message', (ev) => { try { handleServerMessage(JSON.parse(ev.data)); } catch {} });
         sock.addEventListener('close', () => {
           if (ws !== sock) return;
-          const inRace = screens.race.classList.contains('active') && sessionToken && myId !== null;
-          if (inRace && reconnectAttempts < 10) {
+          if (explicitLeavePending) {
+            explicitLeavePending = false;
+            setJoinButtonLoading(false);
+            return;
+          }
+          const inActiveSession = Boolean(sessionToken && (myId !== null || isSpectating) && !screens.join.classList.contains('active'));
+          if (inActiveSession && reconnectAttempts < 20) {
             reconnectAttempts++;
             const reconnectEl = $('hudReconnect');
-            reconnectEl.style.display = 'block';
+            if (screens.race.classList.contains('active')) {
+              reconnectEl.style.display = 'block';
+              if (sessionReconnectBanner) sessionReconnectBanner.style.display = 'none';
+            } else {
+              reconnectEl.style.display = 'none';
+              if (sessionReconnectBanner) sessionReconnectBanner.style.display = 'block';
+            }
             announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
             clearTimeout(reconnectTimer);
             reconnectTimer = setTimeout(() => openSocket(true), 1200);
-          } else if (myId !== null) {
-            myId = null; sessionToken = null;
+          } else if (myId !== null || isSpectating) {
+            myId = null; isHost = false; myReady = false; finishReadyCount = 0; finishTotalGuests = 0;
+            clearSessionToken();
+            setSpectatingMode(false);
             lobbyState.biome = null; raceMeta.biome = null;
-            knownCars.clear(); lastStateQual = null;
-            $('hudReconnect').style.display = 'none';
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
+            knownCars.clear(); lastStateQual = null; serverState = null;
+            hideReconnectBanners();
+            setJoinButtonLoading(false);
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
+          } else {
+            setJoinButtonLoading(false);
           }
         });
         sock.addEventListener('error', () => {
-          if (!screens.race.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          if (screens.join.classList.contains('active')) {
+            setJoinButtonLoading(false);
+            showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          }
         });
       }
       function connectAndJoin() {
+        if (joinBtn.disabled) return;
         showBannerError(joinError, '');
         clearTimeout(reconnectTimer);
-        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+        explicitLeavePending = false;
+        setJoinButtonLoading(true);
+        const prevWs = ws;
+        ws = null;
+        if (prevWs && (prevWs.readyState === WebSocket.OPEN || prevWs.readyState === WebSocket.CONNECTING)) {
+          try { prevWs.close(); } catch {}
+        }
         saveProfilePrefs();
         openSocket(false);
       }
@@ -1507,13 +1666,46 @@
 
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
+          setJoinButtonLoading(false);
+          hideReconnectBanners();
+          setSpectatingMode(false);
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
-          if (msg.sessionToken) sessionToken = msg.sessionToken;
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           updateLobbyUI();
+          updateRaceExitBtn();
+          updateFinishActionBar();
           if (screens.join.classList.contains('active')) showScreen('lobby');
+        } else if (msg.type === 'spectate') {
+          setJoinButtonLoading(false);
+          hideReconnectBanners();
+          myId = msg.id; isHost = false; myColor = msg.color || '#e11d2e';
+          if (msg.carModel) myCarModel = msg.carModel;
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setSpectatingMode(true);
+          updateFinishActionBar();
+          if (msg.phase === 'countdown' || msg.phase === 'race' || msg.phase === 'qualPause') {
+            showScreen('race');
+          }
+        } else if (msg.type === 'readyState') {
+          const ids = Array.isArray(msg.readyIds) ? msg.readyIds : [];
+          finishReadyCount = typeof msg.readyCount === 'number' ? msg.readyCount : ids.length;
+          finishTotalGuests = typeof msg.totalGuests === 'number' ? msg.totalGuests : 0;
+          myReady = myId !== null && ids.includes(myId);
+          updateFinishActionBar();
         } else if (msg.type === 'error') {
-          const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
+          setJoinButtonLoading(false);
+          if (typeof msg.message === 'string' && msg.message.includes('Relace vypršela')) {
+            clearTimeout(reconnectTimer);
+            myId = null; isHost = false; myReady = false; finishReadyCount = 0; finishTotalGuests = 0;
+            clearSessionToken();
+            setSpectatingMode(false);
+            hideReconnectBanners();
+            showScreen('join');
+            showBannerError(joinError, msg.message);
+            return;
+          }
+          const target = (myId === null && !isSpectating) ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
         } else if (msg.type === 'raceMeta') {
           raceMeta.mode = msg.mode || lobbyState.mode;
@@ -1551,7 +1743,13 @@
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
           updateLobbyUI();
-          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) showScreen('lobby');
+          updateRaceExitBtn();
+          updateFinishActionBar();
+          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) {
+            myReady = false;
+            setSpectatingMode(false);
+            showScreen('lobby');
+          }
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
@@ -1561,7 +1759,7 @@
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
-          if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          if (screens.draw.classList.contains('active') && !msg.reconnected) showScreen('lobby', openDrawBtn);
         } else if (msg.type === 'trackError') {
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'state') {
@@ -1658,17 +1856,26 @@
           }
           updateHUD();
         } else if (msg.type === 'qualFinish') {
+          isQualifyingFinish = true;
+          myReady = false;
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           $('qualNote').style.display = 'block';
           renderResultsList(msg.results || [], true);
+          updateFinishActionBar();
           showScreen('finish');
         } else if (msg.type === 'finish') {
+          isQualifyingFinish = false;
+          const ids = Array.isArray(msg.readyIds) ? msg.readyIds : [];
+          finishReadyCount = typeof msg.readyCount === 'number' ? msg.readyCount : ids.length;
+          finishTotalGuests = typeof msg.totalGuests === 'number' ? msg.totalGuests : 0;
+          myReady = myId !== null && ids.includes(myId);
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
           renderResultsList(msg.results || [], false);
+          updateFinishActionBar();
           showScreen('finish');
         }
       }
@@ -1771,8 +1978,7 @@
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
-        backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-        finishGuestWait.style.display = isHost ? 'none' : 'block';
+        updateFinishActionBar();
       }
 
       const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
@@ -1812,6 +2018,31 @@
       openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); showScreen('draw'); renderDrawCanvas(); } });
       startRaceBtn.addEventListener('click', () => { if (isHost) { ensureAudio(); sendMsg({ type: 'start' }); } });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
+      rematchBtn.addEventListener('click', () => { if (isHost) { ensureAudio(); sendMsg({ type: 'rematch' }); } });
+      readyNextBtn.addEventListener('click', () => {
+        if (isHost && !isSpectating) return;
+        myReady = !myReady;
+        updateFinishActionBar();
+        sendMsg({ type: 'ready', ready: myReady });
+      });
+      finishLeaveBtn.addEventListener('click', () => { leaveGame(); });
+      raceExitBtn.addEventListener('click', () => {
+        raceExitBtn.blur();
+        if (isHost && !isSpectating) {
+          if (!hostExitConfirming) {
+            hostExitConfirming = true;
+            raceExitBtn.classList.add('confirming');
+            updateRaceExitBtn();
+            clearTimeout(hostExitConfirmTimer);
+            hostExitConfirmTimer = setTimeout(() => resetHostExitConfirm(), 3500);
+          } else {
+            resetHostExitConfirm();
+            sendMsg({ type: 'toLobby' });
+          }
+        } else {
+          leaveGame();
+        }
+      });
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
@@ -2398,7 +2629,7 @@
         if (!screens.race.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' ')) return;
+        if ((document.activeElement === soundToggleBtn || document.activeElement === raceExitBtn) && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -2409,7 +2640,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !(document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === raceExitBtn) && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
@@ -2420,6 +2651,7 @@
       document.addEventListener('visibilitychange', () => { if (document.hidden) clearDrivingInputs(); });
 
       setInterval(() => {
+        if (isSpectating) return;
         if (!serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
         const now = performance.now();
         const changed = lastSentHeading === null || Math.abs(steeringHeading - lastSentHeading) > 0.008 || gasPressed !== lastSentGas;
@@ -2450,7 +2682,7 @@
         const hudNow = performance.now();
         if (hudNow - lastHudUpdate < 100) return;
         lastHudUpdate = hudNow;
-        const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
+        const cars = serverState.cars, myCar = isSpectating ? (cars.find(c => c.rank === 1) || cars[0]) : (cars.find(c => c.id === myId) || cars[0]);
         if (!myCar) return;
 
         hudPos.textContent = `P${myCar.rank}/${Math.max(2, cars.length)}`;
@@ -2464,15 +2696,15 @@
         hudSpeed.textContent = `${myCar.speedKmh} km/h`;
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
         const hudSlipEl = $('hudSlipBadge');
-        const showSlip = Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
+        const showSlip = !isSpectating && Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
         hudSlipEl.style.display = showSlip ? 'block' : 'none';
         announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
-        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
+        const showOffLap = !isSpectating && (raceMeta.mode || lobbyState.mode) === 'explosion';
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
         if (showOffLap) hudOffLap.textContent = `Mimo trať: ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 
-        const isOffNow = Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
+        const isOffNow = !isSpectating && Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff && hudNow - lastOffHapticAt > 700) { vibrate(15); lastOffHapticAt = hudNow; }
         wasMyCarOff = isOffNow;
 
@@ -2480,7 +2712,7 @@
         const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} j.` : 'MIMO TRAŤ';
         if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
         announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
-        if (myCar.exploded || myCar.eliminated) {
+        if (!isSpectating && (myCar.exploded || myCar.eliminated)) {
           const nextExplodedText = myCar.exploded ? 'VYBOUCHL JSI — sleduješ mapu' : 'VYŘAZEN — sleduješ mapu';
           if (hudExplodedWarn.textContent !== nextExplodedText) hudExplodedWarn.textContent = nextExplodedText;
           hudExplodedWarn.style.display = 'block';
@@ -2492,7 +2724,7 @@
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
         updateLeaderboard();
-        updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        updateEngineSound(myCar.speedKmh, gasPressed, !isSpectating && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         updateRainSound(activeWeather, serverState.phase === 'countdown' || serverState.phase === 'race');
 
         if (serverState.phase === 'countdown') {
@@ -2958,7 +3190,7 @@
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
         const myMapCar = renderCars.get(myId);
-        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const fogMinimap = !isSpectating && (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
         for (const car of renderCars.values()) {
           if (fogMinimap && car.id !== myId) continue;
           ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
@@ -3066,8 +3298,8 @@
           ctx.fillStyle = activeBiome === 'desert' ? '#291d11' : activeBiome === 'monaco' ? '#082f49' : (activeWeather === 'rain' ? '#0b1911' : '#142f18');
           ctx.fillRect(0, 0, cw, ch);
 
-          const myFocusCar = renderCars.get(myId);
-          const isDeadSpectator = Boolean(myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded));
+          const myFocusCar = isSpectating ? null : renderCars.get(myId);
+          const isDeadSpectator = isSpectating || Boolean(myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded));
           const focusCar = isDeadSpectator ? null : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
           let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
 

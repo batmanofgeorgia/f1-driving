@@ -113,7 +113,7 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
   const adversarialNames = ['', '   ', 'Hráč', '[BOT] Verstappen', '[BOT] Hamilton', '🏎️🔥ČeskýJezdec1234567890Extra', 'Alfa'];
 
   for (let run = 0; run < 40; run++) {
-    const eng = srv.createGameEngine();
+    const eng = srv.createGameEngine({ lobbyReconnectGraceMs: 0 });
     const clients = [];
     for (let step = 0; step < 60; step++) {
       const op = rng.int(0, 5);
@@ -209,7 +209,7 @@ test('PROP-03 [v5/v7]: Start grids (1..8 cars, normal & qualifying) spawn on-roa
 // PROP-04 (v5): Elimination mode victim schedule terminates with unique winner for all N in [2..8]
 test('PROP-04 [v5]: Elimination mode terminates cleanly with deterministic 1..N ranks across all grid sizes 2..8', () => {
   const rng = makeRng(404);
-  const eng = srv.createGameEngine();
+  const eng = srv.createGameEngine({ noHumanFinishSec: 120 });
   const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
 
   for (let n = 2; n <= 8; n++) {
@@ -553,7 +553,7 @@ test('PROP-17 [v10]: compareCars is strictly transitive on 3,000 random triples 
 
 // PROP-18: Live TCP/WebSocket multiplayer integration test
 test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track draw, start, state broadcast, and lobby reset', async () => {
-  const app = srv.createAppServer();
+  const app = srv.createAppServer(null, null, { lobbyReconnectGraceMs: 50 });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port;
 
@@ -3684,3 +3684,153 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27: Unified session grace (lobby/finish 30s, race 15s), live mid-race spectate mode,
+// 5-second stalled-race finish, explicit leave, finish ready toggle, and host rematch
+test('PROP-27 [session/spectate/controls]: Universal reconnect grace, live spectate & auto-promotion, 5s no-human finish, leave, ready & rematch', async () => {
+  assert.equal(srv.RECONNECT_GRACE_MS, 15000);
+  assert.equal(srv.LOBBY_RECONNECT_GRACE_MS, 30000);
+  assert.equal(srv.NO_HUMAN_FINISH_SEC, 5);
+
+  // 1. Stalled-race safeguard: finishes within 5 seconds once zero active human cars remain
+  {
+    const rng = makeRng(2701);
+    const eng = srv.createGameEngine();
+    const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const p0 = { id: 1, name: 'Host', color: srv.PLAYER_COLORS[0], isHost: true, isBot: false, ws: null, car: null, inputHeading: 0, inputGas: false };
+    eng.setConfig({ trackData: track, gameMode: 'explosion', gameSpeed: 'normal', botCountTarget: 2, botDifficulty: 'medium', players: [p0], gamePhase: 'race', countdownT: 0 });
+    eng.syncBots();
+    eng.setupRaceStart(null);
+    p0.car.exploded = true; // Zero active human cars; 2 bots still driving
+    let ticks = 0;
+    while (eng.getPhase() === 'race' && ticks < 400) {
+      eng.stepPhysics();
+      ticks++;
+    }
+    assert.equal(eng.getPhase(), 'finish', 'Race with zero active human cars must finish automatically');
+    assert.ok(ticks <= 305, `Race must finish within ~5s (300 ticks), took ${ticks} ticks`);
+  }
+
+  // 2. Live E2E: lobby reconnect grace preserves host, mid-race spectate + 8-cap + promotion, leave, ready, rematch
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2500) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  const openSockets = [];
+  const trackClient = async () => { const c = await connectWs(); openSockets.push(c.ws); return c; };
+
+  try {
+    // Host joins in lobby, then disconnects briefly and reconnects within 30s grace
+    const host1 = await trackClient();
+    host1.ws.send(JSON.stringify({ type: 'join', name: 'HostGrace' }));
+    const wHost = await waitFor(host1.msgs, m => m.type === 'welcome');
+    assert.equal(wHost.isHost, true);
+    assert.ok(wHost.sessionToken);
+
+    const sample = makeParametricTrack(makeRng(2702));
+    host1.ws.send(JSON.stringify({ type: 'draw', raw: sample }));
+    await waitFor(host1.msgs, m => m.type === 'track');
+
+    // Brief disconnect in lobby
+    host1.ws.close();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(app.engine.getState().players.length, 1, 'Host slot must be preserved during lobby grace window');
+
+    const host2 = await trackClient();
+    host2.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: wHost.sessionToken }));
+    const wHostRe = await waitFor(host2.msgs, m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wHostRe.id, wHost.id);
+    assert.equal(wHostRe.isHost, true, 'Reconnected host must retain host status');
+    const reTrack = await waitFor(host2.msgs, m => m.type === 'track' && m.reconnected === true);
+    assert.ok(reTrack, 'Reconnect track sync must flag reconnected: true so #drawScreen is preserved');
+
+    // Start solo time-trial race with 1 bot
+    host2.ws.send(JSON.stringify({ type: 'bots', count: 1 }));
+    await waitFor(host2.msgs, m => m.type === 'lobby' && m.botCount === 1);
+    host2.ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(host2.msgs, m => m.type === 'state' && m.phase === 'countdown');
+
+    // Late joiner connects mid-race -> admitted as live spectator, excluded from cars/rankings
+    const spec1 = await trackClient();
+    spec1.ws.send(JSON.stringify({ type: 'join', name: 'LateSpec' }));
+    const specWelcome = await waitFor(spec1.msgs, m => m.type === 'spectate');
+    assert.equal(specWelcome.name, 'LateSpec');
+    assert.ok(specWelcome.sessionToken);
+    const specTrack = await waitFor(spec1.msgs, m => m.type === 'track');
+    assert.ok(specTrack);
+    const specMeta = await waitFor(spec1.msgs, m => m.type === 'raceMeta');
+    assert.equal(specMeta.players.length, 2, 'Spectator must not appear in raceMeta players');
+    const specState = await waitFor(spec1.msgs, m => m.type === 'state');
+    assert.equal(specState.cars.length, 2, 'Spectator must not spawn a race car');
+    assert.equal(app.engine.getState().spectators.length, 1);
+
+    // Explicit leave removes a second spectator immediately without waiting for grace
+    const spec2 = await trackClient();
+    spec2.ws.send(JSON.stringify({ type: 'join', name: 'QuickLeave' }));
+    await waitFor(spec2.msgs, m => m.type === 'spectate');
+    assert.equal(app.engine.getState().spectators.length, 2);
+    spec2.ws.send(JSON.stringify({ type: 'leave' }));
+    await waitFor(spec2.msgs, m => m.type === 'left');
+    assert.equal(app.engine.getState().spectators.length, 1, 'Explicit leave must remove spectator immediately');
+
+    // Finish race -> spectator is excluded from lastResults, can toggle ready, host sees readyCount
+    app.engine.finishRace();
+    const hostFin = await waitFor(host2.msgs, m => m.type === 'finish');
+    assert.equal(hostFin.results.length, 2, 'Spectator must be excluded from finish lastResults');
+    assert.equal(hostFin.totalGuests, 1);
+
+    spec1.ws.send(JSON.stringify({ type: 'ready', ready: true }));
+    const readyUpdate = await waitFor(host2.msgs, m => m.type === 'readyState' && m.readyCount === 1);
+    assert.equal(readyUpdate.totalGuests, 1);
+
+    // Host triggers one-tap rematch from finish -> promotes spectator and starts countdown on same track
+    host2.msgs.length = 0;
+    spec1.msgs.length = 0;
+    host2.ws.send(JSON.stringify({ type: 'rematch' }));
+    const promotedWelcome = await waitFor(spec1.msgs, m => m.type === 'welcome' && m.promoted === true);
+    assert.equal(promotedWelcome.name, 'LateSpec');
+    const rematchState = await waitFor(host2.msgs, m => m.type === 'state' && m.phase === 'countdown');
+    assert.equal(rematchState.cars.length, 3, 'Promoted spectator must join rematch grid alongside host and bot');
+
+    // Host aborts race via toLobby -> returns everyone to lobby
+    host2.msgs.length = 0;
+    spec1.msgs.length = 0;
+    host2.ws.send(JSON.stringify({ type: 'toLobby' }));
+    await waitFor(host2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
+    await waitFor(spec1.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
+    assert.equal(app.engine.getPhase(), 'lobby');
+  } finally {
+    for (const ws of openSockets) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.close();
+    }
+    await app.close();
+  }
+
+  // 3. Static HTML/JS contract checks
+  assert.ok(INDEX_HTML.includes('sessionStorage.setItem(SESSION_TOKEN_KEY'), 'index.html must persist sessionToken in sessionStorage');
+  assert.ok(INDEX_HTML.includes("Připojování…"), 'index.html must show Připojování… loading state on #joinBtn');
+  assert.ok(INDEX_HTML.includes('Sleduješ závod · Další hra automaticky'), 'index.html must render spectate banner text');
+  assert.ok(INDEX_HTML.includes('id="raceExitBtn"'), 'index.html must include #raceExitBtn in #raceScreen HUD');
+  assert.ok(INDEX_HTML.includes('Potvrdit?'), 'index.html must guard host exit with two-tap Potvrdit? confirmation');
+  assert.ok(INDEX_HTML.includes('id="rematchBtn"') && INDEX_HTML.includes('Znovu závod'), 'index.html must include Znovu závod rematch button');
+  assert.ok(INDEX_HTML.includes('id="readyNextBtn"') && INDEX_HTML.includes('Připraven na další'), 'index.html must include Připraven na další toggle');
+  assert.ok(INDEX_HTML.includes('id="finishLeaveBtn"') && INDEX_HTML.includes('Opustit hru'), 'index.html must include Opustit hru button');
+});
+
