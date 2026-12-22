@@ -4219,11 +4219,48 @@
         ctx.restore();
       }
 
-      function resizeRaceCanvas() { raceCanvas.width = window.innerWidth; raceCanvas.height = window.innerHeight; }
-      window.addEventListener('resize', () => {
+      const RACE_CANVAS_MAX_DPR = 2;
+      let raceCanvasCssW = 0, raceCanvasCssH = 0, raceCanvasDpr = 1;
+
+      function computeRaceCanvasMetrics(visualViewport, innerWidth, innerHeight, devicePixelRatio) {
+        const cssW = (visualViewport && Number.isFinite(visualViewport.width) && visualViewport.width > 0)
+          ? visualViewport.width
+          : innerWidth;
+        const cssH = (visualViewport && Number.isFinite(visualViewport.height) && visualViewport.height > 0)
+          ? visualViewport.height
+          : innerHeight;
+        const rawDpr = Number(devicePixelRatio);
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, RACE_CANVAS_MAX_DPR) : 1;
+        const pixelW = Math.round(cssW * dpr);
+        const pixelH = Math.round(cssH * dpr);
+        if (!Number.isFinite(pixelW) || !Number.isFinite(pixelH) || pixelW <= 0 || pixelH <= 0) return null;
+        return { cssW, cssH, dpr, pixelW, pixelH };
+      }
+
+      function resizeRaceCanvas() {
+        const metrics = computeRaceCanvasMetrics(
+          window.visualViewport,
+          window.innerWidth,
+          window.innerHeight,
+          window.devicePixelRatio
+        );
+        if (!metrics) return;
+        raceCanvasCssW = metrics.cssW;
+        raceCanvasCssH = metrics.cssH;
+        raceCanvasDpr = metrics.dpr;
+        if (raceCanvas.width !== metrics.pixelW) raceCanvas.width = metrics.pixelW;
+        if (raceCanvas.height !== metrics.pixelH) raceCanvas.height = metrics.pixelH;
+      }
+
+      function handleRaceViewportResize() {
         if (screens.race.classList.contains('active')) resizeRaceCanvas();
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
-      });
+      }
+      window.addEventListener('resize', handleRaceViewportResize);
+      window.addEventListener('orientationchange', handleRaceViewportResize);
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', handleRaceViewportResize);
+      }
 
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist) {
         const isPortrait = ch > cw;
@@ -4290,7 +4327,13 @@
         if (keysDown.right) { steeringHeading = normalizeAngle(steeringHeading + 3.2 * dt); updateWheelVisual(); }
 
         if (screens.race.classList.contains('active') && trackData) {
-          const ctx = raceCanvas.getContext('2d'), cw = raceCanvas.width, ch = raceCanvas.height;
+          if (raceCanvasCssW <= 0 || raceCanvasCssH <= 0) resizeRaceCanvas();
+          const dpr = raceCanvasDpr || 1;
+          const cw = raceCanvasCssW || (raceCanvas.width / dpr);
+          const ch = raceCanvasCssH || (raceCanvas.height / dpr);
+          if (cw <= 0 || ch <= 0) { requestAnimationFrame(renderLoop); return; }
+          const ctx = raceCanvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
 

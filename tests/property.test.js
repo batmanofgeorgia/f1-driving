@@ -5446,3 +5446,72 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
 
+// PROP-28: DPR-scaled raceCanvas backing buffer, 2x cap, mobile viewport listeners, and CSS-pixel renderLoop transform
+test('PROP-28 [high-DPI]: raceCanvas scales backing buffer up to 2x DPR, handles visualViewport/orientationchange, and renders in CSS pixels', () => {
+  const fnMatch = INDEX_HTML.match(/function computeRaceCanvasMetrics\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'Expected computeRaceCanvasMetrics to exist in index.html');
+  const computeRaceCanvasMetrics = new Function(`
+    const RACE_CANVAS_MAX_DPR = 2;
+    ${fnMatch[0]}
+    return computeRaceCanvasMetrics;
+  `)();
+
+  // 1. 390x844 @ 2x DPR -> 780x1688 physical pixels, 390x844 CSS pixels
+  const m2x = computeRaceCanvasMetrics({ width: 390, height: 844 }, 390, 844, 2);
+  assert.deepEqual(m2x, { cssW: 390, cssH: 844, dpr: 2, pixelW: 780, pixelH: 1688 });
+
+  // 2. 390x844 @ 3x DPR -> capped at 2x DPR (780x1688)
+  const m3x = computeRaceCanvasMetrics({ width: 390, height: 844 }, 390, 844, 3);
+  assert.deepEqual(m3x, { cssW: 390, cssH: 844, dpr: 2, pixelW: 780, pixelH: 1688 });
+
+  // 3. Landscape rotation 844x390 @ 2x DPR -> 1688x780
+  const mLand = computeRaceCanvasMetrics({ width: 844, height: 390 }, 844, 390, 2);
+  assert.deepEqual(mLand, { cssW: 844, cssH: 390, dpr: 2, pixelW: 1688, pixelH: 780 });
+
+  // 4. visualViewport takes precedence when mobile browser chrome shrinks height
+  const mChrome = computeRaceCanvasMetrics({ width: 390, height: 712 }, 390, 844, 2);
+  assert.deepEqual(mChrome, { cssW: 390, cssH: 712, dpr: 2, pixelW: 780, pixelH: 1424 });
+
+  // 5. Missing or zero visualViewport falls back to window.innerWidth / window.innerHeight
+  assert.deepEqual(
+    computeRaceCanvasMetrics(null, 390, 844, 2),
+    { cssW: 390, cssH: 844, dpr: 2, pixelW: 780, pixelH: 1688 }
+  );
+  assert.deepEqual(
+    computeRaceCanvasMetrics({ width: 0, height: 0 }, 390, 844, 1.5),
+    { cssW: 390, cssH: 844, dpr: 1.5, pixelW: 585, pixelH: 1266 }
+  );
+
+  // 6. Invalid / missing devicePixelRatio defaults to 1x, zero dimensions return null
+  assert.deepEqual(
+    computeRaceCanvasMetrics({ width: 390, height: 844 }, 390, 844, undefined),
+    { cssW: 390, cssH: 844, dpr: 1, pixelW: 390, pixelH: 844 }
+  );
+  assert.deepEqual(
+    computeRaceCanvasMetrics({ width: 390, height: 844 }, 390, 844, 0),
+    { cssW: 390, cssH: 844, dpr: 1, pixelW: 390, pixelH: 844 }
+  );
+  assert.equal(computeRaceCanvasMetrics({ width: 0, height: 0 }, 0, 0, 2), null);
+
+  // 7. Listener registration & guarded visualViewport check
+  assert.ok(
+    INDEX_HTML.includes("window.addEventListener('resize', handleRaceViewportResize);"),
+    'window resize must call handleRaceViewportResize'
+  );
+  assert.ok(
+    INDEX_HTML.includes("window.addEventListener('orientationchange', handleRaceViewportResize);"),
+    'window orientationchange must call handleRaceViewportResize'
+  );
+  assert.ok(
+    /if\s*\(\s*window\.visualViewport\s*&&\s*typeof\s+window\.visualViewport\.addEventListener\s*===\s*'function'\s*\)\s*\{\s*window\.visualViewport\.addEventListener\('resize',\s*handleRaceViewportResize\);/.test(INDEX_HTML),
+    'visualViewport resize listener must be feature-guarded'
+  );
+
+  // 8. renderLoop applies DPR transform and uses CSS pixel dimensions instead of raw raceCanvas.width/height
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?ctx\.fillStyle =/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  const rlHead = renderLoopMatch[0];
+  assert.ok(rlHead.includes('ctx.setTransform(dpr, 0, 0, dpr, 0, 0);'), 'renderLoop must apply DPR transform at start of active race frame');
+  assert.ok(rlHead.includes('raceCanvasCssW') && rlHead.includes('raceCanvasCssH'), 'renderLoop must read stored CSS dimensions');
+  assert.ok(!/const ctx = raceCanvas\.getContext\('2d'\),\s*cw = raceCanvas\.width,\s*ch = raceCanvas\.height/.test(rlHead), 'renderLoop must not use raw backing buffer dimensions as cw/ch');
+});
