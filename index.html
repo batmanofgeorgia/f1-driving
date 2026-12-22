@@ -15,13 +15,13 @@
     .btn, .tab-btn, .seg-btn, .car-card, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
     .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn { touch-action: manipulation; }
     :root {
-      --wheel-size: clamp(110px, 38vw, 160px);
+      --wheel-size: clamp(96px, min(38vw, 32dvh), 160px);
       --wheel-left: calc(clamp(10px, 4vw, 52px) + env(safe-area-inset-left, 0px));
-      --wheel-bottom: calc(clamp(12px, 3vw, 28px) + env(safe-area-inset-bottom, 0px));
-      --gas-w: clamp(120px, 38vw, 175px);
-      --gas-h: clamp(140px, 46vw, 210px);
+      --wheel-bottom: calc(clamp(10px, min(3vw, 2.5dvh), 28px) + env(safe-area-inset-bottom, 0px));
+      --gas-w: clamp(120px, min(38vw, 42dvh), 175px);
+      --gas-h: clamp(96px, min(46vw, 26dvh), 210px);
       --gas-right: calc(clamp(10px, 3vw, 20px) + env(safe-area-inset-right, 0px));
-      --gas-bottom: calc(clamp(10px, 3vw, 24px) + env(safe-area-inset-bottom, 0px));
+      --gas-bottom: calc(clamp(8px, min(3vw, 2.5dvh), 24px) + env(safe-area-inset-bottom, 0px));
       --btn-primary-bg: #c81e1e;
       --btn-primary-hover: #b91c1c;
       --btn-blue-bg: #2563eb;
@@ -134,9 +134,14 @@
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
     #minimapCanvas { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 136px; height: 77px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
-    #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 152px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
+    #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: clamp(164px, 46vw, 196px); background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 8px; padding: 6px 7px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55); }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 4px; padding: 1.5px 0; line-height: 1.25; min-width: 0; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    #leaderboard .lb-rank { flex-shrink: 0; min-width: 15px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #leaderboard .lb-status { flex-shrink: 0; margin-left: auto; font-size: 10px; font-weight: 800; line-height: 1.2; padding: 1px 5px; border-radius: 4px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(148, 163, 184, 0.45); color: #e2e8f0; letter-spacing: 0.2px; }
+    #leaderboard .lb-status.lb-status-finished { background: rgba(21, 128, 61, 0.45); border-color: rgba(134, 239, 172, 0.6); color: #dcfce7; }
+    #leaderboard .lb-status.lb-status-out { background: rgba(153, 27, 27, 0.55); border-color: rgba(252, 165, 165, 0.65); color: #fee2e2; }
     #startLights { position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
@@ -148,7 +153,7 @@
     #steeringWheel.held { opacity: 0.78; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
     #steeringWheel.held #wheelThumbNub { opacity: 1; }
-    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: #ffffff; background-color: rgba(15, 23, 42, 0.78); background-image: linear-gradient(180deg, rgba(51, 65, 85, 0.78) 0%, rgba(30, 41, 59, 0.80) 50%, rgba(15, 23, 42, 0.84) 100%); border: 3px solid #cbd5e1; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.25), 0 8px 18px rgba(0, 0, 0, 0.75); letter-spacing: 1px; }
+    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, min(6vw, 5.5dvh), 26px); font-weight: 900; color: #ffffff; background-color: rgba(15, 23, 42, 0.78); background-image: linear-gradient(180deg, rgba(51, 65, 85, 0.78) 0%, rgba(30, 41, 59, 0.80) 50%, rgba(15, 23, 42, 0.84) 100%); border: 3px solid #cbd5e1; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.25), 0 8px 18px rgba(0, 0, 0, 0.75); letter-spacing: 1px; }
     #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vw, 13px); font-weight: 700; color: #e2e8f0; letter-spacing: 0.5px; }
     #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.88); background-image: linear-gradient(180deg, rgba(22, 101, 52, 0.88) 0%, rgba(15, 23, 42, 0.90) 100%); border-color: #22c55e; }
@@ -157,6 +162,18 @@
     .result-main { display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 700; }
     .result-status { margin-left: auto; font-weight: 800; color: #f5c518; }
     .result-laps { font-size: 12px; color: #94a3b8; }
+    @media (orientation: portrait) {
+      #startLights { top: calc(292px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); }
+      #countdownBanner { top: calc(336px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -50%); }
+    }
+    @media (orientation: landscape) and (max-height: 500px) {
+      #minimapCanvas { top: calc(6px + env(safe-area-inset-top, 0px)); width: 112px; height: 63px; }
+      #leaderboard { top: calc(74px + env(safe-area-inset-top, 0px)); padding: 4px 7px; font-size: 10.5px; }
+      #leaderboard .lb-row { padding: 1.5px 0; line-height: 1.2; }
+      #leaderboard .lb-status { font-size: 9.5px; padding: 0 4px; }
+      #startLights { top: 34%; }
+      #countdownBanner { top: 40%; font-size: 52px; }
+    }
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
@@ -2437,9 +2454,12 @@
           const row = mkEl('div', 'lb-row'), dot = mkEl('span', 'lb-dot');
           dot.style.backgroundColor = car.color || '#fff';
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
-          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (vy)' : ''} · ${status}`;
+          const rankEl = mkEl('span', 'lb-rank', `${car.rank || '?'}.`);
+          const nameEl = mkEl('span', 'lb-name', `${car.name}${car.id === myId ? ' (vy)' : ''}`);
+          const statusClass = car.finished ? 'lb-status lb-status-finished' : (car.eliminated || car.exploded) ? 'lb-status lb-status-out' : 'lb-status';
+          const statusEl = mkEl('span', statusClass, status);
           if (car.id === myId) row.style.fontWeight = '900';
-          row.append(dot, mkEl('span', '', lbText));
+          row.append(dot, rankEl, nameEl, statusEl);
           leaderboardEl.appendChild(row);
         }
       }

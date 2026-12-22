@@ -3684,3 +3684,44 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27 (mobile HUD): Height-aware touch controls, orientation-aware HUD safe zones, and three-column standings rows
+test('PROP-27 [mobile hud]: Height-aware pedal/wheel scaling, orientation-aware HUD safe zones, and three-column standings rows', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  // 1. Height-aware (dvh) sizing for --wheel-size and --gas-h with >=96px height and >=120px width floor
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.ok(/--wheel-size\s*:\s*clamp\([^;]*\d+dvh\b/.test(rootRule), '--wheel-size must scale with viewport height (dvh)');
+  assert.ok(/--gas-h\s*:\s*clamp\(\s*96px\s*,[^;]*\d+dvh\b/.test(rootRule), '--gas-h must scale with dvh and preserve >=96px floor');
+  assert.ok(/--gas-w\s*:\s*clamp\(\s*120px\s*,/.test(rootRule), '--gas-w must preserve >=120px floor');
+
+  // 2. Responsive #leaderboard width and three-column row styling
+  const lbRule = styleBlock.match(/#leaderboard\s*\{[^}]*\}/)[0];
+  assert.ok(lbRule.includes('clamp(164px, 46vw, 196px)'), '#leaderboard must use responsive width clamp(164px, 46vw, 196px)');
+  assert.ok(lbRule.includes('pointer-events: none'), '#leaderboard must keep pointer-events: none');
+
+  const lbRankRule = styleBlock.match(/#leaderboard\s+\.lb-rank\s*\{[^}]*\}/)[0];
+  const lbNameRule = styleBlock.match(/#leaderboard\s+\.lb-name\s*\{[^}]*\}/)[0];
+  const lbStatusRule = styleBlock.match(/#leaderboard\s+\.lb-status\s*\{[^}]*\}/)[0];
+  assert.ok(/flex-shrink\s*:\s*0/.test(lbRankRule), '.lb-rank must not shrink');
+  assert.ok(/text-overflow\s*:\s*ellipsis/.test(lbNameRule), '.lb-name must truncate overflow with ellipsis');
+  assert.ok(/min-width\s*:\s*0/.test(lbNameRule), '.lb-name must declare min-width: 0 to allow flex truncation');
+  assert.ok(/flex-shrink\s*:\s*0/.test(lbStatusRule), '.lb-status badge must declare flex-shrink: 0');
+
+  // 3. Orientation-aware media queries for portrait start lights and compact landscape standings
+  assert.ok(/@media\s*\(orientation:\s*portrait\)\s*\{[\s\S]*?#startLights\s*\{[^}]*top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(styleBlock),
+    'Portrait media query must position #startLights below #leaderboard with safe-area-inset-top');
+  assert.ok(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?#leaderboard\s*\{/.test(styleBlock),
+    'Short landscape media query must compact #leaderboard for clearance above #gasPedal');
+
+  // 4. updateLeaderboard() renders distinct dot, rank, name, and status badge elements
+  const lbFn = INDEX_HTML.match(/function updateLeaderboard\(\)\s*\{[\s\S]*?\n      \}/)[0];
+  assert.ok(lbFn.includes("mkEl('span', 'lb-rank'"), 'updateLeaderboard must render .lb-rank span');
+  assert.ok(lbFn.includes("mkEl('span', 'lb-name'"), 'updateLeaderboard must render .lb-name span');
+  assert.ok(lbFn.includes("lb-status") && lbFn.includes('row.append(dot, rankEl, nameEl, statusEl)'),
+    'updateLeaderboard must append dot, rankEl, nameEl, statusEl');
+  for (const badge of ['DOJEL', 'VYŘAZEN', 'VYBOUCHL']) {
+    assert.ok(lbFn.includes(badge), `updateLeaderboard must preserve status badge ${badge}`);
+  }
+});
+
