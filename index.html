@@ -65,6 +65,7 @@
     .section-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.6px; margin-bottom: 5px; }
     .summary-pills { display: flex; flex-wrap: wrap; gap: 5px; }
     .pill { background: #090d16; border: 1px solid #334155; border-radius: 999px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; color: #e2e8f0; }
+    .players-list, .results-list, .lb-list { list-style: none; margin: 0; padding: 0; }
     .players-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
     .player-item { display: flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; padding: 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
     .player-meta { display: flex; flex-direction: column; min-width: 0; }
@@ -115,7 +116,8 @@
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; min-height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -127,6 +129,7 @@
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
+    #autoGasBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -211,7 +214,7 @@
         <div id="summaryPills" class="summary-pills"></div>
         <div>
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
-          <div id="playersList" class="players-list"></div>
+          <ul id="playersList" class="players-list" role="list"></ul>
           <div class="invite-row">
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
@@ -238,6 +241,12 @@
           <label class="checkbox-row">
             <input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>
             <span>Povolit klávesové zkratky WASD během závodu</span>
+          </label>
+        </div>
+        <div class="guest-only" style="display:none;">
+          <label class="checkbox-row">
+            <input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">
+            <span>Auto-plyn (jízda jedním prstem bez držení pedálu)</span>
           </label>
         </div>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
@@ -330,6 +339,10 @@
           <input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>
           <span>Povolit klávesové zkratky WASD během závodu</span>
         </label>
+        <label class="checkbox-row">
+          <input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">
+          <span>Auto-plyn (jízda jedním prstem bez držení pedálu)</span>
+        </label>
       </div>
 
       <!-- TAB 3: TRATĚ (host-only) -->
@@ -399,6 +412,7 @@
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
       </div>
       <div class="hud-alerts">
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
@@ -411,7 +425,7 @@
       </div>
     </div>
     <canvas id="minimapCanvas" width="160" height="90" role="img" aria-label="Minimapa tratě a polohy vozů"></canvas>
-    <div id="leaderboard" role="region" aria-label="Pořadí jezdců"></div>
+    <div id="leaderboard" role="region" aria-label="Pořadí jezdců"><ol class="lb-list" role="list"></ol></div>
     <div id="startLights"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
     <div id="countdownBanner"></div>
     <div id="steeringZone" aria-hidden="true"></div>
@@ -450,7 +464,7 @@
     <div class="card">
       <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
-      <div id="resultsList" class="results-list"></div>
+      <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
       <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
       <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
     </div>
@@ -478,6 +492,12 @@
         if (cls) e.className = cls;
         if (txt !== undefined) e.textContent = txt;
         return e;
+      };
+      const mkColorDot = (cls, color) => {
+        const dot = mkEl('span', cls);
+        dot.setAttribute('aria-hidden', 'true');
+        if (color) dot.style.backgroundColor = color;
+        return dot;
       };
 
       const CAR_MODELS = [
@@ -593,18 +613,18 @@
           : $('inviteBtn')),
         draw: () => screens.draw.querySelector('.preset-track-btn'),
         race: () => screens.race,
-        finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
+        finish: () => $('finishTitle')
       };
       function showScreen(name, focusTarget) {
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
+        for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           camLookX = 0; camLookY = 0; camTrackedCarId = null;
         }
-        for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
           renderCarModelGrid();
@@ -613,6 +633,9 @@
           ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
           resizeRaceCanvas();
+          if (typeof updateGasVisual === 'function') updateGasVisual();
+        } else if (name === 'finish') {
+          screens.finish.scrollTop = 0;
         }
         const activeScreen = screens[name];
         if (!activeScreen) return;
@@ -675,8 +698,14 @@
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
       const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
-      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null;
+      const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, autoGasEnabled = false;
       let steeringOriginX = null, steeringOriginY = null;
+      try {
+        const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
+        if (storedAutoGas === 'true') autoGasEnabled = true;
+        else if (storedAutoGas === 'false') autoGasEnabled = false;
+      } catch {}
       let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
       const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
 
@@ -691,7 +720,7 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -840,6 +869,25 @@
         applyWasdShortcutsPref(true);
       }));
       applyWasdShortcutsPref(false);
+
+      function applyAutoGasPref(persist = false) {
+        document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => {
+          cb.checked = autoGasEnabled;
+        });
+        if (autoGasBtn) {
+          autoGasBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
+          autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
+        }
+        updateGasVisual();
+        if (persist) {
+          try { localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled)); } catch {}
+        }
+      }
+      document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
+        autoGasEnabled = Boolean(e.target.checked);
+        applyAutoGasPref(true);
+      }));
+      applyAutoGasPref(false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
@@ -1387,6 +1435,12 @@
         }
         soundToggleBtn.blur();
       });
+      autoGasBtn.addEventListener('click', () => {
+        autoGasEnabled = !autoGasEnabled;
+        ensureAudio();
+        applyAutoGasPref(true);
+        autoGasBtn.blur();
+      });
 
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
@@ -1421,6 +1475,7 @@
             lobbyState.biome = null; raceMeta.biome = null;
             knownCars.clear(); lastStateQual = null;
             $('hudReconnect').style.display = 'none';
+            updateEngineSound(0, false, false); updateRainSound('sunny', false);
             announceStatus('', 'assertive', { key: 'hudReconnect' });
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
@@ -1715,8 +1770,8 @@
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
         for (const p of list) {
-          const item = mkEl('div', 'player-item');
-          const dot = mkEl('span', 'color-dot'); dot.style.backgroundColor = p.color;
+          const item = mkEl('li', 'player-item');
+          const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
           meta.append(
             mkEl('span', 'player-name', p.name + (p.id === myId ? ' (vy)' : '')),
@@ -2330,8 +2385,16 @@
       window.addEventListener('pointerup', endSteering);
       window.addEventListener('pointercancel', endSteering);
 
+      function isRaceInputActive() {
+        return Boolean(
+          screens.race &&
+          screens.race.classList.contains('active') &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        );
+      }
       function updateGasVisual() {
-        gasPressed = gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
+        gasPressed = (autoGasEnabled && isRaceInputActive()) || gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
         gasPedal.classList.toggle('pressed', gasPressed);
         gasPedal.setAttribute('aria-pressed', String(gasPressed));
       }
@@ -2400,7 +2463,7 @@
         if (!screens.race.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' ')) return;
+        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -2411,7 +2474,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !(document.activeElement === soundToggleBtn && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
@@ -2431,19 +2494,31 @@
         }
       }, 1000 / 30);
 
+      let lastLeaderboardSnapshot = null;
       function updateLeaderboard() {
         if (!leaderboardEl || !serverState || !serverState.cars) return;
         const sorted = serverState.cars.toSorted((a, b) => (a.rank || 99) - (b.rank || 99));
-        leaderboardEl.replaceChildren();
+        const snapshot = sorted.map(car =>
+          `${car.id}|${car.id === myId ? 1 : 0}|${car.rank || ''}|${car.name || ''}|${car.color || ''}|${car.lap || ''}|${car.finished ? 1 : 0}|${car.eliminated ? 1 : 0}|${car.exploded ? 1 : 0}`
+        ).join('\n');
+        if (snapshot === lastLeaderboardSnapshot) return;
+        lastLeaderboardSnapshot = snapshot;
+        let lbList = leaderboardEl.querySelector('ol.lb-list');
+        if (!lbList) {
+          lbList = mkEl('ol', 'lb-list');
+          lbList.setAttribute('role', 'list');
+          leaderboardEl.replaceChildren(lbList);
+        }
+        const rows = [];
         for (const car of sorted) {
-          const row = mkEl('div', 'lb-row'), dot = mkEl('span', 'lb-dot');
-          dot.style.backgroundColor = car.color || '#fff';
+          const row = mkEl('li', 'lb-row'), dot = mkColorDot('lb-dot', car.color || '#fff');
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
           const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (vy)' : ''} · ${status}`;
           if (car.id === myId) row.style.fontWeight = '900';
           row.append(dot, mkEl('span', '', lbText));
-          leaderboardEl.appendChild(row);
+          rows.push(row);
         }
+        lbList.replaceChildren(...rows);
       }
 
       let lastHudUpdate = 0, lastStartLightsOn = 0;
@@ -3194,8 +3269,8 @@
       function renderResultsList(results, isQual) {
         resultsList.replaceChildren();
         for (const r of results) {
-          const row = mkEl('div', 'result-row'), main = mkEl('div', 'result-main');
-          const dot = mkEl('span', 'color-dot'); dot.style.backgroundColor = r.color;
+          const row = mkEl('li', 'result-row'), main = mkEl('div', 'result-main');
+          const dot = mkColorDot('color-dot', r.color);
           const statusSpan = mkEl('span', 'result-status');
           if (isQual) {
             statusSpan.style.color = '#f5c518';
