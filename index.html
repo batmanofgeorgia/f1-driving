@@ -765,6 +765,7 @@
           serverState = null;
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
+        if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
@@ -1024,6 +1025,15 @@
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
       }
 
+      function syncLobbyNoticeAnnouncements(lobbyActive = Boolean(screens.lobby && screens.lobby.classList.contains('active'))) {
+        const guestEl = guestLobbyNotice || $('guestLobbyNotice');
+        const soloEl = $('soloNote');
+        const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
+        const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+        announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
+        announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+      }
+
       function showBannerError(el, msg) {
         el.textContent = msg || '';
         el.style.display = msg ? 'block' : 'none';
@@ -1069,6 +1079,18 @@
         }
         if (moveFocus && activeBtn) activeBtn.focus();
         if (target === 'tracks') fetchCloudTracks();
+      }
+
+      function syncLobbyTabSemantics(hostMode = isHost) {
+        const racePane = lobbyTabPanes.race || $('tabRace');
+        if (!racePane) return;
+        if (hostMode) {
+          racePane.setAttribute('role', 'tabpanel');
+          racePane.setAttribute('aria-labelledby', 'tabBtnRace');
+        } else {
+          racePane.removeAttribute('role');
+          racePane.removeAttribute('aria-labelledby');
+        }
       }
 
       lobbyTabButtons.forEach((btn, idx) => {
@@ -2487,6 +2509,7 @@
           }
         });
         document.querySelectorAll('.guest-only').forEach(el => { el.style.display = isHost ? 'none' : 'block'; });
+        syncLobbyTabSemantics(isHost);
         if (!isHost) activateLobbyTab('race');
 
         const syncSeg = (sel, isSel, isDis) => document.querySelectorAll(sel).forEach(b => {
@@ -2511,6 +2534,7 @@
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        syncLobbyNoticeAnnouncements();
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';

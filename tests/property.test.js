@@ -2563,11 +2563,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the 11 visual-only display:none banners/HUD containers carry duplicate live-region roles
+  // 2. None of the visual-only display:none banners/HUD/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
-    'hudReconnect', 'startLights', 'countdownBanner'
+    'hudReconnect', 'startLights', 'countdownBanner',
+    'soloNote', 'guestLobbyNotice'
   ];
   for (const id of visualOnlyIds) {
     const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
@@ -2662,6 +2663,93 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(statusText, '');
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
+
+  // 2c. Lobby notices (#guestLobbyNotice, #soloNote) route through announceStatus and #tabRace syncs tabpanel role with isHost
+  assert.match(INDEX_HTML, /function showScreen\([\s\S]*?syncLobbyNoticeAnnouncements\(name === 'lobby'\)/, 'showScreen must sync lobby notice announcements when entering or leaving lobby');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyTabSemantics\(isHost\)/, 'updateLobbyUI must sync #tabRace tabpanel semantics with isHost');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyNoticeAnnouncements\(\)/, 'updateLobbyUI must sync lobby notice announcements');
+
+  const lobbyNoticeHelperMatch = INDEX_HTML.match(
+    /function syncLobbyNoticeAnnouncements\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyNoticeHelperMatch, 'syncLobbyNoticeAnnouncements helper must exist');
+  const lobbyTabHelperMatch = INDEX_HTML.match(
+    /function syncLobbyTabSemantics\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyTabHelperMatch, 'syncLobbyTabSemantics helper must exist');
+
+  const lobbyActiveClasses = new Set();
+  const guestNoticeNode = { style: { display: 'none' }, textContent: 'Čeká se na hostitele, až nastaví trať a odstartuje závod…' };
+  const soloNoteNode = { style: { display: 'none' }, textContent: 'Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!' };
+  const tabRaceAttrs = new Map([['role', 'tabpanel'], ['aria-labelledby', 'tabBtnRace']]);
+  const tabRaceNode = {
+    getAttribute(k) { return tabRaceAttrs.has(k) ? tabRaceAttrs.get(k) : null; },
+    setAttribute(k, v) { tabRaceAttrs.set(k, String(v)); },
+    removeAttribute(k) { tabRaceAttrs.delete(k); }
+  };
+  const lobbySandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { lobby: { classList: { contains: (c) => lobbyActiveClasses.has(c) } } },
+    guestLobbyNotice: guestNoticeNode,
+    lobbyTabPanes: { race: tabRaceNode },
+    isHost: true,
+    $(id) {
+      if (id === 'guestLobbyNotice') return guestNoticeNode;
+      if (id === 'soloNote') return soloNoteNode;
+      if (id === 'tabRace') return tabRaceNode;
+      return null;
+    }
+  };
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${lobbyNoticeHelperMatch[0]}\n${lobbyTabHelperMatch[0]}\nthis.syncLobbyNoticeAnnouncements = syncLobbyNoticeAnnouncements; this.syncLobbyTabSemantics = syncLobbyTabSemantics;`,
+    lobbySandbox
+  );
+
+  // Guest mode strips role and aria-labelledby from #tabRace; host handoff restores them
+  lobbySandbox.syncLobbyTabSemantics(false);
+  assert.equal(tabRaceNode.getAttribute('role'), null, 'Guest mode must remove role="tabpanel" from #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), null, 'Guest mode must remove aria-labelledby from #tabRace');
+  lobbySandbox.syncLobbyTabSemantics(true);
+  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Host mode must restore role="tabpanel" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Host mode must restore aria-labelledby="tabBtnRace" on #tabRace');
+
+  // Background lobby updates while lobby screen is inactive must not announce
+  const writesBeforeLobby = statusWrites.length;
+  guestNoticeNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesBeforeLobby, 'Hidden lobby screen must not announce guestLobbyNotice');
+
+  // Entering lobby announces guest notice once and deduplicates repeated updateLobbyUI calls
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, guestNoticeNode.textContent);
+  const writesAfterGuest = statusWrites.length;
+  assert.ok(writesAfterGuest > writesBeforeLobby, 'Entering lobby as guest must announce #guestLobbyNotice');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterGuest, 'Repeated updateLobbyUI calls must deduplicate #guestLobbyNotice');
+
+  // Host handoff hides guest notice and announces solo note once
+  guestNoticeNode.style.display = 'none';
+  soloNoteNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusText, soloNoteNode.textContent);
+  const writesAfterSolo = statusWrites.length;
+  assert.ok(writesAfterSolo > writesAfterGuest, 'Showing #soloNote must announce it via #srStatusAnnouncer');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterSolo, 'Repeated updateLobbyUI calls must deduplicate #soloNote');
+
+  // Leaving lobby resets keys so re-entering re-announces the visible notice
+  lobbyActiveClasses.delete('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(false);
+  assert.equal(statusWrites.length, writesAfterSolo, 'Leaving lobby must reset notice keys without spurious writes');
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, '', 'Re-announcing identical notice text must clear announcer before RAF write');
+  flushRaf();
+  assert.equal(statusText, soloNoteNode.textContent, 'Re-entering lobby must re-announce #soloNote');
 
   // 3. Canvases, leaderboard, and decorative elements
   for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {
