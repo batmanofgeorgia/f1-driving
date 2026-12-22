@@ -112,6 +112,17 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
   const rng = makeRng(202);
   const adversarialNames = ['', '   ', 'Hráč', '[BOT] Verstappen', '[BOT] Hamilton', '🏎️🔥ČeskýJezdec1234567890Extra', 'Alfa'];
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
   for (let run = 0; run < 40; run++) {
     const eng = srv.createGameEngine();
     const clients = [];
@@ -125,7 +136,13 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         else assert.equal(last.type, 'error');
       } else if (op === 2 && clients.length > 0) {
         const idx = rng.int(0, clients.length - 1);
+        const beforeTimers = capturedGraceTimers.length;
         clients.splice(idx, 1)[0].disconnect();
+        // Verify player is held during lobby grace, then expire timer to test cleanup/failover
+        assert.equal(capturedGraceTimers.length, beforeTimers + 1, 'Lobby disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+        const entry = capturedGraceTimers.pop();
+        clearTimeout(entry.handle);
+        entry.fn();
       } else if (op === 3 && clients.length > 0) {
         clients[0].clientSend({ type: 'bots', count: rng.int(-2, 12) });
       } else if (op === 4 && clients.length > 0) {
@@ -159,6 +176,11 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         }
       }
     }
+    eng.clearAllReconnectTimers();
+  }
+  } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
   }
 });
 
@@ -574,6 +596,16 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     throw new Error('Timed out waiting for WS message');
   };
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
   const c1 = await connectWs();
   const c2 = await connectWs();
   try {
@@ -585,8 +617,17 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // Host failover when HostA disconnects
+    // HostA disconnects in lobby: retains isHost during LOBBY_RECONNECT_GRACE_MS, then fails over to GuestB on expiry
     c1.ws.close();
+    const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
+    const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
+    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during lobby grace window');
+    assert.equal(c2.msgs.some(m => m.type === 'welcome' && m.isHost === true), false, 'GuestB must not be promoted before grace expires');
+    assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+    const graceEntry = capturedGraceTimers.pop();
+    clearTimeout(graceEntry.handle);
+    graceEntry.fn();
+
     const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
     assert.equal(promoted.name, 'GuestB');
 
@@ -602,6 +643,8 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     c2.ws.send(JSON.stringify({ type: 'toLobby' }));
     await waitFor(c2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
   } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
     c1.ws.close();
     c2.ws.close();
     await app.close();
@@ -1104,7 +1147,7 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
   assert.equal(srv.buildAndValidateTrackForWorld(validTrack, 1600, 900).ok, true);
 
   // 2. Live server tests for maxPayload (1009), connection cap (1013), and rate limits
-  const app = srv.createAppServer();
+  const app = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: srv.WS_MAX_CONNECTIONS + 1 });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port;
 
@@ -1222,6 +1265,141 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
       try { ws.terminate(); } catch {}
     }
     await app.close();
+  }
+
+  // 3. Per-IP connection cap (default WS_MAX_CONNECTIONS_PER_IP) & X-Forwarded-For spoofing defense
+  assert.ok(srv.WS_MAX_CONNECTIONS_PER_IP >= 8 && srv.WS_MAX_CONNECTIONS_PER_IP < srv.WS_MAX_CONNECTIONS,
+    `WS_MAX_CONNECTIONS_PER_IP (${srv.WS_MAX_CONNECTIONS_PER_IP}) must be >= 8 and < WS_MAX_CONNECTIONS (${srv.WS_MAX_CONNECTIONS})`);
+  assert.ok(srv.WS_UNJOINED_TIMEOUT_MS > 0, 'WS_UNJOINED_TIMEOUT_MS must be positive');
+
+  const perIpApp = srv.createAppServer();
+  await new Promise((resolve) => perIpApp.server.listen(0, '127.0.0.1', resolve));
+  const perIpPort = perIpApp.server.address().port;
+  const perIpSockets = [];
+  const openPerIpWs = (headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${perIpPort}/`, headers ? { headers } : undefined);
+    perIpSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  try {
+    // Open WS_MAX_CONNECTIONS_PER_IP sockets from 127.0.0.1 — all admitted, well below global cap
+    const admitted = [];
+    for (let i = 0; i < srv.WS_MAX_CONNECTIONS_PER_IP; i++) {
+      admitted.push(await openPerIpWs());
+    }
+    assert.equal(perIpApp.wss.clients.size, srv.WS_MAX_CONNECTIONS_PER_IP);
+    assert.ok(perIpApp.wss.clients.size < srv.WS_MAX_CONNECTIONS);
+
+    // Next socket from same IP is rejected immediately with 1013
+    const overIpWs = new WebSocket(`ws://127.0.0.1:${perIpPort}/`);
+    perIpSockets.push(overIpWs);
+    const overIpClose = await waitForClose(overIpWs);
+    assert.equal(overIpClose.code, 1013, `Expected 1013 beyond per-IP cap, got ${overIpClose.code}`);
+
+    // Spoofing X-Forwarded-For does NOT bypass the per-IP cap when trustProxy is disabled (default)
+    const spoofWs = new WebSocket(`ws://127.0.0.1:${perIpPort}/`, { headers: { 'X-Forwarded-For': '203.0.113.99' } });
+    perIpSockets.push(spoofWs);
+    const spoofClose = await waitForClose(spoofWs);
+    assert.equal(spoofClose.code, 1013, `Spoofed X-Forwarded-For must still be rejected with 1013, got ${spoofClose.code}`);
+
+    // Closing one socket frees its per-IP slot
+    const closedP = waitForClose(admitted[0].ws);
+    admitted[0].ws.close();
+    await closedP;
+    const slotDeadline = Date.now() + 1000;
+    while (perIpApp.wss.clients.size >= srv.WS_MAX_CONNECTIONS_PER_IP && Date.now() < slotDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const replacementPerIp = await openPerIpWs();
+    assert.equal(replacementPerIp.ws.readyState, WebSocket.OPEN);
+  } finally {
+    for (const ws of perIpSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await perIpApp.close();
+  }
+
+  // 4. Explicit trustProxy option separates per-IP buckets by X-Forwarded-For
+  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: true });
+  await new Promise((resolve) => proxyApp.server.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyApp.server.address().port;
+  const proxySockets = [];
+  const openProxyWs = (xff) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': xff } });
+    proxySockets.push(ws);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+  try {
+    await openProxyWs('198.51.100.1, 10.0.0.1');
+    await openProxyWs('198.51.100.1');
+    const overProxyWs = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
+    proxySockets.push(overProxyWs);
+    const overProxyClose = await waitForClose(overProxyWs);
+    assert.equal(overProxyClose.code, 1013, `Expected 1013 for 3rd socket from proxied IP, got ${overProxyClose.code}`);
+
+    const otherIpWs = await openProxyWs('198.51.100.2');
+    assert.equal(otherIpWs.readyState, WebSocket.OPEN, 'Distinct X-Forwarded-For IP must be admitted when trustProxy=true');
+  } finally {
+    for (const ws of proxySockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await proxyApp.close();
+  }
+
+  // 5. Unjoined handshake timeout closes idle sockets with 1008, while joined & reconnected sockets remain open
+  const timeoutApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, wsUnjoinedTimeoutMs: 120 });
+  await new Promise((resolve) => timeoutApp.server.listen(0, '127.0.0.1', resolve));
+  const timeoutPort = timeoutApp.server.address().port;
+  const timeoutSockets = [];
+  const openTimeoutWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${timeoutPort}/`);
+    timeoutSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  try {
+    // Unjoined idle socket closes with 1008 after wsUnjoinedTimeoutMs
+    const idle = await openTimeoutWs();
+    const idleClose = await waitForClose(idle.ws, 1500);
+    assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
+
+    // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
+    const joined = await openTimeoutWs();
+    joined.ws.send(JSON.stringify({ type: 'join', name: 'StayOpen' }));
+    const joinWelcome = await waitForMsg(joined.msgs, m => m.type === 'welcome');
+    assert.ok(joinWelcome.sessionToken);
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(joined.ws.readyState, WebSocket.OPEN, 'Joined socket must not be closed by unjoined timeout');
+
+    // Reconnected socket also clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
+    const sampleTrack = makeParametricTrack(makeRng(2123));
+    joined.ws.send(JSON.stringify({ type: 'draw', raw: sampleTrack }));
+    await waitForMsg(joined.msgs, m => m.type === 'track');
+    joined.ws.send(JSON.stringify({ type: 'start' }));
+    await waitForMsg(joined.msgs, m => m.type === 'state' && m.phase === 'countdown');
+
+    const dropP = waitForClose(joined.ws);
+    joined.ws.close();
+    await dropP;
+
+    const recon = await openTimeoutWs();
+    recon.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: joinWelcome.sessionToken }));
+    const reconWelcome = await waitForMsg(recon.msgs, m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(reconWelcome.id, joinWelcome.id);
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(recon.ws.readyState, WebSocket.OPEN, 'Reconnected socket must not be closed by unjoined timeout');
+  } finally {
+    for (const ws of timeoutSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await timeoutApp.close();
   }
 });
 
@@ -3805,6 +3983,223 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
+test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ring & live validation parity with server', () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS guardrails
+  for (const id of ['orientationHint', 'dismissHintBtn', 'drawStatusPill', 'drawStatusText', 'resetZoomBtn', 'undoTrackBtn', 'clearTrackBtn', 'cancelDrawBtn', 'saveTrackBtn']) {
+    assert.ok(INDEX_HTML.includes(`id="${id}"`), `Missing #${id} in #drawScreen`);
+  }
+  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(INDEX_HTML.includes(`data-preset="${preset}"`), `Missing F1 preset button: ${preset}`);
+  }
+  assert.ok(INDEX_HTML.includes('>Zpět</button>'), 'Undo button must keep Czech label Zpět');
+  assert.ok(INDEX_HTML.includes('>Vymazat</button>'), 'Clear button must keep Czech label Vymazat');
+  assert.ok(INDEX_HTML.includes('>Uložit trať</button>'), 'Save button must keep Czech label Uložit trať');
+  assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
+  assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
+  assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
+  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+
+  // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
+  const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
+  const presetEnd = INDEX_HTML.indexOf('const undoTrackBtn =');
+  const valStart = INDEX_HTML.indexOf('function drawDistPointToSegSq(');
+  const valEnd = INDEX_HTML.indexOf('function syncDrawControls(');
+  assert.ok(presetStart !== -1 && presetEnd > presetStart, 'Could not locate PRESET_CIRCUITS');
+  assert.ok(valStart !== -1 && valEnd > valStart, 'Could not locate validateDrawTrack');
+
+  const sandbox = {
+    Math, Array, Number, Float64Array, Int32Array, Int16Array, Uint8Array,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    DRAW_SNAP_RADIUS: 68,
+    DRAW_TRACK_N: 360,
+    DRAW_MIN_TRACK_LENGTH: 700,
+    DRAW_MIN_SELF_DIST: 96,
+    DRAW_MIN_SELF_DIST_SQ: 96 * 96,
+    DRAW_MAX_RAW_POINTS: 5000
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    INDEX_HTML.slice(presetStart, presetEnd) + '\n' +
+    INDEX_HTML.slice(valStart, valEnd) + '\n' +
+    ';globalThis.__draw = { buildPresetPoints, validateDrawTrack };',
+    sandbox
+  );
+  const { buildPresetPoints, validateDrawTrack } = sandbox.__draw;
+
+  // All 4 F1 presets must pass both client and server validation with identical rounded lengths
+  for (const key of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    const pts = buildPresetPoints(key);
+    const clientRes = validateDrawTrack(pts, 1600, 900, false);
+    const serverRes = srv.buildAndValidateTrackForWorld(pts, 1600, 900);
+    assert.equal(clientRes.ok, true, `Client rejected preset ${key}: ${clientRes.reason}`);
+    assert.equal(serverRes.ok, true, `Server rejected preset ${key}: ${(serverRes.errors || []).join(' ')}`);
+    assert.ok(Math.abs(clientRes.length - serverRes.track.length) <= 2, `Length mismatch on ${key}: ${clientRes.length} vs ${serverRes.track.length}`);
+  }
+
+  // Self-intersecting figure-8: both client and server reject, client marks badSmoothSegs
+  const fig8 = [
+    { x: 250, y: 220 }, { x: 500, y: 220 }, { x: 750, y: 350 }, { x: 950, y: 550 }, { x: 1250, y: 680 },
+    { x: 1350, y: 450 }, { x: 1250, y: 220 }, { x: 950, y: 320 }, { x: 750, y: 550 }, { x: 500, y: 680 },
+    { x: 250, y: 680 }, { x: 200, y: 450 }
+  ];
+  const fig8Client = validateDrawTrack(fig8, 1600, 900, false);
+  const fig8Server = srv.buildAndValidateTrackForWorld(fig8, 1600, 900);
+  assert.equal(fig8Client.ok, false);
+  assert.equal(fig8Client.crossesSelf, true);
+  assert.equal(fig8Server.ok, false);
+  assert.ok(fig8Client.badSmoothSegs && Array.from(fig8Client.badSmoothSegs).some(v => v === 2), 'Crossing segments must be flagged');
+
+  // Narrow overlapping corridor (< 96 units): both client and server reject
+  const overlap = [
+    { x: 220, y: 420 }, { x: 1300, y: 420 }, { x: 1340, y: 450 },
+    { x: 1300, y: 480 }, { x: 220, y: 480 }, { x: 180, y: 450 }
+  ];
+  const ovClient = validateDrawTrack(overlap, 1600, 900, false);
+  const ovServer = srv.buildAndValidateTrackForWorld(overlap, 1600, 900);
+  assert.equal(ovClient.ok, false);
+  assert.equal(ovClient.tooClose, true);
+  assert.equal(ovServer.ok, false);
+  assert.ok(ovClient.badSmoothSegs && Array.from(ovClient.badSmoothSegs).some(v => v >= 1), 'Overlap segments must be flagged');
+
+  // Short loop (< 700 units): both client and server reject
+  const shortLoop = [
+    { x: 760, y: 420 }, { x: 830, y: 420 }, { x: 850, y: 460 },
+    { x: 830, y: 500 }, { x: 760, y: 500 }, { x: 740, y: 460 }
+  ];
+  const shClient = validateDrawTrack(shortLoop, 1600, 900, false);
+  const shServer = srv.buildAndValidateTrackForWorld(shortLoop, 1600, 900);
+  assert.equal(shClient.ok, false);
+  assert.equal(shClient.tooShort, true);
+  assert.equal(shServer.ok, false);
+});
+
+// PROP-27: Lobby & finish 60s reconnect grace, solo host preservation, visibility/online recovery & draw draft persistence
+test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired session handling & client recovery', () => {
+  assert.equal(srv.RECONNECT_GRACE_MS, 15000, 'Active race reconnect grace must remain 15000 ms');
+  assert.equal(srv.LOBBY_RECONNECT_GRACE_MS, 60000, 'Lobby reconnect grace must be 60000 ms');
+
+  const origSetTimeout = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.RECONNECT_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      captured.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
+    // 1. Solo host disconnects in lobby, retains isHost, trackData, and settings, and reconnects within 60s
+    const eng1 = srv.createGameEngine();
+    const host1 = makeMockSocket(eng1);
+    host1.clientSend({ type: 'join', name: 'SoloHost', carModel: 'ferrari' });
+    const w1 = host1.inbox.find(m => m.type === 'welcome');
+    assert.ok(w1 && w1.isHost && w1.sessionToken);
+
+    host1.clientSend({ type: 'bots', count: 2 });
+    host1.clientSend({ type: 'mode', mode: 'elimination' });
+    host1.clientSend({ type: 'weather', weather: 'rain' });
+    host1.clientSend({ type: 'biome', biome: 'monaco' });
+    host1.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2701)) });
+    assert.ok(eng1.getState().trackData, 'Track must be saved before disconnect');
+
+    captured.length = 0;
+    host1.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Solo lobby disconnect must use 60000 ms grace');
+    const stDuringGrace = eng1.getState();
+    assert.equal(stDuringGrace.players.filter(p => !p.isBot).length, 1, 'Solo host seat must be preserved during grace');
+    assert.equal(stDuringGrace.players.find(p => !p.isBot).isHost, true, 'Solo host must keep isHost during grace');
+    assert.ok(stDuringGrace.trackData, 'Track data must survive solo host disconnect');
+    assert.equal(stDuringGrace.gameMode, 'elimination');
+    assert.equal(stDuringGrace.gameWeather, 'rain');
+    assert.equal(stDuringGrace.gameBiome, 'monaco');
+    assert.equal(stDuringGrace.botCountTarget, 2);
+
+    // Reconnect with same sessionToken before grace expires
+    const host1Re = makeMockSocket(eng1);
+    host1Re.clientSend({ type: 'reconnect', sessionToken: w1.sessionToken });
+    const w1Re = host1Re.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(w1Re && w1Re.isHost === true && w1Re.id === w1.id && w1Re.carModel === 'ferrari');
+    const trackRe = host1Re.inbox.find(m => m.type === 'track');
+    assert.ok(trackRe && trackRe.reconnected === true, 'Reconnect track payload must carry reconnected: true');
+    const lobbyRe = host1Re.inbox.find(m => m.type === 'lobby');
+    assert.ok(lobbyRe && lobbyRe.mode === 'elimination' && lobbyRe.weather === 'rain' && lobbyRe.biome === 'monaco' && lobbyRe.botCount === 2);
+    assert.equal(lobbyRe.players.find(p => p.id === w1.id).disconnected, false);
+
+    // Firing stale timer after reconnect must be a no-op
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
+    eng1.clearAllReconnectTimers();
+
+    // 2. Multi-player finish phase disconnect preserves host until 60s grace expires, then transfers host; expired token returns session_expired
+    const eng2 = srv.createGameEngine();
+    const h2 = makeMockSocket(eng2);
+    const g2 = makeMockSocket(eng2);
+    h2.clientSend({ type: 'join', name: 'FinishHost' });
+    const wh2 = h2.inbox.find(m => m.type === 'welcome');
+    g2.clientSend({ type: 'join', name: 'FinishGuest' });
+    const wg2 = g2.inbox.find(m => m.type === 'welcome');
+    eng2.setConfig({ gamePhase: 'finish' });
+
+    captured.length = 0;
+    g2.inbox.length = 0;
+    h2.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
+    const finishGraceLobby = g2.inbox.find(m => m.type === 'lobby');
+    assert.ok(finishGraceLobby, 'Remaining player must receive lobby update on disconnect');
+    const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
+    assert.equal(discHost.isHost, true, 'Host must keep isHost in finish phase during grace');
+    assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not become host before grace expires');
+
+    // Expire finish grace timer -> guest becomes host, old sessionToken is expired
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    const promotedG2 = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(promotedG2 && promotedG2.id === wg2.id, 'Guest must become host once grace expires');
+
+    const expiredSock = makeMockSocket(eng2);
+    expiredSock.clientSend({ type: 'reconnect', sessionToken: wh2.sessionToken });
+    const expiredErr = expiredSock.inbox.find(m => m.type === 'error');
+    assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
+    eng2.clearAllReconnectTimers();
+
+    // 3. Active race disconnect still uses RECONNECT_GRACE_MS (15000 ms)
+    const eng3 = srv.createGameEngine();
+    const r3 = makeMockSocket(eng3);
+    r3.clientSend({ type: 'join', name: 'RaceDriver' });
+    eng3.setConfig({ gamePhase: 'race' });
+    captured.length = 0;
+    r3.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.RECONNECT_GRACE_MS, 'Active race disconnect must keep 15000 ms grace');
+    clearTimeout(captured[0].handle);
+    eng3.clearAllReconnectTimers();
+  } finally {
+    for (const t of captured) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 4. Client static invariants for sessionStorage, visibility/pageshow/online recovery, non-blocking banner, and draw draft persistence
+  assert.ok(INDEX_HTML.includes('id="reconnectBanner"') && INDEX_HTML.includes('pointer-events: none'), 'Non-blocking #reconnectBanner must be present');
+  assert.ok(INDEX_HTML.includes("const SESSION_TOKEN_KEY = 'f1_session_token'"), 'Client must persist sessionToken in sessionStorage');
+  assert.ok(INDEX_HTML.includes("const DRAW_DRAFT_KEY = 'f1_draw_draft'"), 'Client must persist track draft in sessionStorage');
+  assert.ok(INDEX_HTML.includes('const MAX_TRACK_RAW_POINTS = 5000'), 'Client must cap persisted draw points at MAX_TRACK_RAW_POINTS');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('pageshow', recoverConnectionIfNeeded)"), 'Client must recover connection on pageshow');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('online', recoverConnectionIfNeeded)"), 'Client must recover connection on online');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?recoverConnectionIfNeeded\(\)/, 'Client must recover connection on visibilitychange');
+  assert.ok(INDEX_HTML.includes("msg.code === 'session_expired'"), 'Client must handle session_expired error by resetting to joinScreen');
+  assert.ok(INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack'), 'Reconnect track payload must not kick user out of drawScreen');
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
