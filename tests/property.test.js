@@ -3985,6 +3985,101 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
 
+// PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
+test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ring & live validation parity with server', () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS guardrails
+  for (const id of ['orientationHint', 'dismissHintBtn', 'drawStatusPill', 'drawStatusText', 'resetZoomBtn', 'undoTrackBtn', 'clearTrackBtn', 'cancelDrawBtn', 'saveTrackBtn']) {
+    assert.ok(INDEX_HTML.includes(`id="${id}"`), `Missing #${id} in #drawScreen`);
+  }
+  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(INDEX_HTML.includes(`data-preset="${preset}"`), `Missing F1 preset button: ${preset}`);
+  }
+  assert.ok(INDEX_HTML.includes('>Zpět</button>'), 'Undo button must keep Czech label Zpět');
+  assert.ok(INDEX_HTML.includes('>Vymazat</button>'), 'Clear button must keep Czech label Vymazat');
+  assert.ok(INDEX_HTML.includes('>Uložit trať</button>'), 'Save button must keep Czech label Uložit trať');
+  assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
+  assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
+  assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
+  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+
+  // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
+  const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
+  const presetEnd = INDEX_HTML.indexOf('const undoTrackBtn =');
+  const valStart = INDEX_HTML.indexOf('function drawDistPointToSegSq(');
+  const valEnd = INDEX_HTML.indexOf('function syncDrawControls(');
+  assert.ok(presetStart !== -1 && presetEnd > presetStart, 'Could not locate PRESET_CIRCUITS');
+  assert.ok(valStart !== -1 && valEnd > valStart, 'Could not locate validateDrawTrack');
+
+  const sandbox = {
+    Math, Array, Number, Float64Array, Int32Array, Int16Array, Uint8Array,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    DRAW_SNAP_RADIUS: 68,
+    DRAW_TRACK_N: 360,
+    DRAW_MIN_TRACK_LENGTH: 700,
+    DRAW_MIN_SELF_DIST: 96,
+    DRAW_MIN_SELF_DIST_SQ: 96 * 96,
+    DRAW_MAX_RAW_POINTS: 5000
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    INDEX_HTML.slice(presetStart, presetEnd) + '\n' +
+    INDEX_HTML.slice(valStart, valEnd) + '\n' +
+    ';globalThis.__draw = { buildPresetPoints, validateDrawTrack };',
+    sandbox
+  );
+  const { buildPresetPoints, validateDrawTrack } = sandbox.__draw;
+
+  // All 4 F1 presets must pass both client and server validation with identical rounded lengths
+  for (const key of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    const pts = buildPresetPoints(key);
+    const clientRes = validateDrawTrack(pts, 1600, 900, false);
+    const serverRes = srv.buildAndValidateTrackForWorld(pts, 1600, 900);
+    assert.equal(clientRes.ok, true, `Client rejected preset ${key}: ${clientRes.reason}`);
+    assert.equal(serverRes.ok, true, `Server rejected preset ${key}: ${(serverRes.errors || []).join(' ')}`);
+    assert.ok(Math.abs(clientRes.length - serverRes.track.length) <= 2, `Length mismatch on ${key}: ${clientRes.length} vs ${serverRes.track.length}`);
+  }
+
+  // Self-intersecting figure-8: both client and server reject, client marks badSmoothSegs
+  const fig8 = [
+    { x: 250, y: 220 }, { x: 500, y: 220 }, { x: 750, y: 350 }, { x: 950, y: 550 }, { x: 1250, y: 680 },
+    { x: 1350, y: 450 }, { x: 1250, y: 220 }, { x: 950, y: 320 }, { x: 750, y: 550 }, { x: 500, y: 680 },
+    { x: 250, y: 680 }, { x: 200, y: 450 }
+  ];
+  const fig8Client = validateDrawTrack(fig8, 1600, 900, false);
+  const fig8Server = srv.buildAndValidateTrackForWorld(fig8, 1600, 900);
+  assert.equal(fig8Client.ok, false);
+  assert.equal(fig8Client.crossesSelf, true);
+  assert.equal(fig8Server.ok, false);
+  assert.ok(fig8Client.badSmoothSegs && Array.from(fig8Client.badSmoothSegs).some(v => v === 2), 'Crossing segments must be flagged');
+
+  // Narrow overlapping corridor (< 96 units): both client and server reject
+  const overlap = [
+    { x: 220, y: 420 }, { x: 1300, y: 420 }, { x: 1340, y: 450 },
+    { x: 1300, y: 480 }, { x: 220, y: 480 }, { x: 180, y: 450 }
+  ];
+  const ovClient = validateDrawTrack(overlap, 1600, 900, false);
+  const ovServer = srv.buildAndValidateTrackForWorld(overlap, 1600, 900);
+  assert.equal(ovClient.ok, false);
+  assert.equal(ovClient.tooClose, true);
+  assert.equal(ovServer.ok, false);
+  assert.ok(ovClient.badSmoothSegs && Array.from(ovClient.badSmoothSegs).some(v => v >= 1), 'Overlap segments must be flagged');
+
+  // Short loop (< 700 units): both client and server reject
+  const shortLoop = [
+    { x: 760, y: 420 }, { x: 830, y: 420 }, { x: 850, y: 460 },
+    { x: 830, y: 500 }, { x: 760, y: 500 }, { x: 740, y: 460 }
+  ];
+  const shClient = validateDrawTrack(shortLoop, 1600, 900, false);
+  const shServer = srv.buildAndValidateTrackForWorld(shortLoop, 1600, 900);
+  assert.equal(shClient.ok, false);
+  assert.equal(shClient.tooShort, true);
+  assert.equal(shServer.ok, false);
+});
+
 // PROP-27: Lobby & finish 60s reconnect grace, solo host preservation, visibility/online recovery & draw draft persistence
 test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired session handling & client recovery', () => {
   assert.equal(srv.RECONNECT_GRACE_MS, 15000, 'Active race reconnect grace must remain 15000 ms');
