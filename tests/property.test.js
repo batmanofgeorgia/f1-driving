@@ -5906,6 +5906,263 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-29: Replay cached finish/qualFinish payloads on reconnect & visibility-gated join status refresh
+test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on reconnect, and refreshes #lobbyStatusPill on join screen', async () => {
+  const vm = require('vm');
+
+  // 1. Server: finishQualifying caches lastQualResults, reconnect during qualPause replays qualFinish,
+  //    6s timer transitions to countdown and clears lastQualResults, and toLobby/finishRace clear lastQualResults
+  const origSetTimeout = global.setTimeout;
+  const qualTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === 6000) qualTimers.push({ fn: () => fn(...args), handle });
+    return handle;
+  };
+
+  try {
+    const eng = srv.createGameEngine();
+    const host = makeMockSocket(eng);
+    const guest = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'QualHost', carModel: 'f1' });
+    const wh = host.inbox.find(m => m.type === 'welcome');
+    guest.clientSend({ type: 'join', name: 'QualGuest', carModel: 'ferrari' });
+    const wg = guest.inbox.find(m => m.type === 'welcome');
+
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    host.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2901)) });
+    host.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+
+    // Finish qualifying
+    const stBeforeQual = eng.getState();
+    stBeforeQual.players[0].car.finished = true;
+    stBeforeQual.players[0].car.elapsed = 12.34;
+    stBeforeQual.players[1].car.finished = true;
+    stBeforeQual.players[1].car.elapsed = 14.56;
+    eng.finishQualifying();
+
+    assert.equal(eng.getPhase(), 'qualPause');
+    const cachedQual = eng.getState().lastQualResults;
+    assert.equal(cachedQual.length, 2, 'finishQualifying must cache lastQualResults');
+    assert.equal(cachedQual[0].name, 'QualHost');
+    assert.equal(cachedQual[1].name, 'QualGuest');
+
+    // Guest disconnects and reconnects during qualPause -> receives qualFinish with reconnected: true
+    guest.disconnect();
+    const guestRe = makeMockSocket(eng);
+    guestRe.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const replayedQual = guestRe.inbox.find(m => m.type === 'qualFinish');
+    assert.ok(replayedQual, 'Reconnect during qualPause must replay qualFinish');
+    assert.equal(replayedQual.reconnected, true, 'Replayed qualFinish must carry reconnected: true');
+    assert.deepEqual(replayedQual.results, cachedQual, 'Replayed qualFinish results must match cached lastQualResults');
+
+    // Firing the 6s qualTimer enters countdown, calls setupRaceStart, and clears lastQualResults
+    assert.equal(qualTimers.length, 1);
+    guestRe.inbox.length = 0;
+    clearTimeout(qualTimers[0].handle);
+    qualTimers[0].fn();
+    assert.equal(eng.getPhase(), 'countdown', '6s qualTimer must transition qualPause to countdown');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'setupRaceStart must clear lastQualResults');
+    assert.ok(guestRe.inbox.some(m => m.type === 'state' && m.phase === 'countdown'), 'Reconnected player must receive countdown state after qualPause');
+
+    // Finish main race -> caches lastResults, clears lastQualResults, and replays finish on host & guest reconnect
+    eng.setConfig({ gamePhase: 'race' });
+    const stMain = eng.getState();
+    stMain.players[0].car.finished = true;
+    stMain.players[0].car.elapsed = 35.12;
+    stMain.players[1].car.finished = true;
+    stMain.players[1].car.elapsed = 37.89;
+    eng.finishRace();
+
+    assert.equal(eng.getPhase(), 'finish');
+    const cachedFinish = eng.getState().lastResults;
+    assert.equal(cachedFinish.length, 2);
+    assert.deepEqual(eng.getState().lastQualResults, [], 'finishRace must keep lastQualResults cleared');
+
+    host.disconnect();
+    const hostRe = makeMockSocket(eng);
+    hostRe.clientSend({ type: 'reconnect', sessionToken: wh.sessionToken });
+    const hostReFinish = hostRe.inbox.find(m => m.type === 'finish');
+    assert.ok(hostReFinish, 'Host reconnect during finish must replay finish payload');
+    assert.equal(hostReFinish.reconnected, true, 'Replayed finish must carry reconnected: true');
+    assert.equal(hostReFinish.mode, eng.getState().gameMode);
+    assert.deepEqual(hostReFinish.results, cachedFinish);
+
+    guestRe.disconnect();
+    const guestRe2 = makeMockSocket(eng);
+    guestRe2.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const guestReFinish = guestRe2.inbox.find(m => m.type === 'finish');
+    assert.ok(guestReFinish && guestReFinish.reconnected === true, 'Guest reconnect during finish must replay finish payload');
+    assert.deepEqual(guestReFinish.results, cachedFinish);
+
+    // Verify toLobby clears lastQualResults when returning from qualPause
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    hostRe.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+    eng.finishQualifying();
+    assert.equal(eng.getState().lastQualResults.length, 2);
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'toLobby must clear lastQualResults');
+
+    eng.clearQualTimer();
+    eng.clearAllReconnectTimers();
+  } finally {
+    for (const t of qualTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 2. Client: finish with reconnected: true skips fanfare, updates host controls, and opens #finishScreen
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?if\s*\(\s*!msg\.reconnected\s*\)[\s\S]*?playTone\(/, 'finish branch must skip victory fanfare when msg.reconnected is true');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?updateLobbyUI\(\);[\s\S]*?renderResultsList\(/, 'finish branch must update host controls via updateLobbyUI()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'error'[\s\S]*?loadLobbyStatus\(\);/, 'error branch must refresh lobby status after join error');
+
+  const toneCalls = [];
+  const shownScreens = [];
+  let lobbyUiUpdates = 0;
+  let renderedResults = null;
+  let joinStatusCalls = 0;
+  const finishTitleEl = { textContent: '' };
+  const qualNoteEl = { style: { display: '' } };
+  const finishSandbox = {
+    $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
+    myId: null,
+    serverState: { phase: 'race' },
+    joinError: { id: 'joinError' },
+    drawError: { id: 'drawError' },
+    lobbyError: { id: 'lobbyError' },
+    screens: {
+      join: { classList: { contains: () => true } },
+      draw: { classList: { contains: () => false } }
+    },
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    playTone: (...args) => toneCalls.push(args),
+    updateLobbyUI: () => { lobbyUiUpdates++; },
+    renderResultsList: (res, isQual) => { renderedResults = { res, isQual }; },
+    showScreen: (name) => shownScreens.push(name),
+    syncClientLoops: () => {},
+    showBannerError: () => {},
+    resetSessionToJoin: () => {},
+    loadLobbyStatus: () => { joinStatusCalls++; }
+  };
+  vm.runInNewContext(`${handleMsgMatch[0]}; this.handleServerMessage = handleServerMessage;`, finishSandbox);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(toneCalls.length, 0, 'Reconnected finish must not play victory fanfare');
+  assert.equal(lobbyUiUpdates, 1, 'Reconnected finish must update host controls');
+  assert.deepEqual(shownScreens, ['finish'], 'Reconnected finish must open #finishScreen');
+  assert.equal(qualNoteEl.style.display, 'none');
+  assert.equal(renderedResults.isQual, false);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }] });
+  assert.equal(toneCalls.length, 4, 'Live finish without reconnected must play victory fanfare');
+
+  finishSandbox.handleServerMessage({ type: 'qualFinish', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(qualNoteEl.style.display, 'block', 'Reconnected qualFinish must show #qualNote');
+  assert.equal(renderedResults.isQual, true);
+
+  finishSandbox.handleServerMessage({ type: 'error', message: 'Závod právě probíhá.' });
+  assert.equal(joinStatusCalls, 1, 'Join error must trigger loadLobbyStatus()');
+
+  // 3. Client: loadLobbyStatus coalesces concurrent in-flight calls and recovers after completion/failure
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus block must exist');
+  let fetchCount = 0;
+  let resolveFetch = null;
+  const pillMock = {
+    hidden: true,
+    classList: { add() {}, remove() {} },
+    replaceChildren() {}
+  };
+  const dedupSandbox = {
+    $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
+    mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    fetch: () => {
+      fetchCount++;
+      return new Promise((resolve) => { resolveFetch = resolve; });
+    }
+  };
+  vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, dedupSandbox);
+  const p1 = dedupSandbox.loadLobbyStatus();
+  const p2 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 1, 'Concurrent loadLobbyStatus() calls must coalesce to a single in-flight fetch');
+  resolveFetch({ ok: true, json: async () => ({ phase: 'lobby', humanCount: 1, totalPlayers: 1, maxPlayers: 8, hasTrack: false, canJoin: true }) });
+  await Promise.all([p1, p2]);
+  const p3 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 2, 'Subsequent loadLobbyStatus() call after completion must start a new fetch');
+  resolveFetch({ ok: false });
+  await p3;
+
+  // 4. Client: visibility-gated 5-second join polling in syncClientLoops & wake/screen listeners
+  assert.match(INDEX_HTML, /if\s*\(\s*name === 'join'\s*\)\s*\{[\s\S]*?loadLobbyStatus\(\);/, 'showScreen("join") must call loadLobbyStatus()');
+  assert.match(INDEX_HTML, /window\.addEventListener\('pageshow',\s*refreshJoinLobbyStatusIfActive\)/, 'pageshow must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
+  assert.ok(INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);'), 'Startup must sync client loops and auto-reconnect when sessionToken exists');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+  const intervals = new Map();
+  let nextIv = 1;
+  let joinActive = true;
+  const pollSandbox = {
+    WebSocket: { OPEN: 1 },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: () => false } },
+      join: { classList: { contains: (c) => c === 'active' && joinActive } }
+    },
+    ws: null,
+    serverState: null,
+    renderRafId: null,
+    inputTimerId: null,
+    lobbyStatusTimerId: null,
+    LOBBY_STATUS_POLL_MS: 5000,
+    loadLobbyStatus: () => {},
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    startInputLoop: () => {},
+    stopInputLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextIv++; intervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { intervals.delete(id); }
+  };
+  vm.runInNewContext(`
+    ${extractFn('startLobbyStatusLoop')}
+    ${extractFn('stopLobbyStatusLoop')}
+    ${extractFn('syncClientLoops')}
+    this.syncClientLoops = syncClientLoops;
+  `, pollSandbox);
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Visible #joinScreen must start 1 lobby status interval');
+  assert.equal(Array.from(intervals.values())[0].ms, 5000, 'Join status poll interval must be 5000 ms');
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Repeated syncClientLoops must not leak duplicate join status intervals');
+
+  pollSandbox.document.hidden = true;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Hidden tab must stop join status polling');
+
+  pollSandbox.document.hidden = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Restoring visible tab on #joinScreen must restart join status polling');
+
+  joinActive = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Leaving #joinScreen must stop join status polling');
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
