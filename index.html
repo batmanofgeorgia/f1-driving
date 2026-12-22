@@ -94,6 +94,7 @@
     .invite-status { margin-top: 6px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
     .invite-status:empty { margin-top: 0; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
+    .track-list { list-style: none; margin: 0; padding: 0; }
     .track-row { display: flex; align-items: center; gap: 6px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -473,12 +474,12 @@
           <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
         </div>
         <div>
-          <h2 class="section-title">Moje uložené tratě</h2>
-          <div id="myTracksList"></div>
+          <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
+          <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
         </div>
         <div>
-          <h2 class="section-title">Veřejná galerie tratí</h2>
-          <div id="publicTracksList"></div>
+          <h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí</h2>
+          <ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"></ul>
         </div>
       </div>
 
@@ -1396,7 +1397,7 @@
       const trackPointsCache = new Map();
       async function fetchCloudTracks() {
         if (!appConfig.authEnabled) {
-          myTracksListEl.replaceChildren(mkEl('div', 'track-row-sub', 'Pro ukládání tratí nastav SUPABASE_URL a SUPABASE_ANON_KEY na serveru.'));
+          myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', 'Pro ukládání tratí nastav SUPABASE_URL a SUPABASE_ANON_KEY na serveru.'));
           publicTracksListEl.replaceChildren();
           return;
         }
@@ -1405,7 +1406,7 @@
           renderTrackList(myTracksListEl, data.myTracks || [], true);
           renderTrackList(publicTracksListEl, data.publicTracks || [], false);
         } catch (err) {
-          myTracksListEl.replaceChildren(mkEl('div', 'track-row-sub', err.message));
+          myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
         }
       }
 
@@ -1423,12 +1424,14 @@
         }
         container.replaceChildren();
         if (isOwnerList && !authUser) {
-          container.appendChild(mkEl('div', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
+          container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
         } else if (!list.length) {
-          container.appendChild(mkEl('div', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
+          container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
         } else {
           for (const t of list) {
-            const row = mkEl('div', 'track-row');
+            const trackName = t.name == null ? '' : String(t.name).trim();
+            const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
+            const row = mkEl('li', 'track-row');
             const info = mkEl('div', 'track-row-info');
             info.append(
               mkEl('div', 'track-row-name', t.name),
@@ -1438,6 +1441,7 @@
             loadBtn.type = 'button';
             loadBtn.dataset.trackId = String(t.id);
             loadBtn.dataset.action = 'load';
+            loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.disabled) return;
               let points = trackPointsCache.get(t.id);
@@ -1467,10 +1471,12 @@
             });
             row.append(info, loadBtn);
             if (isOwnerList) {
-              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', t.is_public ? 'Skrýt' : 'Zveřejnit');
+              const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
+              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
               pubBtn.type = 'button';
               pubBtn.dataset.trackId = String(t.id);
               pubBtn.dataset.action = 'toggle-public';
+              pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
               pubBtn.addEventListener('click', async () => {
                 try {
                   await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
@@ -1481,6 +1487,7 @@
               delBtn.type = 'button';
               delBtn.dataset.trackId = String(t.id);
               delBtn.dataset.action = 'delete';
+              delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
               delBtn.addEventListener('click', async () => {
                 try {
                   await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
