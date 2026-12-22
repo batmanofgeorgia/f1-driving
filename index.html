@@ -911,8 +911,33 @@
       let snapHead = 0, snapCount = 0;
       const snapAt = (i) => snapRing[(snapHead + i) % SNAP_BUFFER_MAX];
 
-      // Zero-GC swap-pop particle pool (PARTICLE_MAX = 400)
-      const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', grow: 14 }));
+      // Zero-GC swap-pop particle pool (PARTICLE_MAX = 400) & batched draw buckets
+      const PARTICLE_ALPHA_BUCKETS = 8;
+      const PARTICLE_ALPHA_VALUES = Float32Array.from({ length: PARTICLE_ALPHA_BUCKETS }, (_, i) => (i + 0.5) / PARTICLE_ALPHA_BUCKETS);
+      const particleColorIds = new Map();
+      const particleColorStyles = [];
+      let particleBucketHead = new Int16Array(8 * PARTICLE_ALPHA_BUCKETS).fill(-1);
+      const particleNext = new Int16Array(PARTICLE_MAX);
+      const particleActiveBuckets = new Int16Array(PARTICLE_MAX);
+      function getParticleColorId(color) {
+        let id = particleColorIds.get(color);
+        if (id !== undefined) return id;
+        id = particleColorStyles.length;
+        particleColorIds.set(color, id);
+        particleColorStyles.push(`rgb(${color})`);
+        const needed = (id + 1) * PARTICLE_ALPHA_BUCKETS;
+        if (needed > particleBucketHead.length) {
+          const nextHead = new Int16Array(Math.max(needed, particleBucketHead.length * 2));
+          nextHead.fill(-1);
+          nextHead.set(particleBucketHead);
+          particleBucketHead = nextHead;
+        }
+        return id;
+      }
+      for (const c of ['200,225,255', '120,95,65', '148,163,184', '251,146,60', '239,68,68', '100,116,139', '254,240,138']) {
+        getParticleColorId(c);
+      }
+      const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
       let particleCount = 0;
 
       // Zero-GC skid mark ring buffer (SKID_MAX = 1600)
@@ -4313,15 +4338,19 @@
       function spawnParticle(x, y, vx, vy, r, alpha, color, life = 0.45, grow = 14) {
         if (particleCount >= PARTICLE_MAX) return;
         const p = particlePool[particleCount++];
-        p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.r = r; p.alpha = alpha; p.life = life; p.maxLife = life; p.color = color; p.grow = grow;
+        p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.r = r; p.alpha = alpha; p.life = life; p.maxLife = life; p.color = color; p.colorId = getParticleColorId(color); p.grow = grow;
       }
 
-      function updateAndRenderTireParticles(ctx, dt, weather) {
+      function updateAndRenderTireParticles(ctx, dt, weather, camC = null, hw = 1e9, hh = 1e9) {
         if (prefersReducedMotion) {
           particleCount = 0;
           return;
         }
+        const hasCam = camC !== null && camC !== undefined;
+        const cx = hasCam ? camC.x : 0;
+        const cy = hasCam ? camC.y : 0;
         for (const car of renderCars.values()) {
+          if (hasCam && (Math.abs(car.x - cx) > hw || Math.abs(car.y - cy) > hh)) continue;
           if (car.exploded && Math.random() < 0.28) {
             spawnParticle(car.x + (Math.random() - 0.5) * 10, car.y + (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 12, -15 - Math.random() * 15, 5, 0.35, '148,163,184', 0.85, 16);
           } else if (car.speedKmh > 35 && !car.exploded && !car.eliminated && !car.finished && (weather === 'rain' || car.off)) {
@@ -4340,6 +4369,7 @@
             }
           }
         }
+        let activeBucketCount = 0;
         let i = 0;
         while (i < particleCount) {
           const p = particlePool[i];
@@ -4350,9 +4380,38 @@
             continue;
           }
           p.x += p.vx * dt; p.y += p.vy * dt; p.r = Math.max(1, p.r + p.grow * dt);
-          ctx.fillStyle = `rgba(${p.color},${((p.life / p.maxLife) * p.alpha).toFixed(2)})`;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill();
+          if (!hasCam || (Math.abs(p.x - cx) <= hw + p.r && Math.abs(p.y - cy) <= hh + p.r)) {
+            const a = (p.life / p.maxLife) * p.alpha;
+            if (a > 0) {
+              const alphaIdx = Math.min(PARTICLE_ALPHA_BUCKETS - 1, Math.max(0, (a * PARTICLE_ALPHA_BUCKETS) | 0));
+              const bid = p.colorId * PARTICLE_ALPHA_BUCKETS + alphaIdx;
+              const head = particleBucketHead[bid];
+              if (head === -1) particleActiveBuckets[activeBucketCount++] = bid;
+              particleNext[i] = head;
+              particleBucketHead[bid] = i;
+            }
+          }
           i++;
+        }
+        if (activeBucketCount > 0) {
+          for (let k = 0; k < activeBucketCount; k++) {
+            const bid = particleActiveBuckets[k];
+            const colorId = (bid / PARTICLE_ALPHA_BUCKETS) | 0;
+            const alphaIdx = bid - colorId * PARTICLE_ALPHA_BUCKETS;
+            ctx.fillStyle = particleColorStyles[colorId];
+            ctx.globalAlpha = PARTICLE_ALPHA_VALUES[alphaIdx];
+            ctx.beginPath();
+            let idx = particleBucketHead[bid];
+            particleBucketHead[bid] = -1;
+            while (idx !== -1) {
+              const p = particlePool[idx];
+              ctx.moveTo(p.x + p.r, p.y);
+              ctx.arc(p.x, p.y, p.r, 0, TAU);
+              idx = particleNext[idx];
+            }
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
         }
       }
 
@@ -4738,7 +4797,7 @@
           if (bakedWorldCanvas) ctx.drawImage(bakedWorldCanvas, 0, 0);
           renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
-          updateAndRenderTireParticles(ctx, dt, activeWeather);
+          updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
           for (const car of renderCars.values()) {
             if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
