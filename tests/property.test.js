@@ -5703,3 +5703,248 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
   await assert.doesNotReject(() => privateSession.api.initConfigAndAuth());
 });
 
+// PROP-27 (race feel): Lap & personal-best cues, HUD toast, bounded reduced-motion-safe camera shake, cached off-track vignette, sound preset preview, and AudioContext lifecycle
+test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camera shake, cached off-track vignette, preset preview & audio lifecycle', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  // 1. HUD lap toast markup & CSS inside .hud-alerts
+  const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
+  assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
+  assert.ok(
+    /<div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"><\/div>/.test(hudAlertsMatch[1]),
+    '#hudLapToast must exist inside .hud-alerts with role="status", aria-live="polite", and aria-atomic="true"'
+  );
+  const lapToastRule = styleBlock.match(/\.hud-chip\.lap-toast\s*\{[^}]*\}/);
+  assert.ok(lapToastRule && /pointer-events\s*:\s*none/.test(lapToastRule[0]), '.hud-chip.lap-toast must set pointer-events: none');
+
+  // 2. Lap & personal-best transition logic (both explicit bestLap and compact-tuple lapTime tracking)
+  const formatFn = extractFn('formatRaceTime');
+  const evalLapFn = extractFn('evaluateLapTransition');
+  const lapSandbox = {};
+  vm.runInNewContext(`${formatFn}\n${evalLapFn}\nthis.evaluateLapTransition = evaluateLapTransition;`, lapSandbox);
+
+  // 2a. Compact-tuple sequence (no bestLap field on car)
+  const stTuple = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
+  assert.equal(lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 1, lapTime: 0, finished: false }, 3, 'countdown'), null);
+  assert.equal(lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 1, lapTime: 26.4, finished: false }, 3, 'race'), null);
+  // Crossing into lap 2 -> KOLO 2/3, records initial bestLap (26.4) without personal-best callout
+  const lap2Evt = lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 2, lapTime: 0.05, finished: false }, 3, 'race');
+  assert.deepEqual({ ...lap2Evt }, { cue: 'lap', variant: 'lap', text: 'KOLO 2/3' });
+  assert.equal(stTuple.bestLap, 26.4);
+  // Lap 2 faster (24.8s) -> entering final lap 3/3 AND personal best
+  assert.equal(lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 2, lapTime: 24.8, finished: false }, 3, 'race'), null);
+  const lap3PbEvt = lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 3, lapTime: 0.03, finished: false }, 3, 'race');
+  assert.deepEqual({ ...lap3PbEvt }, { cue: 'record', variant: 'final-record', text: 'POSLEDNÍ KOLO! · NOVÝ REKORD 0:24.8' });
+  assert.equal(stTuple.bestLap, 24.8);
+  // Finishing final lap even faster (23.9s) -> personal best callout
+  assert.equal(lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 3, lapTime: 23.9, finished: false }, 3, 'race'), null);
+  const finishPbEvt = lapSandbox.evaluateLapTransition(stTuple, { id: 1, lap: 3, lapTime: 0, finished: true }, 3, 'race');
+  assert.deepEqual({ ...finishPbEvt }, { cue: 'record', variant: 'record', text: 'NOVÝ REKORD · 0:23.9' });
+
+  // 2b. Final lap without beating previous best (explicit bestLap field)
+  const stExplicit = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
+  assert.equal(lapSandbox.evaluateLapTransition(stExplicit, { id: 7, lap: 1, lapTime: 0, bestLap: null, finished: false }, 3, 'countdown'), null);
+  const expLap2 = lapSandbox.evaluateLapTransition(stExplicit, { id: 7, lap: 2, lapTime: 0.1, bestLap: 24.0, finished: false }, 3, 'race');
+  assert.deepEqual({ ...expLap2 }, { cue: 'lap', variant: 'lap', text: 'KOLO 2/3' });
+  const expLap3Slower = lapSandbox.evaluateLapTransition(stExplicit, { id: 7, lap: 3, lapTime: 0.1, bestLap: 24.0, finished: false }, 3, 'race');
+  assert.deepEqual({ ...expLap3Slower }, { cue: 'final', variant: 'final', text: 'POSLEDNÍ KOLO!' });
+
+  // 2c. Mid-race reconnect seeds state without firing spurious chime
+  const stReconnect = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
+  assert.equal(lapSandbox.evaluateLapTransition(stReconnect, { id: 2, lap: 2, lapTime: 10.5, finished: false }, 3, 'race'), null);
+
+  // 3. playLapCue respects soundOn and uses playTone with distinct pitches
+  const tones = [];
+  const cueSandbox = {
+    soundOn: true,
+    audioCtx: {},
+    playTone: (freq, dur, type, vol, delay) => tones.push({ freq, dur, type, vol, delay })
+  };
+  vm.runInNewContext(`${extractFn('playLapCue')}\nthis.playLapCue = playLapCue;`, cueSandbox);
+  cueSandbox.playLapCue('lap');
+  const lapTones = tones.splice(0);
+  cueSandbox.playLapCue('final');
+  const finalTones = tones.splice(0);
+  cueSandbox.playLapCue('record');
+  const recordTones = tones.splice(0);
+  assert.ok(lapTones.length >= 2 && finalTones.length >= 2 && recordTones.length >= 2, 'Each lap cue must synthesize tones');
+  assert.notEqual(lapTones[0].freq, finalTones[0].freq, 'Final lap cue must differ from normal lap chime');
+  assert.notEqual(finalTones[0].freq, recordTones[0].freq, 'Personal best cue must differ from final lap chime');
+  cueSandbox.soundOn = false;
+  cueSandbox.playLapCue('record');
+  assert.equal(tones.length, 0, 'playLapCue must stay silent when soundOn is false');
+
+  // 4. Camera trauma shake is bounded, pixel-clamped, and strictly zero under prefersReducedMotion
+  const shakeSandbox = { CAM_SHAKE_MAX_PX: 10, camTrauma: 0, prefersReducedMotion: false };
+  vm.runInNewContext(`${extractFn('addCameraTrauma')}\n${extractFn('computeCameraShake')}\nthis.addCameraTrauma = addCameraTrauma; this.computeCameraShake = computeCameraShake;`, shakeSandbox);
+  shakeSandbox.addCameraTrauma(0.6);
+  shakeSandbox.addCameraTrauma(0.9);
+  assert.equal(shakeSandbox.camTrauma, 1, 'camTrauma must be clamped to 1');
+  const out = { x: 0, y: 0 };
+  for (let p = 0; p < 5; p += 0.13) {
+    const res = shakeSandbox.computeCameraShake(shakeSandbox.camTrauma, p, false, out);
+    assert.equal(res, out, 'computeCameraShake must reuse output object (zero GC)');
+    assert.ok(Math.abs(res.x) <= 10 && Math.abs(res.y) <= 10, `Shake offset (${res.x}, ${res.y}) exceeds ±10px clamp`);
+  }
+  shakeSandbox.computeCameraShake(1, 0.5, true, out);
+  assert.deepEqual(out, { x: 0, y: 0 }, 'computeCameraShake must return (0, 0) when reducedMotion is true');
+  shakeSandbox.camTrauma = 0;
+  shakeSandbox.prefersReducedMotion = true;
+  shakeSandbox.addCameraTrauma(0.95);
+  assert.equal(shakeSandbox.camTrauma, 0, 'addCameraTrauma must ignore impacts when prefersReducedMotion is true');
+
+  // 5. Off-track vignette uses cached offscreen canvas (no per-frame allocation)
+  let createdCanvases = 0;
+  const vigSandbox = {
+    offTrackVignetteCache: null,
+    document: {
+      createElement: () => {
+        createdCanvases++;
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save: () => {},
+            translate: () => {},
+            scale: () => {},
+            restore: () => {},
+            createRadialGradient: () => ({ addColorStop: () => {} }),
+            fillRect: () => {}
+          })
+        };
+      }
+    }
+  };
+  vm.runInNewContext(`${extractFn('getOffTrackVignetteCanvas')}\nthis.getOffTrackVignetteCanvas = getOffTrackVignetteCanvas;`, vigSandbox);
+  const c1 = vigSandbox.getOffTrackVignetteCanvas(390, 844);
+  const c2 = vigSandbox.getOffTrackVignetteCanvas(390, 844);
+  assert.equal(c1, c2, 'getOffTrackVignetteCanvas must reuse cached canvas for identical viewport size');
+  assert.equal(createdCanvases, 1, 'Must allocate only once per viewport size');
+  const c3 = vigSandbox.getOffTrackVignetteCanvas(1280, 800);
+  assert.notEqual(c1, c3, 'Must rebuild cached vignette canvas on viewport resize');
+  assert.equal(createdCanvases, 2);
+
+  // 6. Sound preset preview plays when soundOn=true, stays silent when soundOn=false, and cancels cleanly
+  const makeParam = () => ({
+    calls: [],
+    cancelScheduledValues(t) { this.calls.push(['cancel', t]); },
+    setValueAtTime(v, t) { this.calls.push(['set', v, t]); },
+    linearRampToValueAtTime(v, t) { this.calls.push(['ramp', v, t]); },
+    setTargetAtTime(v, t, tc) { this.calls.push(['target', v, t, tc]); }
+  });
+  const previewTimers = new Map();
+  let nextTimerId = 1;
+  const previewSandbox = {
+    SOUND_PRESETS: {
+      f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
+      electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
+    },
+    soundOn: true,
+    soundPreviewTimer: null,
+    soundPreviewActive: false,
+    screens: { race: { classList: { contains: () => false } } },
+    audioCtx: { currentTime: 10 },
+    engineOscs: [{ frequency: makeParam() }, { frequency: makeParam() }, { frequency: makeParam() }],
+    engineFilter: { frequency: makeParam() },
+    engineGain: { gain: makeParam() },
+    setTimeout(fn) { const id = nextTimerId++; previewTimers.set(id, fn); return id; },
+    clearTimeout(id) { previewTimers.delete(id); }
+  };
+  vm.runInNewContext(`${extractFn('stopSoundPresetPreview')}\n${extractFn('playSoundPresetPreview')}\nthis.playSoundPresetPreview = playSoundPresetPreview; this.stopSoundPresetPreview = stopSoundPresetPreview;`, previewSandbox);
+  previewSandbox.playSoundPresetPreview('f1');
+  assert.equal(previewSandbox.soundPreviewActive, true);
+  assert.ok(previewSandbox.engineGain.gain.calls.some(c => c[0] === 'ramp' && c[1] === 0.22), 'Preview must ramp engineGain to preset gainGas');
+  assert.ok(previewSandbox.engineGain.gain.calls.some(c => c[0] === 'ramp' && c[1] === 0 && c[2] === 10.45), 'Preview must return engineGain to 0 at +0.45s');
+  // Rapid tap replaces timer cleanly
+  previewSandbox.playSoundPresetPreview('electro');
+  assert.equal(previewTimers.size, 1, 'Rapid preset taps must keep only one active preview timer');
+  // Muted stays silent
+  previewSandbox.stopSoundPresetPreview();
+  const prevCalls = previewSandbox.engineGain.gain.calls.length;
+  previewSandbox.soundOn = false;
+  previewSandbox.playSoundPresetPreview('f1');
+  assert.equal(previewSandbox.soundPreviewActive, false);
+  assert.ok(!previewSandbox.engineGain.gain.calls.slice(prevCalls).some(c => c[0] === 'ramp' && c[1] > 0), 'Muted preset click must not ramp engineGain above 0');
+
+  // 7. AudioContext lifecycle (visibilitychange + pagehide) and steeringZone pointerdown ensureAudio()
+  let suspendCount = 0, resumeCount = 0;
+  const lifeSandbox = {
+    soundOn: true,
+    stopSoundPresetPreview: () => {},
+    audioCtx: {
+      state: 'running',
+      suspend: () => { suspendCount++; lifeSandbox.audioCtx.state = 'suspended'; return Promise.resolve(); },
+      resume: () => { resumeCount++; lifeSandbox.audioCtx.state = 'running'; return Promise.resolve(); }
+    }
+  };
+  vm.runInNewContext(`${extractFn('handleAudioLifecycle')}\nthis.handleAudioLifecycle = handleAudioLifecycle;`, lifeSandbox);
+  lifeSandbox.handleAudioLifecycle(true);
+  assert.equal(suspendCount, 1, 'Hiding tab must suspend running AudioContext');
+  lifeSandbox.handleAudioLifecycle(false);
+  assert.equal(resumeCount, 1, 'Returning to tab with soundOn=true must resume suspended AudioContext');
+  lifeSandbox.handleAudioLifecycle(true);
+  lifeSandbox.soundOn = false;
+  lifeSandbox.handleAudioLifecycle(false);
+  assert.equal(resumeCount, 1, 'Returning to tab with soundOn=false must not resume AudioContext');
+
+  assert.ok(/window\.addEventListener\('pagehide'[\s\S]*?handleAudioLifecycle\(true\)/.test(INDEX_HTML), 'pagehide must suspend audioCtx');
+  assert.ok(/document\.addEventListener\('visibilitychange'[\s\S]*?handleAudioLifecycle\(true\)[\s\S]*?handleAudioLifecycle\(false\)/.test(INDEX_HTML), 'visibilitychange must suspend and resume audioCtx');
+  const steeringPdMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(steeringPdMatch && steeringPdMatch[0].includes('ensureAudio()'), 'steeringZone pointerdown must unlock AudioContext via ensureAudio()');
+
+  // 8. Existing vibrate() calls remain intact alongside trauma shake
+  assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
+  assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
+  assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
+test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. :root uses vmin-based clamp() for touch control sizes and offsets (no vw)
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  for (const prop of ['--wheel-size', '--wheel-left', '--wheel-bottom', '--gas-w', '--gas-h', '--gas-right', '--gas-bottom']) {
+    const m = rootRule.match(new RegExp(`${prop}\\s*:[^;]+;`));
+    assert.ok(m, `:root must declare ${prop}`);
+    assert.ok(/vmin/.test(m[0]), `:root ${prop} must scale with vmin`);
+    assert.ok(!/\b\d+(?:\.\d+)?vw\b/.test(m[0]), `:root ${prop} must not scale with vw`);
+  }
+
+  // 2. Landscape short-height media query compacts controls, #steeringZone, #minimapCanvas, and #leaderboard
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+  assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
+  assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
+  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
+  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
+  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+
+  // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.ok(/text-shadow\s*:/.test(gasRule), '#gasPedal must declare text-shadow for legibility when translucent');
+  const restingAlpha = gasRule.match(/background-color:\s*rgba\(\s*15,\s*23,\s*42,\s*([0-9.]+)\s*\)/);
+  assert.ok(restingAlpha && parseFloat(restingAlpha[1]) <= 0.6, '#gasPedal resting background-color alpha must be translucent (<= 0.6)');
+  const pressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
+  assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
+
+  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
+  assert.ok(
+    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
+    '@media (pointer: coarse) must hide #gasPedal::after'
+  );
+  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+});
+
