@@ -2521,7 +2521,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
     '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
   );
-  const hudSoundBtnRule = styleBlock.match(/\.hud-sound-btn\s*\{[^}]*\}/)[0];
+  const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(/min-height:\s*24px/.test(hudSoundBtnRule) && /min-width:\s*24px/.test(hudSoundBtnRule), '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)');
   assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
   assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
