@@ -41,9 +41,12 @@ const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
+const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
+const WS_MAX_CONNECTIONS_PER_IP = 12;
+const WS_UNJOINED_TIMEOUT_MS = 10000;
 const MAX_TRACK_RAW_POINTS = 5000;
 const WS_RATE_UNJOINED_BURST = 10;
 const WS_RATE_UNJOINED_PER_SEC = 5;
@@ -241,12 +244,19 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   }
 
   const R_FINE = 8 * Math.SQRT2, TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
+  const INNER_THRESH = ROAD_HALF - R_FINE - 1e-6;
+  const INNER_THRESH_SQ = INNER_THRESH > 0 ? INNER_THRESH * INNER_THRESH : -1;
+  const OUTER_THRESH = ROAD_HALF + R_FINE + 1e-6;
+  const OUTER_THRESH_SQ = OUTER_THRESH * OUTER_THRESH;
   const cols = (worldW >> 4) + 1, rows = (worldH >> 4) + 1;
+  const vCols = cols + 1;
   const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
   const numCells = cols * rows;
   const cellFast = new Uint16Array(numCells);
   const cellSingle = new Int16Array(numCells).fill(-1);
   const cellStart = new Uint32Array(numCells + 1);
+  const vertCache = new Int16Array(vCols * (rows + 1)).fill(-2);
+  const doms = new Int16Array(5);
   const coarseBuf = new Uint16Array(TRACK_N), coarseDists = new Float64Array(TRACK_N);
   let flatCap = numCells * 3, flatLen = 0;
   let cellList = new Uint16Array(flatCap);
@@ -264,37 +274,53 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   for (let cbY = 0; cbY < cRows; cbY++) {
     for (let cbX = 0; cbX < cCols; cbX++) {
       const bx = Math.min(worldW, (cbX * 8 + 4) * 16), by = Math.min(worldH, (cbY * 8 + 4) * 16);
-      let minCoarse = Infinity;
+      let minCoarseSq = Infinity;
       for (let i = 0; i < TRACK_N; i++) {
-        const d = Math.sqrt((bx - cx[i]) ** 2 + (by - cy[i]) ** 2);
-        coarseDists[i] = d;
-        if (d < minCoarse) minCoarse = d;
+        const dx = bx - cx[i], dy = by - cy[i], dSq = dx * dx + dy * dy;
+        coarseDists[i] = dSq;
+        if (dSq < minCoarseSq) minCoarseSq = dSq;
       }
       let cCount = 0;
-      const cutoff = minCoarse + TWO_R_COARSE;
-      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoff) coarseBuf[cCount++] = i;
+      const cutoff = Math.sqrt(minCoarseSq) + TWO_R_COARSE;
+      const cutoffSq = cutoff * cutoff;
+      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoffSq) coarseBuf[cCount++] = i;
 
-      const fyEnd = Math.min(rows, (cbY + 1) * 8), fxEnd = Math.min(cols, (cbX + 1) * 8);
-      for (let fy = cbY * 8; fy < fyEnd; fy++) {
+      const fyStart = cbY * 8, fxStart = cbX * 8;
+      const fyEnd = Math.min(rows, fyStart + 8), fxEnd = Math.min(cols, fxStart + 8);
+      for (let vy = fyStart; vy <= fyEnd; vy++) {
+        const vRow = vy * vCols, pyV = vy * 16;
+        for (let vx = fxStart; vx <= fxEnd; vx++) {
+          const vi = vRow + vx;
+          if (vertCache[vi] === -2) vertCache[vi] = nearestInCoarse(vx * 16, pyV, cCount);
+        }
+      }
+      for (let fy = fyStart; fy < fyEnd; fy++) {
         const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
-        for (let fx = cbX * 8; fx < fxEnd; fx++) {
+        const vRow0 = fy * vCols, vRow1 = vRow0 + vCols;
+        for (let fx = fxStart; fx < fxEnd; fx++) {
           const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
           const cellIdx = fy * cols + fx;
           cellStart[cellIdx] = flatLen;
-          const v00 = nearestInCoarse(x0, y0, cCount), v10 = nearestInCoarse(x1, y0, cCount);
-          const v01 = nearestInCoarse(x0, y1, cCount), v11 = nearestInCoarse(x1, y1, cCount);
+          const v00 = vertCache[vRow0 + fx], v10 = vertCache[vRow0 + fx + 1];
+          const v01 = vertCache[vRow1 + fx], v11 = vertCache[vRow1 + fx + 1];
           let single = -1;
           if (v00 >= 0 && v10 === v00 && v01 === v00 && v11 === v00) {
             single = v00;
             cellSingle[cellIdx] = single;
           } else {
-            let domC = coarseBuf[0], bestCenterSq = Infinity;
-            for (let k = 0; k < cCount; k++) {
-              const idx = coarseBuf[k], dSq = (px - cx[idx]) ** 2 + (py - cy[idx]) ** 2;
-              if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
+            let domLen = 0;
+            if (v00 >= 0) doms[domLen++] = v00;
+            if (v10 >= 0 && v10 !== v00) doms[domLen++] = v10;
+            if (v01 >= 0 && v01 !== v00 && v01 !== v10) doms[domLen++] = v01;
+            if (v11 >= 0 && v11 !== v00 && v11 !== v10 && v11 !== v01) doms[domLen++] = v11;
+            if (domLen === 0) {
+              let domC = coarseBuf[0], bestCenterSq = Infinity;
+              for (let k = 0; k < cCount; k++) {
+                const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
+                if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
+              }
+              doms[domLen++] = domC;
             }
-            const doms = [domC];
-            for (const dv of [v00, v10, v01, v11]) if (dv >= 0 && !doms.includes(dv)) doms.push(dv);
             if (flatLen + cCount > flatCap) {
               flatCap *= 2;
               const grown = new Uint16Array(flatCap);
@@ -303,11 +329,12 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
             for (let k = 0; k < cCount; k++) {
               const idx = coarseBuf[k], bxk = cx[idx], byk = cy[idx];
               let dominated = false;
-              for (let di = 0; di < doms.length; di++) {
+              for (let di = 0; di < domLen; di++) {
                 const dIdx = doms[di];
                 if (dIdx === idx) break;
                 const ax = cx[dIdx], ay = cy[dIdx], wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
-                if ((wx - bxk) ** 2 + (wy - byk) ** 2 > (wx - ax) ** 2 + (wy - ay) ** 2 + 1e-7) { dominated = true; break; }
+                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dominated = true; break; }
               }
               if (!dominated) cellList[flatLen++] = idx;
             }
@@ -319,13 +346,13 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
 
           if (single >= 0) {
             const prevI = single === 0 ? TRACK_N - 1 : single - 1;
-            const d0Sq = (px - cx[single]) ** 2 + (py - cy[single]) ** 2;
+            const d0x = px - cx[single], d0y = py - cy[single], d0Sq = d0x * d0x + d0y * d0y;
             const dPrevSq = distPointToSegmentSq(px, py, cx[prevI], cy[prevI], cx[single], cy[single]);
             const nextI = single === TRACK_N - 1 ? 0 : single + 1;
             const dNextSq = distPointToSegmentSq(px, py, cx[single], cy[single], cx[nextI], cy[nextI]);
-            const exactCenter = Math.sqrt(Math.min(d0Sq, dPrevSq, dNextSq));
-            if (exactCenter <= ROAD_HALF - R_FINE - 1e-6) cellFast[cellIdx] = (1 << 9) | single;
-            else if (exactCenter > ROAD_HALF + R_FINE + 1e-6) cellFast[cellIdx] = (2 << 9) | single;
+            const exactCenterSq = d0Sq < dPrevSq ? (d0Sq < dNextSq ? d0Sq : dNextSq) : (dPrevSq < dNextSq ? dPrevSq : dNextSq);
+            if (exactCenterSq <= INNER_THRESH_SQ) cellFast[cellIdx] = (1 << 9) | single;
+            else if (exactCenterSq > OUTER_THRESH_SQ) cellFast[cellIdx] = (2 << 9) | single;
           }
         }
       }
@@ -519,6 +546,10 @@ function pickCarModelColor(modelId, fallbackIdx) {
 
 function createGameEngine(options) {
   const onPhaseChange = options && typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
+  const unjoinedTimeoutMs = options && Number.isFinite(options.wsUnjoinedTimeoutMs) && options.wsUnjoinedTimeoutMs > 0
+    ? options.wsUnjoinedTimeoutMs
+    : WS_UNJOINED_TIMEOUT_MS;
+  const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
@@ -565,6 +596,11 @@ function createGameEngine(options) {
     for (const p of players) {
       if (p.reconnectTimer) { clearTimeout(p.reconnectTimer); p.reconnectTimer = null; }
     }
+  }
+
+  function clearAllUnjoinedTimers() {
+    for (const t of unjoinedTimers) clearTimeout(t);
+    unjoinedTimers.clear();
   }
 
   function ensureSpatial() {
@@ -731,7 +767,11 @@ function createGameEngine(options) {
     if (gamePhase === 'lobby') syncBots();
     broadcast({
       type: 'lobby',
-      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isHost: p.isHost, isBot: Boolean(p.isBot) })),
+      players: players.map(p => ({
+        id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1',
+        isHost: p.isHost, isBot: Boolean(p.isBot),
+        disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
+      })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
       mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
     });
@@ -1306,6 +1346,29 @@ function createGameEngine(options) {
     const drawLimiter = createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
     let unjoinedViolations = 0;
     let joinedViolations = 0;
+    let unjoinedTimer = null;
+
+    function clearUnjoinedTimer() {
+      if (unjoinedTimer) {
+        clearTimeout(unjoinedTimer);
+        unjoinedTimers.delete(unjoinedTimer);
+        unjoinedTimer = null;
+      }
+    }
+
+    if (typeof ws.close === 'function') {
+      unjoinedTimer = setTimeout(() => {
+        if (unjoinedTimer) {
+          unjoinedTimers.delete(unjoinedTimer);
+          unjoinedTimer = null;
+        }
+        if (!joinedPlayer && ws.readyState === WebSocket.OPEN) {
+          ws.close(1008, 'Join timeout');
+        }
+      }, unjoinedTimeoutMs);
+      if (typeof unjoinedTimer.unref === 'function') unjoinedTimer.unref();
+      unjoinedTimers.add(unjoinedTimer);
+    }
 
     ws.isAlive = true;
     if (typeof ws.on === 'function') {
@@ -1338,19 +1401,20 @@ function createGameEngine(options) {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
-          sendTo(ws, { type: 'error', message: 'Relace vypršela. Připojte se znovu.' });
+          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připojte se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         existing.ws = ws;
         existing.disconnectedAt = null;
         joinedPlayer = existing;
+        clearUnjoinedTimer();
         refreshOpenWs();
         sendTo(ws, {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
@@ -1376,6 +1440,7 @@ function createGameEngine(options) {
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
+        clearUnjoinedTimer();
         players.push(joinedPlayer);
         if (humanPlayers.length + 1 + botCountTarget > 8) botCountTarget = Math.max(0, 8 - (humanPlayers.length + 1));
         syncBots();
@@ -1480,30 +1545,30 @@ function createGameEngine(options) {
     });
 
     ws.on('close', () => {
+      clearUnjoinedTimer();
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
-      if (inActiveRace) {
-        joinedPlayer.ws = null;
-        joinedPlayer.inputGas = false;
-        joinedPlayer.disconnectedAt = Date.now();
-        refreshOpenWs();
-        const target = joinedPlayer;
-        target.reconnectTimer = setTimeout(() => {
-          target.reconnectTimer = null;
-          if (!target.ws) removeDisconnectedPlayer(target);
-        }, RECONNECT_GRACE_MS);
-        target.reconnectTimer.unref();
-      } else {
-        removeDisconnectedPlayer(joinedPlayer);
-      }
+      const graceMs = inActiveRace ? RECONNECT_GRACE_MS : LOBBY_RECONNECT_GRACE_MS;
+      joinedPlayer.ws = null;
+      joinedPlayer.inputGas = false;
+      joinedPlayer.disconnectedAt = Date.now();
+      refreshOpenWs();
+      if (!inActiveRace) broadcastLobby();
+      const target = joinedPlayer;
+      if (target.reconnectTimer) { clearTimeout(target.reconnectTimer); target.reconnectTimer = null; }
+      target.reconnectTimer = setTimeout(() => {
+        target.reconnectTimer = null;
+        if (!target.ws) removeDisconnectedPlayer(target);
+      }, graceMs);
+      target.reconnectTimer.unref();
     });
   }
 
   return {
     buildAndValidateTrack, nearestTrackIdx, findNearestTrackPoint, setupRaceStart, stepPhysics, broadcastState, broadcastLobby,
     syncBots, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
-    clearAllReconnectTimers,
+    clearAllReconnectTimers, clearAllUnjoinedTimers,
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
@@ -1528,15 +1593,185 @@ function createGameEngine(options) {
   };
 }
 
-// Supabase REST + Auth helper (uses built-in fetch, zero external npm dependencies)
-function createSupabaseClient(env = process.env) {
+// Supabase REST + Auth helper (uses built-in crypto & fetch, zero external npm dependencies)
+const ALLOWED_JWT_ALGS = new Set(['ES256', 'RS256', 'EdDSA', 'HS256']);
+const ASYMMETRIC_JWT_ALGS = new Set(['ES256', 'RS256', 'EdDSA']);
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
+const BASE64URL_OPT_RE = /^[A-Za-z0-9_-]*$/;
+const DEFAULT_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
+const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
+const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
+
+function normalizeSupabaseUser(id, email, userMetadata) {
+  const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
+  const rawEmail = typeof email === 'string' ? email : '';
+  const rawName = (typeof meta.full_name === 'string' && meta.full_name)
+    || (typeof meta.name === 'string' && meta.name)
+    || (rawEmail ? rawEmail.split('@')[0] : 'Hráč');
+  const name = Array.from(String(rawName).trim()).slice(0, 20).join('') || 'Hráč';
+  return { id, email: rawEmail, name };
+}
+
+function decodeBase64UrlJson(segment) {
+  try {
+    const text = Buffer.from(segment, 'base64url').toString('utf8');
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function parseJwkKeyEntry(jwk) {
+  if (!jwk || typeof jwk !== 'object') return null;
+  if (jwk.use && jwk.use !== 'sig') return null;
+  if (jwk.kty !== 'EC' && jwk.kty !== 'RSA' && jwk.kty !== 'OKP') return null;
+  try {
+    const keyObject = crypto.createPublicKey({ key: jwk, format: 'jwk' });
+    if (keyObject.type !== 'public') return null;
+    return {
+      kid: typeof jwk.kid === 'string' ? jwk.kid : null,
+      alg: typeof jwk.alg === 'string' ? jwk.alg : null,
+      kty: jwk.kty,
+      keyObject
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isJwkCompatibleWithAlg(entry, alg) {
+  if (entry.alg && entry.alg !== alg) return false;
+  const keyType = entry.keyObject.asymmetricKeyType;
+  if (alg === 'ES256') {
+    const details = entry.keyObject.asymmetricKeyDetails;
+    return entry.kty === 'EC' && keyType === 'ec' && details && details.namedCurve === 'prime256v1';
+  }
+  if (alg === 'RS256') {
+    return entry.kty === 'RSA' && keyType === 'rsa';
+  }
+  if (alg === 'EdDSA') {
+    return entry.kty === 'OKP' && (keyType === 'ed25519' || keyType === 'ed448');
+  }
+  return false;
+}
+
+function verifyAsymmetricSignature(alg, signingInputBuf, sigBuf, keyObject) {
+  try {
+    if (alg === 'ES256') {
+      return crypto.verify('sha256', signingInputBuf, { key: keyObject, dsaEncoding: 'ieee-p1363' }, sigBuf);
+    }
+    if (alg === 'RS256') {
+      return crypto.verify('sha256', signingInputBuf, keyObject, sigBuf);
+    }
+    if (alg === 'EdDSA') {
+      return crypto.verify(null, signingInputBuf, keyObject, sigBuf);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function createSupabaseClient(env = process.env, options = {}) {
   const url = (env.SUPABASE_URL || '').replace(/\/+$/, '');
   const anonKey = env.SUPABASE_ANON_KEY || '';
   const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const jwtSecret = (env.SUPABASE_JWT_SECRET || '').trim();
   const enabled = Boolean(url && anonKey);
+  const expectedIss = `${url}/auth/v1`;
 
-  async function verifyUser(bearerToken) {
-    if (!enabled || !bearerToken) return null;
+  const jwksCacheTtlMs = Number.isFinite(options.jwksCacheTtlMs) ? options.jwksCacheTtlMs : DEFAULT_JWKS_CACHE_TTL_MS;
+  const jwksRefreshCooldownMs = Number.isFinite(options.jwksRefreshCooldownMs) ? options.jwksRefreshCooldownMs : DEFAULT_JWKS_REFRESH_COOLDOWN_MS;
+  const fallbackCacheTtlMs = Number.isFinite(options.fallbackCacheTtlMs) ? options.fallbackCacheTtlMs : DEFAULT_FALLBACK_CACHE_TTL_MS;
+  const fallbackCacheMaxEntries = Number.isFinite(options.fallbackCacheMaxEntries) && options.fallbackCacheMaxEntries > 0
+    ? Math.floor(options.fallbackCacheMaxEntries)
+    : DEFAULT_FALLBACK_CACHE_MAX_ENTRIES;
+
+  let jwksKeys = null;
+  let jwksFetchedAt = 0;
+  let jwksLastForcedRefreshAt = 0;
+  let jwksInflight = null;
+
+  // Bounded short-TTL cache keyed by SHA-256 hash of bearer token (never stores raw tokens)
+  const fallbackCache = new Map();
+
+  function getCachedFallbackUser(tokenHash) {
+    const entry = fallbackCache.get(tokenHash);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      fallbackCache.delete(tokenHash);
+      return null;
+    }
+    // Refresh LRU order
+    fallbackCache.delete(tokenHash);
+    fallbackCache.set(tokenHash, entry);
+    return { ...entry.user };
+  }
+
+  function setCachedFallbackUser(tokenHash, user, maxExpiresAt) {
+    if (fallbackCacheTtlMs <= 0) return;
+    const now = Date.now();
+    const ttlExpiry = now + fallbackCacheTtlMs;
+    const expiresAt = Number.isFinite(maxExpiresAt) ? Math.min(ttlExpiry, maxExpiresAt) : ttlExpiry;
+    if (expiresAt <= now) return;
+
+    if (fallbackCache.has(tokenHash)) {
+      fallbackCache.delete(tokenHash);
+    } else if (fallbackCache.size >= fallbackCacheMaxEntries) {
+      for (const [k, v] of fallbackCache) {
+        if (now >= v.expiresAt) fallbackCache.delete(k);
+        if (fallbackCache.size < fallbackCacheMaxEntries) break;
+      }
+      while (fallbackCache.size >= fallbackCacheMaxEntries) {
+        const oldestKey = fallbackCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        fallbackCache.delete(oldestKey);
+      }
+    }
+    fallbackCache.set(tokenHash, { user: { ...user }, expiresAt });
+  }
+
+  async function loadJwks(force = false) {
+    const now = Date.now();
+    if (!force && jwksKeys && (now - jwksFetchedAt) < jwksCacheTtlMs) {
+      return jwksKeys;
+    }
+    if (jwksInflight) {
+      return jwksInflight;
+    }
+    jwksInflight = (async () => {
+      try {
+        const res = await fetch(`${url}/auth/v1/.well-known/jwks.json`, {
+          headers: { apikey: anonKey }
+        });
+        if (!res.ok) return jwksKeys;
+        const body = await res.json();
+        if (!body || !Array.isArray(body.keys)) return jwksKeys;
+        const parsed = [];
+        for (const jwk of body.keys) {
+          const entry = parseJwkKeyEntry(jwk);
+          if (entry) parsed.push(entry);
+        }
+        jwksKeys = parsed;
+        jwksFetchedAt = Date.now();
+        return jwksKeys;
+      } catch {
+        return jwksKeys;
+      } finally {
+        jwksInflight = null;
+      }
+    })();
+    return jwksInflight;
+  }
+
+  async function verifyUserRemote(bearerToken, maxExpiresAt) {
+    const tokenHash = crypto.createHash('sha256').update(bearerToken).digest('hex');
+    const cached = getCachedFallbackUser(tokenHash);
+    if (cached) return cached;
+
     try {
       const res = await fetch(`${url}/auth/v1/user`, {
         headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
@@ -1544,12 +1779,128 @@ function createSupabaseClient(env = process.env) {
       if (!res.ok) return null;
       const user = await res.json();
       if (!user || !user.id) return null;
-      const meta = user.user_metadata || {};
-      const name = Array.from((meta.full_name || meta.name || (user.email ? user.email.split('@')[0] : 'Hráč')).trim()).slice(0, 20).join('') || 'Hráč';
-      return { id: user.id, email: user.email || '', name };
+      const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
+      setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
+      return normalized;
     } catch {
       return null;
     }
+  }
+
+  function validateJwtClaims(payload) {
+    const nowSec = Date.now() / 1000;
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || nowSec >= payload.exp) {
+      return false;
+    }
+    if (payload.nbf !== undefined) {
+      if (typeof payload.nbf !== 'number' || !Number.isFinite(payload.nbf) || nowSec < payload.nbf) {
+        return false;
+      }
+    }
+    if (payload.iss !== expectedIss) {
+      return false;
+    }
+    const audValid = payload.aud === 'authenticated'
+      || (Array.isArray(payload.aud) && payload.aud.includes('authenticated'));
+    if (!audValid) {
+      return false;
+    }
+    if (typeof payload.sub !== 'string' || !payload.sub.trim()) {
+      return false;
+    }
+    return true;
+  }
+
+  async function verifyUser(bearerToken) {
+    if (!enabled || typeof bearerToken !== 'string' || !bearerToken) return null;
+    if (bearerToken.length > 16384) return null;
+
+    const parts = bearerToken.split('.');
+    // Non-3-part tokens are treated as opaque tokens (fallback to cached /auth/v1/user)
+    if (parts.length !== 3) {
+      return verifyUserRemote(bearerToken);
+    }
+
+    const [headerB64, payloadB64, sigB64] = parts;
+    if (!headerB64 || !payloadB64 || !BASE64URL_RE.test(headerB64) || !BASE64URL_RE.test(payloadB64) || !BASE64URL_OPT_RE.test(sigB64)) {
+      return null;
+    }
+
+    const header = decodeBase64UrlJson(headerB64);
+    const payload = decodeBase64UrlJson(payloadB64);
+    if (!header || !payload) return null;
+
+    const alg = header.alg;
+    if (typeof alg !== 'string' || !ALLOWED_JWT_ALGS.has(alg)) {
+      return null;
+    }
+    if (!sigB64) {
+      return null;
+    }
+
+    if (!validateJwtClaims(payload)) {
+      return null;
+    }
+
+    const signingInput = `${headerB64}.${payloadB64}`;
+    const sigBuf = Buffer.from(sigB64, 'base64url');
+    if (sigBuf.length === 0) return null;
+
+    if (alg === 'HS256') {
+      if (!jwtSecret) {
+        return verifyUserRemote(bearerToken, payload.exp * 1000);
+      }
+      const expectedSig = crypto.createHmac('sha256', jwtSecret).update(signingInput).digest();
+      if (sigBuf.length !== expectedSig.length || !crypto.timingSafeEqual(sigBuf, expectedSig)) {
+        return null;
+      }
+      return normalizeSupabaseUser(payload.sub, payload.email, payload.user_metadata);
+    }
+
+    if (ASYMMETRIC_JWT_ALGS.has(alg)) {
+      const kid = typeof header.kid === 'string' && header.kid ? header.kid : null;
+      let keys = await loadJwks(false);
+
+      // If JWKS is completely unavailable (no keys loaded), fall back to cached /auth/v1/user
+      if (!keys || keys.length === 0) {
+        return verifyUserRemote(bearerToken, payload.exp * 1000);
+      }
+
+      const selectCandidates = (keyList) => {
+        if (kid) {
+          return keyList.filter((entry) => entry.kid === kid && isJwkCompatibleWithAlg(entry, alg));
+        }
+        return keyList.filter((entry) => isJwkCompatibleWithAlg(entry, alg));
+      };
+
+      let candidates = selectCandidates(keys);
+
+      // Unknown kid: force at most one JWKS refresh per cooldown window and retry
+      if (candidates.length === 0 && kid) {
+        const now = Date.now();
+        if ((now - jwksLastForcedRefreshAt) >= jwksRefreshCooldownMs) {
+          jwksLastForcedRefreshAt = now;
+          keys = await loadJwks(true);
+          if (keys && keys.length > 0) {
+            candidates = selectCandidates(keys);
+          }
+        }
+      }
+
+      if (candidates.length === 0) {
+        return null;
+      }
+
+      const signingInputBuf = Buffer.from(signingInput, 'utf8');
+      for (const entry of candidates) {
+        if (verifyAsymmetricSignature(alg, signingInputBuf, sigBuf, entry.keyObject)) {
+          return normalizeSupabaseUser(payload.sub, payload.email, payload.user_metadata);
+        }
+      }
+      return null;
+    }
+
+    return null;
   }
 
   async function rest(pathAndQuery, { method = 'GET', body, token, prefer, useServiceRole = false } = {}) {
@@ -1565,18 +1916,45 @@ function createSupabaseClient(env = process.env) {
       'Content-Type': 'application/json'
     };
     if (prefer) headers.Prefer = prefer;
-    const res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined
-    });
+    let res;
+    try {
+      res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      });
+    } catch (fetchErr) {
+      const err = new Error('Supabase REST network error');
+      err.status = 502;
+      err.expose = false;
+      err.upstreamMethod = method;
+      err.upstreamPath = String(pathAndQuery).split('?')[0];
+      err.cause = fetchErr;
+      throw err;
+    }
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
     if (!res.ok) {
-      const msg = (data && (data.message || data.error_description || data.hint)) || `Supabase HTTP ${res.status}`;
-      const err = new Error(msg);
-      err.status = res.status;
+      const upstreamStatus = res.status;
+      const mappedStatus = upstreamStatus >= 500 ? 502 : (upstreamStatus >= 400 && upstreamStatus < 500 ? upstreamStatus : 502);
+      const err = new Error(`Supabase REST error (HTTP ${upstreamStatus})`);
+      err.status = mappedStatus;
+      err.expose = false;
+      err.upstreamStatus = upstreamStatus;
+      err.upstreamMethod = method;
+      err.upstreamPath = String(pathAndQuery).split('?')[0];
+      if (data && typeof data === 'object') {
+        err.upstreamDetails = {
+          code: data.code,
+          message: data.message,
+          error_description: data.error_description,
+          hint: data.hint,
+          details: data.details
+        };
+      } else if (typeof data === 'string' && data) {
+        err.upstreamDetails = data.slice(0, 500);
+      }
       throw err;
     }
     return data;
@@ -1588,17 +1966,45 @@ function createSupabaseClient(env = process.env) {
 function readJsonBody(req, maxBytes = 512 * 1024) {
   return new Promise((resolve, reject) => {
     let total = 0;
+    let settled = false;
     const chunks = [];
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
-      if (total > maxBytes) { reject(Object.assign(new Error('Tělo požadavku je příliš velké.'), { status: 413 })); req.destroy(); return; }
+      if (total > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        req.pause();
+        reject(Object.assign(new Error('Tělo požadavku je příliš velké.'), { status: 413, expose: true }));
+        return;
+      }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
-      catch { reject(Object.assign(new Error('Neplatný JSON.'), { status: 400 })); }
+      if (settled) return;
+      settled = true;
+      if (!chunks.length) {
+        resolve({});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        reject(Object.assign(new Error('Neplatný JSON.'), { status: 400, expose: true }));
+        return;
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(Object.assign(new Error('Neplatný JSON objekt.'), { status: 400, expose: true }));
+        return;
+      }
+      resolve(parsed);
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -1769,9 +2175,40 @@ function isWebSocketOriginAllowed(req, allowedOrigins) {
   return parsedOrigin.host.toLowerCase() === expectedHostUrl.host.toLowerCase();
 }
 
-function createAppServer(customHtmlPaths, customEnv) {
+function normalizeClientIp(rawIp) {
+  if (typeof rawIp !== 'string') return 'unknown';
+  let ip = rawIp.trim().toLowerCase();
+  if (!ip) return 'unknown';
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  return ip || 'unknown';
+}
+
+function getClientIp(req, trustProxy = false) {
+  if (trustProxy && req && req.headers && typeof req.headers['x-forwarded-for'] === 'string') {
+    const first = req.headers['x-forwarded-for'].split(',')[0].trim();
+    if (first) return normalizeClientIp(first);
+  }
+  const remote = req && req.socket ? req.socket.remoteAddress : '';
+  return normalizeClientIp(remote);
+}
+
+function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const env = customEnv || process.env;
+  const opts = customOptions && typeof customOptions === 'object' ? customOptions : {};
+  const wsMaxConnections = Number.isInteger(opts.wsMaxConnections) && opts.wsMaxConnections > 0
+    ? opts.wsMaxConnections
+    : WS_MAX_CONNECTIONS;
+  const wsMaxConnectionsPerIp = Number.isInteger(opts.wsMaxConnectionsPerIp) && opts.wsMaxConnectionsPerIp > 0
+    ? opts.wsMaxConnectionsPerIp
+    : WS_MAX_CONNECTIONS_PER_IP;
+  const wsUnjoinedTimeoutMs = Number.isFinite(opts.wsUnjoinedTimeoutMs) && opts.wsUnjoinedTimeoutMs > 0
+    ? opts.wsUnjoinedTimeoutMs
+    : WS_UNJOINED_TIMEOUT_MS;
+  const trustProxy = Boolean(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+  const connectionsByIp = new Map();
   let closed = false;
   let physTimer = null;
   let bcastTimer = null;
@@ -1805,7 +2242,7 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
   }
 
-  const engine = createGameEngine({ onPhaseChange: syncGameTimers });
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs });
   const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
@@ -1951,7 +2388,24 @@ function createAppServer(customHtmlPaths, customEnv) {
 
       return sendJson(req, res, 404, { error: 'API endpoint nenalezen.' });
     } catch (err) {
-      return sendJson(req, res, err.status || 500, { error: err.message || 'Chyba serveru.' });
+      if (res.writableEnded) return;
+      if (err && err.expose === true) {
+        const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 400;
+        return sendJson(req, res, status, { error: err.message || 'Neplatný požadavek.' });
+      }
+      console.error('API error:', {
+        method,
+        path: urlPath,
+        status: err && err.status,
+        upstreamStatus: err && err.upstreamStatus,
+        upstreamMethod: err && err.upstreamMethod,
+        upstreamPath: err && err.upstreamPath,
+        upstreamDetails: err && err.upstreamDetails,
+        message: err && err.message
+      });
+      const status = err && Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+      const safeMessage = status >= 400 && status < 500 ? 'Požadavek se nepodařilo zpracovat.' : 'Chyba serveru.';
+      return sendJson(req, res, status, { error: safeMessage });
     }
   }
 
@@ -2015,15 +2469,32 @@ function createAppServer(customHtmlPaths, customEnv) {
   function stopPingTimer() {
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.on('error', () => {});
+    const clientIp = getClientIp(req, trustProxy);
+    let ipCounted = false;
+    const releaseIpSlot = () => {
+      if (!ipCounted) return;
+      ipCounted = false;
+      const next = (connectionsByIp.get(clientIp) || 0) - 1;
+      if (next <= 0) connectionsByIp.delete(clientIp);
+      else connectionsByIp.set(clientIp, next);
+    };
     ws.on('close', () => {
+      releaseIpSlot();
       if (wss.clients.size === 0) stopPingTimer();
     });
-    if (wss.clients.size > WS_MAX_CONNECTIONS) {
+    if (wss.clients.size > wsMaxConnections) {
       ws.close(1013, 'Server connection limit reached');
       return;
     }
+    const currentIpCount = connectionsByIp.get(clientIp) || 0;
+    if (currentIpCount >= wsMaxConnectionsPerIp) {
+      ws.close(1013, 'Too many connections from this IP');
+      return;
+    }
+    connectionsByIp.set(clientIp, currentIpCount + 1);
+    ipCounted = true;
     startPingTimer();
     engine.handleConnection(ws);
   });
@@ -2034,7 +2505,8 @@ function createAppServer(customHtmlPaths, customEnv) {
       closed = true;
       stopGameTimers();
       stopPingTimer();
-      engine.clearQualTimer(); engine.clearAllReconnectTimers();
+      connectionsByIp.clear();
+      engine.clearQualTimer(); engine.clearAllReconnectTimers(); engine.clearAllUnjoinedTimers();
       wss.close(() => server.close(() => resolve()));
     })
   };
@@ -2058,7 +2530,7 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
