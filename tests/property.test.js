@@ -1147,7 +1147,7 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
   assert.equal(srv.buildAndValidateTrackForWorld(validTrack, 1600, 900).ok, true);
 
   // 2. Live server tests for maxPayload (1009), connection cap (1013), and rate limits
-  const app = srv.createAppServer();
+  const app = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: srv.WS_MAX_CONNECTIONS + 1 });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port;
 
@@ -1265,6 +1265,141 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
       try { ws.terminate(); } catch {}
     }
     await app.close();
+  }
+
+  // 3. Per-IP connection cap (default WS_MAX_CONNECTIONS_PER_IP) & X-Forwarded-For spoofing defense
+  assert.ok(srv.WS_MAX_CONNECTIONS_PER_IP >= 8 && srv.WS_MAX_CONNECTIONS_PER_IP < srv.WS_MAX_CONNECTIONS,
+    `WS_MAX_CONNECTIONS_PER_IP (${srv.WS_MAX_CONNECTIONS_PER_IP}) must be >= 8 and < WS_MAX_CONNECTIONS (${srv.WS_MAX_CONNECTIONS})`);
+  assert.ok(srv.WS_UNJOINED_TIMEOUT_MS > 0, 'WS_UNJOINED_TIMEOUT_MS must be positive');
+
+  const perIpApp = srv.createAppServer();
+  await new Promise((resolve) => perIpApp.server.listen(0, '127.0.0.1', resolve));
+  const perIpPort = perIpApp.server.address().port;
+  const perIpSockets = [];
+  const openPerIpWs = (headers) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${perIpPort}/`, headers ? { headers } : undefined);
+    perIpSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+
+  try {
+    // Open WS_MAX_CONNECTIONS_PER_IP sockets from 127.0.0.1 — all admitted, well below global cap
+    const admitted = [];
+    for (let i = 0; i < srv.WS_MAX_CONNECTIONS_PER_IP; i++) {
+      admitted.push(await openPerIpWs());
+    }
+    assert.equal(perIpApp.wss.clients.size, srv.WS_MAX_CONNECTIONS_PER_IP);
+    assert.ok(perIpApp.wss.clients.size < srv.WS_MAX_CONNECTIONS);
+
+    // Next socket from same IP is rejected immediately with 1013
+    const overIpWs = new WebSocket(`ws://127.0.0.1:${perIpPort}/`);
+    perIpSockets.push(overIpWs);
+    const overIpClose = await waitForClose(overIpWs);
+    assert.equal(overIpClose.code, 1013, `Expected 1013 beyond per-IP cap, got ${overIpClose.code}`);
+
+    // Spoofing X-Forwarded-For does NOT bypass the per-IP cap when trustProxy is disabled (default)
+    const spoofWs = new WebSocket(`ws://127.0.0.1:${perIpPort}/`, { headers: { 'X-Forwarded-For': '203.0.113.99' } });
+    perIpSockets.push(spoofWs);
+    const spoofClose = await waitForClose(spoofWs);
+    assert.equal(spoofClose.code, 1013, `Spoofed X-Forwarded-For must still be rejected with 1013, got ${spoofClose.code}`);
+
+    // Closing one socket frees its per-IP slot
+    const closedP = waitForClose(admitted[0].ws);
+    admitted[0].ws.close();
+    await closedP;
+    const slotDeadline = Date.now() + 1000;
+    while (perIpApp.wss.clients.size >= srv.WS_MAX_CONNECTIONS_PER_IP && Date.now() < slotDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const replacementPerIp = await openPerIpWs();
+    assert.equal(replacementPerIp.ws.readyState, WebSocket.OPEN);
+  } finally {
+    for (const ws of perIpSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await perIpApp.close();
+  }
+
+  // 4. Explicit trustProxy option separates per-IP buckets by X-Forwarded-For
+  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: true });
+  await new Promise((resolve) => proxyApp.server.listen(0, '127.0.0.1', resolve));
+  const proxyPort = proxyApp.server.address().port;
+  const proxySockets = [];
+  const openProxyWs = (xff) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': xff } });
+    proxySockets.push(ws);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+  try {
+    await openProxyWs('198.51.100.1, 10.0.0.1');
+    await openProxyWs('198.51.100.1');
+    const overProxyWs = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
+    proxySockets.push(overProxyWs);
+    const overProxyClose = await waitForClose(overProxyWs);
+    assert.equal(overProxyClose.code, 1013, `Expected 1013 for 3rd socket from proxied IP, got ${overProxyClose.code}`);
+
+    const otherIpWs = await openProxyWs('198.51.100.2');
+    assert.equal(otherIpWs.readyState, WebSocket.OPEN, 'Distinct X-Forwarded-For IP must be admitted when trustProxy=true');
+  } finally {
+    for (const ws of proxySockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await proxyApp.close();
+  }
+
+  // 5. Unjoined handshake timeout closes idle sockets with 1008, while joined & reconnected sockets remain open
+  const timeoutApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, wsUnjoinedTimeoutMs: 120 });
+  await new Promise((resolve) => timeoutApp.server.listen(0, '127.0.0.1', resolve));
+  const timeoutPort = timeoutApp.server.address().port;
+  const timeoutSockets = [];
+  const openTimeoutWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${timeoutPort}/`);
+    timeoutSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  try {
+    // Unjoined idle socket closes with 1008 after wsUnjoinedTimeoutMs
+    const idle = await openTimeoutWs();
+    const idleClose = await waitForClose(idle.ws, 1500);
+    assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
+
+    // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
+    const joined = await openTimeoutWs();
+    joined.ws.send(JSON.stringify({ type: 'join', name: 'StayOpen' }));
+    const joinWelcome = await waitForMsg(joined.msgs, m => m.type === 'welcome');
+    assert.ok(joinWelcome.sessionToken);
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(joined.ws.readyState, WebSocket.OPEN, 'Joined socket must not be closed by unjoined timeout');
+
+    // Reconnected socket also clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
+    const sampleTrack = makeParametricTrack(makeRng(2123));
+    joined.ws.send(JSON.stringify({ type: 'draw', raw: sampleTrack }));
+    await waitForMsg(joined.msgs, m => m.type === 'track');
+    joined.ws.send(JSON.stringify({ type: 'start' }));
+    await waitForMsg(joined.msgs, m => m.type === 'state' && m.phase === 'countdown');
+
+    const dropP = waitForClose(joined.ws);
+    joined.ws.close();
+    await dropP;
+
+    const recon = await openTimeoutWs();
+    recon.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: joinWelcome.sessionToken }));
+    const reconWelcome = await waitForMsg(recon.msgs, m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(reconWelcome.id, joinWelcome.id);
+    await new Promise((r) => setTimeout(r, 220));
+    assert.equal(recon.ws.readyState, WebSocket.OPEN, 'Reconnected socket must not be closed by unjoined timeout');
+  } finally {
+    for (const ws of timeoutSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await timeoutApp.close();
   }
 });
 
