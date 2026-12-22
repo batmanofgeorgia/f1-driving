@@ -41,9 +41,12 @@ const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
+const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
+const WS_MAX_CONNECTIONS_PER_IP = 12;
+const WS_UNJOINED_TIMEOUT_MS = 10000;
 const MAX_TRACK_RAW_POINTS = 5000;
 const WS_RATE_UNJOINED_BURST = 10;
 const WS_RATE_UNJOINED_PER_SEC = 5;
@@ -475,6 +478,10 @@ function pickCarModelColor(modelId, fallbackIdx) {
 
 function createGameEngine(options) {
   const onPhaseChange = options && typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
+  const unjoinedTimeoutMs = options && Number.isFinite(options.wsUnjoinedTimeoutMs) && options.wsUnjoinedTimeoutMs > 0
+    ? options.wsUnjoinedTimeoutMs
+    : WS_UNJOINED_TIMEOUT_MS;
+  const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
@@ -521,6 +528,11 @@ function createGameEngine(options) {
     for (const p of players) {
       if (p.reconnectTimer) { clearTimeout(p.reconnectTimer); p.reconnectTimer = null; }
     }
+  }
+
+  function clearAllUnjoinedTimers() {
+    for (const t of unjoinedTimers) clearTimeout(t);
+    unjoinedTimers.clear();
   }
 
   function ensureSpatial() {
@@ -687,7 +699,11 @@ function createGameEngine(options) {
     if (gamePhase === 'lobby') syncBots();
     broadcast({
       type: 'lobby',
-      players: players.map(p => ({ id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1', isHost: p.isHost, isBot: Boolean(p.isBot) })),
+      players: players.map(p => ({
+        id: p.id, name: p.name, color: p.color, carModel: p.carModel || 'f1',
+        isHost: p.isHost, isBot: Boolean(p.isBot),
+        disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
+      })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
       mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
     });
@@ -1262,6 +1278,29 @@ function createGameEngine(options) {
     const drawLimiter = createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
     let unjoinedViolations = 0;
     let joinedViolations = 0;
+    let unjoinedTimer = null;
+
+    function clearUnjoinedTimer() {
+      if (unjoinedTimer) {
+        clearTimeout(unjoinedTimer);
+        unjoinedTimers.delete(unjoinedTimer);
+        unjoinedTimer = null;
+      }
+    }
+
+    if (typeof ws.close === 'function') {
+      unjoinedTimer = setTimeout(() => {
+        if (unjoinedTimer) {
+          unjoinedTimers.delete(unjoinedTimer);
+          unjoinedTimer = null;
+        }
+        if (!joinedPlayer && ws.readyState === WebSocket.OPEN) {
+          ws.close(1008, 'Join timeout');
+        }
+      }, unjoinedTimeoutMs);
+      if (typeof unjoinedTimer.unref === 'function') unjoinedTimer.unref();
+      unjoinedTimers.add(unjoinedTimer);
+    }
 
     ws.isAlive = true;
     if (typeof ws.on === 'function') {
@@ -1294,19 +1333,20 @@ function createGameEngine(options) {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
-          sendTo(ws, { type: 'error', message: 'Relace vypršela. Připojte se znovu.' });
+          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připojte se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         existing.ws = ws;
         existing.disconnectedAt = null;
         joinedPlayer = existing;
+        clearUnjoinedTimer();
         refreshOpenWs();
         sendTo(ws, {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
@@ -1332,6 +1372,7 @@ function createGameEngine(options) {
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
+        clearUnjoinedTimer();
         players.push(joinedPlayer);
         if (humanPlayers.length + 1 + botCountTarget > 8) botCountTarget = Math.max(0, 8 - (humanPlayers.length + 1));
         syncBots();
@@ -1412,30 +1453,30 @@ function createGameEngine(options) {
     });
 
     ws.on('close', () => {
+      clearUnjoinedTimer();
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
-      if (inActiveRace) {
-        joinedPlayer.ws = null;
-        joinedPlayer.inputGas = false;
-        joinedPlayer.disconnectedAt = Date.now();
-        refreshOpenWs();
-        const target = joinedPlayer;
-        target.reconnectTimer = setTimeout(() => {
-          target.reconnectTimer = null;
-          if (!target.ws) removeDisconnectedPlayer(target);
-        }, RECONNECT_GRACE_MS);
-        target.reconnectTimer.unref();
-      } else {
-        removeDisconnectedPlayer(joinedPlayer);
-      }
+      const graceMs = inActiveRace ? RECONNECT_GRACE_MS : LOBBY_RECONNECT_GRACE_MS;
+      joinedPlayer.ws = null;
+      joinedPlayer.inputGas = false;
+      joinedPlayer.disconnectedAt = Date.now();
+      refreshOpenWs();
+      if (!inActiveRace) broadcastLobby();
+      const target = joinedPlayer;
+      if (target.reconnectTimer) { clearTimeout(target.reconnectTimer); target.reconnectTimer = null; }
+      target.reconnectTimer = setTimeout(() => {
+        target.reconnectTimer = null;
+        if (!target.ws) removeDisconnectedPlayer(target);
+      }, graceMs);
+      target.reconnectTimer.unref();
     });
   }
 
   return {
     buildAndValidateTrack, nearestTrackIdx, findNearestTrackPoint, setupRaceStart, stepPhysics, broadcastState, broadcastLobby,
     syncBots, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
-    clearAllReconnectTimers,
+    clearAllReconnectTimers, clearAllUnjoinedTimers,
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
@@ -1701,9 +1742,40 @@ function isWebSocketOriginAllowed(req, allowedOrigins) {
   return parsedOrigin.host.toLowerCase() === expectedHostUrl.host.toLowerCase();
 }
 
-function createAppServer(customHtmlPaths, customEnv) {
+function normalizeClientIp(rawIp) {
+  if (typeof rawIp !== 'string') return 'unknown';
+  let ip = rawIp.trim().toLowerCase();
+  if (!ip) return 'unknown';
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx !== -1) ip = ip.slice(0, zoneIdx);
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  return ip || 'unknown';
+}
+
+function getClientIp(req, trustProxy = false) {
+  if (trustProxy && req && req.headers && typeof req.headers['x-forwarded-for'] === 'string') {
+    const first = req.headers['x-forwarded-for'].split(',')[0].trim();
+    if (first) return normalizeClientIp(first);
+  }
+  const remote = req && req.socket ? req.socket.remoteAddress : '';
+  return normalizeClientIp(remote);
+}
+
+function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const env = customEnv || process.env;
+  const opts = customOptions && typeof customOptions === 'object' ? customOptions : {};
+  const wsMaxConnections = Number.isInteger(opts.wsMaxConnections) && opts.wsMaxConnections > 0
+    ? opts.wsMaxConnections
+    : WS_MAX_CONNECTIONS;
+  const wsMaxConnectionsPerIp = Number.isInteger(opts.wsMaxConnectionsPerIp) && opts.wsMaxConnectionsPerIp > 0
+    ? opts.wsMaxConnectionsPerIp
+    : WS_MAX_CONNECTIONS_PER_IP;
+  const wsUnjoinedTimeoutMs = Number.isFinite(opts.wsUnjoinedTimeoutMs) && opts.wsUnjoinedTimeoutMs > 0
+    ? opts.wsUnjoinedTimeoutMs
+    : WS_UNJOINED_TIMEOUT_MS;
+  const trustProxy = Boolean(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
+  const connectionsByIp = new Map();
   let closed = false;
   let physTimer = null;
   let bcastTimer = null;
@@ -1737,7 +1809,7 @@ function createAppServer(customHtmlPaths, customEnv) {
     }
   }
 
-  const engine = createGameEngine({ onPhaseChange: syncGameTimers });
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs });
   const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
   let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
@@ -1947,15 +2019,32 @@ function createAppServer(customHtmlPaths, customEnv) {
   function stopPingTimer() {
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
   }
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.on('error', () => {});
+    const clientIp = getClientIp(req, trustProxy);
+    let ipCounted = false;
+    const releaseIpSlot = () => {
+      if (!ipCounted) return;
+      ipCounted = false;
+      const next = (connectionsByIp.get(clientIp) || 0) - 1;
+      if (next <= 0) connectionsByIp.delete(clientIp);
+      else connectionsByIp.set(clientIp, next);
+    };
     ws.on('close', () => {
+      releaseIpSlot();
       if (wss.clients.size === 0) stopPingTimer();
     });
-    if (wss.clients.size > WS_MAX_CONNECTIONS) {
+    if (wss.clients.size > wsMaxConnections) {
       ws.close(1013, 'Server connection limit reached');
       return;
     }
+    const currentIpCount = connectionsByIp.get(clientIp) || 0;
+    if (currentIpCount >= wsMaxConnectionsPerIp) {
+      ws.close(1013, 'Too many connections from this IP');
+      return;
+    }
+    connectionsByIp.set(clientIp, currentIpCount + 1);
+    ipCounted = true;
     startPingTimer();
     engine.handleConnection(ws);
   });
@@ -1966,7 +2055,8 @@ function createAppServer(customHtmlPaths, customEnv) {
       closed = true;
       stopGameTimers();
       stopPingTimer();
-      engine.clearQualTimer(); engine.clearAllReconnectTimers();
+      connectionsByIp.clear();
+      engine.clearQualTimer(); engine.clearAllReconnectTimers(); engine.clearAllUnjoinedTimers();
       wss.close(() => server.close(() => resolve()));
     })
   };
@@ -1990,7 +2080,7 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
