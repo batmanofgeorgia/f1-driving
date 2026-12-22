@@ -772,6 +772,7 @@ function createGameEngine(options) {
         lap: 1, lapTime: 0, elapsed: 0, lapTimes: [], bestLap: null,
         finished: false, eliminated: false, exploded: false, explosionOrder: 0, eliminationOrder: 0,
         off: false, offSecondsLap: 0, offSecondsTotal: 0, maxSpeedKmh: 0, speedKmh: 0,
+        wrongWayTicks: 0, wrongWay: false,
         nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1,
         cooldowns: new Float32Array(8), hasCooldown: false
       };
@@ -997,7 +998,7 @@ function createGameEngine(options) {
         c.hasCooldown = stillHas;
       }
 
-      if (c.finished || c.eliminated || c.exploded) { c.speed = 0; c.speedKmh = 0; c.inSlipstream = false; c.steer = 0; continue; }
+      if (c.finished || c.eliminated || c.exploded) { c.speed = 0; c.speedKmh = 0; c.inSlipstream = false; c.steer = 0; c.wrongWay = false; c.wrongWayTicks = 0; continue; }
 
       c.lapTime += DT;
       c.elapsed = raceTime;
@@ -1076,6 +1077,17 @@ function createGameEngine(options) {
         if (nextDist > maxAllowed) nextDist = maxAllowed;
         if (nextDist > 360) nextDist = 360;
         c.lapDistance = nextDist;
+
+        if (stepDelta < 0) {
+          c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + Math.min(3, -stepDelta) * 5);
+          if (c.wrongWayTicks >= 30) c.wrongWay = true;
+        } else if (stepDelta > 0) {
+          c.wrongWayTicks = 0;
+          c.wrongWay = false;
+        } else if (c.wrongWayTicks > 0) {
+          c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 15 ? 2 : 0.5));
+          if (c.wrongWayTicks === 0) c.wrongWay = false;
+        }
       }
 
       if (!c.off) {
@@ -1086,12 +1098,13 @@ function createGameEngine(options) {
           c.lapTimes.push(lt);
           if (c.bestLap === null || lt < c.bestLap) c.bestLap = lt;
           c.lapTime = 0; c.offSecondsLap = 0; c.nextCheckpointIdx = 0; c.lapDistance = 0;
+          c.wrongWayTicks = 0; c.wrongWay = false;
 
           const doneLap = c.lap;
           if (c.lap >= (isQualifyingRace ? 1 : TOTAL_LAPS)) {
             snapCarToFinishLine(c);
             c.finished = true; c.elapsed = raceTime;
-            c.vx = 0; c.vy = 0; c.speed = 0; c.speedKmh = 0; c.inSlipstream = false;
+            c.vx = 0; c.vy = 0; c.speed = 0; c.speedKmh = 0; c.inSlipstream = false; c.wrongWay = false; c.wrongWayTicks = 0;
           } else {
             c.lap++;
           }
@@ -1109,7 +1122,7 @@ function createGameEngine(options) {
               for (let vi = 0; vi < victims; vi++) {
                 const v = activeScratch[vi];
                 v.eliminated = true; v.eliminationOrder = ++eliminationOrderCounter;
-                v.vx = 0; v.vy = 0; v.speed = 0; v.speedKmh = 0; v.inSlipstream = false;
+                v.vx = 0; v.vy = 0; v.speed = 0; v.speedKmh = 0; v.inSlipstream = false; v.wrongWay = false; v.wrongWayTicks = 0;
               }
             }
           }
@@ -1148,7 +1161,7 @@ function createGameEngine(options) {
         if (explodedCar && survivorCar) {
           explodedCar.exploded = true;
           explodedCar.explosionOrder = ++explosionOrderCounter;
-          explodedCar.vx = 0; explodedCar.vy = 0; explodedCar.speed = 0; explodedCar.speedKmh = 0; explodedCar.inSlipstream = false;
+          explodedCar.vx = 0; explodedCar.vy = 0; explodedCar.speed = 0; explodedCar.speedKmh = 0; explodedCar.inSlipstream = false; explodedCar.wrongWay = false; explodedCar.wrongWayTicks = 0;
           const sign = survivorCar === b ? 1 : -1;
           survivorCar.x += sign * nx * overlap; survivorCar.y += sign * ny * overlap;
           const vN = survivorCar.vx * nx + survivorCar.vy * ny;
@@ -1177,7 +1190,7 @@ function createGameEngine(options) {
   }
 
   function serializeCarTuple(c, includeOffLap) {
-    const flags = (c.finished ? 1 : 0) | (c.eliminated ? 2 : 0) | (c.exploded ? 4 : 0) | (c.off ? 8 : 0) | (c.inSlipstream ? 16 : 0);
+    const flags = (c.finished ? 1 : 0) | (c.eliminated ? 2 : 0) | (c.exploded ? 4 : 0) | (c.off ? 8 : 0) | (c.inSlipstream ? 16 : 0) | (c.wrongWay ? 32 : 0);
     const st = Math.round((c.steer || 0) * 100) / 100;
     const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank}`;
     if (!includeOffLap) return base + ']';
@@ -1420,6 +1433,13 @@ function createGameEngine(options) {
         joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id);
         syncBots();
         broadcastLobby();
+        return;
+      }
+      if (msg.type === 'leave') {
+        const departing = joinedPlayer;
+        joinedPlayer = null;
+        departing.ws = null;
+        removeDisconnectedPlayer(departing);
         return;
       }
       if (!joinedPlayer.isHost) return;

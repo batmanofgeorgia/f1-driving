@@ -3691,7 +3691,7 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
     id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti',
     x: 223.45, y: 578.9, heading: 0.5432, steer: -0.5,
     lap: 1, lapTime: 0,
-    finished: false, eliminated: false, exploded: false, off: true, slip: true,
+    finished: false, eliminated: false, exploded: false, off: true, slip: true, wrongWay: false,
     speedKmh: 142, rank: 2, offSecondsLap: 1.75
   });
 
@@ -5334,5 +5334,115 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
 
   const failRes = await runLobbyStatusFetch(async () => { throw new Error('offline'); });
   assert.equal(failRes.pill.hidden, true, 'Failed status fetch must degrade gracefully and keep pill hidden');
+});
+
+// PROP-27: Wrong-way telemetry, immediate mid-race leave, solo Časovka rank, and #hudExitBtn confirmation
+test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop clears it, mid-race leave removes guest immediately, and HUD markup matches spec', () => {
+  const rng = makeRng(2727);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  // 1. Setup solo race with mock socket to inspect broadcastState
+  const hostWs = makeMockSocket(eng);
+  hostWs.clientSend({ type: 'join', name: 'SoloHost' });
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal' });
+  hostWs.clientSend({ type: 'start' });
+  assert.equal(eng.getPhase(), 'countdown');
+
+  const p0 = eng.getState().players[0];
+  assert.equal(p0.car.wrongWay, false);
+  assert.equal(p0.car.wrongWayTicks, 0);
+
+  // Stationary during countdown must never set wrongWay
+  for (let i = 0; i < 120; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Countdown must never trigger wrongWay');
+
+  // Advance to race phase and remain stationary
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  p0.inputGas = false;
+  for (let i = 0; i < 60; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Stationary car must never trigger wrongWay');
+
+  // Drive backwards (opposite to track tangent) for sustained ticks
+  let sawWrongWayInBroadcast = false;
+  for (let i = 0; i < 90; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.inputHeading = Math.atan2(-tang.ty, -tang.tx);
+    p0.inputGas = true;
+    eng.stepPhysics();
+    if (i % 2 === 0) {
+      hostWs.inbox.length = 0;
+      eng.broadcastState();
+      const stMsg = hostWs.inbox.find(m => m.type === 'state');
+      if (stMsg && stMsg.cars && stMsg.cars[0] && (stMsg.cars[0][7] & 32) !== 0) {
+        sawWrongWayInBroadcast = true;
+      }
+    }
+  }
+  assert.equal(p0.car.wrongWay, true, 'Sustained reverse movement must set c.wrongWay');
+  assert.equal(sawWrongWayInBroadcast, true, 'broadcastState must emit wrongWay bit (32) in car flags');
+
+  // Drive forward to clear wrongWay
+  for (let i = 0; i < 90; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.inputHeading = Math.atan2(tang.ty, tang.tx);
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, false, 'Forward movement must clear c.wrongWay');
+  assert.equal(p0.car.wrongWayTicks, 0, 'Forward movement must reset c.wrongWayTicks');
+  hostWs.inbox.length = 0;
+  eng.broadcastState();
+  const clearedMsg = hostWs.inbox.find(m => m.type === 'state');
+  assert.equal((clearedMsg.cars[0][7] & 32), 0, 'broadcastState must clear wrongWay bit after forward movement');
+
+  // Stopping after wrongWay decays wrongWayTicks to 0 and clears wrongWay
+  p0.car.wrongWay = true;
+  p0.car.wrongWayTicks = 30;
+  p0.car.vx = 0; p0.car.vy = 0; p0.car.speed = 0;
+  p0.inputGas = false;
+  for (let i = 0; i < 20; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Zero-speed pause must decay and clear wrongWay');
+  assert.equal(p0.car.wrongWayTicks, 0);
+
+  // Terminal states clear wrongWay
+  p0.car.wrongWay = true;
+  p0.car.wrongWayTicks = 40;
+  p0.car.finished = true;
+  eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Finished car must clear wrongWay');
+  assert.equal(p0.car.wrongWayTicks, 0);
+
+  // 2. Mid-race leave removes guest immediately without reconnect grace timeout
+  const eng2 = srv.createGameEngine();
+  const hWs = makeMockSocket(eng2);
+  const gWs = makeMockSocket(eng2);
+  hWs.clientSend({ type: 'join', name: 'HostPlayer' });
+  gWs.clientSend({ type: 'join', name: 'GuestPlayer' });
+  eng2.setConfig({ trackData: track, gameMode: 'time' });
+  hWs.clientSend({ type: 'start' });
+  eng2.setConfig({ gamePhase: 'race', countdownT: 0 });
+  assert.equal(eng2.getState().players.length, 2);
+
+  const guestPlayerRef = eng2.getState().players.find(p => !p.isHost);
+  hWs.inbox.length = 0;
+  gWs.clientSend({ type: 'leave' });
+  gWs.disconnect();
+  assert.equal(eng2.getState().players.length, 1, 'Guest must be removed immediately on leave');
+  assert.equal(eng2.getState().players[0].name, 'HostPlayer');
+  assert.equal(guestPlayerRef.reconnectTimer, null, 'Departing guest must not schedule reconnect grace timer');
+  assert.ok(hWs.inbox.some(m => m.type === 'lobby' && m.players.length === 1), 'Remaining players must receive updated lobby broadcast');
+
+  // 3. Index.html HUD invariants
+  assert.ok(INDEX_HTML.includes('<span id="hudPos">P1/1</span>'), '#hudPos must default to P1/1');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Časovka in solo races');
+  assert.match(INDEX_HTML, /<div id="hudWrongWay"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*style="display:none;"[^>]*>ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts with role="alert", aria-live="assertive", and ŠPATNÝ SMĚR');
+  assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
+  assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
+  assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
+  assert.ok(INDEX_HTML.includes("hudExitBtn.textContent = 'Potvrdit?'"), '#hudExitBtn must show Potvrdit? on first tap');
+  assert.ok(INDEX_HTML.includes('setTimeout(() => resetHudExitConfirm(), 3000)'), '#hudExitBtn confirmation must expire after 3 seconds');
+  assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
+  assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
 
