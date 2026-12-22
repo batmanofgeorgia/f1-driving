@@ -3211,8 +3211,8 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
     const t1 = await waitFor(c1.msgs, m => m.type === 'track');
     const t2 = await waitFor(c2.msgs, m => m.type === 'track');
-    assert.equal(t1.center.length, srv.TRACK_N);
-    assert.equal(t2.center.length, srv.TRACK_N);
+    assert.equal(t1.c.length, srv.TRACK_N * 2);
+    assert.equal(t2.c.length, srv.TRACK_N * 2);
 
     // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
     for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
@@ -5904,6 +5904,160 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29 [perf]: Flat cached centerline track frames & client-side edge derivation
+test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<5KB) and client derives left/right within 0.5px', () => {
+  const eng = srv.createGameEngine();
+  const makeRawCaptureSocket = (engine) => {
+    const handlers = {};
+    const rawInbox = [];
+    const inbox = [];
+    const ws = {
+      readyState: WebSocket.OPEN,
+      on(ev, fn) { handlers[ev] = fn; },
+      send(data) {
+        const str = typeof data === 'string' ? data : data.toString();
+        rawInbox.push(str);
+        inbox.push(JSON.parse(str));
+      },
+      close() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); },
+      clientSend(obj) { handlers.message(JSON.stringify(obj)); },
+      rawInbox,
+      inbox
+    };
+    engine.handleConnection(ws);
+    return ws;
+  };
+
+  try {
+    const host = makeRawCaptureSocket(eng);
+    host.clientSend({ type: 'join', name: 'TrackHost' });
+    const hostWelcome = host.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.sessionToken);
+
+    const sampleRaw = makeParametricTrack(makeRng(2929));
+    host.clientSend({ type: 'draw', raw: sampleRaw });
+
+    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    assert.ok(drawIdx >= 0, 'draw must emit a track frame');
+    const drawRaw = host.rawInbox[drawIdx];
+    const drawMsg = host.inbox[drawIdx];
+    const serverTrack = eng.getState().trackData;
+
+    assert.equal(Array.isArray(drawMsg.c), true, 'track frame must carry flat array c');
+    assert.equal(drawMsg.c.length, srv.TRACK_N * 2, 'c must contain 720 numbers (360 x,y pairs)');
+    assert.ok(drawMsg.c.every(v => typeof v === 'number' && Number.isFinite(v)), 'every entry in c must be a finite number');
+    assert.equal(drawMsg.length, serverTrack.length);
+    assert.equal('center' in drawMsg, false, 'track frame must not include center');
+    assert.equal('left' in drawMsg, false, 'track frame must not include left');
+    assert.equal('right' in drawMsg, false, 'track frame must not include right');
+    assert.ok(Buffer.byteLength(drawRaw, 'utf8') < 5000, `draw track frame must be < 5000 bytes, got ${Buffer.byteLength(drawRaw, 'utf8')}`);
+    assert.equal(serverTrack._trackMsgJson, drawRaw, '_trackMsgJson must cache exact serialized draw frame');
+
+    // Verify join reuses cached _trackMsgJson without re-serializing track payload
+    const origStringify = JSON.stringify;
+    let trackStringifyCount = 0;
+    JSON.stringify = function patchedStringify(val, ...rest) {
+      if (val && typeof val === 'object' && val.type === 'track') trackStringifyCount++;
+      return origStringify.call(this, val, ...rest);
+    };
+    let guestRaw, reconRaw, reconMsg;
+    try {
+      const guest = makeRawCaptureSocket(eng);
+      guest.clientSend({ type: 'join', name: 'TrackGuest' });
+      const guestIdx = guest.inbox.findIndex(m => m.type === 'track');
+      assert.ok(guestIdx >= 0, 'join must emit a track frame when trackData exists');
+      guestRaw = guest.rawInbox[guestIdx];
+      assert.equal(guestRaw, drawRaw, 'join must emit byte-identical cached track frame');
+
+      // Disconnect host and reconnect to verify cached reconnect track frame
+      host.close();
+      const hostRe = makeRawCaptureSocket(eng);
+      hostRe.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx = hostRe.inbox.findIndex(m => m.type === 'track');
+      assert.ok(reconIdx >= 0, 'reconnect must emit a track frame');
+      reconRaw = hostRe.rawInbox[reconIdx];
+      reconMsg = hostRe.inbox[reconIdx];
+      assert.equal(reconMsg.reconnected, true, 'reconnect track frame must preserve reconnected: true');
+      assert.deepEqual(reconMsg.c, drawMsg.c, 'reconnect track frame must carry identical c array');
+      assert.equal(reconMsg.length, drawMsg.length, 'reconnect track frame must carry identical length');
+      assert.equal('left' in reconMsg, false);
+      assert.equal('right' in reconMsg, false);
+      assert.ok(Buffer.byteLength(reconRaw, 'utf8') < 5000, `reconnect track frame must be < 5000 bytes, got ${Buffer.byteLength(reconRaw, 'utf8')}`);
+      assert.equal(serverTrack._trackReconnectMsgJson, reconRaw, '_trackReconnectMsgJson must cache serialized reconnect frame');
+
+      // Second reconnect reuses _trackReconnectMsgJson too
+      hostRe.close();
+      const hostRe2 = makeRawCaptureSocket(eng);
+      hostRe2.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx2 = hostRe2.inbox.findIndex(m => m.type === 'track');
+      assert.equal(hostRe2.rawInbox[reconIdx2], reconRaw, 'subsequent reconnect must emit byte-identical cached frame');
+      assert.equal(trackStringifyCount, 0, 'join and reconnect must reuse cached _trackMsgJson without calling JSON.stringify');
+    } finally {
+      JSON.stringify = origStringify;
+    }
+
+    // Client decodeTrackPayload reconstructs center, left, right matching server edges within 0.5 px
+    const fnMatch = INDEX_HTML.match(/function decodeTrackPayload\(msg\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(fnMatch, 'index.html must define decodeTrackPayload(msg)');
+    const vm = require('vm');
+    const sandbox = { ROAD_HALF: srv.ROAD_HALF };
+    vm.createContext(sandbox);
+    vm.runInContext(fnMatch[0], sandbox);
+
+    const decoded = sandbox.decodeTrackPayload(drawMsg);
+    assert.equal(decoded.type, 'track');
+    assert.equal(decoded.length, serverTrack.length);
+    assert.equal(decoded.center.length, srv.TRACK_N);
+    assert.equal(decoded.left.length, srv.TRACK_N);
+    assert.equal(decoded.right.length, srv.TRACK_N);
+
+    let maxDiff = 0;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      assert.equal(decoded.center[i].x, serverTrack.center[i].x);
+      assert.equal(decoded.center[i].y, serverTrack.center[i].y);
+      maxDiff = Math.max(
+        maxDiff,
+        Math.abs(decoded.left[i].x - serverTrack.left[i].x),
+        Math.abs(decoded.left[i].y - serverTrack.left[i].y),
+        Math.abs(decoded.right[i].x - serverTrack.right[i].x),
+        Math.abs(decoded.right[i].y - serverTrack.right[i].y)
+      );
+    }
+    assert.ok(maxDiff <= 0.5, `Client-derived left/right edges must match server within 0.5 px, got maxDiff=${maxDiff}`);
+
+    // Legacy fallback: payloads carrying center/left/right still decode cleanly
+    const legacy = sandbox.decodeTrackPayload({
+      type: 'track',
+      center: serverTrack.center,
+      left: serverTrack.left,
+      right: serverTrack.right,
+      length: serverTrack.length
+    });
+    assert.equal(legacy.center, serverTrack.center);
+    assert.equal(legacy.left, serverTrack.left);
+    assert.equal(legacy.right, serverTrack.right);
+
+    // Lazy cache on setConfig injection & automatic clear on mapSize change
+    const eng2 = srv.createGameEngine();
+    const built2 = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3030)), 1600, 900);
+    assert.equal(built2.ok, true);
+    assert.equal(built2.track._trackMsgJson, undefined, 'Freshly built track has no cached JSON until sent');
+    eng2.setConfig({ trackData: built2.track });
+    const s2 = makeRawCaptureSocket(eng2);
+    s2.clientSend({ type: 'join', name: 'InjectedHost' });
+    const s2Idx = s2.inbox.findIndex(m => m.type === 'track');
+    assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
+    assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
+    s2.clientSend({ type: 'mapSize', mapSize: 'large' });
+    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    eng2.clearAllReconnectTimers();
+    eng2.clearAllUnjoinedTimers();
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+  }
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
