@@ -146,7 +146,7 @@
     }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
+    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(168px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px; padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
@@ -216,6 +216,10 @@
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
+      #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { top: calc(78px + env(safe-area-inset-top, 0px)); width: 124px; }
+      .hud-top { right: calc(140px + env(safe-area-inset-right, 0px)); }
+      .hud-chip { white-space: normal; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
@@ -548,8 +552,8 @@
           <span id="hudSpeed">0 km/h</span>
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
-        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
+        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <div class="hud-alerts">
@@ -1120,7 +1124,8 @@
           cb.checked = autoGasEnabled;
         });
         if (autoGasBtn) {
-          autoGasBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
+          const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = autoGasEnabled ? ': ZAP' : ': VYP';
           autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
         }
         updateGasVisual();
@@ -1939,20 +1944,19 @@
       }
       soundToggleBtn.addEventListener('click', () => {
         soundOn = !soundOn;
-        soundToggleBtn.textContent = soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP';
+        const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+        if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
         soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
         if (!soundOn && audioCtx) {
           stopSoundPresetPreview();
           if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
           if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
         }
-        soundToggleBtn.blur();
       });
       autoGasBtn.addEventListener('click', () => {
         autoGasEnabled = !autoGasEnabled;
         ensureAudio();
         applyAutoGasPref(true);
-        autoGasBtn.blur();
       });
 
       function resetHudExitConfirm() {

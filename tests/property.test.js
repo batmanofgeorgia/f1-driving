@@ -2743,13 +2743,26 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     `.hud-chip.warn text contrast must be >= 4.5:1 (got ${warnContrast.toFixed(2)}:1 for ${warnFgMatch[1]} on ${warnBgMatch[1]})`
   );
 
-  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, blur on click, Space guards, and host/guest lobby controls
+  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, focus retention (no .blur()), Space guards, HUD/leaderboard clearance, and host/guest lobby controls
+  assert.ok(
+    /<button\s+id="soundToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Zvuk<span\s+class="hud-toggle-state"\s+aria-hidden="true">: ZAP<\/span><\/button>/.test(INDEX_HTML),
+    '#soundToggleBtn must keep fixed accessible name "Zvuk" with an aria-hidden visual state span and aria-pressed="true"'
+  );
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
-  assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+  assert.ok(
+    soundClickMatch &&
+    !soundClickMatch[0].includes('soundToggleBtn.blur()') &&
+    !soundClickMatch[0].includes('soundToggleBtn.textContent') &&
+    soundClickMatch[0].includes("soundToggleBtn.querySelector('.hud-toggle-state')") &&
+    soundClickMatch[0].includes("': ZAP'") &&
+    soundClickMatch[0].includes("': VYP'") &&
+    soundClickMatch[0].includes("soundToggleBtn.setAttribute('aria-pressed', String(soundOn))"),
+    '#soundToggleBtn click handler must preserve focus (no blur()), update only .hud-toggle-state text, and sync aria-pressed'
+  );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: VYP<\/span><\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must keep fixed accessible name "Auto-plyn" with an aria-hidden visual state span and aria-pressed="false"'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -2757,20 +2770,54 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)'
   );
   assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
-  assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
-  assert.ok(INDEX_HTML.includes("'Auto-plyn: ZAP'") && INDEX_HTML.includes("'Auto-plyn: VYP'"), '#autoGasBtn must toggle between Auto-plyn: ZAP and Auto-plyn: VYP');
+  const applyAutoGasMatch = INDEX_HTML.match(/function applyAutoGasPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(
+    applyAutoGasMatch &&
+    !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
+    applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
+    applyAutoGasMatch[0].includes("': ZAP'") &&
+    applyAutoGasMatch[0].includes("': VYP'") &&
+    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"),
+    'applyAutoGasPref must update only .hud-toggle-state text and sync #autoGasBtn aria-pressed'
+  );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
     autoGasClickMatch &&
     autoGasClickMatch[0].includes('ensureAudio()') &&
     autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
-    autoGasClickMatch[0].includes('autoGasBtn.blur()'),
-    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and blur()'
+    !autoGasClickMatch[0].includes('autoGasBtn.blur()'),
+    '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
     /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
     'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
   );
+
+  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
+  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
+  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
+  assert.ok(
+    baseHudRight >= baseLbRight + baseLbWidth + 8,
+    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
+  );
+  const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
+  const portraitBlock = portraitMediaMatch[1];
+  assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
+  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
+  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
+  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
+  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
+  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
+  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
+  assert.ok(
+    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
+    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
+  );
+  assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
     'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
