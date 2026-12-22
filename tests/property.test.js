@@ -5086,3 +5086,30 @@ test('PROP-27 [perf]: Vertex-cached spatial index preserves exact Voronoi & cell
   assert.ok(medianMs < 25, `Large-map spatial index build median ${medianMs.toFixed(2)}ms exceeded 25ms regression guard`);
 });
 
+// PROP-27: Safe flex-start + auto-margin centering for scrollable screens and flush sticky footer
+test('PROP-27 [mobile layout]: .screen.active avoids top flex clipping and .sticky-footer sits flush with opaque bottom bleed', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  const screenActiveRule = styleBlock.match(/\.screen\.active\s*\{[^}]*\}/)[0];
+  assert.ok(/justify-content\s*:\s*flex-start\b/.test(screenActiveRule), '.screen.active must use justify-content: flex-start to prevent negative top overflow');
+
+  const centeredCardsRule = styleBlock.match(/#joinScreen\s*>\s*\.card\s*,\s*#finishScreen\s*>\s*\.card\s*\{[^}]*\}/);
+  assert.ok(centeredCardsRule, '#joinScreen > .card, #finishScreen > .card rule must exist');
+  assert.ok(/margin\s*:\s*auto\s+0\b/.test(centeredCardsRule[0]), 'join/finish cards must use margin: auto 0 for safe vertical centering');
+  assert.ok(/flex-shrink\s*:\s*0\b/.test(centeredCardsRule[0]), 'join/finish cards must set flex-shrink: 0');
+
+  const lobbyActiveRule = styleBlock.match(/#lobbyScreen\.active\s*\{[^}]*\}/)[0];
+  assert.ok(/padding-bottom\s*:\s*0\b/.test(lobbyActiveRule), '#lobbyScreen.active must set padding-bottom: 0');
+
+  const lobbyCardRule = styleBlock.match(/#lobbyScreen\s*>\s*\.card\s*\{[^}]*\}/);
+  assert.ok(lobbyCardRule, '#lobbyScreen > .card rule must exist');
+  assert.ok(/margin-bottom\s*:\s*calc\(24px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(lobbyCardRule[0]), '#lobbyScreen > .card must preserve 24px + safe-area-inset-bottom spacing');
+  assert.ok(/flex-shrink\s*:\s*0\b/.test(lobbyCardRule[0]), '#lobbyScreen > .card must set flex-shrink: 0');
+
+  const stickyFooterRule = styleBlock.match(/\.sticky-footer\s*\{[^}]*\}/)[0];
+  assert.ok(/bottom\s*:\s*0\b/.test(stickyFooterRule), '.sticky-footer must anchor at bottom: 0');
+  assert.ok(/margin\s*:\s*10px\s+-18px\s+-18px\b/.test(stickyFooterRule), '.sticky-footer must bleed horizontally and to bottom of .card padding');
+  assert.ok(/padding\s*:\s*10px\s+18px\s+calc\(14px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(stickyFooterRule), '.sticky-footer must pad 18px horizontally and 14px + safe-area at bottom');
+  assert.ok(/border-radius\s*:\s*0\s+0\s+16px\s+16px\b/.test(stickyFooterRule), '.sticky-footer must round bottom corners to match .card');
+  assert.ok(/background\s*:\s*#0f172a\b/.test(stickyFooterRule), '.sticky-footer must use opaque #0f172a background');
+});
