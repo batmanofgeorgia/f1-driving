@@ -168,6 +168,37 @@ function segmentsIntersect(a, b, c, d) {
          (Math.abs(d4) <= 1e-9 && onSegment(ax, ay, bx, by, dx, dy));
 }
 
+function segmentIntersectionPoint(a, b, c, d) {
+  const dx1 = b.x - a.x, dy1 = b.y - a.y;
+  const dx2 = d.x - c.x, dy2 = d.y - c.y;
+  const denom = dx1 * dy2 - dy1 * dx2;
+  if (Math.abs(denom) > 1e-9) {
+    const t = ((c.x - a.x) * dy2 - (c.y - a.y) * dx2) / denom;
+    const tc = Math.max(0, Math.min(1, t));
+    return { x: a.x + tc * dx1, y: a.y + tc * dy1 };
+  }
+  return { x: (a.x + b.x + c.x + d.x) * 0.25, y: (a.y + b.y + c.y + d.y) * 0.25 };
+}
+
+function closestPointOnSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return { x: ax, y: ay };
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return { x: ax + t * dx, y: ay + t * dy };
+}
+
+function proximityMidpoint(a1, a2, b1, b2) {
+  const d0 = (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2;
+  const pAonB = closestPointOnSegment(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y);
+  const d1 = (a1.x - pAonB.x) ** 2 + (a1.y - pAonB.y) ** 2;
+  const pBonA = closestPointOnSegment(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y);
+  const d2 = (b1.x - pBonA.x) ** 2 + (b1.y - pBonA.y) ** 2;
+  if (d1 <= d0 && d1 <= d2) return { x: (a1.x + pAonB.x) * 0.5, y: (a1.y + pAonB.y) * 0.5 };
+  if (d2 <= d0 && d2 <= d1) return { x: (b1.x + pBonA.x) * 0.5, y: (b1.y + pBonA.y) * 0.5 };
+  return { x: (a1.x + b1.x) * 0.5, y: (a1.y + b1.y) * 0.5 };
+}
+
 function resampleClosedLoop(pts, N) {
   const M = pts.length, cumLen = new Float64Array(M + 1);
   let totalLen = 0;
@@ -368,6 +399,15 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   }
 
   let crossesSelf = false, tooClose = false;
+  const issues = [];
+  const pushIssue = (pt, type, minSepSq) => {
+    if (issues.length >= 16) return;
+    for (let k = 0; k < issues.length; k++) {
+      const ex = issues[k];
+      if (ex.type === type && (ex.x - pt.x) ** 2 + (ex.y - pt.y) ** 2 < minSepSq) return;
+    }
+    issues.push({ x: Math.round(pt.x * 10) / 10, y: Math.round(pt.y * 10) / 10, type });
+  };
   const minArcSep = Math.max(MIN_SELF_DIST * 1.65, 165);
   const gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
   const head = new Int32Array(gCols * gRows).fill(-1);
@@ -390,17 +430,21 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
           if (seen[i] === j || j - i < 2 || (i === 0 && j === TRACK_N - 1)) continue;
           seen[i] = j;
           const a1 = center[i], a2 = center[(i + 1) % TRACK_N];
-          if (!crossesSelf && segmentsIntersect(a1, a2, b1, b2)) crossesSelf = true;
-          if (!tooClose) {
-            const dArc = arcAt[j] - arcAt[i];
-            const loopArc = dArc <= totalLength - dArc ? dArc : totalLength - dArc;
-            if (loopArc >= minArcSep) {
-              const dSq = Math.min(
-                (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
-                distPointToSegmentSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
-                distPointToSegmentSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
-              );
-              if (dSq < MIN_SELF_DIST_SQ) tooClose = true;
+          if (segmentsIntersect(a1, a2, b1, b2)) {
+            crossesSelf = true;
+            pushIssue(segmentIntersectionPoint(a1, a2, b1, b2), 'crossing', 3600);
+          }
+          const dArc = arcAt[j] - arcAt[i];
+          const loopArc = dArc <= totalLength - dArc ? dArc : totalLength - dArc;
+          if (loopArc >= minArcSep) {
+            const dSq = Math.min(
+              (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+              distPointToSegmentSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+              distPointToSegmentSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+            );
+            if (dSq < MIN_SELF_DIST_SQ) {
+              tooClose = true;
+              pushIssue(proximityMidpoint(a1, a2, b1, b2), 'proximity', 6400);
             }
           }
         }
@@ -425,7 +469,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
 
   if (crossesSelf) errors.push('Trať kříží sama sebe. Nakreslete okruh bez křížení.');
   if (tooClose) errors.push(`Části trati jsou příliš blízko u sebe (překryv silnice, minimum je ${MIN_SELF_DIST} jednotek).`);
-  if (errors.length > 0) return { ok: false, errors };
+  if (errors.length > 0) return { ok: false, errors, issues };
 
   const left = new Array(TRACK_N), right = new Array(TRACK_N), tangents = new Array(TRACK_N), roundedCenter = new Array(TRACK_N);
   for (let i = 0; i < TRACK_N; i++) {
@@ -1380,7 +1424,26 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; broadcastLobby();
+        const nextMapSize = msg.mapSize;
+        const nextW = MAP_SIZES[nextMapSize].w, nextH = MAP_SIZES[nextMapSize].h;
+        if (nextMapSize === mapSize) {
+          broadcastLobby();
+        } else if (!trackData || msg.confirmClear === true) {
+          mapSize = nextMapSize; worldW = nextW; worldH = nextH; trackData = null;
+          broadcastLobby();
+        } else {
+          const scaleX = nextW / worldW, scaleY = nextH / worldH;
+          const scaledRaw = trackData.center.map(p => ({ x: p.x * scaleX, y: p.y * scaleY }));
+          const v = buildAndValidateTrackForWorld(scaledRaw, nextW, nextH);
+          if (v.ok) {
+            mapSize = nextMapSize; worldW = nextW; worldH = nextH; trackData = v.track;
+            ensureSpatial();
+            broadcastLobby();
+            broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+          } else {
+            sendTo(ws, { type: 'mapSizeConfirmRequired', targetMapSize: nextMapSize, errors: v.errors });
+          }
+        }
       } else if (msg.type === 'draw') {
         if (!drawLimiter.take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
@@ -1389,7 +1452,12 @@ function createGameEngine(options) {
         const prevTrack = trackData;
         try {
           const v = buildAndValidateTrack(msg.raw);
-          if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          if (!v.ok) {
+            const payload = { type: 'trackError', errors: v.errors };
+            if (Array.isArray(v.issues) && v.issues.length > 0) payload.issues = v.issues;
+            sendTo(ws, payload);
+            return;
+          }
           trackData = v.track;
           ensureSpatial();
         } catch (err) {

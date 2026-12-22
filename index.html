@@ -97,14 +97,29 @@
     .modal-box { background: #0f172a; border: 1px solid #475569; border-radius: 14px; padding: 18px; width: 100%; max-width: 320px; text-align: center; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8); }
     #qrContainer { background: #ffffff; padding: 12px; border-radius: 10px; display: inline-flex; margin: 12px auto; }
     #qrContainer svg { display: block; }
-    #drawScreen { padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px)); justify-content: flex-start; }
+    #drawScreen { padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px)); justify-content: flex-start; overflow: hidden; }
     .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 7px; }
-    .draw-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-    .draw-title { font-size: 17px; font-weight: 800; }
-    .preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    .draw-canvas-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #090d16; border: 2px solid #334155; border-radius: 10px; padding: 4px; }
-    #drawCanvas { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; background: #1a3c24; border-radius: 6px; touch-action: none; cursor: crosshair; }
-    .draw-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .draw-header { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+    .draw-title { font-size: clamp(17px, 4.8vw, 21px); line-height: 1.2; font-weight: 800; }
+    .preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; flex-shrink: 0; }
+    .draw-canvas-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; background: #0d1320; border: 1.5px solid #334155; border-radius: 14px; padding: 8px; }
+    .draw-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 2px; font-size: 12px; flex-shrink: 0; }
+    .draw-length-readout { color: #cbd5e1; font-weight: 600; white-space: nowrap; }
+    .draw-length-readout strong { color: #ffffff; font-weight: 700; }
+    .draw-status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid rgba(148, 163, 184, 0.3); background: rgba(148, 163, 184, 0.12); color: #cbd5e1; white-space: nowrap; }
+    .draw-status-pill .status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+    .draw-status-pill.valid { background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.38); color: #34d399; }
+    .draw-status-pill.warn { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.4); color: #fbbf24; }
+    .draw-status-pill.error { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.48); color: #f87171; }
+    .draw-canvas-stage { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+    #drawCanvas { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; background: #1a431e; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.08); touch-action: none; cursor: crosshair; }
+    .draw-helper-caption { text-align: center; font-size: 11.5px; color: #94a3b8; line-height: 1.25; flex-shrink: 0; }
+    .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); flex-shrink: 0; }
+    .draw-controls .btn { padding: 8px 5px; font-size: 12.5px; line-height: 1.15; text-align: center; min-height: 48px; }
+    .draw-undo-btn { flex-direction: column; gap: 2px; }
+    .map-size-confirm { display: none; margin-top: 8px; background: rgba(127, 29, 29, 0.45); border: 1px solid #ef4444; border-radius: 10px; padding: 9px 10px; font-size: 12px; line-height: 1.35; color: #fecaca; }
+    .map-size-confirm.visible { display: flex; flex-direction: column; gap: 8px; }
+    .map-size-confirm-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
     .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
@@ -304,6 +319,13 @@
             <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="standard">Standardní 1600 × 900</button>
             <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="large">Velká 2400 × 1350</button>
           </div>
+          <div id="mapSizeConfirmBox" class="map-size-confirm" role="alert">
+            <div id="mapSizeConfirmText"></div>
+            <div class="map-size-confirm-actions">
+              <button type="button" id="mapSizeConfirmCancelBtn" class="btn btn-secondary btn-sm">Zrušit</button>
+              <button type="button" id="mapSizeConfirmClearBtn" class="btn btn-sm">Přepnout a smazat trať</button>
+            </div>
+          </div>
         </div>
         <div>
           <h2 class="section-title" id="qualifyingTitle">Kvalifikace před závodem</h2>
@@ -363,20 +385,33 @@
     <div class="draw-container">
       <header class="draw-header">
         <h1 class="draw-title">Editor tratě — nakresli smyčku nebo vyber okruh F1</h1>
-        <div id="drawDimsLabel" style="font-size:12px; color:#94a3b8;">Svět 1600 × 900</div>
+        <div id="drawDimsLabel" style="font-size:12.5px; color:#94a3b8; font-weight:500;">Svět 1600 × 900</div>
       </header>
-      <div id="drawError" class="error-banner"></div>
+      <div id="drawError" class="error-banner" style="margin-bottom:0;"></div>
       <div class="preset-row">
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
       </div>
-      <div class="draw-canvas-wrap"><canvas id="drawCanvas" width="1600" height="900"></canvas></div>
+      <div class="draw-canvas-wrap">
+        <div id="drawStatusBar" class="draw-status-bar">
+          <span class="draw-length-readout">Délka: <strong id="drawLengthVal">0 / 700</strong></span>
+          <span id="drawStatusPill" class="draw-status-pill"><span class="status-dot" aria-hidden="true"></span><span id="drawStatusText">Nakresli smyčku</span></span>
+        </div>
+        <div class="draw-canvas-stage">
+          <canvas id="drawCanvas" width="1600" height="900"></canvas>
+        </div>
+        <p class="draw-helper-caption">Přetažením nakreslíš novou trať · klepnutí ji nesmaže</p>
+      </div>
       <div class="draw-controls">
-        <button id="clearTrackBtn" class="btn btn-secondary">Vymazat</button>
-        <button id="cancelDrawBtn" class="btn btn-secondary">Zpět do lobby</button>
-        <button id="saveTrackBtn" class="btn btn-green">Uložit trať</button>
+        <button type="button" id="undoTrackBtn" class="btn btn-secondary draw-undo-btn" disabled>
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          <span>Zpět</span>
+        </button>
+        <button type="button" id="clearTrackBtn" class="btn btn-secondary">Vymazat</button>
+        <button type="button" id="cancelDrawBtn" class="btn btn-secondary">Zpět do lobby</button>
+        <button type="button" id="saveTrackBtn" class="btn btn-green">Uložit trať</button>
       </div>
     </div>
   </section>
@@ -468,7 +503,9 @@
     (function () {
       'use strict';
 
-      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
+      const TAU = Math.PI * 2, ROAD_HALF = 58, MIN_TRACK_LENGTH = 700, MIN_SELF_DIST = 96, MIN_SELF_DIST_SQ = MIN_SELF_DIST * MIN_SELF_DIST;
+      const DRAW_DRAG_THRESHOLD_SQ = 16 * 16, DRAW_UNDO_LIMIT = 30;
+      const RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
       let WORLD_W = 1600, WORLD_H = 900;
       const $ = (id) => document.getElementById(id);
       const mkEl = (tag, cls, txt) => {
@@ -631,6 +668,9 @@
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
+      let drawUndoStack = [], activeDrawPointerId = null, pendingDrawStart = null, pendingDrawPoints = [];
+      let liveDrawValidation = { length: 0, issues: [], crossesSelf: false, tooClose: false, valid: false };
+      let serverTrackIssues = [], lastLiveValTs = 0, pendingMapSizeTarget = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
       const CAM_NORMAL_TOP_KMH = 376 * 0.4;
@@ -1082,7 +1122,7 @@
               if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
               const doDraw = () => sendMsg({ type: 'draw', raw: points });
               if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-                sendMsg({ type: 'mapSize', mapSize: t.map_size });
+                sendMsg({ type: 'mapSize', mapSize: t.map_size, confirmClear: true });
                 setTimeout(doDraw, 350);
               } else doDraw();
               activateLobbyTab('race');
@@ -1538,12 +1578,24 @@
           ensureBiomeAssetsLoaded(lobbyState.biome);
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
+            const scaleX = msg.worldW / (prevW || 1600), scaleY = msg.worldH / (prevH || 900);
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null); }
+            if (!msg.hasTrack) {
+              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+              rawDrawPoints = []; drawUndoStack = []; serverTrackIssues = [];
+              clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+              updateDrawUndoBtn(); refreshLiveDrawValidation(true);
+            } else if (rawDrawPoints.length > 0) {
+              rawDrawPoints = rawDrawPoints.map(p => ({ x: p.x * scaleX, y: p.y * scaleY }));
+              drawUndoStack = drawUndoStack.map(snap => snap.map(p => ({ x: p.x * scaleX, y: p.y * scaleY })));
+              serverTrackIssues = [];
+              refreshLiveDrawValidation(true);
+            }
             if (screens.draw.classList.contains('active')) renderDrawCanvas();
           }
+          if (pendingMapSizeTarget && (msg.mapSize === pendingMapSizeTarget || !msg.hasTrack)) hideMapSizeConfirm();
           const me = (msg.players || []).find(p => p.id === myId);
           if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
@@ -1552,8 +1604,16 @@
           }
           updateLobbyUI();
           if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) showScreen('lobby');
+        } else if (msg.type === 'mapSizeConfirmRequired') {
+          pendingMapSizeTarget = msg.targetMapSize || null;
+          const reason = Array.isArray(msg.errors) && msg.errors.length ? ` (${msg.errors.join(' ')})` : '';
+          const targetLabel = msg.targetMapSize === 'standard' ? 'Standardní 1600 × 900' : 'Velká 2400 × 1350';
+          $('mapSizeConfirmText').textContent = `Aktuální trať se po přepnutí na „${targetLabel}“ nevejde${reason} Přepnutím velikosti se uložená trať smaže.`;
+          $('mapSizeConfirmBox').classList.add('visible');
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
+          serverTrackIssues = [];
+          hideMapSizeConfirm();
           showBannerError(drawError, '');
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           clearSkidMarks();
@@ -1564,6 +1624,9 @@
           if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
         } else if (msg.type === 'trackError') {
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+          serverTrackIssues = Array.isArray(msg.issues) ? msg.issues.filter(i => i && Number.isFinite(i.x) && Number.isFinite(i.y)) : [];
+          updateDrawStatusBar();
+          if (screens.draw.classList.contains('active')) renderDrawCanvas();
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = lastStateQual;
@@ -1782,7 +1845,23 @@
       bindHostBtns('.speed-btn', b => ({ type: 'speed', speed: b.dataset.speed }));
       bindHostBtns('.weather-btn', b => ({ type: 'weather', weather: b.dataset.weather }));
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
-      bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
+      function hideMapSizeConfirm() {
+        pendingMapSizeTarget = null;
+        const box = $('mapSizeConfirmBox');
+        if (box) box.classList.remove('visible');
+      }
+      document.querySelectorAll('.map-size-btn').forEach(b => b.addEventListener('click', () => {
+        if (!isHost) return;
+        hideMapSizeConfirm();
+        sendMsg({ type: 'mapSize', mapSize: b.dataset.mapSize });
+      }));
+      $('mapSizeConfirmCancelBtn').addEventListener('click', () => hideMapSizeConfirm());
+      $('mapSizeConfirmClearBtn').addEventListener('click', () => {
+        if (!isHost || !pendingMapSizeTarget) return;
+        const target = pendingMapSizeTarget;
+        hideMapSizeConfirm();
+        sendMsg({ type: 'mapSize', mapSize: target, confirmClear: true });
+      });
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
@@ -1809,7 +1888,18 @@
         if (navigator.share) { try { await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl }); } catch {} }
       });
 
-      openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); showScreen('draw'); renderDrawCanvas(); } });
+      openDrawBtn.addEventListener('click', () => {
+        if (!isHost) return;
+        showBannerError(drawError, '');
+        if (rawDrawPoints.length === 0 && trackData && Array.isArray(trackData.center) && trackData.center.length >= 6) {
+          rawDrawPoints = trackData.center.map(p => ({ x: p.x, y: p.y }));
+        }
+        serverTrackIssues = [];
+        updateDrawUndoBtn();
+        refreshLiveDrawValidation(true);
+        showScreen('draw');
+        renderDrawCanvas();
+      });
       startRaceBtn.addEventListener('click', () => { if (isHost) { ensureAudio(); sendMsg({ type: 'start' }); } });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
@@ -1850,15 +1940,174 @@
         return pts;
       }
 
+      function cloneDrawPoints(pts) {
+        return Array.isArray(pts) ? pts.map(p => ({ x: p.x, y: p.y })) : [];
+      }
+      function updateDrawUndoBtn() {
+        const btn = $('undoTrackBtn');
+        if (btn) btn.disabled = drawUndoStack.length === 0;
+      }
+      function pushDrawUndo(snapshot) {
+        const snap = cloneDrawPoints(snapshot);
+        if (drawUndoStack.length > 0 && snap.length === 0 && drawUndoStack[drawUndoStack.length - 1].length === 0) return;
+        if (drawUndoStack.length >= DRAW_UNDO_LIMIT) drawUndoStack.shift();
+        drawUndoStack.push(snap);
+        updateDrawUndoBtn();
+      }
+      function formatTrackUnits(n) {
+        return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+      }
+      function clientOnSegment(ax, ay, bx, by, px, py) {
+        return px >= Math.min(ax, bx) - 1e-9 && px <= Math.max(ax, bx) + 1e-9 &&
+               py >= Math.min(ay, by) - 1e-9 && py <= Math.max(ay, by) + 1e-9;
+      }
+      function clientSegmentsIntersect(a, b, c, d) {
+        const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y, dx = d.x, dy = d.y;
+        if (Math.max(ax, bx) < Math.min(cx, dx) - 1e-9 || Math.max(cx, dx) < Math.min(ax, bx) - 1e-9 ||
+            Math.max(ay, by) < Math.min(cy, dy) - 1e-9 || Math.max(cy, dy) < Math.min(ay, by) - 1e-9) return false;
+        const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+        const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+        const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+        if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+            ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) return true;
+        return (Math.abs(d1) <= 1e-9 && clientOnSegment(cx, cy, dx, dy, ax, ay)) ||
+               (Math.abs(d2) <= 1e-9 && clientOnSegment(cx, cy, dx, dy, bx, by)) ||
+               (Math.abs(d3) <= 1e-9 && clientOnSegment(ax, ay, bx, by, cx, cy)) ||
+               (Math.abs(d4) <= 1e-9 && clientOnSegment(ax, ay, bx, by, dx, dy));
+      }
+      function clientSegmentIntersectionPoint(a, b, c, d) {
+        const dx1 = b.x - a.x, dy1 = b.y - a.y, dx2 = d.x - c.x, dy2 = d.y - c.y;
+        const denom = dx1 * dy2 - dy1 * dx2;
+        if (Math.abs(denom) > 1e-9) {
+          const t = Math.max(0, Math.min(1, ((c.x - a.x) * dy2 - (c.y - a.y) * dx2) / denom));
+          return { x: a.x + t * dx1, y: a.y + t * dy1 };
+        }
+        return { x: (a.x + b.x + c.x + d.x) * 0.25, y: (a.y + b.y + c.y + d.y) * 0.25 };
+      }
+      function clientClosestPointOnSeg(px, py, ax, ay, bx, by) {
+        const dx = bx - ax, dy = by - ay, lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return { x: ax, y: ay, dSq: (px - ax) ** 2 + (py - ay) ** 2 };
+        const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+        const qx = ax + t * dx, qy = ay + t * dy;
+        return { x: qx, y: qy, dSq: (px - qx) ** 2 + (py - qy) ** 2 };
+      }
+      function validateDrawPointsLive(pts, closed) {
+        if (!Array.isArray(pts) || pts.length < 2) {
+          return { length: 0, issues: [], crossesSelf: false, tooClose: false, valid: false };
+        }
+        // Downsample to <= 180 points for fast interactive O(n^2) checks
+        const step = pts.length > 180 ? Math.ceil(pts.length / 180) : 1;
+        const sample = [];
+        for (let i = 0; i < pts.length; i += step) sample.push(pts[i]);
+        if (sample[sample.length - 1] !== pts[pts.length - 1]) sample.push(pts[pts.length - 1]);
+        const n = sample.length;
+        const cum = new Float64Array(n + 1);
+        let openLen = 0;
+        for (let i = 0; i < n - 1; i++) {
+          openLen += Math.hypot(sample[i + 1].x - sample[i].x, sample[i + 1].y - sample[i].y);
+          cum[i + 1] = openLen;
+        }
+        const closeLen = n >= 3 ? Math.hypot(sample[0].x - sample[n - 1].x, sample[0].y - sample[n - 1].y) : 0;
+        const totalLen = openLen + closeLen;
+        cum[n] = totalLen;
+
+        const segCount = (closed && n >= 3) ? n : (n - 1);
+        const minArcSep = Math.max(MIN_SELF_DIST * 2.3, 220);
+        const issues = [];
+        let crossesSelf = false, tooClose = false;
+        const addIssue = (pt, type, minSepSq) => {
+          if (issues.length >= 12) return;
+          for (let k = 0; k < issues.length; k++) {
+            const ex = issues[k];
+            if (ex.type === type && (ex.x - pt.x) ** 2 + (ex.y - pt.y) ** 2 < minSepSq) return;
+          }
+          issues.push({ x: pt.x, y: pt.y, type });
+        };
+
+        for (let i = 0; i < segCount; i++) {
+          const a1 = sample[i], a2 = sample[(i + 1) % n];
+          const minAx = a1.x < a2.x ? a1.x : a2.x, maxAx = a1.x > a2.x ? a1.x : a2.x;
+          const minAy = a1.y < a2.y ? a1.y : a2.y, maxAy = a1.y > a2.y ? a1.y : a2.y;
+          for (let j = i + 2; j < segCount; j++) {
+            if (closed && i === 0 && j === segCount - 1) continue;
+            const b1 = sample[j], b2 = sample[(j + 1) % n];
+            const minBx = b1.x < b2.x ? b1.x : b2.x, maxBx = b1.x > b2.x ? b1.x : b2.x;
+            const minBy = b1.y < b2.y ? b1.y : b2.y, maxBy = b1.y > b2.y ? b1.y : b2.y;
+            if (maxAx + MIN_SELF_DIST < minBx || maxBx + MIN_SELF_DIST < minAx ||
+                maxAy + MIN_SELF_DIST < minBy || maxBy + MIN_SELF_DIST < minAy) continue;
+
+            if (clientSegmentsIntersect(a1, a2, b1, b2)) {
+              crossesSelf = true;
+              addIssue(clientSegmentIntersectionPoint(a1, a2, b1, b2), 'crossing', 3600);
+              continue;
+            }
+            const dArc = cum[j] - cum[i];
+            const arcSep = closed ? Math.min(dArc, totalLen - dArc) : dArc;
+            if (arcSep >= minArcSep) {
+              const p1 = clientClosestPointOnSeg(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y);
+              const p2 = clientClosestPointOnSeg(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y);
+              const dSq = p1.dSq < p2.dSq ? p1.dSq : p2.dSq;
+              if (dSq < MIN_SELF_DIST_SQ) {
+                tooClose = true;
+                const mid = p1.dSq < p2.dSq
+                  ? { x: (a1.x + p1.x) * 0.5, y: (a1.y + p1.y) * 0.5 }
+                  : { x: (b1.x + p2.x) * 0.5, y: (b1.y + p2.y) * 0.5 };
+                addIssue(mid, 'proximity', 6400);
+              }
+            }
+          }
+        }
+        const valid = pts.length >= 6 && totalLen >= MIN_TRACK_LENGTH && !crossesSelf && !tooClose;
+        return { length: totalLen, issues, crossesSelf, tooClose, valid };
+      }
+      function updateDrawStatusBar() {
+        const lenEl = $('drawLengthVal'), pillEl = $('drawStatusPill'), txtEl = $('drawStatusText');
+        if (!lenEl || !pillEl || !txtEl) return;
+        const len = liveDrawValidation.length || 0;
+        lenEl.textContent = `${formatTrackUnits(len)} / ${MIN_TRACK_LENGTH}`;
+        pillEl.classList.remove('valid', 'warn', 'error');
+        const hasServerCrossing = serverTrackIssues.some(i => i.type === 'crossing');
+        const hasServerProximity = serverTrackIssues.some(i => i.type === 'proximity');
+        if (rawDrawPoints.length < 2) {
+          txtEl.textContent = 'Nakresli smyčku';
+        } else if (liveDrawValidation.crossesSelf || hasServerCrossing) {
+          pillEl.classList.add('error');
+          txtEl.textContent = 'Křížení na trati';
+        } else if (liveDrawValidation.tooClose || hasServerProximity) {
+          pillEl.classList.add('error');
+          txtEl.textContent = 'Překryv silnice';
+        } else if (len < MIN_TRACK_LENGTH || rawDrawPoints.length < 6) {
+          pillEl.classList.add('warn');
+          txtEl.textContent = 'Příliš krátká trať';
+        } else if (serverTrackIssues.length > 0) {
+          pillEl.classList.add('error');
+          txtEl.textContent = 'Neplatná trať';
+        } else {
+          pillEl.classList.add('valid');
+          txtEl.textContent = 'Trať je platná';
+        }
+      }
+      function refreshLiveDrawValidation(force = false) {
+        const now = performance.now();
+        if (!force && now - lastLiveValTs < 50) return;
+        lastLiveValTs = now;
+        liveDrawValidation = validateDrawPointsLive(rawDrawPoints, !isDrawingTrack);
+        updateDrawStatusBar();
+      }
+
       document.querySelectorAll('.preset-track-btn').forEach(btn => {
         btn.addEventListener('click', () => {
+          pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          serverTrackIssues = [];
           showBannerError(drawError, '');
+          refreshLiveDrawValidation(true);
           renderDrawCanvas();
         });
       });
 
-      // Track drawing
+      // Track drawing with 16px tap-protection drag threshold
       function getCanvasWorldCoords(canvas, clientX, clientY) {
         const r = canvas.getBoundingClientRect();
         return {
@@ -1867,21 +2116,78 @@
         };
       }
       drawCanvas.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); drawCanvas.setPointerCapture(e.pointerId);
-        isDrawingTrack = true; rawDrawPoints = [getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY)];
-        showBannerError(drawError, ''); renderDrawCanvas();
+        if (activeDrawPointerId !== null) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        try { drawCanvas.setPointerCapture(e.pointerId); } catch {}
+        activeDrawPointerId = e.pointerId;
+        const worldPt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
+        pendingDrawStart = { clientX: e.clientX, clientY: e.clientY };
+        pendingDrawPoints = [worldPt];
       });
       drawCanvas.addEventListener('pointermove', (e) => {
-        if (!isDrawingTrack) return;
+        if (activeDrawPointerId === null || e.pointerId !== activeDrawPointerId) return;
         e.preventDefault();
-        const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
-        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) { rawDrawPoints.push(pt); renderDrawCanvas(); }
+        const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
+        if (!isDrawingTrack) {
+          if (!pendingDrawStart) return;
+          const dx = e.clientX - pendingDrawStart.clientX;
+          const dy = e.clientY - pendingDrawStart.clientY;
+          const lastPending = pendingDrawPoints[pendingDrawPoints.length - 1];
+          if (!lastPending || (pt.x - lastPending.x) ** 2 + (pt.y - lastPending.y) ** 2 >= 64) {
+            pendingDrawPoints.push(pt);
+          }
+          if (dx * dx + dy * dy <= DRAW_DRAG_THRESHOLD_SQ) return;
+          pushDrawUndo(rawDrawPoints);
+          isDrawingTrack = true;
+          rawDrawPoints = pendingDrawPoints.slice();
+          serverTrackIssues = [];
+          showBannerError(drawError, '');
+          refreshLiveDrawValidation(true);
+          renderDrawCanvas();
+          return;
+        }
+        const last = rawDrawPoints[rawDrawPoints.length - 1];
+        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
+          rawDrawPoints.push(pt);
+          refreshLiveDrawValidation(false);
+          renderDrawCanvas();
+        }
       });
-      const stopDrawingTrack = () => { if (isDrawingTrack) { isDrawingTrack = false; renderDrawCanvas(); } };
+      const stopDrawingTrack = (e) => {
+        if (activeDrawPointerId === null) return;
+        if (e && e.pointerId !== undefined && e.pointerId !== activeDrawPointerId) return;
+        try { if (drawCanvas.hasPointerCapture(activeDrawPointerId)) drawCanvas.releasePointerCapture(activeDrawPointerId); } catch {}
+        activeDrawPointerId = null;
+        pendingDrawStart = null;
+        pendingDrawPoints = [];
+        if (isDrawingTrack) {
+          isDrawingTrack = false;
+          refreshLiveDrawValidation(true);
+          renderDrawCanvas();
+        }
+      };
       drawCanvas.addEventListener('pointerup', stopDrawingTrack);
       drawCanvas.addEventListener('pointercancel', stopDrawingTrack);
+      drawCanvas.addEventListener('lostpointercapture', stopDrawingTrack);
 
-      $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
+      $('undoTrackBtn').addEventListener('click', () => {
+        if (drawUndoStack.length === 0) return;
+        rawDrawPoints = drawUndoStack.pop();
+        serverTrackIssues = [];
+        showBannerError(drawError, '');
+        updateDrawUndoBtn();
+        refreshLiveDrawValidation(true);
+        renderDrawCanvas();
+      });
+      $('clearTrackBtn').addEventListener('click', () => {
+        if (rawDrawPoints.length > 0) pushDrawUndo(rawDrawPoints);
+        rawDrawPoints = [];
+        serverTrackIssues = [];
+        showBannerError(drawError, '');
+        refreshLiveDrawValidation(true);
+        renderDrawCanvas();
+      });
       $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby', openDrawBtn));
       $('saveTrackBtn').addEventListener('click', () => {
         if (rawDrawPoints.length < 6) return showBannerError(drawError, 'Nejprve nakresli trať nebo vyber některý z F1 okruhů.');
@@ -1891,9 +2197,8 @@
       function renderDrawCanvas() {
         const ctx = drawCanvas.getContext('2d');
         ctx.fillStyle = '#183a21'; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-        ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2;
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
-        if (rawDrawPoints.length === 0 && bakedWorldCanvas) { ctx.drawImage(bakedWorldCanvas, 0, 0); return; }
         if (rawDrawPoints.length > 1) {
           ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
           ctx.strokeStyle = '#262b33'; ctx.lineWidth = ROAD_HALF * 2;
@@ -1903,7 +2208,90 @@
           ctx.stroke();
           ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 4; ctx.setLineDash([14, 10]); ctx.stroke();
           ctx.restore();
-          ctx.fillStyle = '#e11d2e'; ctx.beginPath(); ctx.arc(rawDrawPoints[0].x, rawDrawPoints[0].y, 12, 0, TAU); ctx.fill();
+
+          // Live dashed closing preview segment while actively dragging
+          if (isDrawingTrack && rawDrawPoints.length >= 2) {
+            const pLast = rawDrawPoints[rawDrawPoints.length - 1], pStart = rawDrawPoints[0];
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+            ctx.lineWidth = 5;
+            ctx.setLineDash([16, 14]);
+            ctx.beginPath();
+            ctx.moveTo(pLast.x, pLast.y);
+            ctx.lineTo(pStart.x, pStart.y);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Red start dot
+          const p0 = rawDrawPoints[0];
+          ctx.fillStyle = '#e11d2e';
+          ctx.beginPath(); ctx.arc(p0.x, p0.y, 12, 0, TAU); ctx.fill();
+
+          // White start direction chevron arrow
+          let dirPt = rawDrawPoints[1];
+          for (let i = 1; i < rawDrawPoints.length; i++) {
+            if ((rawDrawPoints[i].x - p0.x) ** 2 + (rawDrawPoints[i].y - p0.y) ** 2 >= 400) {
+              dirPt = rawDrawPoints[i];
+              break;
+            }
+          }
+          const ddx = dirPt.x - p0.x, ddy = dirPt.y - p0.y, dLen = Math.hypot(ddx, ddy);
+          if (dLen > 1) {
+            const ang = Math.atan2(ddy, ddx);
+            const arrowDist = 36;
+            const ax = p0.x + Math.cos(ang) * arrowDist;
+            const ay = p0.y + Math.sin(ang) * arrowDist;
+            ctx.save();
+            ctx.translate(ax, ay);
+            ctx.rotate(ang);
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 6;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            ctx.moveTo(-12, -11);
+            ctx.lineTo(6, 0);
+            ctx.lineTo(-12, 11);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Red ring markers for detected crossing / proximity issues (live + server post-smoothing)
+          const allIssues = [];
+          const pushVis = (it) => {
+            for (let k = 0; k < allIssues.length; k++) {
+              if ((allIssues[k].x - it.x) ** 2 + (allIssues[k].y - it.y) ** 2 < 2500) return;
+            }
+            allIssues.push(it);
+          };
+          for (const it of (liveDrawValidation.issues || [])) pushVis(it);
+          for (const it of serverTrackIssues) pushVis(it);
+          for (const it of allIssues) {
+            ctx.save();
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.24)';
+            ctx.beginPath(); ctx.arc(it.x, it.y, 38, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 7;
+            ctx.beginPath(); ctx.arc(it.x, it.y, 28, 0, TAU); ctx.stroke();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            if (it.type === 'crossing') {
+              ctx.beginPath();
+              ctx.moveTo(it.x - 10, it.y - 10); ctx.lineTo(it.x + 10, it.y + 10);
+              ctx.moveTo(it.x + 10, it.y - 10); ctx.lineTo(it.x - 10, it.y + 10);
+              ctx.stroke();
+            } else {
+              ctx.beginPath();
+              ctx.moveTo(it.x, it.y - 11); ctx.lineTo(it.x, it.y + 3);
+              ctx.stroke();
+              ctx.fillStyle = '#ffffff';
+              ctx.beginPath(); ctx.arc(it.x, it.y + 11, 3, 0, TAU); ctx.fill();
+            }
+            ctx.restore();
+          }
         }
       }
 

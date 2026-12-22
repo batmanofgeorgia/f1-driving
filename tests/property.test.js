@@ -327,11 +327,18 @@ test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish 
 
   for (let i = 0; i < 30; i++) {
     const ms = rng.bool() ? 'large' : 'standard';
+    const hadTrack = eng.getState().trackData !== null;
     host.clientSend({ type: 'mapSize', mapSize: ms });
-    assert.equal(eng.getState().trackData, null, 'Switching mapSize must clear stale trackData');
     const { w, h } = srv.MAP_SIZES[ms];
     assert.equal(eng.getState().worldW, w);
     assert.equal(eng.getState().worldH, h);
+    if (hadTrack) {
+      const tdScaled = eng.getState().trackData;
+      assert.ok(tdScaled !== null, `Valid track must rescale cleanly on ${ms}`);
+      for (const p of tdScaled.center) {
+        assert.ok(p.x >= srv.ROAD_HALF && p.x <= w - srv.ROAD_HALF && p.y >= srv.ROAD_HALF && p.y <= h - srv.ROAD_HALF, `Rescaled point out of bounds on ${ms}`);
+      }
+    }
     const sample = Array.from({ length: 90 }, (_, k) => {
       const a = (k / 90) * Math.PI * 2;
       return { x: w / 2 + Math.cos(a) * (560 + 95 * Math.cos(2 * a) - 45 * Math.sin(3 * a)) * (w / 1600), y: h / 2 + Math.sin(a) * (290 + 55 * Math.sin(2 * a)) * (h / 900) };
@@ -3684,3 +3691,100 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27: Safe freehand editor (issue coordinates, mapSize proportional rescaling & confirmClear, tap protection & undo UI)
+test('PROP-27 [editor]: Issue coordinates in trackError, proportional mapSize rescaling with confirmation, and safe editor markup', () => {
+  // 1. Figure-8 crossing returns { x, y, type: 'crossing' } near center (800, 450)
+  const fig8 = Array.from({ length: 120 }, (_, i) => {
+    const t = (i / 120) * Math.PI * 2;
+    return { x: 800 + 500 * Math.sin(t), y: 450 + 260 * Math.sin(2 * t) };
+  });
+  const fig8Res = srv.buildAndValidateTrackForWorld(fig8, 1600, 900);
+  assert.equal(fig8Res.ok, false);
+  assert.ok(Array.isArray(fig8Res.errors) && fig8Res.errors.length > 0);
+  assert.ok(Array.isArray(fig8Res.issues) && fig8Res.issues.length > 0, 'Figure-8 must return issue coordinates');
+  const crossing = fig8Res.issues.find(it => it.type === 'crossing');
+  assert.ok(crossing, 'Figure-8 must include a crossing issue');
+  assert.ok(Math.hypot(crossing.x - 800, crossing.y - 450) < 40, `Crossing issue (${crossing.x}, ${crossing.y}) should be near (800, 450)`);
+
+  // 2. Track with two parallel straights closer than MIN_SELF_DIST (96) returns proximity issue
+  const tightLoop = [];
+  const pushSeg = (x0, y0, x1, y1, n = 16) => {
+    for (let i = 0; i < n; i++) tightLoop.push({ x: x0 + (x1 - x0) * (i / n), y: y0 + (y1 - y0) * (i / n) });
+  };
+  pushSeg(250, 420, 1350, 420, 24);
+  pushSeg(1350, 420, 1350, 480, 8);
+  pushSeg(1350, 480, 250, 480, 24);
+  pushSeg(250, 480, 250, 420, 8);
+  const tightRes = srv.buildAndValidateTrackForWorld(tightLoop, 1600, 900);
+  assert.equal(tightRes.ok, false);
+  assert.ok(Array.isArray(tightRes.issues) && tightRes.issues.some(it => it.type === 'proximity'), 'Tight parallel straights must report proximity issue');
+
+  // 3. Engine WS draw forwards issues in trackError while preserving errors string array
+  const eng = srv.createGameEngine();
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Host' });
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: fig8 });
+  const trackErr = host.inbox.find(m => m.type === 'trackError');
+  assert.ok(trackErr, 'Invalid draw must emit trackError');
+  assert.ok(Array.isArray(trackErr.errors) && typeof trackErr.errors[0] === 'string');
+  assert.ok(Array.isArray(trackErr.issues) && trackErr.issues.some(it => it.type === 'crossing'), 'trackError must include crossing issues');
+
+  // 4. Switching mapSize from standard -> large rescales Monza proportionally without clearing trackData
+  const monzaCtrl = [
+    [0.20, 0.78], [0.76, 0.78], [0.85, 0.72], [0.86, 0.56], [0.78, 0.48],
+    [0.72, 0.36], [0.78, 0.20], [0.68, 0.14], [0.46, 0.22], [0.30, 0.22],
+    [0.16, 0.30], [0.14, 0.52], [0.16, 0.70]
+  ];
+  const monzaStd = [];
+  for (let i = 0; i < monzaCtrl.length; i++) {
+    const p0 = monzaCtrl[i], p1 = monzaCtrl[(i + 1) % monzaCtrl.length];
+    for (let s = 0; s < 8; s++) {
+      const t = s / 8;
+      monzaStd.push({ x: (p0[0] + (p1[0] - p0[0]) * t) * 1600, y: (p0[1] + (p1[1] - p0[1]) * t) * 900 });
+    }
+  }
+  host.clientSend({ type: 'draw', raw: monzaStd });
+  const stdLen = eng.getState().trackData.length;
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'large' });
+  assert.equal(eng.getState().mapSize, 'large');
+  assert.equal(eng.getState().worldW, 2400);
+  assert.equal(eng.getState().worldH, 1350);
+  assert.ok(eng.getState().trackData !== null, 'Monza must be preserved when switching standard -> large');
+  assert.ok(eng.getState().trackData.length > stdLen * 1.35, 'Rescaled Monza on large map should be ~1.5x longer');
+  const lobbyAfterScale = host.inbox.find(m => m.type === 'lobby');
+  const trackAfterScale = host.inbox.find(m => m.type === 'track');
+  assert.ok(lobbyAfterScale && lobbyAfterScale.hasTrack === true, 'Lobby broadcast must keep hasTrack=true');
+  assert.ok(trackAfterScale && trackAfterScale.center.length === srv.TRACK_N, 'Rescaled track must be broadcast');
+
+  // 5. Shrinking a small valid track from large -> standard fails validation -> keeps large & emits mapSizeConfirmRequired
+  const smallLargeLoop = Array.from({ length: 64 }, (_, i) => {
+    const a = (i / 64) * Math.PI * 2;
+    return { x: 1200 + Math.cos(a) * 145, y: 675 + Math.sin(a) * 145 }; // circumference ~911 (>=700 on large, ~607 <700 on standard)
+  });
+  host.clientSend({ type: 'draw', raw: smallLargeLoop });
+  assert.ok(eng.getState().trackData !== null, 'Small loop (~911) must be valid on large map');
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  assert.equal(eng.getState().mapSize, 'large', 'Failed rescale must keep current mapSize');
+  assert.ok(eng.getState().trackData !== null, 'Failed rescale must keep existing trackData');
+  const confirmMsg = host.inbox.find(m => m.type === 'mapSizeConfirmRequired');
+  assert.ok(confirmMsg && confirmMsg.targetMapSize === 'standard' && Array.isArray(confirmMsg.errors), 'Must emit mapSizeConfirmRequired');
+
+  // Confirming clear switches to standard and clears trackData
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard', confirmClear: true });
+  assert.equal(eng.getState().mapSize, 'standard');
+  assert.equal(eng.getState().trackData, null);
+  const lobbyCleared = host.inbox.find(m => m.type === 'lobby');
+  assert.ok(lobbyCleared && lobbyCleared.hasTrack === false && lobbyCleared.mapSize === 'standard');
+
+  // 6. Client HTML/JS contracts for tap protection, undo button, live status bar, and map-size confirmation
+  assert.ok(INDEX_HTML.includes('id="undoTrackBtn"'), 'Editor must include #undoTrackBtn');
+  assert.ok(INDEX_HTML.includes('id="drawStatusBar"'), 'Editor must include #drawStatusBar');
+  assert.ok(INDEX_HTML.includes('id="mapSizeConfirmBox"'), 'Lobby settings must include #mapSizeConfirmBox');
+  assert.ok(INDEX_HTML.includes('DRAW_DRAG_THRESHOLD_SQ = 16 * 16'), 'Canvas must enforce 16px drag threshold');
+});
+
