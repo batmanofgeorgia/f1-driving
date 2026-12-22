@@ -2137,10 +2137,28 @@ function normalizeClientIp(rawIp) {
   return ip || 'unknown';
 }
 
+function normalizeTrustProxyHops(trustProxy) {
+  if (trustProxy === true) return 1;
+  if (Number.isInteger(trustProxy) && trustProxy > 0) return trustProxy;
+  return 0;
+}
+
 function getClientIp(req, trustProxy = false) {
-  if (trustProxy && req && req.headers && typeof req.headers['x-forwarded-for'] === 'string') {
-    const first = req.headers['x-forwarded-for'].split(',')[0].trim();
-    if (first) return normalizeClientIp(first);
+  const hops = normalizeTrustProxyHops(trustProxy);
+  if (hops > 0 && req && req.headers) {
+    const rawHeader = req.headers['x-forwarded-for'];
+    const headerStr = Array.isArray(rawHeader)
+      ? rawHeader.join(',')
+      : (typeof rawHeader === 'string' ? rawHeader : '');
+    if (headerStr) {
+      const parts = headerStr
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length >= hops) {
+        return normalizeClientIp(parts[parts.length - hops]);
+      }
+    }
   }
   const remote = req && req.socket ? req.socket.remoteAddress : '';
   return normalizeClientIp(remote);
@@ -2158,7 +2176,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const wsUnjoinedTimeoutMs = Number.isFinite(opts.wsUnjoinedTimeoutMs) && opts.wsUnjoinedTimeoutMs > 0
     ? opts.wsUnjoinedTimeoutMs
     : WS_UNJOINED_TIMEOUT_MS;
-  const trustProxy = Boolean(opts.trustProxy);
+  const trustProxy = normalizeTrustProxyHops(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
   let closed = false;
@@ -2508,5 +2526,5 @@ module.exports = {
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, createGameEngine, createSupabaseClient, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
 };

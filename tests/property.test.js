@@ -1324,8 +1324,49 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     await perIpApp.close();
   }
 
-  // 4. Explicit trustProxy option separates per-IP buckets by X-Forwarded-For
-  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: true });
+  // 4. Explicit trustProxy option separates per-IP buckets by rightmost trusted X-Forwarded-For hop
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, false),
+    '127.0.0.1',
+    'trustProxy=false must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 0),
+    '127.0.0.1',
+    'trustProxy=0 must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5, ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Trailing comma / empty X-Forwarded-For segment must be ignored'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ' , , ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Whitespace-only X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Array X-Forwarded-For must select rightmost hop for trustProxy=true'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '198.51.100.1',
+    'Array X-Forwarded-For must select 2nd-from-right hop for trustProxy=2'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': 12345 }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Non-string X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '127.0.0.1',
+    'X-Forwarded-For with fewer entries than hop count must fall back to socket remoteAddress'
+  );
+
+  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, wsMaxConnections: 4, trustProxy: true });
   await new Promise((resolve) => proxyApp.server.listen(0, '127.0.0.1', resolve));
   const proxyPort = proxyApp.server.address().port;
   const proxySockets = [];
@@ -1336,20 +1377,67 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     ws.on('error', reject);
   });
   try {
-    await openProxyWs('198.51.100.1, 10.0.0.1');
-    await openProxyWs('198.51.100.1');
-    const overProxyWs = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
-    proxySockets.push(overProxyWs);
-    const overProxyClose = await waitForClose(overProxyWs);
-    assert.equal(overProxyClose.code, 1013, `Expected 1013 for 3rd socket from proxied IP, got ${overProxyClose.code}`);
+    // Spoofing leftmost X-Forwarded-For entries must NOT bypass wsMaxConnectionsPerIp or exhaust wsMaxConnections
+    const ws1 = await openProxyWs('198.51.100.1, 203.0.113.5');
+    const ws2 = await openProxyWs('198.51.100.2, 203.0.113.5');
+    assert.equal(ws1.readyState, WebSocket.OPEN);
+    assert.equal(ws2.readyState, WebSocket.OPEN);
 
-    const otherIpWs = await openProxyWs('198.51.100.2');
+    const spoof3 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5' } });
+    proxySockets.push(spoof3);
+    const spoof3Close = await waitForClose(spoof3);
+    assert.equal(spoof3Close.code, 1013, `Expected 1013 for 3rd spoofed socket from same rightmost IP, got ${spoof3Close.code}`);
+    assert.equal(spoof3Close.reason, 'Too many connections from this IP');
+
+    const spoof4 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.4, 203.0.113.5' } });
+    proxySockets.push(spoof4);
+    const spoof4Close = await waitForClose(spoof4);
+    assert.equal(spoof4Close.code, 1013, `Expected 1013 for 4th spoofed socket from same rightmost IP, got ${spoof4Close.code}`);
+    assert.equal(spoof4Close.reason, 'Too many connections from this IP');
+
+    const otherIpWs = await openProxyWs('203.0.113.99');
     assert.equal(otherIpWs.readyState, WebSocket.OPEN, 'Distinct X-Forwarded-For IP must be admitted when trustProxy=true');
   } finally {
     for (const ws of proxySockets) {
       try { ws.terminate(); } catch {}
     }
     await proxyApp.close();
+  }
+
+  // 4b. Multi-hop trustProxy: 2 selects 2nd entry from the right and falls back to remoteAddress if fewer than 2 entries
+  const multiHopApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: 2 });
+  await new Promise((resolve) => multiHopApp.server.listen(0, '127.0.0.1', resolve));
+  const multiHopPort = multiHopApp.server.address().port;
+  const multiHopSockets = [];
+  const openMultiHopWs = (xff) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': xff } });
+    multiHopSockets.push(ws);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+  try {
+    await openMultiHopWs('198.51.100.1, 203.0.113.5, 10.0.0.1');
+    await openMultiHopWs('198.51.100.2, 203.0.113.5, 10.0.0.2');
+    const overMultiHopWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5, 10.0.0.3' } });
+    multiHopSockets.push(overMultiHopWs);
+    const overMultiHopClose = await waitForClose(overMultiHopWs);
+    assert.equal(overMultiHopClose.code, 1013, `Expected 1013 for 3rd socket sharing 2nd-from-right IP, got ${overMultiHopClose.code}`);
+
+    const otherMultiHopWs = await openMultiHopWs('198.51.100.1, 203.0.113.6, 10.0.0.1');
+    assert.equal(otherMultiHopWs.readyState, WebSocket.OPEN, 'Distinct 2nd-from-right IP must be admitted when trustProxy=2');
+
+    // Headers with fewer than 2 entries fall back to socket remoteAddress (127.0.0.1)
+    await openMultiHopWs('203.0.113.7');
+    await openMultiHopWs('203.0.113.8');
+    const shortHeaderOverWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+    multiHopSockets.push(shortHeaderOverWs);
+    const shortHeaderClose = await waitForClose(shortHeaderOverWs);
+    assert.equal(shortHeaderClose.code, 1013, `Expected 1013 when fewer than 2 XFF entries fall back to remoteAddress, got ${shortHeaderClose.code}`);
+  } finally {
+    for (const ws of multiHopSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await multiHopApp.close();
   }
 
   // 5. Unjoined handshake timeout closes idle sockets with 1008, while joined & reconnected sockets remain open
