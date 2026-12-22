@@ -3684,3 +3684,137 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27 [ux]: 44px touch target tokens, 4x2 bot grid, informal Czech copy, and local guest preference persistence
+test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and local guest prefs with auth precedence', async () => {
+  const vm = require('node:vm');
+
+  // 1. Shared --touch-min: 44px token applied to all interactive controls
+  assert.match(INDEX_HTML, /:root\s*\{[^}]*--touch-min:\s*44px;/, ':root must define --touch-min: 44px');
+  for (const sel of ['.btn-sm', '.tab-btn', '.seg-btn', '.checkbox-row', '.hud-sound-btn']) {
+    const escaped = sel.replace('.', '\\.');
+    assert.match(
+      INDEX_HTML,
+      new RegExp(`${escaped}\\s*\\{[^}]*min-height:\\s*var\\(--touch-min\\)`),
+      `${sel} must enforce min-height: var(--touch-min)`
+    );
+  }
+  assert.match(
+    INDEX_HTML,
+    /\.checkbox-row\s+input\s*\{[^}]*width:\s*22px;[^}]*height:\s*22px;/,
+    '.checkbox-row input must be 22x22px'
+  );
+
+  // 2. Bot count grid reflowed to 4x2 and difficulty grid to 2x2
+  assert.match(
+    INDEX_HTML,
+    /aria-labelledby="botCountTitle"\s+style="grid-template-columns:\s*repeat\(4,\s*1fr\);"/,
+    'Bot count grid must use 4 columns (4x2 layout)'
+  );
+  assert.match(
+    INDEX_HTML,
+    /aria-labelledby="botDiffTitle"\s+style="grid-template-columns:\s*repeat\(2,\s*1fr\);"/,
+    'Bot difficulty grid must use 2 columns (2x2 layout)'
+  );
+
+  // 3. Informal Czech copy with zero formal or English leaks
+  assert.ok(INDEX_HTML.includes('Tvé jméno (max. 20 znaků):'), 'Join label must use informal Czech "Tvé jméno"');
+  assert.ok(!INDEX_HTML.includes('Vaše jméno'), 'Formal "Vaše jméno" must not appear');
+  assert.ok(INDEX_HTML.includes('3 biomy, závětří, F1 okruhy'), 'Lobby subtitle must use "závětří"');
+  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby subtitle');
+  assert.ok(INDEX_HTML.includes("p.id === myId ? ' (ty)' : ''"), 'Lobby player list must use "(ty)"');
+  assert.ok(INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''"), 'Race leaderboard must use "(ty)"');
+  assert.ok(!INDEX_HTML.includes('(vy)'), 'Formal "(vy)" must not appear');
+  assert.ok(INDEX_HTML.includes("mkEl('span', 'host-badge', 'HOSTITEL')"), 'Host badge must use "HOSTITEL"');
+  assert.ok(!INDEX_HTML.includes("mkEl('span', 'host-badge', 'HOST')"), 'English "HOST" badge must not appear');
+  assert.ok(INDEX_HTML.includes("countdownBanner.textContent = 'START!'"), 'Race countdown banner must use "START!"');
+  assert.ok(INDEX_HTML.includes("announceStatus('START!'"), 'Race countdown announcement must use "START!"');
+  assert.ok(!INDEX_HTML.includes("'GO!'"), 'English "GO!" must not appear');
+
+  // 4. Local guest preference persistence & auth precedence via VM execution
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'Auth/profile block not found in index.html');
+
+  function runPrefsHarness({ localInit = {}, throwingStorage = false, authEnabled = false, profileResp = null } = {}) {
+    const store = new Map(Object.entries(localInit));
+    const ls = throwingStorage
+      ? {
+          getItem() { throw new Error('SecurityError'); },
+          setItem() { throw new Error('QuotaExceededError'); },
+          removeItem() { throw new Error('SecurityError'); }
+        }
+      : {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(String(k), String(v)); },
+          removeItem: (k) => { store.delete(k); }
+        };
+
+    const elems = {
+      googleLoginBtn: { style: {}, addEventListener() {} },
+      logoutBtn: { style: {}, addEventListener() {} },
+      authStatusRow: { style: {} },
+      authStatusText: { textContent: '' }
+    };
+    const sandbox = {
+      localStorage: ls,
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      window: { location: { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', pathname: '/', search: '', hash: '' }, history: { replaceState() {} }, crypto: globalThis.crypto },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elems[id] || { style: {}, addEventListener() {} },
+      appConfig: { authEnabled, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: authEnabled ? 'tok-123' : null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, apollo: { id: 'apollo' }, gt3: { id: 'gt3' } },
+      SOUND_PRESETS: { f1: {}, v8: {}, electro: {} },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      trackPointsCache: new Map(),
+      applySoundPresetCalls: 0,
+      applySoundPreset() { sandbox.applySoundPresetCalls++; },
+      fetch: async (url) => {
+        if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled, supabaseUrl: '', supabaseAnonKey: '' }) };
+        if (url === '/api/profile') return { ok: true, status: 200, json: async () => profileResp || {} };
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(
+      `${authBlockMatch[0]}\nthis.__exports = { readLocalPrefs, writeLocalPrefs, saveProfilePrefs, initConfigAndAuth, getState: () => ({ name: playerNameInput.value, car: myCarModel, sound: soundPreset }), setState: (n, c, s) => { playerNameInput.value = n; myCarModel = c; soundPreset = s; } };`,
+      sandbox
+    );
+    return { api: sandbox.__exports, store };
+  }
+
+  // 4a. Guest saves prefs locally without authToken, and a fresh reload hydrates all three
+  const guestSession = runPrefsHarness();
+  guestSession.api.setState('TestJezdec', 'apollo', 'v8');
+  await guestSession.api.saveProfilePrefs();
+  assert.ok(guestSession.store.has('f1DrivingGuestPrefsV11'), 'Guest prefs must be written to localStorage');
+
+  const reloadedGuest = runPrefsHarness({ localInit: Object.fromEntries(guestSession.store.entries()) });
+  await reloadedGuest.api.initConfigAndAuth();
+  assert.deepEqual({ ...reloadedGuest.api.getState() }, { name: 'TestJezdec', car: 'apollo', sound: 'v8' });
+
+  // 4b. Authenticated /api/profile takes precedence over local guest prefs
+  const authedSession = runPrefsHarness({
+    localInit: { f1DrivingGuestPrefsV11: JSON.stringify({ display_name: 'GuestName', car_model: 'apollo', sound_preset: 'v8' }) },
+    authEnabled: true,
+    profileResp: { display_name: 'CloudDriver', car_model: 'gt3', sound_preset: 'electro' }
+  });
+  await authedSession.api.initConfigAndAuth();
+  assert.deepEqual({ ...authedSession.api.getState() }, { name: 'CloudDriver', car: 'gt3', sound: 'electro' });
+
+  // 4c. Private browsing mode where localStorage throws never throws unhandled errors
+  const privateSession = runPrefsHarness({ throwingStorage: true });
+  privateSession.api.setState('PrivateUser', 'apollo', 'v8');
+  await assert.doesNotReject(() => privateSession.api.saveProfilePrefs());
+  await assert.doesNotReject(() => privateSession.api.initConfigAndAuth());
+});
+
