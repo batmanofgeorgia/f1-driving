@@ -89,6 +89,9 @@
     .seg-btn.bot-count-btn.selected::before { content: "✓"; content: "✓" / ""; }
     .seg-btn:disabled { opacity: 0.55; cursor: default; }
     .track-preview-box { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .lobby-preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; margin-bottom: 8px; }
+    .lobby-preset-btn { border-radius: 999px; padding: 6px 5px; font-size: 11.5px; line-height: 1.15; min-width: 0; }
+    .lobby-preset-btn.selected { padding: 4.5px 3.5px; color: #f5c518; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 7px; }
     .invite-status { margin-top: 6px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
@@ -342,6 +345,12 @@
         </div>
         <div>
           <h2 class="section-title">Závodní trať (<span id="trackStatusLabel">nenakreslena</span>)</h2>
+          <div id="lobbyPresetRow" class="lobby-preset-row host-only" role="group" aria-label="Přednastavené okruhy F1">
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monza">Monza</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monaco">Monako</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="silverstone">Silverstone</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="redbull">Red Bull Ring</button>
+          </div>
           <div class="track-preview-box"><canvas id="lobbyTrackCanvas" width="340" height="191" role="img" aria-label="Náhled závodní tratě: trať zatím není nakreslena">Náhled závodní tratě: trať zatím není nakreslena</canvas></div>
         </div>
         <div class="guest-only" style="display:none;">
@@ -874,7 +883,7 @@
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitArmed = false, hudExitTimer = null;
       let trackData = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
@@ -2248,6 +2257,10 @@
               trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
               rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+            } else if (trackData) {
+              bakeRealistic3DTrack(trackData, lobbyState.weather, lobbyState.biome);
+              drawTrackPreview(lobbyTrackCanvas, trackData);
+              renderMinimap();
             }
             if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
           }
@@ -2290,7 +2303,10 @@
           }
         } else if (msg.type === 'trackError') {
           pendingTrackSave = false;
-          showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+          const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
+          showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+        } else if (msg.type === 'lobbyInfo') {
+          if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = lastStateQual;
@@ -2483,7 +2499,7 @@
 
         document.querySelectorAll('.host-only').forEach(el => {
           if (!el.classList.contains('tab-pane')) {
-            el.style.display = isHost ? (el.classList.contains('lobby-tabs') ? 'grid' : 'block') : 'none';
+            el.style.display = isHost ? ((el.classList.contains('lobby-tabs') || el.classList.contains('lobby-preset-row')) ? 'grid' : 'block') : 'none';
           }
         });
         document.querySelectorAll('.guest-only').forEach(el => { el.style.display = isHost ? 'none' : 'block'; });
@@ -2502,6 +2518,7 @@
         document.querySelectorAll('.wasd-toggle-input').forEach(cb => { cb.checked = wasdShortcutsEnabled; });
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
+        syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
 
         if (screens.lobby && screens.lobby.classList.contains('active')) {
           ensureCarSpritesLoaded();
@@ -2526,6 +2543,7 @@
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
       bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
+      bindHostBtns('.lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
