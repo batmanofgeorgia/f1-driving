@@ -154,6 +154,9 @@
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
     .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 8px; padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
+    #hapticsToggleBtn[data-haptics-mode="full"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
+    #hapticsToggleBtn[data-haptics-mode="light"] { background: #1e3a5f; border-color: #38bdf8; color: #f8fafc; }
+    #hapticsToggleBtn[data-haptics-mode="off"] { background: #1e293b; border-color: rgba(255, 255, 255, 0.25); color: #cbd5e1; }
     .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
@@ -171,6 +174,7 @@
     #resetZoomBtn:focus-visible,
     #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
+    #hapticsToggleBtn:focus-visible,
     .hud-exit-btn:focus-visible,
     #hudExitBtn:focus-visible,
     #gasPedal:focus-visible,
@@ -281,6 +285,7 @@
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
       #autoGasBtn:focus-visible,
+      #hapticsToggleBtn:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
     }
@@ -550,6 +555,7 @@
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
+        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Intenzita vibrací: Plné" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <div class="hud-alerts">
@@ -769,6 +775,7 @@
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
+          if (typeof Haptics !== 'undefined') Haptics.stop();
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
           if (hudWrongWay) hudWrongWay.style.display = 'none';
@@ -879,6 +886,7 @@
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
+      let bakedTrackCurv = null, bakedKerbIndices = null;
       let rawDrawPoints = [], isDrawingTrack = false;
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
@@ -904,7 +912,7 @@
       const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
       let lapToastTimer = null;
       const arrowPosOut = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
-      let wasMyCarOff = false, lastOffHapticAt = 0;
+      let wasMyCarOff = false, wasMyCarSlip = false;
 
       // Zero-GC snapshot ring buffer (SNAP_BUFFER_MAX = 10)
       const snapRing = Array.from({ length: SNAP_BUFFER_MAX }, () => ({ t: 0, cars: new Map() }));
@@ -928,6 +936,7 @@
         const onReducedMotionChange = (e) => {
           prefersReducedMotion = Boolean(e.matches);
           if (prefersReducedMotion) { particleCount = 0; camLookX = 0; camLookY = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
+          if (typeof Haptics !== 'undefined') Haptics.onReducedMotionChange(prefersReducedMotion);
         };
         if (typeof reducedMotionQuery.addEventListener === 'function') {
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
@@ -965,7 +974,7 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hudExitBtn = $('hudExitBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), hudExitBtn = $('hudExitBtn');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -1037,7 +1046,204 @@
           setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
         }
       }
-      function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch {} }
+      const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
+      const KERB_CURV_THRESH = 0.11;
+      const KERB_INNER_SQ = (ROAD_HALF - 18) * (ROAD_HALF - 18);
+      const KERB_OUTER_SQ = (ROAD_HALF + 8) * (ROAD_HALF + 8);
+      const KERB_MIN_SPEED_KMH = 30;
+
+      function isKerbAtPoint(bestIdx, bestDSq, curv) {
+        if (!curv || bestIdx < 0 || bestIdx >= curv.length) return false;
+        if (Math.abs(curv[bestIdx]) < KERB_CURV_THRESH) return false;
+        return bestDSq >= KERB_INNER_SQ && bestDSq <= KERB_OUTER_SQ;
+      }
+
+      function detectKerbContact(x, y, speedKmh, isOff, center, curv) {
+        if (isOff || speedKmh < KERB_MIN_SPEED_KMH || !center || !curv || center.length === 0 || curv.length !== center.length) return false;
+        let bestDSq = Infinity, bestIdx = -1;
+        for (let i = 0; i < center.length; i++) {
+          const dx = center[i].x - x, dy = center[i].y - y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+        }
+        return isKerbAtPoint(bestIdx, bestDSq, curv);
+      }
+
+      function createHapticsManager(opts = {}) {
+        const nav = opts.navigatorRef !== undefined ? opts.navigatorRef : (typeof navigator !== 'undefined' ? navigator : null);
+        const storage = opts.storageRef !== undefined ? opts.storageRef : (typeof localStorage !== 'undefined' ? localStorage : null);
+        const getNow = typeof opts.getNow === 'function' ? opts.getNow : () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        const storageKey = opts.storageKey || HAPTICS_STORAGE_KEY;
+        const onModeChange = typeof opts.onModeChange === 'function' ? opts.onModeChange : null;
+        const GLOBAL_MIN_SPACING_MS = 120;
+        const LIGHT_SCALE = 0.6;
+        const MODE_LABELS = { off: 'Vypnuto', light: 'Jemné', full: 'Plné' };
+        const MODE_ORDER = ['full', 'light', 'off'];
+        const EVENTS = {
+          explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180] },
+          finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90] },
+          collision:  { priority: 80,  cooldownMs: 250,  pattern: [28] },
+          startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70] },
+          lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50] },
+          lapFinal:   { priority: 62,  cooldownMs: 500,  pattern: [35, 30, 35] },
+          lap:        { priority: 60,  cooldownMs: 500,  pattern: [30] },
+          startLight: { priority: 50,  cooldownMs: 150,  pattern: [18] },
+          slipstream: { priority: 40,  cooldownMs: 400,  pattern: [18, 24, 18] },
+          offTrack:   { priority: 30,  cooldownMs: 700,  pattern: [22, 20, 14] },
+          kerb:       { priority: 20,  cooldownMs: 180,  pattern: [12, 16, 12] }
+        };
+
+        function normalizeMode(raw) {
+          if (typeof raw !== 'string') return null;
+          const v = raw.trim().toLowerCase();
+          if (v === 'off' || v === 'vypnuto') return 'off';
+          if (v === 'light' || v === 'jemné' || v === 'jemne') return 'light';
+          if (v === 'full' || v === 'plné' || v === 'plne') return 'full';
+          return null;
+        }
+
+        let reducedMotion = Boolean(typeof opts.isReducedMotion === 'function' ? opts.isReducedMotion() : opts.isReducedMotion);
+        let hasExplicitPref = false;
+        let mode = reducedMotion ? 'off' : 'full';
+        try {
+          if (storage && typeof storage.getItem === 'function') {
+            const saved = normalizeMode(storage.getItem(storageKey));
+            if (saved) {
+              mode = saved;
+              hasExplicitPref = true;
+            }
+          }
+        } catch {}
+
+        let lastTriggerAt = -Infinity;
+        let activeUntil = 0;
+        let activePriority = 0;
+        const lastEventAt = Object.create(null);
+
+        function isSupported() {
+          return Boolean(nav && typeof nav.vibrate === 'function');
+        }
+
+        function scalePattern(base, curMode) {
+          if (curMode !== 'light') return base.slice();
+          const out = new Array(base.length);
+          for (let i = 0; i < base.length; i++) {
+            out[i] = Math.max(8, Math.round(base[i] * LIGHT_SCALE));
+          }
+          return out;
+        }
+
+        function patternDuration(pat) {
+          let total = 0;
+          for (let i = 0; i < pat.length; i++) total += pat[i];
+          return total;
+        }
+
+        function stop() {
+          const wasActive = activeUntil > 0;
+          activeUntil = 0;
+          activePriority = 0;
+          if (wasActive && isSupported()) {
+            try { nav.vibrate(0); } catch {}
+          }
+        }
+
+        function getMode() {
+          return mode;
+        }
+
+        function getLabel(m = mode) {
+          return MODE_LABELS[m] || MODE_LABELS.full;
+        }
+
+        function setMode(nextRaw, persist = true) {
+          const next = normalizeMode(nextRaw);
+          if (!next) return mode;
+          mode = next;
+          if (persist) {
+            hasExplicitPref = true;
+            try {
+              if (storage && typeof storage.setItem === 'function') storage.setItem(storageKey, mode);
+            } catch {}
+          }
+          if (mode === 'off') stop();
+          if (onModeChange) onModeChange(mode);
+          return mode;
+        }
+
+        function cycleMode() {
+          const idx = MODE_ORDER.indexOf(mode);
+          const next = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+          return setMode(next, true);
+        }
+
+        function onReducedMotionChange(isReduced) {
+          reducedMotion = Boolean(isReduced);
+          if (reducedMotion) {
+            stop();
+            if (!hasExplicitPref && mode !== 'off') {
+              mode = 'off';
+              if (onModeChange) onModeChange(mode);
+            }
+          } else if (!hasExplicitPref && mode === 'off') {
+            mode = 'full';
+            if (onModeChange) onModeChange(mode);
+          }
+        }
+
+        function trigger(eventKind, nowOverride) {
+          const spec = EVENTS[eventKind];
+          if (!spec || mode === 'off' || !isSupported()) return false;
+          const now = typeof nowOverride === 'number' ? nowOverride : getNow();
+          const prevEventAt = lastEventAt[eventKind];
+          if (prevEventAt !== undefined && (now - prevEventAt) < spec.cooldownMs) return false;
+          const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
+          const isMotorBusy = now < activeUntil;
+          if (inGlobalWindow || isMotorBusy) {
+            if (spec.priority <= activePriority) return false;
+          }
+          const pat = scalePattern(spec.pattern, mode);
+          try {
+            nav.vibrate(pat);
+          } catch {
+            return false;
+          }
+          lastTriggerAt = now;
+          lastEventAt[eventKind] = now;
+          activePriority = spec.priority;
+          activeUntil = now + patternDuration(pat);
+          return true;
+        }
+
+        return {
+          trigger,
+          setMode,
+          getMode,
+          getLabel,
+          cycleMode,
+          isSupported,
+          stop,
+          onReducedMotionChange,
+          EVENTS,
+          GLOBAL_MIN_SPACING_MS
+        };
+      }
+
+      function syncHapticsToggleUI(mode) {
+        if (!hapticsToggleBtn) return;
+        const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
+        const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
+        hapticsToggleBtn.textContent = `Vibrace: ${label}`;
+        hapticsToggleBtn.setAttribute('aria-pressed', String(m !== 'off'));
+        hapticsToggleBtn.setAttribute('aria-label', `Intenzita vibrací: ${label}`);
+        hapticsToggleBtn.dataset.hapticsMode = m;
+      }
+
+      const Haptics = createHapticsManager({
+        isReducedMotion: () => prefersReducedMotion,
+        onModeChange: syncHapticsToggleUI
+      });
+      syncHapticsToggleUI(Haptics.getMode());
       function shadeHexColor(hex, pct) {
         const n = parseInt((hex || '#e11d2e').replace('#', ''), 16);
         const c = (sh) => Math.min(255, Math.max(0, ((n >> sh) & 0xff) + pct));
@@ -1852,6 +2058,10 @@
         camShakeOut.x = 0;
         camShakeOut.y = 0;
         offTrackVignetteAlpha = 0;
+        wasMyCarOff = false;
+        wasMyCarSlip = false;
+        lastStartLightsOn = 0;
+        if (typeof Haptics !== 'undefined') Haptics.stop();
         stopSoundPresetPreview();
       }
       function evaluateLapTransition(state, myCar, lapsTarget, phase) {
@@ -1921,6 +2131,9 @@
         if (!evt) return;
         playLapCue(evt.cue);
         showLapToast(evt.text, evt.variant);
+        if (evt.cue === 'record') Haptics.trigger('lapRecord');
+        else if (evt.cue === 'final') Haptics.trigger('lapFinal');
+        else Haptics.trigger('lap');
       }
       function updateEngineSound(speedKmh, gas, racing) {
         if (!audioCtx || !engineGain || !engineOscs) return;
@@ -1954,6 +2167,12 @@
         applyAutoGasPref(true);
         autoGasBtn.blur();
       });
+      if (hapticsToggleBtn) {
+        hapticsToggleBtn.addEventListener('click', () => {
+          Haptics.cycleMode();
+          hapticsToggleBtn.blur();
+        });
+      }
 
       function resetHudExitConfirm() {
         hudExitArmed = false;
@@ -1976,6 +2195,7 @@
           return;
         }
         resetHudExitConfirm();
+        Haptics.stop();
         if (isHost) {
           sendMsg({ type: 'toLobby' });
         } else {
@@ -2245,7 +2465,7 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
             if (!msg.hasTrack) {
-              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
               rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             }
@@ -2339,14 +2559,14 @@
           if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
-            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; showScreen('race');
+            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
               const pPrev = trackData.center[trackData.center.length - 1], pNext = trackData.center[1];
               steeringHeading = Math.atan2(pNext.y - pPrev.y, pNext.x - pPrev.x);
               updateWheelVisual();
             }
           }
-          if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); }
+          if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); if (typeof Haptics !== 'undefined') Haptics.trigger('startGo'); }
 
           pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
           if (isPhaseTransition) resetRaceFeelState();
@@ -2368,7 +2588,7 @@
                 playedExplodedIds.add(sc.id);
                 playExplosionSound();
                 spawnExplosionBurst(sc.x, sc.y);
-                if (sc.id === myId) { vibrate([120, 40, 180]); addCameraTrauma(EXPLOSION_TRAUMA); }
+                if (sc.id === myId) { if (typeof Haptics !== 'undefined') Haptics.trigger('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
               }
             }
             for (let i = 0; i < cars.length; i++) {
@@ -2383,7 +2603,7 @@
                     lastCollisionSoundAt[key] = nowMs;
                     playCollisionSound();
                     spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    if (a.id === myId || b.id === myId) { vibrate(25); addCameraTrauma(COLLISION_TRAUMA); }
+                    if (a.id === myId || b.id === myId) { if (typeof Haptics !== 'undefined') Haptics.trigger('collision'); addCameraTrauma(COLLISION_TRAUMA); }
                   }
                 }
               }
@@ -2407,6 +2627,7 @@
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
+          Haptics.trigger('finish');
           syncClientLoops();
         }
       }
@@ -3448,12 +3669,19 @@
           }
         }
 
-        // Compute local curvature per point for smart curbs & gravel traps
+        // Compute local curvature per point for smart curbs, kerb haptics & gravel traps
         const curv = new Float32Array(N);
+        let kerbCount = 0;
         for (let i = 0; i < N; i++) {
           const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
           const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
           curv[i] = normalizeAngle(a2 - a1);
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
+        }
+        bakedTrackCurv = curv;
+        bakedKerbIndices = new Uint16Array(kerbCount);
+        for (let i = 0, k = 0; i < N; i++) {
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
         }
 
         // 2. Photographic gravel traps on outer side of sharp corners
@@ -3837,7 +4065,7 @@
         if (!screens.race.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' ')) return;
+        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn) && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -3848,7 +4076,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn) && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
@@ -3860,6 +4088,7 @@
         if (document.hidden) {
           clearDrivingInputs();
           handleAudioLifecycle(true);
+          Haptics.stop();
         } else {
           handleAudioLifecycle(false);
           recoverConnectionIfNeeded();
@@ -3869,6 +4098,7 @@
       window.addEventListener('pagehide', () => {
         clearDrivingInputs();
         handleAudioLifecycle(true);
+        Haptics.stop();
       });
 
       function sendInputTick() {
@@ -3978,6 +4208,10 @@
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
         const hudSlipEl = $('hudSlipBadge');
         const showSlip = Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
+        if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
+          Haptics.trigger('slipstream');
+        }
+        wasMyCarSlip = showSlip;
         hudSlipEl.style.display = showSlip ? 'block' : 'none';
         announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
@@ -3986,7 +4220,9 @@
         if (showOffLap) hudOffLap.textContent = `Mimo trať: ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 
         const isOffNow = Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
-        if (isOffNow && !wasMyCarOff && hudNow - lastOffHapticAt > 700) { vibrate(15); lastOffHapticAt = hudNow; }
+        if (isOffNow && serverState.phase === 'race' && !myCar.finished) {
+          Haptics.trigger('offTrack');
+        }
         wasMyCarOff = isOffNow;
 
         hudOffWarn.style.display = isOffNow ? 'block' : 'none';
@@ -4014,6 +4250,7 @@
           startLightsEl.querySelectorAll('.light').forEach((l, i) => l.classList.toggle('on', i < lightsOn));
           if (lightsOn !== lastStartLightsOn) {
             lastStartLightsOn = lightsOn;
+            Haptics.trigger('startLight');
             const lightsText = `Startovní světla ${lightsOn} z 5`;
             if (startLightsLabel) startLightsLabel.textContent = lightsText;
             startLightsEl.setAttribute('aria-label', lightsText);
@@ -4650,17 +4887,26 @@
           let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
 
           offTrackNearest = null;
-          if (!isDeadSpectator && myFocusCar && myFocusCar.off && trackData.center) {
-            let bestDSq = Infinity, bestPt = null;
-            for (let i = 0; i < trackData.center.length; i++) {
-              const pt = trackData.center[i], dSq = (pt.x - myFocusCar.x) ** 2 + (pt.y - myFocusCar.y) ** 2;
-              if (dSq < bestDSq) { bestDSq = dSq; bestPt = pt; }
+          const needKerbScan = Boolean(!isDeadSpectator && myFocusCar && !myFocusCar.off && !myFocusCar.finished && serverState && serverState.phase === 'race' && myFocusCar.speedKmh >= KERB_MIN_SPEED_KMH && bakedTrackCurv && trackData.center && bakedTrackCurv.length === trackData.center.length);
+          if (!isDeadSpectator && myFocusCar && trackData.center && (myFocusCar.off || needKerbScan)) {
+            let bestDSq = Infinity, bestIdx = -1;
+            const centerPts = trackData.center;
+            const carX = myFocusCar.x, carY = myFocusCar.y;
+            for (let i = 0; i < centerPts.length; i++) {
+              const dx = centerPts[i].x - carX, dy = centerPts[i].y - carY;
+              const dSq = dx * dx + dy * dy;
+              if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
             }
-            if (bestPt) {
-              offTrackNearestBuf.x = bestPt.x;
-              offTrackNearestBuf.y = bestPt.y;
-              offTrackNearestBuf.dist = Math.sqrt(bestDSq);
-              offTrackNearest = offTrackNearestBuf;
+            if (bestIdx >= 0) {
+              if (myFocusCar.off) {
+                const bestPt = centerPts[bestIdx];
+                offTrackNearestBuf.x = bestPt.x;
+                offTrackNearestBuf.y = bestPt.y;
+                offTrackNearestBuf.dist = Math.sqrt(bestDSq);
+                offTrackNearest = offTrackNearestBuf;
+              } else if (isKerbAtPoint(bestIdx, bestDSq, bakedTrackCurv)) {
+                Haptics.trigger('kerb');
+              }
             }
           }
 
