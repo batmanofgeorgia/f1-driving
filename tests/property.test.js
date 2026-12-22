@@ -5113,3 +5113,226 @@ test('PROP-27 [mobile layout]: .screen.active avoids top flex clipping and .stic
   assert.ok(/border-radius\s*:\s*0\s+0\s+16px\s+16px\b/.test(stickyFooterRule), '.sticky-footer must round bottom corners to match .card');
   assert.ok(/background\s*:\s*#0f172a\b/.test(stickyFooterRule), '.sticky-footer must use opaque #0f172a background');
 });
+
+// PROP-28: Share-first #inviteBtn, scrollable responsive #qrModal, public GET /api/lobby-status, and #joinScreen live status pill
+test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status endpoint + UI', async () => {
+  const vm = require('vm');
+
+  // 1. Public GET /api/lobby-status works with Supabase disabled, sets Cache-Control: no-store, exposes no PII, and tracks live state
+  const app = srv.createAppServer(undefined, { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+
+  const openWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+    openSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => resolve({ ws, msgs }));
+    ws.on('error', reject);
+  });
+  const waitForMsg = async (msgs, pred, startIdx = 0, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      for (let i = startIdx; i < msgs.length; i++) {
+        if (pred(msgs[i])) return { msg: msgs[i], idx: i };
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    // 1a. Empty lobby
+    const res0 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
+    assert.equal(res0.status, 200);
+    assert.equal(res0.headers.get('cache-control'), 'no-store');
+    const body0 = await res0.json();
+    assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'totalPlayers']);
+    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: false, canJoin: true });
+
+    // 1b. Join 2 humans + 2 bots + draw track -> live counts update and no PII leaks
+    const host = await openWs();
+    host.ws.send(JSON.stringify({ type: 'join', name: 'SecretDriverAlpha' }));
+    await waitForMsg(host.msgs, m => m.type === 'welcome');
+
+    const guest = await openWs();
+    guest.ws.send(JSON.stringify({ type: 'join', name: 'SecretDriverBeta' }));
+    await waitForMsg(guest.msgs, m => m.type === 'welcome');
+
+    const beforeBots = host.msgs.length;
+    host.ws.send(JSON.stringify({ type: 'bots', count: 2 }));
+    await waitForMsg(host.msgs, m => m.type === 'lobby' && m.players.length === 4, beforeBots);
+
+    const beforeTrack = host.msgs.length;
+    host.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2701), 1600, 900) }));
+    await waitForMsg(host.msgs, m => m.type === 'track', beforeTrack);
+
+    const res1 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get('cache-control'), 'no-store');
+    const raw1 = await res1.text();
+    assert.ok(!raw1.includes('SecretDriverAlpha') && !raw1.includes('SecretDriverBeta'), '/api/lobby-status must not leak player names');
+    assert.deepEqual(JSON.parse(raw1), { phase: 'lobby', humanCount: 2, totalPlayers: 4, maxPlayers: 8, hasTrack: true, canJoin: true });
+
+    // 1c. Start race -> phase changes to countdown and canJoin becomes false
+    const beforeStart = host.msgs.length;
+    host.ws.send(JSON.stringify({ type: 'start' }));
+    await waitForMsg(host.msgs, m => m.type === 'state' && m.phase === 'countdown', beforeStart);
+
+    const res2 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
+    assert.equal(res2.status, 200);
+    const body2 = await res2.json();
+    assert.equal(body2.phase, 'countdown');
+    assert.equal(body2.canJoin, false);
+    assert.equal(body2.humanCount, 2);
+    assert.equal(body2.totalPlayers, 4);
+    assert.equal(body2.hasTrack, true);
+
+    // 1d. Return to lobby and fill to 8 humans -> canJoin becomes false
+    const beforeReset = host.msgs.length;
+    host.ws.send(JSON.stringify({ type: 'toLobby' }));
+    await waitForMsg(host.msgs, m => m.type === 'lobby' && m.phase === 'lobby', beforeReset);
+
+    for (let i = 3; i <= 8; i++) {
+      const p = await openWs();
+      p.ws.send(JSON.stringify({ type: 'join', name: `Player${i}` }));
+      await waitForMsg(p.msgs, m => m.type === 'welcome');
+    }
+    const res3 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
+    assert.equal(res3.status, 200);
+    assert.deepEqual(await res3.json(), { phase: 'lobby', humanCount: 8, totalPlayers: 8, maxPlayers: 8, hasTrack: true, canJoin: false });
+  } finally {
+    for (const ws of openSockets) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
+    }
+    const closeP = app.close();
+    app.server.closeAllConnections?.();
+    await closeP;
+  }
+
+  // 2. #inviteBtn invokes navigator.share() synchronously first, ignores AbortError, and falls back to clipboard
+  const inviteMatch = INDEX_HTML.match(/const inviteBtn = \$\('inviteBtn'\);[\s\S]*?inviteBtn\.addEventListener\('click', async \(\) => \{[\s\S]*?\n      \}\);/);
+  assert.ok(inviteMatch, 'inviteBtn click handler must exist');
+
+  async function runInviteScenario({ shareImpl, clipboardImpl, execCopyResult = true }) {
+    let clickHandler = null;
+    let focusCount = 0;
+    const events = [];
+    const inviteBtnMock = {
+      addEventListener(ev, fn) { if (ev === 'click') clickHandler = fn; },
+      focus() { focusCount++; }
+    };
+    const inviteStatusMock = { textContent: '' };
+    const sandbox = {
+      $: (id) => (id === 'inviteBtn' ? inviteBtnMock : (id === 'inviteStatus' ? inviteStatusMock : null)),
+      window: { location: { origin: 'https://f1.example' } },
+      navigator: {
+        share: shareImpl ? (payload) => { events.push('share'); return shareImpl(payload); } : undefined,
+        clipboard: clipboardImpl ? { writeText: (txt) => { events.push('clipboard'); return clipboardImpl(txt); } } : undefined
+      },
+      document: {
+        body: { appendChild() {} },
+        execCommand(cmd) { events.push(`execCommand:${cmd}`); return execCopyResult; }
+      },
+      mkEl: () => ({ value: '', style: { cssText: '' }, select() {}, remove() {} }),
+      isElementFocusable: () => true,
+      setTimeout: () => 1,
+      clearTimeout: () => {}
+    };
+    vm.runInNewContext(inviteMatch[0], sandbox);
+    assert.equal(typeof clickHandler, 'function');
+    const promise = clickHandler();
+    const syncEvents = events.slice();
+    await promise;
+    return { syncEvents, events, statusText: inviteStatusMock.textContent, focusCount };
+  }
+
+  // 2a. Share available and resolves -> called synchronously before any clipboard call, status stays clear
+  const rShareOk = await runInviteScenario({
+    shareImpl: async () => {},
+    clipboardImpl: async () => {}
+  });
+  assert.deepEqual(rShareOk.syncEvents, ['share'], 'navigator.share must be called synchronously inside click handler');
+  assert.deepEqual(rShareOk.events, ['share'], 'Clipboard must not be called when navigator.share succeeds');
+  assert.equal(rShareOk.statusText, '', '#inviteStatus must stay empty when share succeeds');
+
+  // 2b. Share canceled (AbortError) -> silent, no clipboard fallback, #inviteStatus stays clear
+  const rAbort = await runInviteScenario({
+    shareImpl: async () => { const e = new Error('canceled'); e.name = 'AbortError'; throw e; },
+    clipboardImpl: async () => {}
+  });
+  assert.deepEqual(rAbort.syncEvents, ['share']);
+  assert.deepEqual(rAbort.events, ['share'], 'AbortError must not trigger clipboard fallback');
+  assert.equal(rAbort.statusText, '', 'AbortError must leave #inviteStatus clear');
+
+  // 2c. Share rejects with non-abort error -> falls back to clipboard and announces in #inviteStatus
+  const rShareErr = await runInviteScenario({
+    shareImpl: async () => { const e = new Error('not allowed'); e.name = 'NotAllowedError'; throw e; },
+    clipboardImpl: async () => {}
+  });
+  assert.deepEqual(rShareErr.events, ['share', 'clipboard']);
+  assert.equal(rShareErr.statusText, 'Odkaz zkopírován!');
+
+  // 2d. No navigator.share -> clipboard fallback and textarea fallback with focus restoration
+  const rNoShare = await runInviteScenario({
+    shareImpl: null,
+    clipboardImpl: null,
+    execCopyResult: true
+  });
+  assert.deepEqual(rNoShare.events, ['execCommand:copy']);
+  assert.equal(rNoShare.statusText, 'Odkaz zkopírován!');
+  assert.equal(rNoShare.focusCount, 1, 'textarea copy fallback must restore focus to #inviteBtn');
+
+  // 3. #qrModal viewport clamping/scrolling CSS & responsive buildQrSvg without fixed 200px attrs
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  assert.match(styleBlock, /\.modal-backdrop\s*\{[^}]*overflow-y:\s*auto/, '.modal-backdrop must allow vertical scrolling');
+  assert.match(styleBlock, /\.modal-box\s*\{[^}]*max-height:[^;]*100dvh[^}]*overflow-y:\s*auto/, '.modal-box must clamp max-height to viewport and scroll vertically');
+  assert.match(styleBlock, /#qrContainer svg\s*\{[^}]*max-height:/, '#qrContainer svg must have responsive max-height CSS');
+
+  const qrSvgMatch = INDEX_HTML.match(/function buildQrSvg\(text\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(qrSvgMatch, 'buildQrSvg must exist');
+  assert.ok(!qrSvgMatch[0].includes("setAttribute('width', '200')"), 'buildQrSvg must not hardcode width="200"');
+  assert.ok(!qrSvgMatch[0].includes("setAttribute('height', '200')"), 'buildQrSvg must not hardcode height="200"');
+
+  // 4. #joinScreen live status pill markup, loadLobbyStatus formatting/degradation, and page init
+  assert.ok(INDEX_HTML.includes('id="lobbyStatusPill"'), '#joinScreen must include #lobbyStatusPill');
+  assert.ok(INDEX_HTML.includes('initConfigAndAuth();\n      loadLobbyStatus();'), 'loadLobbyStatus() must run alongside initConfigAndAuth()');
+
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus helper must exist');
+
+  async function runLobbyStatusFetch(fetchImpl) {
+    const classes = new Set();
+    const pillMock = {
+      hidden: true,
+      children: [],
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c))
+      },
+      replaceChildren(...nodes) { this.children = nodes; }
+    };
+    const sandbox = {
+      $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
+      mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
+      fetch: fetchImpl
+    };
+    vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, sandbox);
+    await sandbox.loadLobbyStatus();
+    return { pill: pillMock, classes: Array.from(classes) };
+  }
+
+  const okRes = await runLobbyStatusFetch(async () => ({
+    ok: true,
+    json: async () => ({ phase: 'lobby', humanCount: 2, totalPlayers: 4, maxPlayers: 8, hasTrack: true, canJoin: true })
+  }));
+  assert.equal(okRes.pill.hidden, false, 'Successful status fetch must reveal #lobbyStatusPill');
+  assert.ok(okRes.pill.children[1].textContent.includes('2/8'), 'Pill text must include player count and capacity');
+  assert.ok(okRes.pill.children[1].textContent.includes('Lobby'), 'Pill text must include race phase');
+
+  const failRes = await runLobbyStatusFetch(async () => { throw new Error('offline'); });
+  assert.equal(failRes.pill.hidden, true, 'Failed status fetch must degrade gracefully and keep pill hidden');
+});
+
