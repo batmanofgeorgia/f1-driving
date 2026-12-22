@@ -3985,6 +3985,169 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
 
+// PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility
+test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility', () => {
+  const vm = require('vm');
+
+  // 1. No unconditional startup requestAnimationFrame(renderLoop) or top-level setInterval input loop
+  assert.ok(
+    !/^\s*requestAnimationFrame\(renderLoop\);\s*$/m.test(INDEX_HTML),
+    'index.html must not call requestAnimationFrame(renderLoop) unconditionally'
+  );
+  assert.ok(
+    !/^\s*setInterval\(\s*\(\)\s*=>\s*\{/m.test(INDEX_HTML),
+    'index.html must not register an unconditional top-level setInterval input loop'
+  );
+
+  // 2. Lifecycle wiring across showScreen, WebSocket open/close, handleServerMessage, and visibilitychange
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('serverState = null;'), 'showScreen must clear serverState when returning to join, lobby, or finish');
+  assert.ok(showScreenMatch[0].includes('syncClientLoops();'), 'showScreen must invoke syncClientLoops()');
+
+  const openSocketMatch = INDEX_HTML.match(/function openSocket\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(openSocketMatch, 'openSocket must exist');
+  assert.match(openSocketMatch[0], /addEventListener\('open',[\s\S]*?syncClientLoops\(\);/, 'WebSocket open handler must call syncClientLoops()');
+  assert.match(openSocketMatch[0], /addEventListener\('close',[\s\S]*?syncClientLoops\(\);/, 'WebSocket close handler must call syncClientLoops()');
+
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(handleMsgMatch[0], /msg\.type === 'lobby'[\s\S]*?serverState = null;[\s\S]*?syncClientLoops\(\);/, 'lobby branch must clear serverState and call syncClientLoops()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'state'[\s\S]*?updateHUD\(\);\s*\n\s*syncClientLoops\(\);/, 'state branch must call syncClientLoops()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'qualFinish'[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?syncClientLoops\(\);/, 'qualFinish branch must clear serverState, show finish, and call syncClientLoops()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?syncClientLoops\(\);/, 'finish branch must clear serverState, show finish, and call syncClientLoops()');
+
+  assert.match(
+    INDEX_HTML,
+    /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?clearDrivingInputs\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?\}\);/,
+    'visibilitychange listener must call syncClientLoops() alongside clearDrivingInputs()'
+  );
+
+  // 3. Extract loop helpers and verify idempotent gating, immediate input send, disconnect/reconnect, visibility, and qual pause in vm
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  let nowMs = 1000;
+  let nextRaf = 1;
+  let nextInterval = 1;
+  const activeRafs = new Map();
+  const activeIntervals = new Map();
+  const sentMsgs = [];
+  let raceActive = false;
+
+  const sandbox = {
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    performance: { now: () => nowMs },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: (cls) => cls === 'active' && raceActive } }
+    },
+    ws: null,
+    serverState: null,
+    renderRafId: null,
+    inputTimerId: null,
+    lastFrameTime: 0,
+    lastFrameFps: 60,
+    steeringHeading: 0.5,
+    gasPressed: false,
+    lastSentHeading: 0.5,
+    lastSentGas: false,
+    lastInputSentAt: 999,
+    sendMsg: (obj) => sentMsgs.push(obj),
+    renderLoop: () => {},
+    requestAnimationFrame: (cb) => { const id = nextRaf++; activeRafs.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { activeRafs.delete(id); },
+    setInterval: (cb, ms) => { const id = nextInterval++; activeIntervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { activeIntervals.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('sendInputTick')}
+    ${extractFn('startRenderLoop')}
+    ${extractFn('stopRenderLoop')}
+    ${extractFn('startInputLoop')}
+    ${extractFn('stopInputLoop')}
+    ${extractFn('syncClientLoops')}
+    this.sendInputTick = sendInputTick;
+    this.startRenderLoop = startRenderLoop;
+    this.stopRenderLoop = stopRenderLoop;
+    this.startInputLoop = startInputLoop;
+    this.stopInputLoop = stopInputLoop;
+    this.syncClientLoops = syncClientLoops;
+  `, sandbox);
+
+  // Idle on join/lobby/draw/finish -> 0 RAFs, 0 intervals, 0 messages
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 0, 'Idle screen must schedule 0 RAFs');
+  assert.equal(activeIntervals.size, 0, 'Idle screen must schedule 0 input intervals');
+  assert.equal(sentMsgs.length, 0, 'Idle screen must send 0 input messages');
+
+  // Entering countdown on race screen with open WS -> 1 RAF, 1 interval, immediate input tick, fresh frame timing
+  nowMs = 5000;
+  raceActive = true;
+  sandbox.serverState = { phase: 'countdown' };
+  sandbox.ws = { readyState: 1 };
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 1, 'Active race must schedule exactly 1 RAF');
+  assert.equal(activeIntervals.size, 1, 'Active race must schedule exactly 1 input interval');
+  assert.equal(sandbox.lastFrameTime, 5000, 'startRenderLoop must reset lastFrameTime');
+  assert.equal(sandbox.lastFrameFps, 0, 'startRenderLoop must reset lastFrameFps');
+  assert.equal(sentMsgs.length, 1, 'startInputLoop must send an immediate input tick with zero delay');
+
+  // Repeated syncClientLoops calls are idempotent (no duplicate handles or extra sends)
+  sandbox.syncClientLoops();
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 1, 'Repeated syncClientLoops must not leak duplicate RAFs');
+  assert.equal(activeIntervals.size, 1, 'Repeated syncClientLoops must not leak duplicate intervals');
+  assert.equal(sentMsgs.length, 1, 'Repeated syncClientLoops must not re-send input');
+
+  // Mid-race disconnect: WS closes -> stops input timer, keeps renderLoop running for #hudReconnect
+  sandbox.serverState = { phase: 'race' };
+  sandbox.ws = { readyState: 3 };
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 1, 'Mid-race disconnect must keep renderLoop active while raceScreen is visible');
+  assert.equal(activeIntervals.size, 0, 'Mid-race disconnect must stop 30 Hz input timer');
+
+  // Reconnect: WS opens -> restarts input timer and sends immediately
+  nowMs = 7000;
+  sandbox.ws = { readyState: 1 };
+  sandbox.syncClientLoops();
+  assert.equal(activeIntervals.size, 1, 'Reconnect must restart 30 Hz input timer');
+  assert.equal(sentMsgs.length, 2, 'Reconnect must immediately send current input');
+
+  // Hidden browser tab during race -> cancels RAF; returning restarts RAF with fresh lastFrameTime
+  sandbox.document.hidden = true;
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 0, 'Hidden tab must cancel RAF');
+  sandbox.lastFrameFps = 58;
+  nowMs = 15000;
+  sandbox.document.hidden = false;
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 1, 'Visible tab must restart RAF');
+  assert.equal(sandbox.lastFrameTime, 15000, 'Resuming visible tab must reset lastFrameTime to avoid dt spike');
+  assert.equal(sandbox.lastFrameFps, 0, 'Resuming visible tab must reset lastFrameFps');
+
+  // Qualifying finish -> finish screen clears serverState and stops both loops
+  raceActive = false;
+  sandbox.serverState = null;
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 0, 'Finish screen must stop renderLoop');
+  assert.equal(activeIntervals.size, 0, 'Finish screen must stop input timer');
+
+  // Re-entering main race countdown restarts both loops cleanly
+  nowMs = 22000;
+  raceActive = true;
+  sandbox.serverState = { phase: 'countdown' };
+  sandbox.syncClientLoops();
+  assert.equal(activeRafs.size, 1, 'Main race countdown must restart renderLoop');
+  assert.equal(activeIntervals.size, 1, 'Main race countdown must restart input timer');
+  assert.equal(sentMsgs.length, 3, 'Main race entry must immediately send input');
+});
+
 // PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
 test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ring & live validation parity with server', () => {
   const vm = require('node:vm');

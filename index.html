@@ -736,6 +736,9 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
+        if (name === 'join' || name === 'lobby' || name === 'finish') {
+          serverState = null;
+        }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
@@ -762,6 +765,7 @@
         } else if (name === 'finish') {
           screens.finish.scrollTop = 0;
         }
+        syncClientLoops();
         const activeScreen = screens[name];
         if (!activeScreen) return;
         const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
@@ -893,6 +897,8 @@
         }
       }
 
+      let lastFrameTime = performance.now(), skidFrameCounter = 0;
+      let renderRafId = null, inputTimerId = null;
       let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
@@ -1705,6 +1711,7 @@
             const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
             sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
           }
+          syncClientLoops();
         });
         sock.addEventListener('message', (ev) => {
           if (ws !== sock) return;
@@ -1712,6 +1719,7 @@
         });
         sock.addEventListener('close', () => {
           if (ws !== sock) return;
+          syncClientLoops();
           const canReconnect = isInSessionScreen() && Boolean(sessionToken);
           if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
@@ -1886,7 +1894,11 @@
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
           updateLobbyUI();
-          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) showScreen('lobby');
+          if (msg.phase === 'lobby') {
+            serverState = null;
+            if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) showScreen('lobby');
+          }
+          syncClientLoops();
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
@@ -2004,19 +2016,24 @@
             }
           }
           updateHUD();
+          syncClientLoops();
         } else if (msg.type === 'qualFinish') {
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           $('qualNote').style.display = 'block';
           renderResultsList(msg.results || [], true);
+          serverState = null;
           showScreen('finish');
+          syncClientLoops();
         } else if (msg.type === 'finish') {
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
           renderResultsList(msg.results || [], false);
+          serverState = null;
           showScreen('finish');
+          syncClientLoops();
         }
       }
 
@@ -3456,17 +3473,67 @@
         else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
       });
       window.addEventListener('blur', clearDrivingInputs);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) clearDrivingInputs(); else recoverConnectionIfNeeded(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) clearDrivingInputs(); else recoverConnectionIfNeeded();
+        syncClientLoops();
+      });
 
-      setInterval(() => {
-        if (!serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+      function sendInputTick() {
+        if (!screens.race.classList.contains('active') || !serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
         const now = performance.now();
         const changed = lastSentHeading === null || Math.abs(steeringHeading - lastSentHeading) > 0.008 || gasPressed !== lastSentGas;
         if (changed || now - lastInputSentAt > 250) {
           lastSentHeading = steeringHeading; lastSentGas = gasPressed; lastInputSentAt = now;
           sendMsg({ type: 'input', heading: steeringHeading, gas: gasPressed });
         }
-      }, 1000 / 30);
+      }
+
+      function startRenderLoop() {
+        if (renderRafId !== null) return;
+        lastFrameTime = performance.now();
+        lastFrameFps = 0;
+        renderRafId = requestAnimationFrame(renderLoop);
+      }
+
+      function stopRenderLoop() {
+        if (renderRafId !== null) {
+          cancelAnimationFrame(renderRafId);
+          renderRafId = null;
+        }
+      }
+
+      function startInputLoop() {
+        if (inputTimerId !== null) return;
+        lastSentHeading = null;
+        lastSentGas = null;
+        lastInputSentAt = 0;
+        sendInputTick();
+        inputTimerId = setInterval(sendInputTick, 1000 / 30);
+      }
+
+      function stopInputLoop() {
+        if (inputTimerId !== null) {
+          clearInterval(inputTimerId);
+          inputTimerId = null;
+        }
+      }
+
+      function syncClientLoops() {
+        const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
+        if (raceActive && !document.hidden) {
+          startRenderLoop();
+        } else {
+          stopRenderLoop();
+        }
+        const phaseActive = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+        const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
+        if (raceActive && phaseActive && wsOpen) {
+          startInputLoop();
+        } else {
+          stopInputLoop();
+        }
+      }
 
       let lastLeaderboardSnapshot = null;
       function updateLeaderboard() {
@@ -4077,9 +4144,10 @@
         return out;
       }
 
-      let lastFrameTime = performance.now(), skidFrameCounter = 0;
       function renderLoop(now) {
-        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        renderRafId = null;
+        if (!screens.race.classList.contains('active') || document.hidden) return;
+        const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
         const instFps = dt > 0 ? 1 / dt : 0;
         lastFrameFps = lastFrameFps === 0 ? instFps : lastFrameFps * 0.9 + instFps * 0.1;
@@ -4239,9 +4307,10 @@
             if (showFpsDebug) $('hudDebug').textContent = `${Math.round(lastFrameFps)} FPS · ${statesPerSecond} stavů/s`;
           }
         }
-        requestAnimationFrame(renderLoop);
+        if (screens.race.classList.contains('active') && !document.hidden) {
+          renderRafId = requestAnimationFrame(renderLoop);
+        }
       }
-      requestAnimationFrame(renderLoop);
 
       function renderResultsList(results, isQual) {
         resultsList.replaceChildren();
