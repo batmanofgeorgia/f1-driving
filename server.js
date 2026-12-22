@@ -1538,18 +1538,45 @@ function createSupabaseClient(env = process.env) {
       'Content-Type': 'application/json'
     };
     if (prefer) headers.Prefer = prefer;
-    const res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined
-    });
+    let res;
+    try {
+      res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined
+      });
+    } catch (fetchErr) {
+      const err = new Error('Supabase REST network error');
+      err.status = 502;
+      err.expose = false;
+      err.upstreamMethod = method;
+      err.upstreamPath = String(pathAndQuery).split('?')[0];
+      err.cause = fetchErr;
+      throw err;
+    }
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
     if (!res.ok) {
-      const msg = (data && (data.message || data.error_description || data.hint)) || `Supabase HTTP ${res.status}`;
-      const err = new Error(msg);
-      err.status = res.status;
+      const upstreamStatus = res.status;
+      const mappedStatus = upstreamStatus >= 500 ? 502 : (upstreamStatus >= 400 && upstreamStatus < 500 ? upstreamStatus : 502);
+      const err = new Error(`Supabase REST error (HTTP ${upstreamStatus})`);
+      err.status = mappedStatus;
+      err.expose = false;
+      err.upstreamStatus = upstreamStatus;
+      err.upstreamMethod = method;
+      err.upstreamPath = String(pathAndQuery).split('?')[0];
+      if (data && typeof data === 'object') {
+        err.upstreamDetails = {
+          code: data.code,
+          message: data.message,
+          error_description: data.error_description,
+          hint: data.hint,
+          details: data.details
+        };
+      } else if (typeof data === 'string' && data) {
+        err.upstreamDetails = data.slice(0, 500);
+      }
       throw err;
     }
     return data;
@@ -1561,17 +1588,45 @@ function createSupabaseClient(env = process.env) {
 function readJsonBody(req, maxBytes = 512 * 1024) {
   return new Promise((resolve, reject) => {
     let total = 0;
+    let settled = false;
     const chunks = [];
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
-      if (total > maxBytes) { reject(Object.assign(new Error('Tělo požadavku je příliš velké.'), { status: 413 })); req.destroy(); return; }
+      if (total > maxBytes) {
+        settled = true;
+        chunks.length = 0;
+        req.pause();
+        reject(Object.assign(new Error('Tělo požadavku je příliš velké.'), { status: 413, expose: true }));
+        return;
+      }
       chunks.push(chunk);
     });
     req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
-      catch { reject(Object.assign(new Error('Neplatný JSON.'), { status: 400 })); }
+      if (settled) return;
+      settled = true;
+      if (!chunks.length) {
+        resolve({});
+        return;
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      } catch {
+        reject(Object.assign(new Error('Neplatný JSON.'), { status: 400, expose: true }));
+        return;
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        reject(Object.assign(new Error('Neplatný JSON objekt.'), { status: 400, expose: true }));
+        return;
+      }
+      resolve(parsed);
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -1955,7 +2010,24 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
       return sendJson(req, res, 404, { error: 'API endpoint nenalezen.' });
     } catch (err) {
-      return sendJson(req, res, err.status || 500, { error: err.message || 'Chyba serveru.' });
+      if (res.writableEnded) return;
+      if (err && err.expose === true) {
+        const status = Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 400;
+        return sendJson(req, res, status, { error: err.message || 'Neplatný požadavek.' });
+      }
+      console.error('API error:', {
+        method,
+        path: urlPath,
+        status: err && err.status,
+        upstreamStatus: err && err.upstreamStatus,
+        upstreamMethod: err && err.upstreamMethod,
+        upstreamPath: err && err.upstreamPath,
+        upstreamDetails: err && err.upstreamDetails,
+        message: err && err.message
+      });
+      const status = err && Number.isInteger(err.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+      const safeMessage = status >= 400 && status < 500 ? 'Požadavek se nepodařilo zpracovat.' : 'Chyba serveru.';
+      return sendJson(req, res, status, { error: safeMessage });
     }
   }
 

@@ -4244,3 +4244,210 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
 });
 
+// PROP-27 (security): readJsonBody rejects non-object JSON with 400 and handleApi/createSupabaseClient.rest sanitize upstream & runtime errors
+test('PROP-27 [security]: Non-object JSON bodies return 400 and API responses sanitize PostgREST and runtime errors', async () => {
+  const USER_ID = '33333333-3333-4333-8333-333333333333';
+  const TRACK_ID = '00000000-0000-4000-8000-000000000077';
+  const BEARER_TOKEN = 'inert-test-token-prop27';
+  const SERVICE_ROLE_SECRET = 'secret-service-role-key-marker-prop27';
+  const SENSITIVE_MARKERS = [
+    'MARKER_PG_MESSAGE_col_missing',
+    'MARKER_PG_ERR_DESC',
+    'MARKER_PG_SCHEMA_HINT_public_profiles_col',
+    'MARKER_PG_DETAILS',
+    'MARKER_PG_500_INTERNAL',
+    'MARKER_PG_500_HINT',
+    'PGRST204',
+    'XX000',
+    'TypeError',
+    'Cannot read properties',
+    'Cannot convert object',
+    'ECONNREFUSED',
+    'fetch failed',
+    BEARER_TOKEN,
+    SERVICE_ROLE_SECRET
+  ];
+
+  let restMode = 'normal';
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      if (req.headers.authorization === `Bearer ${BEARER_TOKEN}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: USER_ID, email: 'driver@example.com', user_metadata: { full_name: 'Driver27' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid token' }));
+      return;
+    }
+
+    if (u.pathname.startsWith('/rest/v1/')) {
+      if (restMode === 'networkError') {
+        req.socket.destroy();
+        return;
+      }
+      if (restMode === 'error400') {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          code: 'PGRST204',
+          message: 'MARKER_PG_MESSAGE_col_missing',
+          error_description: 'MARKER_PG_ERR_DESC',
+          hint: 'MARKER_PG_SCHEMA_HINT_public_profiles_col',
+          details: 'MARKER_PG_DETAILS'
+        }));
+        return;
+      }
+      if (restMode === 'error500') {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          code: 'XX000',
+          message: 'MARKER_PG_500_INTERNAL',
+          hint: 'MARKER_PG_500_HINT'
+        }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key-prop27',
+    SUPABASE_SERVICE_ROLE_KEY: SERVICE_ROLE_SECRET
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const authHeaders = { Authorization: `Bearer ${BEARER_TOKEN}`, 'Content-Type': 'application/json' };
+
+  const loggedErrors = [];
+  const origConsoleError = console.error;
+  console.error = (...args) => {
+    loggedErrors.push(args);
+  };
+
+  const assertNoLeaks = (rawBody, label) => {
+    for (const marker of SENSITIVE_MARKERS) {
+      assert.equal(rawBody.includes(marker), false, `${label} must not leak "${marker}", got: ${rawBody}`);
+    }
+  };
+
+  try {
+    // 1. Non-object JSON payloads rejected with 400 on PUT /api/profile, POST /api/tracks, PATCH /api/tracks/:uuid
+    const writeEndpoints = [
+      ['PUT', '/api/profile'],
+      ['POST', '/api/tracks'],
+      ['PATCH', `/api/tracks/${TRACK_ID}`]
+    ];
+    const nonObjectPayloads = ['null', '[]', '"text"', '123', 'true'];
+    for (const [method, endpoint] of writeEndpoints) {
+      for (const payload of nonObjectPayloads) {
+        const res = await fetch(`${baseUrl}${endpoint}`, {
+          method,
+          headers: authHeaders,
+          body: payload
+        });
+        const raw = await res.text();
+        assert.equal(res.status, 400, `${method} ${endpoint} with ${payload} expected 400, got ${res.status}: ${raw}`);
+        assertNoLeaks(raw, `${method} ${endpoint} (${payload})`);
+        const data = JSON.parse(raw);
+        assert.equal(data.error, 'Neplatný JSON objekt.');
+      }
+    }
+
+    // 2. Malformed JSON -> 400, empty/{} -> 200 on PUT /api/profile, oversized -> 413 on PATCH /api/tracks/:uuid
+    const malformedRes = await fetch(`${baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: '{invalid-json'
+    });
+    assert.equal(malformedRes.status, 400);
+    assert.equal((await malformedRes.json()).error, 'Neplatný JSON.');
+
+    for (const validBody of ['', '{}']) {
+      const okRes = await fetch(`${baseUrl}/api/profile`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: validBody
+      });
+      assert.equal(okRes.status, 200, `PUT /api/profile with body=${JSON.stringify(validBody)} must succeed`);
+      const okData = await okRes.json();
+      assert.equal(okData.ok, true);
+    }
+
+    const oversizedBody = JSON.stringify({ name: 'A'.repeat(9 * 1024) });
+    const tooLargeRes = await fetch(`${baseUrl}/api/tracks/${TRACK_ID}`, {
+      method: 'PATCH',
+      headers: authHeaders,
+      body: oversizedBody
+    });
+    assert.equal(tooLargeRes.status, 413);
+    assert.equal((await tooLargeRes.json()).error, 'Tělo požadavku je příliš velké.');
+
+    // 3. Unexpected runtime TypeError inside handleApi returns 500 generic error without leaking V8 message
+    const runtimeErrRes = await fetch(`${baseUrl}/api/profile`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({ display_name: { toString: null } })
+    });
+    const runtimeErrRaw = await runtimeErrRes.text();
+    assert.equal(runtimeErrRes.status, 500);
+    assertNoLeaks(runtimeErrRaw, 'runtime TypeError');
+    assert.equal(JSON.parse(runtimeErrRaw).error, 'Chyba serveru.');
+
+    // 4. Upstream PostgREST 400 errors are sanitized across read & write endpoints
+    restMode = 'error400';
+    const pg400Cases = [
+      ['GET', '/api/tracks', {}, undefined],
+      ['GET', '/api/profile', { Authorization: `Bearer ${BEARER_TOKEN}` }, undefined],
+      ['PUT', '/api/profile', authHeaders, JSON.stringify({ display_name: 'Valid' })],
+      ['PATCH', `/api/tracks/${TRACK_ID}`, authHeaders, JSON.stringify({ is_public: true })]
+    ];
+    for (const [method, endpoint, headers, body] of pg400Cases) {
+      const res = await fetch(`${baseUrl}${endpoint}`, { method, headers, body });
+      const raw = await res.text();
+      assert.equal(res.status, 400, `${method} ${endpoint} expected mapped 400, got ${res.status}: ${raw}`);
+      assertNoLeaks(raw, `PostgREST 400 on ${method} ${endpoint}`);
+      assert.equal(JSON.parse(raw).error, 'Požadavek se nepodařilo zpracovat.');
+    }
+
+    // 5. Upstream PostgREST 500 error returns 502 with generic server error and no DB hint
+    restMode = 'error500';
+    const pg500Res = await fetch(`${baseUrl}/api/tracks`, { method: 'GET' });
+    const pg500Raw = await pg500Res.text();
+    assert.equal(pg500Res.status, 502);
+    assertNoLeaks(pg500Raw, 'PostgREST 500 on GET /api/tracks');
+    assert.equal(JSON.parse(pg500Raw).error, 'Chyba serveru.');
+
+    // 6. Upstream network error returns 502 with generic server error and no fetch/socket details
+    restMode = 'networkError';
+    const netErrRes = await fetch(`${baseUrl}/api/tracks`, { method: 'GET' });
+    const netErrRaw = await netErrRes.text();
+    assert.equal(netErrRes.status, 502);
+    assertNoLeaks(netErrRaw, 'Upstream network error on GET /api/tracks');
+    assert.equal(JSON.parse(netErrRaw).error, 'Chyba serveru.');
+
+    // 7. Server-side logs captured upstream diagnostic details without leaking bearer tokens or service key
+    assert.ok(loggedErrors.length >= 6, `Expected server-side error logs, got ${loggedErrors.length}`);
+    const serializedLogs = JSON.stringify(loggedErrors);
+    assert.ok(
+      serializedLogs.includes('MARKER_PG_SCHEMA_HINT_public_profiles_col'),
+      'Server-side logs should retain upstream PostgREST hint for debugging'
+    );
+    assert.equal(serializedLogs.includes(BEARER_TOKEN), false, 'Server-side logs must never include bearer token');
+    assert.equal(serializedLogs.includes(SERVICE_ROLE_SECRET), false, 'Server-side logs must never include SUPABASE_SERVICE_ROLE_KEY');
+  } finally {
+    console.error = origConsoleError;
+    app.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
