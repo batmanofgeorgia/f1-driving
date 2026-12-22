@@ -112,6 +112,17 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
   const rng = makeRng(202);
   const adversarialNames = ['', '   ', 'Hráč', '[BOT] Verstappen', '[BOT] Hamilton', '🏎️🔥ČeskýJezdec1234567890Extra', 'Alfa'];
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
   for (let run = 0; run < 40; run++) {
     const eng = srv.createGameEngine();
     const clients = [];
@@ -125,7 +136,13 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         else assert.equal(last.type, 'error');
       } else if (op === 2 && clients.length > 0) {
         const idx = rng.int(0, clients.length - 1);
+        const beforeTimers = capturedGraceTimers.length;
         clients.splice(idx, 1)[0].disconnect();
+        // Verify player is held during lobby grace, then expire timer to test cleanup/failover
+        assert.equal(capturedGraceTimers.length, beforeTimers + 1, 'Lobby disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+        const entry = capturedGraceTimers.pop();
+        clearTimeout(entry.handle);
+        entry.fn();
       } else if (op === 3 && clients.length > 0) {
         clients[0].clientSend({ type: 'bots', count: rng.int(-2, 12) });
       } else if (op === 4 && clients.length > 0) {
@@ -159,6 +176,11 @@ test('PROP-02 [v3/v5/v9]: Lobby state machine preserves <=8 capacity, unique hos
         }
       }
     }
+    eng.clearAllReconnectTimers();
+  }
+  } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
   }
 });
 
@@ -574,6 +596,16 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     throw new Error('Timed out waiting for WS message');
   };
 
+  const origSetTimeout = global.setTimeout;
+  const capturedGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
   const c1 = await connectWs();
   const c2 = await connectWs();
   try {
@@ -585,8 +617,17 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // Host failover when HostA disconnects
+    // HostA disconnects in lobby: retains isHost during LOBBY_RECONNECT_GRACE_MS, then fails over to GuestB on expiry
     c1.ws.close();
+    const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
+    const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
+    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during lobby grace window');
+    assert.equal(c2.msgs.some(m => m.type === 'welcome' && m.isHost === true), false, 'GuestB must not be promoted before grace expires');
+    assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+    const graceEntry = capturedGraceTimers.pop();
+    clearTimeout(graceEntry.handle);
+    graceEntry.fn();
+
     const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
     assert.equal(promoted.name, 'GuestB');
 
@@ -602,6 +643,8 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     c2.ws.send(JSON.stringify({ type: 'toLobby' }));
     await waitFor(c2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
   } finally {
+    for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
     c1.ws.close();
     c2.ws.close();
     await app.close();
@@ -2648,9 +2691,88 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/#gasPedal:focus-visible/.test(styleBlock), '#gasPedal must have :focus-visible outline');
   assert.ok(INDEX_HTML.includes("gasPedal.setAttribute('aria-pressed', String(gasPressed))"), 'updateGasVisual must sync aria-pressed');
 
-  // 5. #soundToggleBtn blurs on click
+  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, blur on click, Space guards, and host/guest lobby controls
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+
+  assert.ok(
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
+  );
+  const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
+  assert.ok(/min-height:\s*24px/.test(hudSoundBtnRule) && /min-width:\s*24px/.test(hudSoundBtnRule), '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)');
+  assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
+  assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
+  assert.ok(INDEX_HTML.includes("'Auto-plyn: ZAP'") && INDEX_HTML.includes("'Auto-plyn: VYP'"), '#autoGasBtn must toggle between Auto-plyn: ZAP and Auto-plyn: VYP');
+  const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(
+    autoGasClickMatch &&
+    autoGasClickMatch[0].includes('ensureAudio()') &&
+    autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
+    autoGasClickMatch[0].includes('autoGasBtn.blur()'),
+    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and blur()'
+  );
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
+    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+  );
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host auto-throttle checkbox must exist in #tabSettings'
+  );
+  assert.ok(
+    /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
+    'localStorage writes for auto-throttle preference must be wrapped in try/catch'
+  );
+
+  // Behavioral check: autoGasEnabled engages gasPressed only during active countdown/race and is preserved by clearDrivingInputs()
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch, 'isRaceInputActive, updateGasVisual, and clearDrivingInputs must exist');
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+  const gasSandbox = {
+    screens: { race: { classList: { active: false, contains(c) { return c === 'active' && this.active; } } } },
+    serverState: null,
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(`${gasHelpersMatch[0]}; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`, gasSandbox);
+
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Auto-throttle must stay inactive outside race screen');
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  gasSandbox.screens.race.classList.active = true;
+  gasSandbox.serverState = { phase: 'race' };
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, true, 'Auto-throttle must engage gasPressed during active race');
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+  assert.equal(pedalClasses.has('pressed'), true);
+
+  gasSandbox.keysDown.left = true;
+  gasSandbox.gasPointerIds.add(1);
+  gasSandbox.clearDrivingInputs();
+  assert.equal(gasSandbox.autoGasEnabled, true, 'clearDrivingInputs must preserve autoGasEnabled preference');
+  assert.equal(gasSandbox.keysDown.left, false, 'clearDrivingInputs must clear transient key holds');
+  assert.equal(gasSandbox.gasPointerIds.size, 0, 'clearDrivingInputs must clear transient pointer holds');
+
+  gasSandbox.screens.race.classList.active = false;
+  gasSandbox.clearDrivingInputs();
+  assert.equal(gasSandbox.gasPressed, false, 'Leaving race screen must disengage gasPressed even when autoGasEnabled is true');
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+  assert.equal(gasSandbox.autoGasEnabled, true, 'Leaving race screen must preserve saved autoGasEnabled preference');
 
   // 6. Unified WASD + Arrow + Space controls with screen/input guards and blur reset
   assert.ok(INDEX_HTML.includes("e.code === 'KeyA'"), 'Left steering must support KeyA');
@@ -2753,6 +2875,49 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.ok(startLightsMarkup.includes('<span id="startLightsLabel"></span>'), '#startLightsLabel must be visible (not .sr-only)');
   assert.ok(!startLightsMarkup.includes('sr-only'), '#startLights must not hide #startLightsLabel with .sr-only');
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
+});
+
+// PROP-26 (a11y): Non-color state cues (SC 1.4.1 / SC 1.4.11) and @media (forced-colors: active) system-color rules
+test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) system colors across all 5 control families', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Active lobby tab: 3px bottom indicator border and bold weight contrast
+  const tabRule = styleBlock.match(/\.tab-btn\s*\{[^}]*\}/)[0];
+  const activeTabRule = styleBlock.match(/\.tab-btn\.active\s*\{[^}]*\}/)[0];
+  assert.ok(tabRule.includes('border-bottom: 3px solid transparent'), '.tab-btn must reserve 3px transparent bottom border to prevent height jumps');
+  assert.ok(activeTabRule.includes('border-bottom: 3px solid #f5c518'), '.tab-btn.active must render a 3px solid bottom indicator border');
+  assert.ok(/font-weight:\s*800/.test(activeTabRule) && /font-weight:\s*500/.test(tabRule), '.tab-btn.active must increase font-weight over inactive .tab-btn');
+
+  // 2. Selected car cards & segmented buttons: 3px border, weight contrast, decorative ::before checkmark with empty alt text
+  const selCarRule = styleBlock.match(/\.car-card\.selected\s*\{[^}]*\}/)[0];
+  const selSegRule = styleBlock.match(/\.seg-btn\.selected\s*\{[^}]*\}/)[0];
+  assert.ok(selCarRule.includes('border: 3px solid #f5c518'), '.car-card.selected must use a 3px solid border');
+  assert.ok(selSegRule.includes('border: 3px solid #f5c518'), '.seg-btn.selected must use a 3px solid border');
+  assert.ok(/\.car-card\.selected\s+span::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.car-card.selected span::before must use decorative checkmark with empty alt text');
+  assert.ok(/\.seg-btn\.selected::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.seg-btn.selected::before must use decorative checkmark with empty alt text');
+  assert.ok(/\.seg-btn\.bot-count-btn\.selected::before\s*\{[^}]*content:\s*"✓"\s*\/\s*""/.test(styleBlock), '.bot-count-btn.selected::before must use compact decorative checkmark with empty alt text');
+
+  // 3. Pressed gas pedal: double border, active state cue with empty alt text, high-contrast colors
+  const gasPressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  assert.ok(gasPressedRule.includes('double'), '#gasPedal.pressed must use a double border');
+  assert.ok(/#gasPedal\.pressed::before\s*\{[^}]*content:\s*"▲ AKTIVNÍ"\s*\/\s*""/.test(styleBlock), '#gasPedal.pressed::before must render decorative active state cue with empty alt text');
+
+  // 4. HUD speed bar: 1px solid track border and block-level high-contrast fill fallback
+  const speedTrackRule = styleBlock.match(/\.hud-speed-track\s*\{[^}]*\}/)[0];
+  const speedFillRule = styleBlock.match(/\.hud-speed-fill\s*\{[^}]*\}/)[0];
+  assert.ok(speedTrackRule.includes('border: 1px solid'), '.hud-speed-track must have a 1px solid border');
+  assert.ok(speedFillRule.includes('display: block') && speedFillRule.includes('background-color:'), '.hud-speed-fill must be display: block with a solid background-color fallback');
+
+  // 5. Shared @media (forced-colors: active) block with CSS system colors for all 5 control families + focus-visible
+  const fcMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
+  assert.ok(fcMatch, 'Stylesheet must include @media (forced-colors: active) block');
+  const fcBlock = fcMatch[1];
+  for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
+    assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
+  }
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible']) {
+    assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
+  }
 });
 
 // PROP-26 (a11y): #lobbyScreen reserves scroll-padding-bottom clearance for .sticky-footer (WCAG 2.2 SC 2.4.11)
@@ -3819,3 +3984,168 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
+
+// PROP-27: Lobby & finish 60s reconnect grace, solo host preservation, visibility/online recovery & draw draft persistence
+test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired session handling & client recovery', () => {
+  assert.equal(srv.RECONNECT_GRACE_MS, 15000, 'Active race reconnect grace must remain 15000 ms');
+  assert.equal(srv.LOBBY_RECONNECT_GRACE_MS, 60000, 'Lobby reconnect grace must be 60000 ms');
+
+  const origSetTimeout = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.RECONNECT_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+      captured.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
+    // 1. Solo host disconnects in lobby, retains isHost, trackData, and settings, and reconnects within 60s
+    const eng1 = srv.createGameEngine();
+    const host1 = makeMockSocket(eng1);
+    host1.clientSend({ type: 'join', name: 'SoloHost', carModel: 'ferrari' });
+    const w1 = host1.inbox.find(m => m.type === 'welcome');
+    assert.ok(w1 && w1.isHost && w1.sessionToken);
+
+    host1.clientSend({ type: 'bots', count: 2 });
+    host1.clientSend({ type: 'mode', mode: 'elimination' });
+    host1.clientSend({ type: 'weather', weather: 'rain' });
+    host1.clientSend({ type: 'biome', biome: 'monaco' });
+    host1.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2701)) });
+    assert.ok(eng1.getState().trackData, 'Track must be saved before disconnect');
+
+    captured.length = 0;
+    host1.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Solo lobby disconnect must use 60000 ms grace');
+    const stDuringGrace = eng1.getState();
+    assert.equal(stDuringGrace.players.filter(p => !p.isBot).length, 1, 'Solo host seat must be preserved during grace');
+    assert.equal(stDuringGrace.players.find(p => !p.isBot).isHost, true, 'Solo host must keep isHost during grace');
+    assert.ok(stDuringGrace.trackData, 'Track data must survive solo host disconnect');
+    assert.equal(stDuringGrace.gameMode, 'elimination');
+    assert.equal(stDuringGrace.gameWeather, 'rain');
+    assert.equal(stDuringGrace.gameBiome, 'monaco');
+    assert.equal(stDuringGrace.botCountTarget, 2);
+
+    // Reconnect with same sessionToken before grace expires
+    const host1Re = makeMockSocket(eng1);
+    host1Re.clientSend({ type: 'reconnect', sessionToken: w1.sessionToken });
+    const w1Re = host1Re.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(w1Re && w1Re.isHost === true && w1Re.id === w1.id && w1Re.carModel === 'ferrari');
+    const trackRe = host1Re.inbox.find(m => m.type === 'track');
+    assert.ok(trackRe && trackRe.reconnected === true, 'Reconnect track payload must carry reconnected: true');
+    const lobbyRe = host1Re.inbox.find(m => m.type === 'lobby');
+    assert.ok(lobbyRe && lobbyRe.mode === 'elimination' && lobbyRe.weather === 'rain' && lobbyRe.biome === 'monaco' && lobbyRe.botCount === 2);
+    assert.equal(lobbyRe.players.find(p => p.id === w1.id).disconnected, false);
+
+    // Firing stale timer after reconnect must be a no-op
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
+    eng1.clearAllReconnectTimers();
+
+    // 2. Multi-player finish phase disconnect preserves host until 60s grace expires, then transfers host; expired token returns session_expired
+    const eng2 = srv.createGameEngine();
+    const h2 = makeMockSocket(eng2);
+    const g2 = makeMockSocket(eng2);
+    h2.clientSend({ type: 'join', name: 'FinishHost' });
+    const wh2 = h2.inbox.find(m => m.type === 'welcome');
+    g2.clientSend({ type: 'join', name: 'FinishGuest' });
+    const wg2 = g2.inbox.find(m => m.type === 'welcome');
+    eng2.setConfig({ gamePhase: 'finish' });
+
+    captured.length = 0;
+    g2.inbox.length = 0;
+    h2.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
+    const finishGraceLobby = g2.inbox.find(m => m.type === 'lobby');
+    assert.ok(finishGraceLobby, 'Remaining player must receive lobby update on disconnect');
+    const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
+    assert.equal(discHost.isHost, true, 'Host must keep isHost in finish phase during grace');
+    assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not become host before grace expires');
+
+    // Expire finish grace timer -> guest becomes host, old sessionToken is expired
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    const promotedG2 = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(promotedG2 && promotedG2.id === wg2.id, 'Guest must become host once grace expires');
+
+    const expiredSock = makeMockSocket(eng2);
+    expiredSock.clientSend({ type: 'reconnect', sessionToken: wh2.sessionToken });
+    const expiredErr = expiredSock.inbox.find(m => m.type === 'error');
+    assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
+    eng2.clearAllReconnectTimers();
+
+    // 3. Active race disconnect still uses RECONNECT_GRACE_MS (15000 ms)
+    const eng3 = srv.createGameEngine();
+    const r3 = makeMockSocket(eng3);
+    r3.clientSend({ type: 'join', name: 'RaceDriver' });
+    eng3.setConfig({ gamePhase: 'race' });
+    captured.length = 0;
+    r3.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.RECONNECT_GRACE_MS, 'Active race disconnect must keep 15000 ms grace');
+    clearTimeout(captured[0].handle);
+    eng3.clearAllReconnectTimers();
+  } finally {
+    for (const t of captured) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 4. Client static invariants for sessionStorage, visibility/pageshow/online recovery, non-blocking banner, and draw draft persistence
+  assert.ok(INDEX_HTML.includes('id="reconnectBanner"') && INDEX_HTML.includes('pointer-events: none'), 'Non-blocking #reconnectBanner must be present');
+  assert.ok(INDEX_HTML.includes("const SESSION_TOKEN_KEY = 'f1_session_token'"), 'Client must persist sessionToken in sessionStorage');
+  assert.ok(INDEX_HTML.includes("const DRAW_DRAFT_KEY = 'f1_draw_draft'"), 'Client must persist track draft in sessionStorage');
+  assert.ok(INDEX_HTML.includes('const MAX_TRACK_RAW_POINTS = 5000'), 'Client must cap persisted draw points at MAX_TRACK_RAW_POINTS');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('pageshow', recoverConnectionIfNeeded)"), 'Client must recover connection on pageshow');
+  assert.ok(INDEX_HTML.includes("window.addEventListener('online', recoverConnectionIfNeeded)"), 'Client must recover connection on online');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?recoverConnectionIfNeeded\(\)/, 'Client must recover connection on visibilitychange');
+  assert.ok(INDEX_HTML.includes("msg.code === 'session_expired'"), 'Client must handle session_expired error by resetting to joinScreen');
+  assert.ok(INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack'), 'Reconnect track payload must not kick user out of drawScreen');
+});
+
+// PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
+test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. :root uses vmin-based clamp() for touch control sizes and offsets (no vw)
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  for (const prop of ['--wheel-size', '--wheel-left', '--wheel-bottom', '--gas-w', '--gas-h', '--gas-right', '--gas-bottom']) {
+    const m = rootRule.match(new RegExp(`${prop}\\s*:[^;]+;`));
+    assert.ok(m, `:root must declare ${prop}`);
+    assert.ok(/vmin/.test(m[0]), `:root ${prop} must scale with vmin`);
+    assert.ok(!/\b\d+(?:\.\d+)?vw\b/.test(m[0]), `:root ${prop} must not scale with vw`);
+  }
+
+  // 2. Landscape short-height media query compacts controls, #steeringZone, #minimapCanvas, and #leaderboard
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+  assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
+  assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
+  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
+  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
+  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+
+  // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.ok(/text-shadow\s*:/.test(gasRule), '#gasPedal must declare text-shadow for legibility when translucent');
+  const restingAlpha = gasRule.match(/background-color:\s*rgba\(\s*15,\s*23,\s*42,\s*([0-9.]+)\s*\)/);
+  assert.ok(restingAlpha && parseFloat(restingAlpha[1]) <= 0.6, '#gasPedal resting background-color alpha must be translucent (<= 0.6)');
+  const pressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
+  assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
+
+  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
+  assert.ok(
+    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
+    '@media (pointer: coarse) must hide #gasPedal::after'
+  );
+  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+});
+
