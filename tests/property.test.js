@@ -4220,7 +4220,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
-  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('openConfirmDialog'), 'Missing guarded drawing state variables and confirmation dialog');
 
   // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
   const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
@@ -5494,8 +5494,8 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
-  assert.ok(INDEX_HTML.includes("hudExitBtn.textContent = 'Potvrdit?'"), '#hudExitBtn must show Potvrdit? on first tap');
-  assert.ok(INDEX_HTML.includes('setTimeout(() => resetHudExitConfirm(), 3000)'), '#hudExitBtn confirmation must expire after 3 seconds');
+  assert.ok(INDEX_HTML.includes('openConfirmDialog({'), '#hudExitBtn must open shared native confirmation dialog');
+  assert.ok(!INDEX_HTML.includes('hudExitTimer'), '#hudExitBtn must not use a timed auto-reset confirmation');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
@@ -5904,6 +5904,53 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29 (a11y): Shared native <dialog id="confirmActionModal"> replaces timed inline confirmations on #clearTrackBtn and #hudExitBtn
+test('PROP-29 [a11y]: Shared native confirmation dialog eliminates timeouts, manages focus, announces outcomes, and supports forced-colors', () => {
+  const mainHtml = INDEX_HTML.match(/<main>[\s\S]*?<\/main>/)[0];
+  assert.ok(!mainHtml.includes('id="confirmActionModal"'), '#confirmActionModal must be a sibling outside <main>');
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="confirmActionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalBody">'),
+    '#confirmActionModal must be a native <dialog> with aria-labelledby and aria-describedby'
+  );
+  assert.ok(INDEX_HTML.includes('id="confirmModalTitle"'), '#confirmActionModal must have #confirmModalTitle');
+  assert.ok(INDEX_HTML.includes('id="confirmModalBody"'), '#confirmActionModal must have #confirmModalBody');
+  assert.ok(INDEX_HTML.includes('id="confirmCancelBtn"'), '#confirmActionModal must have #confirmCancelBtn');
+  assert.ok(INDEX_HTML.includes('id="confirmAcceptBtn"'), '#confirmActionModal must have #confirmAcceptBtn');
+
+  // No timed two-click confirmation state or timers remain
+  for (const removed of ['hudExitArmed', 'hudExitTimer', 'resetHudExitConfirm', 'clearConfirmPending', 'clearConfirmTimer', 'cancelClearConfirm']) {
+    assert.ok(!INDEX_HTML.includes(removed), `Legacy timed confirmation symbol "${removed}" must be removed`);
+  }
+
+  // Native showModal + .open fallback, safe initial focus on Zrušit, Escape/cancel + close + backdrop click
+  assert.ok(INDEX_HTML.includes('confirmActionModal.showModal()'), 'openConfirmDialog must call confirmActionModal.showModal()');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.classList.add('open')"), 'openConfirmDialog must retain .open fallback class');
+  assert.ok(INDEX_HTML.includes('confirmCancelBtn.focus()'), 'openConfirmDialog must focus safe Zrušit button');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.addEventListener('cancel'"), '#confirmActionModal must handle native cancel event');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.addEventListener('close'"), '#confirmActionModal must handle native close event');
+
+  // Screen transition closes open confirmation dialog automatically
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('closeConfirmDialog({ restoreFocus: false, announceCancel: false })'), 'showScreen must close #confirmActionModal on screen transition');
+
+  // Czech copy & polite status announcements
+  assert.ok(INDEX_HTML.includes("title: 'Vymazat trať?'"), '#clearTrackBtn must open dialog with Czech title Vymazat trať?');
+  assert.ok(INDEX_HTML.includes("announceStatus('Trať byla vymazána.'"), 'Confirming track clear must announce via announceStatus');
+  assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Vymazání tratě zrušeno.'"), 'Cancelling track clear must announce via announceStatus');
+  assert.ok(INDEX_HTML.includes("hostExit ? 'Vrátit se do lobby?' : 'Odejít ze závodu?'"), '#hudExitBtn must use role-appropriate Czech titles');
+  assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Odchod ze závodu zrušen.'"), 'Cancelling race exit must announce via announceStatus');
+
+  // Forced-colors active rules
+  const forcedMatch = INDEX_HTML.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, '@media (forced-colors: active) block must exist');
+  const forcedBlock = forcedMatch[0];
+  assert.ok(/\.btn-confirm-danger\s*\{[^}]*Highlight/.test(forcedBlock), '@media (forced-colors: active) must style .btn-confirm-danger with Highlight');
+  assert.ok(forcedBlock.includes('.hud-exit-btn:focus-visible'), '@media (forced-colors: active) must include .hud-exit-btn:focus-visible');
+  assert.ok(forcedBlock.includes('#hudExitBtn:focus-visible'), '@media (forced-colors: active) must include #hudExitBtn:focus-visible');
+  assert.ok(forcedBlock.includes('#confirmActionModal button:focus-visible'), '@media (forced-colors: active) must include #confirmActionModal button:focus-visible');
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
