@@ -12,8 +12,8 @@
     html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: #0b0f19; color: #f9fafb; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     main { width: 100%; height: 100%; height: 100dvh; position: relative; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-    .btn, .tab-btn, .seg-btn, .car-card, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn { touch-action: manipulation; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn { touch-action: manipulation; }
     :root {
       --wheel-size: clamp(96px, 32vmin, 148px);
       --wheel-left: calc(clamp(10px, 3.5vmin, 44px) + env(safe-area-inset-left, 0px));
@@ -30,11 +30,13 @@
       --btn-green-hover: #166534;
       --input-border: #94a3b8;
       --control-border: #7c8ca3;
+      --touch-min: 44px;
     }
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
-    .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    #lobbyScreen.active, #finishScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
-    #lobbyScreen.active { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
+    #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
+    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen > .card { margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -44,7 +46,7 @@
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; padding: 10px 13px; font-size: 15.5px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]:focus { border-color: #e11d2e; }
-    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
@@ -54,10 +56,10 @@
     .btn-green { background: var(--btn-green-bg); }
     .btn-green:not(:disabled):hover { background: var(--btn-green-hover); }
     .btn-google { background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); color: #0f172a; border-color: #cbd5e1; margin-bottom: 8px; }
-    .btn-sm { padding: 7px 10px; font-size: 12.5px; width: auto; }
+    .btn-sm { min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 12px; font-size: 13px; width: auto; }
     .auth-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 8px 11px; margin-bottom: 10px; font-size: 13px; }
     .lobby-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; background: #090d16; padding: 4px; border-radius: 10px; border: 1px solid #334155; }
-    .tab-btn { padding: 8px 6px 5px; font-size: 13px; font-weight: 500; border-radius: 7px; border: none; border-bottom: 3px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; }
+    .tab-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 8px 7px; font-size: 13.5px; font-weight: 500; border-radius: 7px; border: none; border-bottom: 3px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; }
     .tab-btn.active { background: linear-gradient(180deg, #334155, #1e293b); color: #f5c518; font-weight: 800; border-bottom: 3px solid #f5c518; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
     .tab-pane { display: none; flex-direction: column; gap: 10px; }
     .tab-pane.active { display: flex; }
@@ -79,8 +81,8 @@
     .car-card canvas { width: 54px; height: 30px; display: block; }
     .car-card img { width: 66px; height: 36px; object-fit: contain; display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72)); }
     .segmented-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .seg-btn { padding: 8px 6px; font-size: 12.5px; font-weight: 500; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; text-align: center; min-width: 0; }
-    .seg-btn.selected { border: 3px solid #f5c518; padding: 6.5px 4.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #ffffff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
+    .seg-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 6px; font-size: 13px; font-weight: 500; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; text-align: center; }
+    .seg-btn.selected { border: 3px solid #f5c518; padding: 8.5px 4.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #ffffff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .seg-btn.selected::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
     .seg-btn.bot-count-btn { padding: 8px 2px; }
     .seg-btn.bot-count-btn.selected { padding: 6.5px 0.5px; }
@@ -91,27 +93,57 @@
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 7px; }
     .invite-status { margin-top: 6px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
     .invite-status:empty { margin-top: 0; }
-    .sticky-footer { position: sticky; bottom: -18px; background: linear-gradient(180deg, rgba(15, 23, 42, 0.88), #0f172a 30%); padding: 10px 0 calc(4px + env(safe-area-inset-bottom, 0px)); margin-top: 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; gap: 8px; z-index: 5; }
+    .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .track-row { display: flex; align-items: center; gap: 6px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-row-sub { font-size: 11px; color: #94a3b8; }
-    .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #cbd5e1; margin-bottom: 8px; cursor: pointer; }
-    .checkbox-row input { width: 16px; height: 16px; accent-color: #f5c518; }
-    .modal-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: none; background: transparent; color: inherit; display: none; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+    .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
+    .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
+    .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
+    .lobby-status-pill { display: inline-flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; border-radius: 999px; padding: 4px 11px; font-size: 12px; font-weight: 700; color: #e2e8f0; max-width: 100%; text-align: center; }
+    .lobby-status-pill[hidden] { display: none; }
+    .lobby-status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: #22c55e; }
+    .lobby-status-pill.is-busy .lobby-status-dot { background: #f59e0b; }
+    .lobby-status-pill.is-full .lobby-status-dot { background: #ef4444; }
+    .modal-backdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: none; background: transparent; color: inherit; display: none; align-items: center; justify-content: center; overflow-y: auto; overscroll-behavior: contain; z-index: 60; padding: calc(12px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
     .modal-backdrop[open], .modal-backdrop.open { display: flex; }
     .modal-backdrop::backdrop { background: rgba(2, 6, 23, 0.82); backdrop-filter: blur(1px); }
-    .modal-box { background: #0f172a; border: 1px solid #475569; border-radius: 14px; padding: 18px; width: 100%; max-width: 320px; text-align: center; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8); }
-    #qrContainer { background: #ffffff; padding: 12px; border-radius: 10px; display: inline-flex; margin: 12px auto; }
-    #qrContainer svg { display: block; }
+    .modal-box { background: #0f172a; border: 1px solid #475569; border-radius: 14px; padding: 16px; width: 100%; max-width: 320px; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior-y: contain; text-align: center; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8); }
+    #qrContainer { background: #ffffff; padding: 10px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; max-width: 100%; margin: 10px auto; }
+    #qrContainer svg { display: block; width: min(200px, 56vw, 42vh); width: min(200px, 56vw, 42dvh); height: auto; max-width: 100%; max-height: 42vh; max-height: 42dvh; aspect-ratio: 1 / 1; }
     #drawScreen { padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px)); justify-content: flex-start; }
-    .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 7px; }
-    .draw-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
-    .draw-title { font-size: 17px; font-weight: 800; }
+    .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 8px; }
+    .draw-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+    .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    .draw-canvas-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #090d16; border: 2px solid #334155; border-radius: 10px; padding: 4px; }
-    #drawCanvas { max-width: 100%; max-height: 100%; aspect-ratio: 16 / 9; background: #1a3c24; border-radius: 6px; touch-action: none; cursor: crosshair; }
-    .draw-controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .preset-track-btn { min-height: 44px; }
+    .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(71, 85, 105, 0.85); border-radius: 10px; padding: 0 4px 0 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
+    .orientation-hint-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .orientation-hint-main svg { width: 18px; height: 18px; color: #cbd5e1; flex-shrink: 0; }
+    .orientation-hint-main span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .orientation-hint-close { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; background: transparent; border: none; border-radius: 8px; color: #94a3b8; font-size: 18px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
+    .orientation-hint-close:hover { color: #ffffff; }
+    .draw-canvas-wrap { position: relative; flex: 1; min-height: 220px; display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
+    .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
+    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: calc(100% - 122px); padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .draw-status-pill .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .draw-status-pill.is-valid { background: rgba(6, 78, 59, 0.92); border: 1px solid rgba(52, 211, 153, 0.6); color: #6ee7b7; }
+    .draw-status-pill.is-valid .status-dot { background: #34d399; }
+    .draw-status-pill.is-invalid { background: rgba(127, 29, 29, 0.94); border: 1px solid rgba(248, 113, 113, 0.7); color: #fecaca; }
+    .draw-status-pill.is-invalid .status-dot { background: #f87171; }
+    .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
+    .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
+    .draw-zoom-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 11px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(148, 163, 184, 0.45); color: #e2e8f0; font-size: 11.5px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; }
+    .draw-zoom-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.95); border-color: #94a3b8; }
+    .draw-zoom-btn:disabled { opacity: 0.72; cursor: default; }
+    #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
+    .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
+    .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
+    @media (max-width: 600px) and (orientation: portrait) {
+      .orientation-hint:not(.dismissed) { display: flex; }
+    }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
     .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
@@ -120,8 +152,11 @@
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; min-height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 8px; padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
+    .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
+    .hud-exit-btn:hover { background: #334155; }
+    .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -133,7 +168,11 @@
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
+    #resetZoomBtn:focus-visible,
+    #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
+    .hud-exit-btn:focus-visible,
+    #hudExitBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -143,9 +182,11 @@
     .hud-chip.lap-toast.visible { display: inline-flex; align-items: center; opacity: 1; transform: translateY(0); }
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
     .hud-chip.lap-toast.record { background: linear-gradient(90deg, rgba(161, 98, 7, 0.95), rgba(15, 23, 42, 0.94)); border-color: #fde047; color: #fef9c3; box-shadow: 0 6px 20px rgba(245, 197, 24, 0.28); }
-    .hud-chip.warn { background: rgba(225, 29, 46, 0.94); border-color: #fca5a5; }
+    .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
+    .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
+    .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 136px; height: 77px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 152px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
     #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
@@ -157,8 +198,8 @@
     #startLightsLabel { font-size: 13px; font-weight: 800; color: #f8fafc; letter-spacing: 0.3px; line-height: 1.2; text-align: center; }
     #countdownBanner { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: #f5c518; text-shadow: 0 6px 22px rgba(0, 0, 0, 0.9); pointer-events: none; z-index: 25; display: none; }
     #steeringZone { position: fixed; left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; height: 68vh; height: 68dvh; z-index: 30; touch-action: none; }
-    #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.2; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
-    #steeringWheel.held { opacity: 0.78; }
+    #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
+    #steeringWheel.held { opacity: 0.95; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
     #steeringWheel.held #wheelThumbNub { opacity: 1; }
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
@@ -249,10 +290,14 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="reconnectBanner" class="reconnect-banner" role="status" aria-live="polite" aria-atomic="true" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
       <h1>F1 Driving</h1>
       <p class="subtitle">Online multiplayerové závody pro 1–8 hráčů — sólo proti AI i s kamarády</p>
+      <div class="lobby-status-wrap">
+        <div id="lobbyStatusPill" class="lobby-status-pill" role="status" aria-live="polite" hidden></div>
+      </div>
       <img class="hero-img" src="/hero.webp" alt="F1 Driving">
       <div id="joinError" class="error-banner"></div>
       <div id="authStatusRow" class="auth-row" style="display:none;">
@@ -260,7 +305,7 @@
         <button id="logoutBtn" type="button" class="btn btn-secondary btn-sm">Odhlásit</button>
       </div>
       <button id="googleLoginBtn" type="button" class="btn btn-google" style="display:none;">Přihlásit se přes Google (ukládání tratí)</button>
-      <label for="playerNameInput">Vaše jméno (max. 20 znaků):</label>
+      <label for="playerNameInput">Tvé jméno (max. 20 znaků):</label>
       <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="off">
       <button id="joinBtn" class="btn">Připojit se do lobby</button>
     </div>
@@ -269,7 +314,7 @@
   <section id="lobbyScreen" class="screen">
     <div class="card">
       <h1>F1 Driving</h1>
-      <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, slipstream, F1 okruhy a cloud tratě</p>
+      <p id="versionSubtitle" style="text-align:center; font-size:12.5px; color:#f5c518;">v11 – 8 modelů aut, 3 biomy, závětří, F1 okruhy a cloud tratě</p>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
 
@@ -327,7 +372,7 @@
       <div id="tabSettings" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnSettings">
         <div>
           <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(8, 1fr);">
+          <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="0">0</button>
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="1">1</button>
             <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="2">2</button>
@@ -340,7 +385,7 @@
         </div>
         <div>
           <h2 class="section-title" id="botDiffTitle">Obtížnost AI botů</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(4, 1fr);">
+          <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(2, 1fr);">
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="easy">Lehká</button>
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="medium">Střední</button>
             <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="hard">Těžká</button>
@@ -457,11 +502,33 @@
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
         <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
       </div>
-      <div class="draw-canvas-wrap"><canvas id="drawCanvas" width="1600" height="900"></canvas></div>
+      <div id="orientationHint" class="orientation-hint" role="note">
+        <div class="orientation-hint-main">
+          <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
+            <rect height="16" rx="2" width="10" x="7" y="2"></rect>
+            <path d="M12 14h.01"></path>
+            <path d="M3 12a9 9 0 0 0 9 9"></path>
+            <path d="M9 21l3-1-1-3"></path>
+          </svg>
+          <span>Otoč telefon na šířku pro větší plochu</span>
+        </div>
+        <button id="dismissHintBtn" type="button" class="orientation-hint-close" aria-label="Zavřít nápovědu">×</button>
+      </div>
+      <div class="draw-canvas-wrap">
+        <div class="draw-canvas-hud">
+          <div id="drawStatusPill" class="draw-status-pill is-neutral" role="status" aria-live="polite" aria-atomic="true">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
+          </div>
+          <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Obnovit přiblížení na 1×" disabled>1,0×</button>
+        </div>
+        <canvas id="drawCanvas" width="1600" height="900"></canvas>
+      </div>
       <div class="draw-controls">
-        <button id="clearTrackBtn" class="btn btn-secondary">Vymazat</button>
-        <button id="cancelDrawBtn" class="btn btn-secondary">Zpět do lobby</button>
-        <button id="saveTrackBtn" class="btn btn-green">Uložit trať</button>
+        <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
+        <button id="clearTrackBtn" type="button" class="btn btn-secondary" disabled>Vymazat</button>
+        <button id="cancelDrawBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
+        <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Uložit trať</button>
       </div>
     </div>
   </section>
@@ -471,7 +538,7 @@
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
     <div class="hud-top">
       <div class="hud-bar">
-        <span id="hudPos">P1/2</span>
+        <span id="hudPos">P1/1</span>
         <span class="hud-sep" aria-hidden="true"></span>
         <span id="hudLap">Kolo 1/3</span>
         <span class="hud-sep" aria-hidden="true"></span>
@@ -483,9 +550,11 @@
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
+        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <div class="hud-alerts">
         <div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="hudWrongWay" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">ŠPATNÝ SMĚR</div>
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
         <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať: 0.0 s</div>
         <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
@@ -512,8 +581,9 @@
           <stop offset="0%" stop-color="rgba(255,255,255,0.88)"/><stop offset="55%" stop-color="rgba(226,232,240,0.48)"/><stop offset="100%" stop-color="rgba(148,163,184,0.28)"/>
         </radialGradient>
       </defs>
-      <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="15"/>
-      <circle cx="80" cy="80" r="70" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="#090d16" stroke-width="18"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="14"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="#e2e8f0" stroke-width="2.5"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
@@ -690,19 +760,34 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
+        if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
+        if (name === 'join' || name === 'lobby' || name === 'finish') {
+          serverState = null;
+        }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
+          if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
+          if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
+          if (hudWrongWay) hudWrongWay.style.display = 'none';
           camLookX = 0; camLookY = 0; camTrackedCarId = null;
         } else if (typeof stopSoundPresetPreview === 'function') {
           stopSoundPresetPreview();
+        }
+        if (name !== 'draw') {
+          if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
+          if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
         }
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
+        } else if (name === 'draw') {
+          if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
+          if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
+          if (typeof startDrawPulseLoop === 'function') startDrawPulseLoop();
         } else if (name === 'race') {
           ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
@@ -711,6 +796,7 @@
         } else if (name === 'finish') {
           screens.finish.scrollTop = 0;
         }
+        syncClientLoops();
         const activeScreen = screens[name];
         if (!activeScreen) return;
         const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
@@ -719,10 +805,74 @@
         if (target) target.focus();
       }
 
+      const SESSION_TOKEN_KEY = 'f1_session_token';
+      const DRAW_DRAFT_KEY = 'f1_draw_draft';
+      const MAX_TRACK_RAW_POINTS = 5000;
+      const MAX_RECONNECT_ATTEMPTS = 16;
+      function saveSessionToken(tok) {
+        sessionToken = tok || null;
+        try {
+          if (sessionToken) sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
+          else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        } catch {}
+      }
+      function loadSessionToken() {
+        try {
+          const v = sessionStorage.getItem(SESSION_TOKEN_KEY);
+          return typeof v === 'string' && v.length > 0 ? v : null;
+        } catch { return null; }
+      }
+      function clearSessionToken() {
+        sessionToken = null;
+        try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
+      }
+      function saveDrawDraft() {
+        try {
+          if (!Array.isArray(rawDrawPoints) || rawDrawPoints.length === 0) {
+            sessionStorage.removeItem(DRAW_DRAFT_KEY);
+            return;
+          }
+          const capped = rawDrawPoints.slice(0, MAX_TRACK_RAW_POINTS).map(p => ({
+            x: Math.round(p.x * 10) / 10,
+            y: Math.round(p.y * 10) / 10
+          }));
+          sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
+            mapSize: lobbyState.mapSize || 'standard',
+            points: capped
+          }));
+        } catch {}
+      }
+      function loadDrawDraft() {
+        try {
+          const raw = sessionStorage.getItem(DRAW_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          const expectedMap = lobbyState.mapSize || 'standard';
+          if (!parsed || parsed.mapSize !== expectedMap || !Array.isArray(parsed.points)) return null;
+          const pts = [];
+          const limit = Math.min(parsed.points.length, MAX_TRACK_RAW_POINTS);
+          for (let i = 0; i < limit; i++) {
+            const p = parsed.points[i];
+            if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push({ x: p.x, y: p.y });
+          }
+          return pts.length > 0 ? pts : null;
+        } catch { return null; }
+      }
+      function clearDrawDraft() {
+        try { sessionStorage.removeItem(DRAW_DRAFT_KEY); } catch {}
+      }
+      function restoreDrawDraftIfNeeded() {
+        if (rawDrawPoints.length === 0) {
+          const draft = loadDrawDraft();
+          if (draft) rawDrawPoints = draft;
+        }
+      }
+
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = null;
-      let reconnectTimer = null, reconnectAttempts = 0;
+      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+      let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
+      let hudExitArmed = false, hudExitTimer = null;
       let trackData = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -730,6 +880,18 @@
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
       let rawDrawPoints = [], isDrawingTrack = false;
+      let drawPointerId = null, pendingDraw = null;
+      const drawActivePointers = new Map();
+      let isPinchingDraw = false, drawPinchStart = null;
+      let drawZoom = 1, drawPanX = 0, drawPanY = 0;
+      const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3;
+      const DRAW_SNAP_RADIUS = 68;
+      const DRAW_UNDO_MAX = 25;
+      const DRAW_TRACK_N = 360, DRAW_MIN_TRACK_LENGTH = 700, DRAW_MIN_SELF_DIST = 96, DRAW_MIN_SELF_DIST_SQ = DRAW_MIN_SELF_DIST * DRAW_MIN_SELF_DIST, DRAW_MAX_RAW_POINTS = 5000;
+      let drawUndoStack = [];
+      let clearConfirmPending = false, clearConfirmTimer = null;
+      let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
+      let drawPulseRaf = 0;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
       const CAM_NORMAL_TOP_KMH = 376 * 0.4;
@@ -774,6 +936,8 @@
         }
       }
 
+      let lastFrameTime = performance.now(), skidFrameCounter = 0;
+      let renderRafId = null, inputTimerId = null;
       let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
@@ -799,9 +963,9 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudLapToast = $('hudLapToast');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hudExitBtn = $('hudExitBtn');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -1087,7 +1251,32 @@
         return data;
       }
 
+      const GUEST_PREFS_KEY = 'f1DrivingGuestPrefsV11';
+
+      function readLocalPrefs() {
+        try {
+          const raw = localStorage.getItem(GUEST_PREFS_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function writeLocalPrefs() {
+        const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+        try {
+          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
+            display_name,
+            car_model: myCarModel,
+            sound_preset: soundPreset
+          }));
+        } catch {}
+      }
+
       async function saveProfilePrefs() {
+        writeLocalPrefs();
         if (!authToken || !appConfig.authEnabled) return;
         try {
           await apiFetch('/api/profile', {
@@ -1098,6 +1287,19 @@
       }
 
       async function initConfigAndAuth() {
+        const localPrefs = readLocalPrefs();
+        if (localPrefs) {
+          if (typeof localPrefs.display_name === 'string' && localPrefs.display_name.trim()) {
+            playerNameInput.value = localPrefs.display_name.trim().slice(0, 20);
+          }
+          if (typeof localPrefs.car_model === 'string' && CAR_MODEL_BY_ID[localPrefs.car_model]) {
+            myCarModel = localPrefs.car_model;
+          }
+          if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESETS[localPrefs.sound_preset]) {
+            soundPreset = localPrefs.sound_preset;
+          }
+        }
+        applySoundPreset();
         stripAuthHash();
         try { appConfig = await apiFetch('/api/config'); } catch {}
         const callbackStatus = await handleOAuthCallback();
@@ -1118,6 +1320,51 @@
         }
         updateAuthUI();
         applySoundPreset();
+      }
+
+      const LOBBY_PHASE_LABELS = {
+        lobby: 'Lobby',
+        countdown: 'Start závodu',
+        race: 'Probíhá závod',
+        qualPause: 'Po kvalifikaci',
+        finish: 'Výsledky závodu'
+      };
+
+      function formatLobbyStatus(status) {
+        if (!status || typeof status !== 'object') return null;
+        const maxPlayers = Number.isFinite(status.maxPlayers) && status.maxPlayers > 0 ? status.maxPlayers : 8;
+        const humanCount = Number.isFinite(status.humanCount) && status.humanCount >= 0 ? status.humanCount : 0;
+        const totalPlayers = Number.isFinite(status.totalPlayers) && status.totalPlayers >= humanCount ? status.totalPlayers : humanCount;
+        const botCount = Math.max(0, totalPlayers - humanCount);
+        const phase = typeof status.phase === 'string' ? status.phase : 'lobby';
+        const phaseLabel = LOBBY_PHASE_LABELS[phase] || 'Lobby';
+        const canJoin = Boolean(status.canJoin);
+        const countLabel = botCount > 0
+          ? `${humanCount}/${maxPlayers} hráčů (+${botCount} AI)`
+          : `${humanCount}/${maxPlayers} hráčů`;
+        const availLabel = canJoin
+          ? 'Volno k připojení'
+          : (phase === 'lobby' ? 'Lobby je plná' : 'Připojení po dojezdu');
+        const stateClass = canJoin ? '' : (phase === 'lobby' ? 'is-full' : 'is-busy');
+        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
+      }
+
+      async function loadLobbyStatus() {
+        const pill = $('lobbyStatusPill');
+        if (!pill) return;
+        try {
+          const res = await fetch('/api/lobby-status', { cache: 'no-store' });
+          if (!res.ok) return;
+          const data = await res.json();
+          const formatted = formatLobbyStatus(data);
+          if (!formatted) return;
+          const dot = mkEl('span', 'lobby-status-dot');
+          dot.setAttribute('aria-hidden', 'true');
+          pill.classList.remove('is-busy', 'is-full');
+          if (formatted.stateClass) pill.classList.add(formatted.stateClass);
+          pill.replaceChildren(dot, mkEl('span', '', formatted.text));
+          pill.hidden = false;
+        } catch {}
       }
 
       $('googleLoginBtn').addEventListener('click', async () => {
@@ -1388,7 +1635,6 @@
         const svg = document.createElementNS(NS, 'svg');
         const label = `QR kód pro připojení do lobby: ${text}`;
         svg.setAttribute('viewBox', `0 0 ${size + 2} ${size + 2}`);
-        svg.setAttribute('width', '200'); svg.setAttribute('height', '200');
         svg.setAttribute('role', 'img');
         svg.setAttribute('aria-label', label);
         const titleEl = document.createElementNS(NS, 'title');
@@ -1709,57 +1955,179 @@
         autoGasBtn.blur();
       });
 
+      function resetHudExitConfirm() {
+        hudExitArmed = false;
+        clearTimeout(hudExitTimer);
+        hudExitTimer = null;
+        if (hudExitBtn) {
+          hudExitBtn.textContent = isHost ? 'Lobby' : 'Odejít';
+          hudExitBtn.classList.remove('confirming');
+          hudExitBtn.setAttribute('aria-label', isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu');
+        }
+      }
+      hudExitBtn.addEventListener('click', () => {
+        if (!hudExitArmed) {
+          hudExitArmed = true;
+          hudExitBtn.textContent = 'Potvrdit?';
+          hudExitBtn.classList.add('confirming');
+          hudExitBtn.setAttribute('aria-label', isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu');
+          clearTimeout(hudExitTimer);
+          hudExitTimer = setTimeout(() => resetHudExitConfirm(), 3000);
+          return;
+        }
+        resetHudExitConfirm();
+        if (isHost) {
+          sendMsg({ type: 'toLobby' });
+        } else {
+          intentionalLeave = true;
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+          reconnectAttempts = 0;
+          sendMsg({ type: 'leave' });
+          sessionToken = null;
+          myId = null;
+          isHost = false;
+          lobbyState.biome = null;
+          raceMeta.biome = null;
+          knownCars.clear();
+          lastStateQual = null;
+          serverState = null;
+          renderCars.clear();
+          updateEngineSound(0, false, false);
+          updateRainSound('sunny', false);
+          $('hudReconnect').style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
+          const sockToClose = ws;
+          ws = null;
+          if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
+            sockToClose.close(1000, 'Player left');
+          }
+          showBannerError(joinError, '');
+          showScreen('join');
+        }
+      });
+
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+      function isInSessionScreen() {
+        return screens.lobby.classList.contains('active')
+          || screens.draw.classList.contains('active')
+          || screens.race.classList.contains('active')
+          || screens.finish.classList.contains('active');
+      }
+      function setReconnectStatusVisible(visible) {
+        const reconnectEl = $('hudReconnect');
+        const bannerEl = $('reconnectBanner');
+        if (visible) {
+          if (screens.race.classList.contains('active')) {
+            if (bannerEl) bannerEl.style.display = 'none';
+            reconnectEl.style.display = 'block';
+            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
+          } else {
+            reconnectEl.style.display = 'none';
+            if (bannerEl) bannerEl.style.display = 'block';
+          }
+        } else {
+          reconnectEl.style.display = 'none';
+          if (bannerEl) bannerEl.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
+        }
+      }
+      function resetSessionToJoin(errorMsg) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        pendingTrackSave = false;
+        const oldWs = ws;
+        ws = null;
+        myId = null; isHost = false;
+        clearSessionToken();
+        lobbyState.biome = null; raceMeta.biome = null;
+        knownCars.clear(); lastStateQual = null;
+        setReconnectStatusVisible(false);
+        updateEngineSound(0, false, false); updateRainSound('sunny', false);
+        if (oldWs && (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING)) {
+          try { oldWs.close(); } catch {}
+        }
+        showScreen('join');
+        if (errorMsg) showBannerError(joinError, errorMsg);
+      }
       function openSocket(isReconnect) {
+        if (!isReconnect) intentionalLeave = false;
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
         const sock = new WebSocket(url);
         ws = sock;
         sock.addEventListener('open', () => {
+          if (ws !== sock) { try { sock.close(); } catch {} return; }
           reconnectAttempts = 0;
-          $('hudReconnect').style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudReconnect' });
+          if (!isReconnect) setReconnectStatusVisible(false);
+          else {
+            $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
+          }
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
             const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
             sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
           }
+          syncClientLoops();
         });
-        sock.addEventListener('message', (ev) => { try { handleServerMessage(JSON.parse(ev.data)); } catch {} });
-        sock.addEventListener('close', () => {
+        sock.addEventListener('message', (ev) => {
           if (ws !== sock) return;
-          const inRace = screens.race.classList.contains('active') && sessionToken && myId !== null;
-          if (inRace && reconnectAttempts < 10) {
+          try { handleServerMessage(JSON.parse(ev.data)); } catch {}
+        });
+        sock.addEventListener('close', () => {
+          if (ws !== sock || intentionalLeave) return;
+          syncClientLoops();
+          const canReconnect = isInSessionScreen() && Boolean(sessionToken);
+          if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
-            const reconnectEl = $('hudReconnect');
-            reconnectEl.style.display = 'block';
-            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
+            setReconnectStatusVisible(true);
             clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(() => openSocket(true), 1200);
-          } else if (myId !== null) {
-            myId = null; sessionToken = null;
-            lobbyState.biome = null; raceMeta.biome = null;
-            knownCars.clear(); lastStateQual = null;
-            $('hudReconnect').style.display = 'none';
-            updateEngineSound(0, false, false); updateRainSound('sunny', false);
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-            showScreen('join');
-            showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
+            const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              if (sessionToken && isInSessionScreen()) openSocket(true);
+            }, delayMs);
+          } else if (myId !== null || sessionToken) {
+            resetSessionToJoin('Spojení se serverem bylo ukončeno.');
           }
         });
         sock.addEventListener('error', () => {
-          if (!screens.race.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          if (ws !== sock) return;
+          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
         });
       }
+      function recoverConnectionIfNeeded() {
+        if (!sessionToken) return;
+        if (!isInSessionScreen() && myId === null) return;
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        setReconnectStatusVisible(true);
+        openSocket(true);
+      }
+      window.addEventListener('pageshow', recoverConnectionIfNeeded);
+      window.addEventListener('online', recoverConnectionIfNeeded);
       function connectAndJoin() {
         showBannerError(joinError, '');
         clearTimeout(reconnectTimer);
-        if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        clearSessionToken();
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          const oldWs = ws;
+          ws = null;
+          try { oldWs.close(); } catch {}
+        }
         saveProfilePrefs();
         openSocket(false);
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
+      playerNameInput.addEventListener('input', writeLocalPrefs);
+      playerNameInput.addEventListener('change', writeLocalPrefs);
       playerNameInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { ensureAudio(); connectAndJoin(); }
       });
@@ -1823,6 +2191,7 @@
           exploded: Boolean(flags & 4),
           off: Boolean(flags & 8),
           slip: Boolean(flags & 16),
+          wrongWay: Boolean(flags & 32),
           speedKmh: entry[8],
           rank: entry[9],
           offSecondsLap: entry.length > 10 ? entry[10] : 0
@@ -1833,10 +2202,20 @@
         if (msg.type === 'welcome') {
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
-          if (msg.sessionToken) sessionToken = msg.sessionToken;
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setReconnectStatusVisible(false);
           updateLobbyUI();
           if (screens.join.classList.contains('active')) showScreen('lobby');
+          else if (screens.draw.classList.contains('active')) {
+            restoreDrawDraftIfNeeded();
+            renderDrawCanvas();
+          }
         } else if (msg.type === 'error') {
+          const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
+          if (isExpired) {
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+            return;
+          }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
         } else if (msg.type === 'raceMeta') {
@@ -1864,10 +2243,13 @@
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
-            drawCanvas.width = WORLD_W; drawCanvas.height = WORLD_H;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
-            if (!msg.hasTrack) { trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; rawDrawPoints = []; clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null); }
-            if (screens.draw.classList.contains('active')) renderDrawCanvas();
+            if (!msg.hasTrack) {
+              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+              rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
+              clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+            }
+            if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
           }
           const me = (msg.players || []).find(p => p.id === myId);
           if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
@@ -1876,7 +2258,15 @@
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
           updateLobbyUI();
-          if (msg.phase === 'lobby' && (screens.race.classList.contains('active') || screens.finish.classList.contains('active'))) showScreen('lobby');
+          if (msg.phase === 'lobby') {
+            serverState = null;
+            if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
+              updateEngineSound(0, false, false);
+              updateRainSound('sunny', false);
+              showScreen('lobby');
+            }
+          }
+          syncClientLoops();
         } else if (msg.type === 'track') {
           trackData = msg; lobbyState.hasTrack = true;
           showBannerError(drawError, '');
@@ -1886,8 +2276,20 @@
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
-          if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          if (pendingTrackSave) {
+            pendingTrackSave = false;
+            rawDrawPoints = [];
+            clearDrawDraft();
+            if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          } else if (screens.draw.classList.contains('active')) {
+            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack) {
+              renderDrawCanvas();
+            } else {
+              showScreen('lobby', openDrawBtn);
+            }
+          }
         } else if (msg.type === 'trackError') {
+          pendingTrackSave = false;
           showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
@@ -1988,19 +2390,24 @@
             }
           }
           updateHUD();
+          syncClientLoops();
         } else if (msg.type === 'qualFinish') {
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           $('qualNote').style.display = 'block';
           renderResultsList(msg.results || [], true);
+          serverState = null;
           showScreen('finish');
+          syncClientLoops();
         } else if (msg.type === 'finish') {
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
           renderResultsList(msg.results || [], false);
+          serverState = null;
           showScreen('finish');
+          syncClientLoops();
         }
       }
 
@@ -2044,15 +2451,18 @@
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
         for (const p of list) {
-          const item = mkEl('li', 'player-item');
+          const item = mkEl('li', p.disconnected ? 'player-item player-disconnected' : 'player-item');
           const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
+          const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
+          const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
+          if (p.disconnected) modelEl.style.color = '#fbbf24';
           meta.append(
-            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (vy)' : '')),
-            mkEl('span', 'player-model', (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name)
+            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
+            modelEl
           );
           item.append(dot, meta);
-          if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOST'));
+          if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOSTITEL'));
           else if (p.isBot) {
             const b = mkEl('span', 'host-badge', 'AI');
             b.style.background = 'linear-gradient(180deg, #38bdf8, #0284c7)'; b.style.color = '#090d16';
@@ -2104,6 +2514,7 @@
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';
+        if (!hudExitArmed) resetHudExitConfirm();
       }
 
       const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
@@ -2125,6 +2536,14 @@
       let inviteStatusTimer = null;
       inviteBtn.addEventListener('click', async () => {
         const shareUrl = window.location.origin + '/';
+        if (typeof navigator.share === 'function') {
+          try {
+            await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl });
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
         let copied = false;
         try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(shareUrl); copied = true; } } catch {}
         if (!copied) {
@@ -2137,10 +2556,16 @@
         inviteStatus.textContent = copied ? 'Odkaz zkopírován!' : `Zkopíruj odkaz ručně: ${shareUrl}`;
         clearTimeout(inviteStatusTimer);
         inviteStatusTimer = setTimeout(() => { inviteStatus.textContent = ''; }, 2600);
-        if (navigator.share) { try { await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl }); } catch {} }
       });
 
-      openDrawBtn.addEventListener('click', () => { if (isHost) { showBannerError(drawError, ''); showScreen('draw'); renderDrawCanvas(); } });
+      openDrawBtn.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(drawError, '');
+          cancelClearConfirm();
+          restoreDrawDraftIfNeeded();
+          showScreen('draw');
+        }
+      });
       startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
@@ -2181,61 +2606,735 @@
         return pts;
       }
 
+      const undoTrackBtn = $('undoTrackBtn');
+      const clearTrackBtn = $('clearTrackBtn');
+      const saveTrackBtn = $('saveTrackBtn');
+      const resetZoomBtn = $('resetZoomBtn');
+      const drawStatusPill = $('drawStatusPill');
+      const drawStatusText = $('drawStatusText');
+      const orientationHint = $('orientationHint');
+      const dismissHintBtn = $('dismissHintBtn');
+
+      if (dismissHintBtn && orientationHint) {
+        dismissHintBtn.addEventListener('click', () => {
+          orientationHint.classList.add('dismissed');
+          if (screens.draw.classList.contains('active')) {
+            resizeDrawCanvas();
+            renderDrawCanvas();
+          }
+        });
+      }
+
+      function cloneDrawPoints(pts) {
+        return Array.isArray(pts) ? pts.map(p => ({ x: p.x, y: p.y })) : [];
+      }
+
+      function pushDrawUndo(pointsSnapshot) {
+        const snap = cloneDrawPoints(pointsSnapshot);
+        const top = drawUndoStack.length > 0 ? drawUndoStack[drawUndoStack.length - 1] : null;
+        if (top && top.length === 0 && snap.length === 0) return;
+        drawUndoStack.push(snap);
+        if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
+      }
+
+      function cancelClearConfirm() {
+        if (clearConfirmTimer) { clearTimeout(clearConfirmTimer); clearConfirmTimer = null; }
+        clearConfirmPending = false;
+        if (clearTrackBtn) {
+          clearTrackBtn.textContent = 'Vymazat';
+          clearTrackBtn.classList.remove('btn-confirm-danger');
+          clearTrackBtn.removeAttribute('aria-label');
+        }
+      }
+
+      function getDrawViewportMetrics() {
+        const rect = drawCanvas.getBoundingClientRect();
+        const viewW = rect.width || drawCanvas.clientWidth || 320;
+        const viewH = rect.height || drawCanvas.clientHeight || 180;
+        const baseScale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+        const scale = baseScale * drawZoom;
+        return { rect, viewW, viewH, baseScale, scale };
+      }
+
+      function clampDrawPan() {
+        const { viewW, viewH, scale } = getDrawViewportMetrics();
+        if (drawZoom <= 1.001) {
+          drawPanX = 0; drawPanY = 0;
+          return;
+        }
+        const maxPanX = Math.max(0, (WORLD_W * scale - viewW) * 0.5 + 36);
+        const maxPanY = Math.max(0, (WORLD_H * scale - viewH) * 0.5 + 36);
+        drawPanX = Math.max(-maxPanX, Math.min(maxPanX, drawPanX));
+        drawPanY = Math.max(-maxPanY, Math.min(maxPanY, drawPanY));
+      }
+
+      function updateZoomPillUI() {
+        if (!resetZoomBtn) return;
+        const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
+        const label = drawZoom.toFixed(1).replace('.', ',') + '×';
+        resetZoomBtn.textContent = zoomed ? `${label} · Reset` : label;
+        resetZoomBtn.disabled = !zoomed;
+        resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+      }
+
+      function resetDrawZoom(shouldRender = true) {
+        drawZoom = 1; drawPanX = 0; drawPanY = 0;
+        updateZoomPillUI();
+        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function resizeDrawCanvas() {
+        if (!drawCanvas) return;
+        const rect = drawCanvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(1, Math.round(rect.width * dpr));
+        const targetH = Math.max(1, Math.round(rect.height * dpr));
+        if (drawCanvas.width !== targetW || drawCanvas.height !== targetH) {
+          drawCanvas.width = targetW;
+          drawCanvas.height = targetH;
+        }
+        clampDrawPan();
+        updateZoomPillUI();
+      }
+
+      function getCanvasWorldCoords(canvas, clientX, clientY) {
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics();
+        const cx = clientX - rect.left;
+        const cy = clientY - rect.top;
+        const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
+        const wy = WORLD_H * 0.5 + (cy - viewH * 0.5 - drawPanY) / scale;
+        return {
+          x: Math.max(ROAD_HALF + 10, Math.min(WORLD_W - ROAD_HALF - 10, wx)),
+          y: Math.max(ROAD_HALF + 10, Math.min(WORLD_H - ROAD_HALF - 10, wy))
+        };
+      }
+
+      function drawDistPointToSegSq(px, py, ax, ay, bx, by) {
+        const dx = bx - ax, dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+        let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+        return ex * ex + ey * ey;
+      }
+
+      function drawOnSegment(ax, ay, bx, by, px, py) {
+        return px >= Math.min(ax, bx) - 1e-9 && px <= Math.max(ax, bx) + 1e-9 &&
+               py >= Math.min(ay, by) - 1e-9 && py <= Math.max(ay, by) + 1e-9;
+      }
+
+      function drawSegmentsIntersect(a, b, c, d) {
+        const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y, dx = d.x, dy = d.y;
+        if (Math.max(ax, bx) < Math.min(cx, dx) - 1e-9 || Math.max(cx, dx) < Math.min(ax, bx) - 1e-9 ||
+            Math.max(ay, by) < Math.min(cy, dy) - 1e-9 || Math.max(cy, dy) < Math.min(ay, by) - 1e-9) return false;
+        const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+        const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+        const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+        if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+            ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) return true;
+        return (Math.abs(d1) <= 1e-9 && drawOnSegment(cx, cy, dx, dy, ax, ay)) ||
+               (Math.abs(d2) <= 1e-9 && drawOnSegment(cx, cy, dx, dy, bx, by)) ||
+               (Math.abs(d3) <= 1e-9 && drawOnSegment(ax, ay, bx, by, cx, cy)) ||
+               (Math.abs(d4) <= 1e-9 && drawOnSegment(ax, ay, bx, by, dx, dy));
+      }
+
+      function drawResampleClosedLoop(pts, N) {
+        const M = pts.length, cumLen = new Float64Array(M + 1);
+        let totalLen = 0;
+        for (let i = 0; i < M; i++) {
+          const p1 = pts[i], p2 = pts[(i + 1) % M];
+          totalLen += Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
+          cumLen[i + 1] = totalLen;
+        }
+        if (totalLen < 1e-3) return { points: [], length: 0 };
+        const out = new Array(N);
+        let segIdx = 0;
+        for (let k = 0; k < N; k++) {
+          const target = (k * totalLen) / N;
+          while (segIdx < M - 1 && cumLen[segIdx + 1] < target) segIdx++;
+          const segStart = cumLen[segIdx], segLen = cumLen[segIdx + 1] - segStart;
+          const t = segLen > 1e-6 ? (target - segStart) / segLen : 0;
+          const p1 = pts[segIdx], p2 = pts[(segIdx + 1) % M];
+          out[k] = { x: p1.x + t * (p2.x - p1.x), y: p1.y + t * (p2.y - p1.y) };
+        }
+        return { points: out, length: totalLen };
+      }
+
+      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke) {
+        if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+          return { ok: false, empty: true, drawing: false, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        if (isOpenStroke) {
+          const M = rawPoints.length;
+          const arcAt = new Float64Array(M);
+          for (let i = 1; i < M; i++) {
+            arcAt[i] = arcAt[i - 1] + Math.hypot(rawPoints[i].x - rawPoints[i - 1].x, rawPoints[i].y - rawPoints[i - 1].y);
+          }
+          const totalLen = arcAt[M - 1];
+          const segCount = Math.max(0, M - 1);
+          const badRawSegs = new Uint8Array(segCount);
+          const minArcSep = Math.max(DRAW_MIN_SELF_DIST * 1.65, 165);
+          let crossesSelf = false, tooClose = false;
+          for (let j = 2; j < segCount; j++) {
+            const b1 = rawPoints[j], b2 = rawPoints[j + 1];
+            for (let i = 0; i < j - 1; i++) {
+              const a1 = rawPoints[i], a2 = rawPoints[i + 1];
+              if (drawSegmentsIntersect(a1, a2, b1, b2)) {
+                crossesSelf = true;
+                badRawSegs[i] = 2; badRawSegs[j] = 2;
+              } else if (arcAt[j] - arcAt[i] >= minArcSep) {
+                const dSq = Math.min(
+                  (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+                  drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+                  drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+                );
+                if (dSq < DRAW_MIN_SELF_DIST_SQ) {
+                  tooClose = true;
+                  if (badRawSegs[i] < 1) badRawSegs[i] = 1;
+                  if (badRawSegs[j] < 1) badRawSegs[j] = 1;
+                }
+              }
+            }
+          }
+          const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
+          let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
+          if (crossesSelf) reason = 'Trať kříží sama sebe';
+          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+          return {
+            ok: false, empty: false, drawing: true, length: totalLen, reason,
+            crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
+            nearStart, badRawSegs, smoothCenter: null, badSmoothSegs: null
+          };
+        }
+
+        if (rawPoints.length < 6) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: 'Příliš málo bodů (nakresli delší smyčku)', crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+        if (rawPoints.length > DRAW_MAX_RAW_POINTS) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: `Příliš mnoho bodů (max. ${DRAW_MAX_RAW_POINTS})`, crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        // Exact mirror of server.js:buildAndValidateTrackForWorld
+        const minXB = ROAD_HALF + 8, maxXB = worldW - ROAD_HALF - 8;
+        const minYB = ROAD_HALF + 8, maxYB = worldH - ROAD_HALF - 8;
+        const cleaned = [];
+        for (let i = 0; i < rawPoints.length; i++) {
+          const pt = rawPoints[i];
+          if (!pt || typeof pt.x !== 'number' || typeof pt.y !== 'number' || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+          const x = Math.max(minXB, Math.min(maxXB, pt.x)), y = Math.max(minYB, Math.min(maxYB, pt.y));
+          const prev = cleaned[cleaned.length - 1];
+          if (!prev || (x - prev.x) ** 2 + (y - prev.y) ** 2 >= 4) cleaned.push({ x, y });
+        }
+        while (cleaned.length > 3 && (cleaned[cleaned.length - 1].x - cleaned[0].x) ** 2 + (cleaned[cleaned.length - 1].y - cleaned[0].y) ** 2 < 25) {
+          cleaned.pop();
+        }
+        if (cleaned.length < 4) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: `Příliš krátká (min. ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        const resampled = drawResampleClosedLoop(cleaned, DRAW_TRACK_N);
+        if (resampled.points.length !== DRAW_TRACK_N || resampled.length < 100) {
+          return { ok: false, empty: false, drawing: false, length: resampled.length, reason: `Příliš krátká (${Math.round(resampled.length)} / ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        let sx = new Float64Array(DRAW_TRACK_N), sy = new Float64Array(DRAW_TRACK_N);
+        let nxB = new Float64Array(DRAW_TRACK_N), nyB = new Float64Array(DRAW_TRACK_N);
+        for (let i = 0; i < DRAW_TRACK_N; i++) { sx[i] = resampled.points[i].x; sy[i] = resampled.points[i].y; }
+        const loX = ROAD_HALF + 6, hiX = worldW - ROAD_HALF - 6, loY = ROAD_HALF + 6, hiY = worldH - ROAD_HALF - 6;
+        for (let pass = 0; pass < 10; pass++) {
+          for (let i = 0; i < DRAW_TRACK_N; i++) {
+            const i0 = (i + 358) % 360, i1 = (i + 359) % 360, i3 = (i + 1) % 360, i4 = (i + 2) % 360;
+            const vx = 0.1 * sx[i0] + 0.225 * sx[i1] + 0.35 * sx[i] + 0.225 * sx[i3] + 0.1 * sx[i4];
+            const vy = 0.1 * sy[i0] + 0.225 * sy[i1] + 0.35 * sy[i] + 0.225 * sy[i3] + 0.1 * sy[i4];
+            nxB[i] = vx < loX ? loX : (vx > hiX ? hiX : vx);
+            nyB[i] = vy < loY ? loY : (vy > hiY ? hiY : vy);
+          }
+          let t = sx; sx = nxB; nxB = t; t = sy; sy = nyB; nyB = t;
+        }
+
+        const smoothPts = new Array(DRAW_TRACK_N);
+        for (let i = 0; i < DRAW_TRACK_N; i++) smoothPts[i] = { x: sx[i], y: sy[i] };
+        const finalResampled = drawResampleClosedLoop(smoothPts, DRAW_TRACK_N);
+        if (finalResampled.points.length !== DRAW_TRACK_N || finalResampled.length < 1e-3) {
+          return { ok: false, empty: false, drawing: false, length: finalResampled.length, reason: `Příliš krátká (${Math.round(finalResampled.length)} / ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        const center = finalResampled.points, totalLength = finalResampled.length;
+        const arcAt = new Float64Array(DRAW_TRACK_N + 1);
+        for (let i = 0; i < DRAW_TRACK_N; i++) {
+          const p1 = center[i], p2 = center[(i + 1) % DRAW_TRACK_N];
+          arcAt[i + 1] = arcAt[i] + Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
+        }
+
+        const tooShort = totalLength < DRAW_MIN_TRACK_LENGTH;
+        let crossesSelf = false, tooClose = false;
+        const badSmoothSegs = new Uint8Array(DRAW_TRACK_N);
+        const minArcSep = Math.max(DRAW_MIN_SELF_DIST * 1.65, 165);
+        const gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
+        const head = new Int32Array(gCols * gRows).fill(-1);
+        let nodeCap = DRAW_TRACK_N * 4;
+        let nextNode = new Int32Array(nodeCap), nodeSeg = new Int16Array(nodeCap);
+        const seen = new Int16Array(DRAW_TRACK_N).fill(-1);
+        let ptr = 0;
+
+        for (let j = 0; j < DRAW_TRACK_N; j++) {
+          const b1 = center[j], b2 = center[(j + 1) % DRAW_TRACK_N];
+          const minBx = b1.x < b2.x ? b1.x : b2.x, maxBx = b1.x > b2.x ? b1.x : b2.x;
+          const minBy = b1.y < b2.y ? b1.y : b2.y, maxBy = b1.y > b2.y ? b1.y : b2.y;
+          const cx0 = Math.max(0, (minBx - DRAW_MIN_SELF_DIST) >> 7), cx1 = Math.min(gCols - 1, (maxBx + DRAW_MIN_SELF_DIST) >> 7);
+          const cy0 = Math.max(0, (minBy - DRAW_MIN_SELF_DIST) >> 7), cy1 = Math.min(gRows - 1, (maxBy + DRAW_MIN_SELF_DIST) >> 7);
+
+          for (let gy = cy0; gy <= cy1; gy++) {
+            for (let gx = cx0; gx <= cx1; gx++) {
+              for (let e = head[gy * gCols + gx]; e !== -1; e = nextNode[e]) {
+                const i = nodeSeg[e];
+                if (seen[i] === j || j - i < 2 || (i === 0 && j === DRAW_TRACK_N - 1)) continue;
+                seen[i] = j;
+                const a1 = center[i], a2 = center[(i + 1) % DRAW_TRACK_N];
+                if (drawSegmentsIntersect(a1, a2, b1, b2)) {
+                  crossesSelf = true;
+                  badSmoothSegs[i] = 2; badSmoothSegs[j] = 2;
+                }
+                const dArc = arcAt[j] - arcAt[i];
+                const loopArc = dArc <= totalLength - dArc ? dArc : totalLength - dArc;
+                if (loopArc >= minArcSep) {
+                  const dSq = Math.min(
+                    (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+                    drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+                    drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+                  );
+                  if (dSq < DRAW_MIN_SELF_DIST_SQ) {
+                    tooClose = true;
+                    if (badSmoothSegs[i] < 1) badSmoothSegs[i] = 1;
+                    if (badSmoothSegs[j] < 1) badSmoothSegs[j] = 1;
+                  }
+                }
+              }
+            }
+          }
+          for (let gy = Math.max(0, minBy >> 7); gy <= Math.min(gRows - 1, maxBy >> 7); gy++) {
+            for (let gx = Math.max(0, minBx >> 7); gx <= Math.min(gCols - 1, maxBx >> 7); gx++) {
+              const cell = gy * gCols + gx;
+              if (ptr >= nodeCap) {
+                nodeCap *= 2;
+                const nextGrown = new Int32Array(nodeCap); nextGrown.set(nextNode); nextNode = nextGrown;
+                const segGrown = new Int16Array(nodeCap); segGrown.set(nodeSeg); nodeSeg = segGrown;
+              }
+              nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
+            }
+          }
+        }
+
+        const ok = !tooShort && !crossesSelf && !tooClose;
+        let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
+        if (crossesSelf) reason = 'Trať kříží sama sebe';
+        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+        else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
+
+        return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
+      }
+
+      function syncDrawControls() {
+        if (undoTrackBtn) undoTrackBtn.disabled = drawUndoStack.length === 0;
+        if (clearTrackBtn) clearTrackBtn.disabled = rawDrawPoints.length === 0;
+        if (saveTrackBtn) {
+          saveTrackBtn.disabled = !drawValidation.ok;
+          saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+        }
+        if (drawStatusPill && drawStatusText) {
+          drawStatusText.textContent = drawValidation.reason;
+          drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+          if (drawValidation.ok) drawStatusPill.classList.add('is-valid');
+          else if (drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) drawStatusPill.classList.add('is-neutral');
+          else drawStatusPill.classList.add('is-invalid');
+        }
+        updateZoomPillUI();
+      }
+
+      function refreshDrawValidationAndUI() {
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+        syncDrawControls();
+        renderDrawCanvas();
+      }
+
+      function startDrawPulseLoop() {
+        if (prefersReducedMotion || drawPulseRaf) return;
+        const tick = () => {
+          if (!screens.draw.classList.contains('active') || prefersReducedMotion) {
+            drawPulseRaf = 0;
+            return;
+          }
+          if (rawDrawPoints.length > 0) renderDrawCanvas();
+          drawPulseRaf = requestAnimationFrame(tick);
+        };
+        drawPulseRaf = requestAnimationFrame(tick);
+      }
+
+      function stopDrawPulseLoop() {
+        if (drawPulseRaf) {
+          cancelAnimationFrame(drawPulseRaf);
+          drawPulseRaf = 0;
+        }
+      }
+
       document.querySelectorAll('.preset-track-btn').forEach(btn => {
         btn.addEventListener('click', () => {
+          cancelClearConfirm();
+          pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          saveDrawDraft();
           showBannerError(drawError, '');
-          renderDrawCanvas();
+          refreshDrawValidationAndUI();
         });
       });
 
-      // Track drawing
-      function getCanvasWorldCoords(canvas, clientX, clientY) {
-        const r = canvas.getBoundingClientRect();
-        return {
-          x: Math.max(ROAD_HALF + 10, Math.min(WORLD_W - ROAD_HALF - 10, (clientX - r.left) * (WORLD_W / r.width))),
-          y: Math.max(ROAD_HALF + 10, Math.min(WORLD_H - ROAD_HALF - 10, (clientY - r.top) * (WORLD_H / r.height)))
-        };
+      if (resetZoomBtn) {
+        resetZoomBtn.addEventListener('click', () => resetDrawZoom(true));
       }
+
+      function beginPinchZoom() {
+        const pts = Array.from(drawActivePointers.values());
+        if (pts.length < 2) return;
+        const a = pts[0], b = pts[1];
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics();
+        const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
+        const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
+        const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+        const worldMidX = WORLD_W * 0.5 + (midX - viewW * 0.5 - drawPanX) / scale;
+        const worldMidY = WORLD_H * 0.5 + (midY - viewH * 0.5 - drawPanY) / scale;
+        isPinchingDraw = true;
+        drawPinchStart = { dist, startZoom: drawZoom, worldMidX, worldMidY };
+      }
+
       drawCanvas.addEventListener('pointerdown', (e) => {
-        e.preventDefault(); drawCanvas.setPointerCapture(e.pointerId);
-        isDrawingTrack = true; rawDrawPoints = [getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY)];
-        showBannerError(drawError, ''); renderDrawCanvas();
+        e.preventDefault();
+        try { drawCanvas.setPointerCapture(e.pointerId); } catch {}
+        drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+        // If already actively drawing a real stroke, ignore extra/palm pointers completely
+        if (isDrawingTrack && drawPointerId !== null && e.pointerId !== drawPointerId && rawDrawPoints.length >= 4) {
+          return;
+        }
+
+        // Two fingers down while idle or before stroke committed -> enter pinch-zoom/pan
+        if (drawActivePointers.size === 2) {
+          if (pendingDraw) {
+            pendingDraw = null;
+            drawPointerId = null;
+          } else if (isDrawingTrack && rawDrawPoints.length < 4) {
+            // Cancel accidental 1-3pt stroke start and restore previous track
+            if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
+            else rawDrawPoints = [];
+            isDrawingTrack = false;
+            drawPointerId = null;
+            refreshDrawValidationAndUI();
+          }
+          beginPinchZoom();
+          return;
+        }
+
+        if (drawActivePointers.size > 2 || isPinchingDraw) return;
+
+        // First pointer down: stage as pendingDraw until drag threshold is crossed
+        cancelClearConfirm();
+        drawPointerId = e.pointerId;
+        pendingDraw = {
+          pointerId: e.pointerId,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY),
+          thresholdPx: rawDrawPoints.length > 0 ? 14 : 6
+        };
       });
+
       drawCanvas.addEventListener('pointermove', (e) => {
+        if (drawActivePointers.has(e.pointerId)) {
+          drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+        }
+
+        if (isPinchingDraw && drawPinchStart && drawActivePointers.size >= 2) {
+          e.preventDefault();
+          const pts = Array.from(drawActivePointers.values());
+          const a = pts[0], b = pts[1];
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics();
+          const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
+          const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
+          const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+          drawZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, drawPinchStart.startZoom * (dist / drawPinchStart.dist)));
+          const newScale = baseScale * drawZoom;
+          drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
+          drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
+          clampDrawPan();
+          updateZoomPillUI();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (e.pointerId !== drawPointerId) return;
+
+        if (pendingDraw) {
+          const moved = Math.hypot(e.clientX - pendingDraw.startClientX, e.clientY - pendingDraw.startClientY);
+          if (moved < pendingDraw.thresholdPx) return;
+          e.preventDefault();
+          pushDrawUndo(rawDrawPoints);
+          const curPt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
+          rawDrawPoints = [pendingDraw.startWorldPt];
+          if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
+            rawDrawPoints.push(curPt);
+          }
+          pendingDraw = null;
+          isDrawingTrack = true;
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          return;
+        }
+
         if (!isDrawingTrack) return;
         e.preventDefault();
+        if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
         const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
-        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) { rawDrawPoints.push(pt); renderDrawCanvas(); }
+        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
+          rawDrawPoints.push(pt);
+          refreshDrawValidationAndUI();
+        }
       });
-      const stopDrawingTrack = () => { if (isDrawingTrack) { isDrawingTrack = false; renderDrawCanvas(); } };
-      drawCanvas.addEventListener('pointerup', stopDrawingTrack);
-      drawCanvas.addEventListener('pointercancel', stopDrawingTrack);
+      const handleDrawPointerEnd = (e) => {
+        drawActivePointers.delete(e.pointerId);
+        try { if (drawCanvas.hasPointerCapture(e.pointerId)) drawCanvas.releasePointerCapture(e.pointerId); } catch {}
 
-      $('clearTrackBtn').addEventListener('click', () => { rawDrawPoints = []; showBannerError(drawError, ''); renderDrawCanvas(); });
-      $('cancelDrawBtn').addEventListener('click', () => showScreen('lobby', openDrawBtn));
-      $('saveTrackBtn').addEventListener('click', () => {
-        if (rawDrawPoints.length < 6) return showBannerError(drawError, 'Nejprve nakresli trať nebo vyber některý z F1 okruhů.');
+        if (isPinchingDraw) {
+          if (drawActivePointers.size < 2) {
+            isPinchingDraw = false;
+            drawPinchStart = null;
+          }
+          return;
+        }
+
+        if (e.pointerId !== drawPointerId) return;
+
+        if (pendingDraw) {
+          pendingDraw = null;
+          drawPointerId = null;
+          return;
+        }
+
+        if (isDrawingTrack) {
+          isDrawingTrack = false;
+          drawPointerId = null;
+          if (rawDrawPoints.length >= 6) {
+            const first = rawDrawPoints[0];
+            const last = rawDrawPoints[rawDrawPoints.length - 1];
+            if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
+              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+            }
+          }
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+        }
+      };
+      drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
+      drawCanvas.addEventListener('pointercancel', handleDrawPointerEnd);
+
+      drawCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
+        const wy = WORLD_H * 0.5 + (cy - viewH * 0.5 - drawPanY) / scale;
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        drawZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, drawZoom * factor));
+        const newScale = baseScale * drawZoom;
+        drawPanX = cx - viewW * 0.5 - (wx - WORLD_W * 0.5) * newScale;
+        drawPanY = cy - viewH * 0.5 - (wy - WORLD_H * 0.5) * newScale;
+        clampDrawPan();
+        updateZoomPillUI();
+        renderDrawCanvas();
+      }, { passive: false });
+
+      if (undoTrackBtn) {
+        undoTrackBtn.addEventListener('click', () => {
+          if (drawUndoStack.length === 0) return;
+          cancelClearConfirm();
+          rawDrawPoints = drawUndoStack.pop();
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          saveDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+        });
+      }
+
+      clearTrackBtn.addEventListener('click', () => {
+        if (rawDrawPoints.length === 0) return;
+        if (!clearConfirmPending) {
+          clearConfirmPending = true;
+          clearTrackBtn.textContent = 'Potvrdit?';
+          clearTrackBtn.classList.add('btn-confirm-danger');
+          clearTrackBtn.setAttribute('aria-label', 'Potvrdit vymazání tratě');
+          clearConfirmTimer = setTimeout(() => cancelClearConfirm(), 3500);
+          return;
+        }
+        cancelClearConfirm();
+        pushDrawUndo(rawDrawPoints);
+        rawDrawPoints = [];
+        isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+        clearDrawDraft();
+        showBannerError(drawError, '');
+        refreshDrawValidationAndUI();
+      });
+
+      $('cancelDrawBtn').addEventListener('click', () => {
+        cancelClearConfirm();
+        showScreen('lobby', openDrawBtn);
+      });
+
+      saveTrackBtn.addEventListener('click', () => {
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
+        syncDrawControls();
+        if (!drawValidation.ok) {
+          return showBannerError(drawError, drawValidation.reason || 'Nejprve nakresli platnou trať nebo vyber některý z F1 okruhů.');
+        }
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          recoverConnectionIfNeeded();
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+        }
+        pendingTrackSave = true;
         sendMsg({ type: 'draw', raw: rawDrawPoints });
       });
 
       function renderDrawCanvas() {
         const ctx = drawCanvas.getContext('2d');
-        ctx.fillStyle = '#183a21'; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-        ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 2;
+        const { viewW, viewH, scale } = getDrawViewportMetrics();
+        const dpr = drawCanvas.width / Math.max(1, viewW);
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Background turf
+        ctx.fillStyle = '#163a1e';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Apply world-to-viewport zoom & pan transform
+        ctx.translate(viewW * 0.5 + drawPanX, viewH * 0.5 + drawPanY);
+        ctx.scale(scale, scale);
+        ctx.translate(-WORLD_W * 0.5, -WORLD_H * 0.5);
+
+        // World playable bounds
+        ctx.fillStyle = '#183f22';
+        ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = Math.max(2, 2 / scale);
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
-        if (rawDrawPoints.length === 0 && bakedWorldCanvas) { ctx.drawImage(bakedWorldCanvas, 0, 0); return; }
-        if (rawDrawPoints.length > 1) {
-          ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-          ctx.strokeStyle = '#262b33'; ctx.lineWidth = ROAD_HALF * 2;
-          ctx.beginPath(); ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
-          for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
-          if (!isDrawingTrack && rawDrawPoints.length > 3) ctx.closePath();
-          ctx.stroke();
-          ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 4; ctx.setLineDash([14, 10]); ctx.stroke();
+
+        if (rawDrawPoints.length === 0 && bakedWorldCanvas) {
+          ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
           ctx.restore();
-          ctx.fillStyle = '#e11d2e'; ctx.beginPath(); ctx.arc(rawDrawPoints[0].x, rawDrawPoints[0].y, 12, 0, TAU); ctx.fill();
+          return;
         }
+
+        if (rawDrawPoints.length > 0) {
+          if (rawDrawPoints.length > 1) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#262d38';
+            ctx.lineWidth = ROAD_HALF * 2;
+            ctx.beginPath();
+            ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
+            for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
+            if (!isDrawingTrack && rawDrawPoints.length > 3) ctx.closePath();
+            ctx.stroke();
+
+            // Centerline (amber-red if short completed track, golden yellow otherwise)
+            const shortOnly = !isDrawingTrack && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
+            ctx.strokeStyle = shortOnly ? '#f87171' : '#eab308';
+            ctx.lineWidth = Math.max(4, 3.2 / scale);
+            ctx.setLineDash([16, 12]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Highlight crossing / overlapping segments in vivid red
+            if (!isDrawingTrack && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
+              const pts = drawValidation.smoothCenter;
+              const bad = drawValidation.badSmoothSegs;
+              const N = pts.length;
+              ctx.beginPath();
+              let hasBad = false;
+              for (let i = 0; i < N; i++) {
+                if (bad[i] > 0) {
+                  const p1 = pts[i], p2 = pts[(i + 1) % N];
+                  ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+                  hasBad = true;
+                }
+              }
+              if (hasBad) {
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.lineWidth = ROAD_HALF * 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#f87171';
+                ctx.lineWidth = Math.max(8, 6 / scale);
+                ctx.stroke();
+              }
+            } else if (isDrawingTrack && drawValidation.badRawSegs) {
+              const bad = drawValidation.badRawSegs;
+              ctx.beginPath();
+              let hasBad = false;
+              for (let i = 0; i < bad.length; i++) {
+                if (bad[i] > 0) {
+                  const p1 = rawDrawPoints[i], p2 = rawDrawPoints[i + 1];
+                  ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+                  hasBad = true;
+                }
+              }
+              if (hasBad) {
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.lineWidth = ROAD_HALF * 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#f87171';
+                ctx.lineWidth = Math.max(8, 6 / scale);
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }
+
+          // Start dot & loop-closure snap ring
+          const p0 = rawDrawPoints[0];
+          const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+          if (isDrawingTrack) {
+            const snapReady = Boolean(drawValidation.nearStart);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(p0.x, p0.y, DRAW_SNAP_RADIUS, 0, TAU);
+            ctx.fillStyle = snapReady ? 'rgba(34, 197, 94, 0.24)' : 'rgba(248, 113, 113, 0.12)';
+            ctx.fill();
+            ctx.strokeStyle = snapReady ? '#22c55e' : `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`;
+            ctx.lineWidth = Math.max(4, 3 / scale);
+            ctx.setLineDash([12, 8]);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            const ringR = 24 + pulse * 14;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(p0.x, p0.y, ringR, 0, TAU);
+            ctx.strokeStyle = `rgba(248, 113, 113, ${0.85 - pulse * 0.5})`;
+            ctx.lineWidth = Math.max(4, 2.5 / scale);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, 13, 0, TAU);
+          ctx.fill();
+        }
+
+        ctx.restore();
       }
 
       function getTurfPatternTile() {
@@ -2763,22 +3862,71 @@
           handleAudioLifecycle(true);
         } else {
           handleAudioLifecycle(false);
+          recoverConnectionIfNeeded();
         }
+        syncClientLoops();
       });
       window.addEventListener('pagehide', () => {
         clearDrivingInputs();
         handleAudioLifecycle(true);
       });
 
-      setInterval(() => {
-        if (!serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+      function sendInputTick() {
+        if (!screens.race.classList.contains('active') || !serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
         const now = performance.now();
         const changed = lastSentHeading === null || Math.abs(steeringHeading - lastSentHeading) > 0.008 || gasPressed !== lastSentGas;
         if (changed || now - lastInputSentAt > 250) {
           lastSentHeading = steeringHeading; lastSentGas = gasPressed; lastInputSentAt = now;
           sendMsg({ type: 'input', heading: steeringHeading, gas: gasPressed });
         }
-      }, 1000 / 30);
+      }
+
+      function startRenderLoop() {
+        if (renderRafId !== null) return;
+        lastFrameTime = performance.now();
+        lastFrameFps = 0;
+        renderRafId = requestAnimationFrame(renderLoop);
+      }
+
+      function stopRenderLoop() {
+        if (renderRafId !== null) {
+          cancelAnimationFrame(renderRafId);
+          renderRafId = null;
+        }
+      }
+
+      function startInputLoop() {
+        if (inputTimerId !== null) return;
+        lastSentHeading = null;
+        lastSentGas = null;
+        lastInputSentAt = 0;
+        sendInputTick();
+        inputTimerId = setInterval(sendInputTick, 1000 / 30);
+      }
+
+      function stopInputLoop() {
+        if (inputTimerId !== null) {
+          clearInterval(inputTimerId);
+          inputTimerId = null;
+        }
+      }
+
+      function syncClientLoops() {
+        const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
+        if (raceActive && !document.hidden) {
+          startRenderLoop();
+        } else {
+          stopRenderLoop();
+        }
+        const phaseActive = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+        const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
+        if (raceActive && phaseActive && wsOpen) {
+          startInputLoop();
+        } else {
+          stopInputLoop();
+        }
+      }
 
       let lastLeaderboardSnapshot = null;
       function updateLeaderboard() {
@@ -2799,7 +3947,7 @@
         for (const car of sorted) {
           const row = mkEl('li', 'lb-row'), dot = mkColorDot('lb-dot', car.color || '#fff');
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
-          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (vy)' : ''} · ${status}`;
+          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''} · ${status}`;
           if (car.id === myId) row.style.fontWeight = '900';
           row.append(dot, mkEl('span', '', lbText));
           rows.push(row);
@@ -2816,9 +3964,11 @@
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
-        hudPos.textContent = `P${myCar.rank}/${Math.max(2, cars.length)}`;
+        hudPos.textContent = cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`;
         const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+        const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
         const hudQualEl = $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
         hudQualEl.style.display = showQual ? 'block' : 'none';
@@ -2883,8 +4033,8 @@
           }
           announceStatus('', 'polite', { key: 'startLights' });
           countdownBanner.style.display = 'block';
-          if (countdownBanner.textContent !== 'GO!') countdownBanner.textContent = 'GO!';
-          announceStatus('GO!', 'polite', { key: 'countdownBanner' });
+          if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
+          announceStatus('START!', 'polite', { key: 'countdownBanner' });
         } else {
           startLightsEl.style.display = 'none';
           if (lastStartLightsOn !== 0) {
@@ -3348,8 +4498,48 @@
         ctx.restore();
       }
 
-      function resizeRaceCanvas() { raceCanvas.width = window.innerWidth; raceCanvas.height = window.innerHeight; }
-      window.addEventListener('resize', () => { if (screens.race.classList.contains('active')) resizeRaceCanvas(); });
+      const RACE_CANVAS_MAX_DPR = 2;
+      let raceCanvasCssW = 0, raceCanvasCssH = 0, raceCanvasDpr = 1;
+
+      function computeRaceCanvasMetrics(visualViewport, innerWidth, innerHeight, devicePixelRatio) {
+        const cssW = (visualViewport && Number.isFinite(visualViewport.width) && visualViewport.width > 0)
+          ? visualViewport.width
+          : innerWidth;
+        const cssH = (visualViewport && Number.isFinite(visualViewport.height) && visualViewport.height > 0)
+          ? visualViewport.height
+          : innerHeight;
+        const rawDpr = Number(devicePixelRatio);
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, RACE_CANVAS_MAX_DPR) : 1;
+        const pixelW = Math.round(cssW * dpr);
+        const pixelH = Math.round(cssH * dpr);
+        if (!Number.isFinite(pixelW) || !Number.isFinite(pixelH) || pixelW <= 0 || pixelH <= 0) return null;
+        return { cssW, cssH, dpr, pixelW, pixelH };
+      }
+
+      function resizeRaceCanvas() {
+        const metrics = computeRaceCanvasMetrics(
+          window.visualViewport,
+          window.innerWidth,
+          window.innerHeight,
+          window.devicePixelRatio
+        );
+        if (!metrics) return;
+        raceCanvasCssW = metrics.cssW;
+        raceCanvasCssH = metrics.cssH;
+        raceCanvasDpr = metrics.dpr;
+        if (raceCanvas.width !== metrics.pixelW) raceCanvas.width = metrics.pixelW;
+        if (raceCanvas.height !== metrics.pixelH) raceCanvas.height = metrics.pixelH;
+      }
+
+      function handleRaceViewportResize() {
+        if (screens.race.classList.contains('active')) resizeRaceCanvas();
+        if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
+      }
+      window.addEventListener('resize', handleRaceViewportResize);
+      window.addEventListener('orientationchange', handleRaceViewportResize);
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', handleRaceViewportResize);
+      }
 
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist) {
         const isPortrait = ch > cw;
@@ -3404,9 +4594,10 @@
         return out;
       }
 
-      let lastFrameTime = performance.now(), skidFrameCounter = 0;
       function renderLoop(now) {
-        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        renderRafId = null;
+        if (!screens.race.classList.contains('active') || document.hidden) return;
+        const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
         lastFrameTime = now;
         const instFps = dt > 0 ? 1 / dt : 0;
         lastFrameFps = lastFrameFps === 0 ? instFps : lastFrameFps * 0.9 + instFps * 0.1;
@@ -3415,7 +4606,13 @@
         if (keysDown.right) { steeringHeading = normalizeAngle(steeringHeading + 3.2 * dt); updateWheelVisual(); }
 
         if (screens.race.classList.contains('active') && trackData) {
-          const ctx = raceCanvas.getContext('2d'), cw = raceCanvas.width, ch = raceCanvas.height;
+          if (raceCanvasCssW <= 0 || raceCanvasCssH <= 0) resizeRaceCanvas();
+          const dpr = raceCanvasDpr || 1;
+          const cw = raceCanvasCssW || (raceCanvas.width / dpr);
+          const ch = raceCanvasCssH || (raceCanvas.height / dpr);
+          if (cw <= 0 || ch <= 0) { requestAnimationFrame(renderLoop); return; }
+          const ctx = raceCanvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
 
@@ -3439,7 +4636,7 @@
               rc.name = sc.name; rc.color = sc.color; rc.carModel = sc.carModel; rc.steer = sc.steer || 0; rc.slip = Boolean(sc.slip);
               rc.lap = sc.lap; rc.lapTime = sc.lapTime;
               rc.finished = sc.finished; rc.eliminated = sc.eliminated; rc.exploded = sc.exploded;
-              rc.off = sc.off; rc.offSecondsLap = sc.offSecondsLap; rc.speedKmh = sc.speedKmh; rc.rank = sc.rank;
+              rc.off = sc.off; rc.offSecondsLap = sc.offSecondsLap; rc.speedKmh = sc.speedKmh; rc.rank = sc.rank; rc.wrongWay = Boolean(sc.wrongWay);
             }
             for (const existingId of renderCars.keys()) if (!snapB.cars.has(existingId)) renderCars.delete(existingId);
           }
@@ -3591,9 +4788,10 @@
             if (showFpsDebug) $('hudDebug').textContent = `${Math.round(lastFrameFps)} FPS · ${statesPerSecond} stavů/s`;
           }
         }
-        requestAnimationFrame(renderLoop);
+        if (screens.race.classList.contains('active') && !document.hidden) {
+          renderRafId = requestAnimationFrame(renderLoop);
+        }
       }
-      requestAnimationFrame(renderLoop);
 
       function renderResultsList(results, isQual) {
         resultsList.replaceChildren();
@@ -3627,6 +4825,7 @@
       }
 
       initConfigAndAuth();
+      loadLobbyStatus();
     })();
   </script>
 </body>
