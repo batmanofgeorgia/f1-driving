@@ -59,8 +59,8 @@ function makeMockSocket(engine, autoOpen = true) {
   return ws;
 }
 
-// PROP-01 (v2): Flat vs public/ layout & anti-cache HTTP headers + compression parity
-test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store and brotli/gzip parity', async () => {
+// PROP-01 (v2): Flat vs public/ layout & conditional HTML caching (no-cache + encoding-specific ETag/304) + compression parity
+test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-cache, encoding-specific ETag/304, and brotli/gzip parity', async () => {
   const rng = makeRng(101);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-layout-'));
   fs.mkdirSync(path.join(tmpDir, 'public'));
@@ -70,29 +70,59 @@ test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store a
   const appMain = srv.createAppServer();
   const appPublicOnly = srv.createAppServer([path.join(tmpDir, 'index.html'), pubHtml]);
   const appMissing = srv.createAppServer([path.join(tmpDir, 'nope.html')]);
-  const dispatch = (app, url, ae) => new Promise((resolve) => {
+  const dispatch = (app, url, ae, extraHeaders = {}) => new Promise((resolve) => {
     let status = 0, headers = {};
     const fn = app.server.listeners('request')[0];
-    fn({ url, headers: ae ? { 'accept-encoding': ae } : {} }, {
+    fn({ url, headers: { ...(ae ? { 'accept-encoding': ae } : {}), ...extraHeaders } }, {
       writeHead(sc, h) { status = sc; headers = h || {}; },
       end(body) { resolve({ status, headers, body: Buffer.isBuffer(body) ? body : Buffer.from(body || '') }); }
     });
   });
 
   try {
+    const etagsByEncoding = new Map();
     for (let i = 0; i < 120; i++) {
       const q = `?v=${rng.int(1, 999999)}`;
       const route = rng.bool() ? `/${q}` : `/index.html${q}`;
       const ae = rng.pick(['', 'gzip', 'br', 'deflate, br, gzip']);
       const r = await dispatch(appMain, route, ae);
       assert.equal(r.status, 200);
-      assert.match(r.headers['Cache-Control'], /no-store/);
+      assert.equal(r.headers['Cache-Control'], 'no-cache');
+      assert.equal(r.headers.Vary, 'Accept-Encoding');
+      assert.match(r.headers.ETag, /^"[^"]+"$/);
+      const encKey = ae.includes('br') ? 'br' : ae.includes('gzip') ? 'gzip' : 'identity';
+      if (etagsByEncoding.has(encKey)) {
+        assert.equal(r.headers.ETag, etagsByEncoding.get(encKey));
+      } else {
+        etagsByEncoding.set(encKey, r.headers.ETag);
+      }
       const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
         : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
       assert.equal(decoded, INDEX_HTML);
     }
+
+    assert.equal(etagsByEncoding.size, 3);
+    assert.equal(new Set(etagsByEncoding.values()).size, 3, 'br, gzip, and identity ETags must be distinct');
+
+    for (const [encKey, ae] of [['br', 'br'], ['gzip', 'gzip'], ['identity', '']]) {
+      const tag = etagsByEncoding.get(encKey);
+      const r304 = await dispatch(appMain, '/', ae, { 'if-none-match': tag });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.ETag, tag);
+      assert.equal(r304.headers['Cache-Control'], 'no-cache');
+      assert.equal(r304.headers.Vary, 'Accept-Encoding');
+      assert.ok(r304.headers['Content-Security-Policy']);
+
+      const rMissTag = await dispatch(appMain, '/index.html', ae, { 'if-none-match': '"stale-etag"' });
+      assert.equal(rMissTag.status, 200);
+      assert.ok(rMissTag.body.length > 0);
+    }
+
     const rPub = await dispatch(appPublicOnly, '/', 'gzip');
     assert.equal(rPub.status, 200);
+    assert.equal(rPub.headers['Cache-Control'], 'no-cache');
+    assert.notEqual(rPub.headers.ETag, etagsByEncoding.get('gzip'), 'Different index.html content must produce a different ETag');
     assert.equal(zlib.gunzipSync(rPub.body).toString('utf8'), '<!doctype html><title>F1 Public Layout</title>');
 
     const rMiss = await dispatch(appMissing, '/', '');
@@ -2196,16 +2226,21 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
     const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
     const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
 
-    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+    const htmlEtags = {};
+    let expectedHtmlCsp = '';
+    for (const [route, ae, encKey] of [['/', '', 'identity'], ['/index.html', 'gzip', 'gzip'], ['/', 'br', 'br']]) {
       const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
       assert.equal(r.status, 200);
-      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assertBaseHeaders(r.headers, `${route} (${encKey})`);
       assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
-      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers['cache-control'], 'no-cache');
       assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.match(r.headers.etag, /^"[^"]+"$/, `${route} (${encKey}): strong ETag must be set`);
+      htmlEtags[encKey] = r.headers.etag;
 
       const csp = r.headers['content-security-policy'];
       assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      expectedHtmlCsp = csp;
       assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
       assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
       assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
@@ -2216,12 +2251,56 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
       const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
       assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+
+      // 304 Not Modified revalidation for exact tag, list, weak prefix, and wildcard
+      const matchingHeaders = [
+        r.headers.etag,
+        `"stale-tag", ${r.headers.etag}, "other-tag"`,
+        `W/${r.headers.etag}`,
+        '*'
+      ];
+      for (const inm of matchingHeaders) {
+        const r304 = await httpGet(`${baseUrl}${route}`, {
+          ...(ae ? { 'Accept-Encoding': ae } : {}),
+          'If-None-Match': inm
+        });
+        assert.equal(r304.status, 304, `${route} (${encKey}) If-None-Match=${inm}`);
+        assert.equal(r304.body.length, 0, `${route} (${encKey}) 304 must have empty body`);
+        assertBaseHeaders(r304.headers, `${route} (${encKey}) 304`);
+        assert.equal(r304.headers.etag, r.headers.etag);
+        assert.equal(r304.headers['cache-control'], 'no-cache');
+        assert.equal(r304.headers.vary, 'Accept-Encoding');
+        assert.equal(r304.headers['content-security-policy'], csp);
+      }
+
+      // Stale If-None-Match returns 200 OK with full payload
+      const rStale = await httpGet(`${baseUrl}${route}`, {
+        ...(ae ? { 'Accept-Encoding': ae } : {}),
+        'If-None-Match': '"stale-nonmatching-etag"'
+      });
+      assert.equal(rStale.status, 200);
+      assert.equal(rStale.headers.etag, r.headers.etag);
+      assert.ok(rStale.body.length > 0);
     }
 
-    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    assert.equal(new Set(Object.values(htmlEtags)).size, 3, 'HTML ETags must differ across identity, gzip, and br');
+
+    // Wrong-encoding If-None-Match (sending gzip ETag with Accept-Encoding: br) must return 200 OK
+    const rWrongEnc = await httpGet(`${baseUrl}/`, {
+      'Accept-Encoding': 'br',
+      'If-None-Match': htmlEtags.gzip
+    });
+    assert.equal(rWrongEnc.status, 200);
+    assert.equal(rWrongEnc.headers.etag, htmlEtags.br);
+    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML);
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled and invalidates ETag
     const rSbHtml = await httpGet(`${sbBaseUrl}/`);
     assert.equal(rSbHtml.status, 200);
     assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.equal(rSbHtml.headers['cache-control'], 'no-cache');
+    assert.notEqual(rSbHtml.headers.etag, htmlEtags.identity, 'Changing SUPABASE_URL / CSP must change HTML ETag');
+    assert.notEqual(rSbHtml.headers['content-security-policy'], expectedHtmlCsp);
     assert.ok(
       rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
       'CSP connect-src must include configured Supabase origin'
