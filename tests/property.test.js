@@ -2742,6 +2742,49 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   assert.equal((startLightsMarkup.match(/class="light"/g) || []).length, 5, '#startLights must contain 5 light circles');
 });
 
+// PROP-26 (a11y): Non-color state cues (SC 1.4.1 / SC 1.4.11) and @media (forced-colors: active) system-color rules
+test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) system colors across all 5 control families', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Active lobby tab: 3px bottom indicator border and bold weight contrast
+  const tabRule = styleBlock.match(/\.tab-btn\s*\{[^}]*\}/)[0];
+  const activeTabRule = styleBlock.match(/\.tab-btn\.active\s*\{[^}]*\}/)[0];
+  assert.ok(tabRule.includes('border-bottom: 3px solid transparent'), '.tab-btn must reserve 3px transparent bottom border to prevent height jumps');
+  assert.ok(activeTabRule.includes('border-bottom: 3px solid #f5c518'), '.tab-btn.active must render a 3px solid bottom indicator border');
+  assert.ok(/font-weight:\s*800/.test(activeTabRule) && /font-weight:\s*500/.test(tabRule), '.tab-btn.active must increase font-weight over inactive .tab-btn');
+
+  // 2. Selected car cards & segmented buttons: 3px border, weight contrast, decorative ::before checkmark with empty alt text
+  const selCarRule = styleBlock.match(/\.car-card\.selected\s*\{[^}]*\}/)[0];
+  const selSegRule = styleBlock.match(/\.seg-btn\.selected\s*\{[^}]*\}/)[0];
+  assert.ok(selCarRule.includes('border: 3px solid #f5c518'), '.car-card.selected must use a 3px solid border');
+  assert.ok(selSegRule.includes('border: 3px solid #f5c518'), '.seg-btn.selected must use a 3px solid border');
+  assert.ok(/\.car-card\.selected\s+span::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.car-card.selected span::before must use decorative checkmark with empty alt text');
+  assert.ok(/\.seg-btn\.selected::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.seg-btn.selected::before must use decorative checkmark with empty alt text');
+  assert.ok(/\.seg-btn\.bot-count-btn\.selected::before\s*\{[^}]*content:\s*"✓"\s*\/\s*""/.test(styleBlock), '.bot-count-btn.selected::before must use compact decorative checkmark with empty alt text');
+
+  // 3. Pressed gas pedal: double border, active state cue with empty alt text, high-contrast colors
+  const gasPressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  assert.ok(gasPressedRule.includes('double'), '#gasPedal.pressed must use a double border');
+  assert.ok(/#gasPedal\.pressed::before\s*\{[^}]*content:\s*"▲ AKTIVNÍ"\s*\/\s*""/.test(styleBlock), '#gasPedal.pressed::before must render decorative active state cue with empty alt text');
+
+  // 4. HUD speed bar: 1px solid track border and block-level high-contrast fill fallback
+  const speedTrackRule = styleBlock.match(/\.hud-speed-track\s*\{[^}]*\}/)[0];
+  const speedFillRule = styleBlock.match(/\.hud-speed-fill\s*\{[^}]*\}/)[0];
+  assert.ok(speedTrackRule.includes('border: 1px solid'), '.hud-speed-track must have a 1px solid border');
+  assert.ok(speedFillRule.includes('display: block') && speedFillRule.includes('background-color:'), '.hud-speed-fill must be display: block with a solid background-color fallback');
+
+  // 5. Shared @media (forced-colors: active) block with CSS system colors for all 5 control families + focus-visible
+  const fcMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
+  assert.ok(fcMatch, 'Stylesheet must include @media (forced-colors: active) block');
+  const fcBlock = fcMatch[1];
+  for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
+    assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
+  }
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible']) {
+    assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
+  }
+});
+
 // PROP-26 (a11y): #lobbyScreen reserves scroll-padding-bottom clearance for .sticky-footer (WCAG 2.2 SC 2.4.11)
 test('PROP-26 [a11y]: #lobbyScreen declares scroll-padding-bottom >= 84px alongside .sticky-footer', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
@@ -3927,5 +3970,47 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
   assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?recoverConnectionIfNeeded\(\)/, 'Client must recover connection on visibilitychange');
   assert.ok(INDEX_HTML.includes("msg.code === 'session_expired'"), 'Client must handle session_expired error by resetting to joinScreen');
   assert.ok(INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack'), 'Reconnect track payload must not kick user out of drawScreen');
+});
+
+// PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
+test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. :root uses vmin-based clamp() for touch control sizes and offsets (no vw)
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  for (const prop of ['--wheel-size', '--wheel-left', '--wheel-bottom', '--gas-w', '--gas-h', '--gas-right', '--gas-bottom']) {
+    const m = rootRule.match(new RegExp(`${prop}\\s*:[^;]+;`));
+    assert.ok(m, `:root must declare ${prop}`);
+    assert.ok(/vmin/.test(m[0]), `:root ${prop} must scale with vmin`);
+    assert.ok(!/\b\d+(?:\.\d+)?vw\b/.test(m[0]), `:root ${prop} must not scale with vw`);
+  }
+
+  // 2. Landscape short-height media query compacts controls, #steeringZone, #minimapCanvas, and #leaderboard
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+  assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
+  assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
+  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
+  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
+  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+
+  // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.ok(/text-shadow\s*:/.test(gasRule), '#gasPedal must declare text-shadow for legibility when translucent');
+  const restingAlpha = gasRule.match(/background-color:\s*rgba\(\s*15,\s*23,\s*42,\s*([0-9.]+)\s*\)/);
+  assert.ok(restingAlpha && parseFloat(restingAlpha[1]) <= 0.6, '#gasPedal resting background-color alpha must be translucent (<= 0.6)');
+  const pressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
+  assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
+
+  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
+  assert.ok(
+    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
+    '@media (pointer: coarse) must hide #gasPedal::after'
+  );
+  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
 });
 
