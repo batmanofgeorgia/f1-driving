@@ -1565,6 +1565,8 @@ function normalizeSupabaseUser(id, email, userMetadata) {
   return { id, email: rawEmail, name };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function decodeBase64UrlJson(segment) {
   try {
     const text = Buffer.from(segment, 'base64url').toString('utf8');
@@ -1574,6 +1576,18 @@ function decodeBase64UrlJson(segment) {
   } catch {
     return null;
   }
+}
+
+function decodeJwtSub(bearerToken) {
+  if (typeof bearerToken !== 'string' || !bearerToken || bearerToken.length > 16384) return null;
+  const parts = bearerToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+  if (!BASE64URL_RE.test(headerB64) || !BASE64URL_RE.test(payloadB64) || !BASE64URL_RE.test(sigB64)) return null;
+  const payload = decodeBase64UrlJson(payloadB64);
+  if (!payload || typeof payload.sub !== 'string') return null;
+  return UUID_RE.test(payload.sub) ? payload.sub : null;
 }
 
 function parseJwkKeyEntry(jwk) {
@@ -2283,12 +2297,28 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
 
       if (urlPath === '/api/tracks' && method === 'GET') {
-        const user = token ? await sb.verifyUser(token) : null;
-        const publicTracks = await sb.rest(`tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token: user ? token : undefined });
-        let myTracks = [];
-        if (user) {
-          myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token });
+        const publicTracksQuery = `tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`;
+        if (!token) {
+          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
+          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
         }
+        const jwtSub = decodeJwtSub(token);
+        if (jwtSub) {
+          const [publicTracks, myTracks] = await Promise.all([
+            sb.rest(publicTracksQuery, { token }),
+            sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
+          ]);
+          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        }
+        const user = await sb.verifyUser(token);
+        if (!user) {
+          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
+          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        }
+        const [publicTracks, myTracks] = await Promise.all([
+          sb.rest(publicTracksQuery, { token }),
+          sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
+        ]);
         return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
       }
 

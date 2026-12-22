@@ -5906,6 +5906,245 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity
+test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity', async () => {
+  const OWNER_UUID = '11111111-1111-4111-8111-111111111111';
+  const OTHER_UUID = '22222222-2222-4222-8222-222222222222';
+  const OPAQUE_TOKEN = 'opaque-session-token-a';
+  const INVALID_OPAQUE_TOKEN = 'opaque-session-token-invalid';
+  const SIM_RTT_MS = 60;
+
+  const makeJwt = (payload, sig = 'valid-signature') => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.${Buffer.from(sig).toString('base64url')}`;
+  };
+
+  const VALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'good-sig');
+
+  const EXPIRED_OR_INVALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) - 60
+  }, 'bad-sig');
+
+  let nonUuidSubJwt = '';
+
+  const myTrackRow = {
+    id: '00000000-0000-4000-8000-000000000001',
+    owner_id: OWNER_UUID,
+    owner_name: 'OwnerA',
+    name: 'Private Monza',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 1420,
+    is_public: false,
+    created_at: '2026-01-02T00:00:00.000Z'
+  };
+  const publicTrackRow = {
+    id: '00000000-0000-4000-8000-000000000002',
+    owner_id: OTHER_UUID,
+    owner_name: 'OwnerB',
+    name: 'Public Monaco',
+    map_size: 'large',
+    biome: 'monaco',
+    length: 2100,
+    is_public: true,
+    created_at: '2026-01-03T00:00:00.000Z'
+  };
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let authCalls = 0;
+  let restCalls = [];
+  let returnNonArray = false;
+
+  const resetMetrics = () => {
+    inFlight = 0;
+    maxInFlight = 0;
+    authCalls = 0;
+    restCalls = [];
+  };
+
+  const mockSb = http.createServer((req, res) => {
+    inFlight += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    const apikey = req.headers.apikey || '';
+
+    setTimeout(() => {
+      inFlight -= 1;
+
+      if (u.pathname === '/auth/v1/user') {
+        authCalls += 1;
+        if (bearer === OPAQUE_TOKEN || bearer === nonUuidSubJwt) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: OWNER_UUID, email: 'racer@example.com', user_metadata: { name: 'OwnerA' } }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Invalid token' }));
+        return;
+      }
+
+      if (u.pathname === '/rest/v1/tracks') {
+        restCalls.push({
+          search: u.search,
+          select: u.searchParams.get('select'),
+          order: u.searchParams.get('order'),
+          limit: u.searchParams.get('limit'),
+          isPublic: u.searchParams.get('is_public'),
+          ownerId: u.searchParams.get('owner_id'),
+          bearer,
+          apikey
+        });
+
+        if (bearer === EXPIRED_OR_INVALID_JWT) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'JWT expired' }));
+          return;
+        }
+
+        if (returnNonArray) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ unexpected: true }));
+          return;
+        }
+
+        if (u.searchParams.get('is_public') === 'eq.true') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([publicTrackRow]));
+          return;
+        }
+        if (u.searchParams.get('owner_id') === `eq.${OWNER_UUID}`) {
+          if (bearer !== VALID_JWT && bearer !== OPAQUE_TOKEN && bearer !== nonUuidSubJwt) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: 'Unauthorized' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([myTrackRow]));
+          return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    }, SIM_RTT_MS);
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  nonUuidSubJwt = makeJwt({
+    sub: 'not-a-valid-uuid',
+    email: 'racer@example.com',
+    iss: `http://127.0.0.1:${sbPort}/auth/v1`,
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'non-uuid-sig');
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  try {
+    // Warm up Node fetch/undici client before timing measurements
+    const warmRes = await fetch(`${base}/api/config`);
+    assert.equal(warmRes.status, 200);
+
+    // 1. Authenticated Supabase JWT: 0 auth calls, 2 parallel PostgREST calls, 1-RTT latency
+    resetMetrics();
+    const t0Jwt = performance.now();
+    const jwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    const jwtMs = performance.now() - t0Jwt;
+    assert.equal(jwtRes.status, 200);
+    const jwtJson = await jwtRes.json();
+    assert.equal(authCalls, 0, 'Valid UUID-sub JWT must skip /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Authenticated JWT GET /api/tracks must issue 2 PostgREST queries');
+    assert.equal(maxInFlight, 2, 'publicTracks and myTracks must run concurrently for JWT');
+    assert.ok(jwtMs < SIM_RTT_MS * 1.85, `Expected 1-RTT parallel latency (< ${SIM_RTT_MS * 1.85}ms), got ${jwtMs.toFixed(1)}ms`);
+    for (const c of restCalls) {
+      assert.equal(c.apikey, 'anon-key');
+      assert.equal(c.bearer, VALID_JWT, 'PostgREST queries must forward bearer JWT for verification and RLS');
+      assert.equal(c.order, 'created_at.desc');
+      assert.equal(c.limit, '50');
+      assert.ok(!c.select.split(',').includes('points'));
+    }
+    assert.deepEqual(jwtJson, { myTracks: [myTrackRow], publicTracks: [publicTrackRow] });
+
+    // 2. Opaque token fallback: verifyUser then parallel publicTracks + myTracks -> 2-RTT latency and identical JSON parity
+    resetMetrics();
+    const t0Opaque = performance.now();
+    const opaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${OPAQUE_TOKEN}` } });
+    const opaqueMs = performance.now() - t0Opaque;
+    assert.equal(opaqueRes.status, 200);
+    const opaqueJson = await opaqueRes.json();
+    assert.equal(authCalls, 1, 'Opaque token must fall back to /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Opaque token must query both publicTracks and myTracks');
+    assert.equal(maxInFlight, 2, 'Opaque token fallback must run publicTracks and myTracks concurrently');
+    assert.ok(
+      opaqueMs >= SIM_RTT_MS * 1.7 && opaqueMs < SIM_RTT_MS * 2.85,
+      `Expected 2-RTT fallback latency (${SIM_RTT_MS * 1.7}..${SIM_RTT_MS * 2.85}ms), got ${opaqueMs.toFixed(1)}ms`
+    );
+    assert.deepEqual(opaqueJson, jwtJson, 'JWT and opaque token responses must be identical');
+
+    // 3. JWT with non-UUID sub falls back to verifyUser then parallel PostgREST queries
+    resetMetrics();
+    const nonUuidRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${nonUuidSubJwt}` } });
+    assert.equal(nonUuidRes.status, 200);
+    const nonUuidJson = await nonUuidRes.json();
+    assert.equal(authCalls, 1, 'Non-UUID JWT sub must fall back to verifyUser');
+    assert.equal(maxInFlight, 2, 'Non-UUID JWT sub fallback must run publicTracks and myTracks concurrently');
+    assert.deepEqual(nonUuidJson, jwtJson);
+
+    // 4. Invalid or expired JWT fails PostgREST verification with HTTP 401
+    resetMetrics();
+    const invalidJwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${EXPIRED_OR_INVALID_JWT}` } });
+    assert.equal(invalidJwtRes.status, 401, 'Expired/invalid JWT must propagate HTTP 401 from PostgREST');
+    assert.equal(authCalls, 0);
+
+    // 5. Invalid opaque token still returns 200 with publicTracks and empty myTracks
+    resetMetrics();
+    const invalidOpaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${INVALID_OPAQUE_TOKEN}` } });
+    assert.equal(invalidOpaqueRes.status, 200);
+    assert.deepEqual(await invalidOpaqueRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    // 6. Unauthenticated request runs only publicTracks and non-array responses normalize to []
+    resetMetrics();
+    const unauthRes = await fetch(`${base}/api/tracks`);
+    assert.equal(unauthRes.status, 200);
+    assert.equal(authCalls, 0);
+    assert.equal(restCalls.length, 1);
+    assert.equal(restCalls[0].isPublic, 'eq.true');
+    assert.equal(restCalls[0].bearer, 'anon-key');
+    assert.deepEqual(await unauthRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    returnNonArray = true;
+    const nonArrayRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    assert.equal(nonArrayRes.status, 200);
+    assert.deepEqual(await nonArrayRes.json(), { myTracks: [], publicTracks: [] });
+  } finally {
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
