@@ -113,8 +113,8 @@
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
-    .hud-autogas-btn.active { background: rgba(20, 83, 45, 0.92); border-color: #22c55e; color: #dcfce7; }
+    .hud-sound-btn { background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 6px; padding: 2px 7px; min-height: 24px; min-width: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     .controls-hint { margin-top: 10px; padding: 7px 10px; border-radius: 8px; background: rgba(9, 13, 22, 0.72); border: 1px solid #334155; color: #cbd5e1; font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center; }
     .tab-pane .controls-hint { margin-top: 0; }
     input[type="text"]:focus-visible,
@@ -128,7 +128,7 @@
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
-    #autoGasToggleBtn:focus-visible,
+    #autoGasBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -414,7 +414,7 @@
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
-        <button id="autoGasToggleBtn" type="button" class="hud-sound-btn hud-autogas-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
       </div>
       <div class="hud-alerts">
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
@@ -616,12 +616,12 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
+        for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           camLookX = 0; camLookY = 0; camTrackedCarId = null;
         }
-        for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
           renderCarModelGrid();
@@ -630,6 +630,7 @@
           ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
           resizeRaceCanvas();
+          if (typeof updateGasVisual === 'function') updateGasVisual();
         }
         const activeScreen = screens[name];
         if (!activeScreen) return;
@@ -692,8 +693,14 @@
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
       const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
-      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null;
+      const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, autoGasEnabled = false;
       let steeringOriginX = null, steeringOriginY = null;
+      try {
+        const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
+        if (storedAutoGas === 'true') autoGasEnabled = true;
+        else if (storedAutoGas === 'false') autoGasEnabled = false;
+      } catch {}
       let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
       const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
 
@@ -709,7 +716,7 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasToggleBtn = $('autoGasToggleBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn');
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -861,23 +868,14 @@
       }));
       applyWasdShortcutsPref(false);
 
-      const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
-      let autoGasEnabled = false;
       let gasPedalHandledPointerToggle = false;
-      try {
-        const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
-        if (storedAutoGas === 'true') autoGasEnabled = true;
-        else if (storedAutoGas === 'false') autoGasEnabled = false;
-      } catch {}
-
       function applyAutoGasPref(persist = false) {
         document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => {
           cb.checked = autoGasEnabled;
         });
-        if (autoGasToggleBtn) {
-          autoGasToggleBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
-          autoGasToggleBtn.setAttribute('aria-pressed', String(autoGasEnabled));
-          autoGasToggleBtn.classList.toggle('active', autoGasEnabled);
+        if (autoGasBtn) {
+          autoGasBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
+          autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
         }
         if (gasPedalAutoBadge) gasPedalAutoBadge.hidden = !autoGasEnabled;
         if (autoGasEnabled) gasPedalHandledPointerToggle = false;
@@ -890,12 +888,6 @@
         autoGasEnabled = Boolean(e.target.checked);
         applyAutoGasPref(true);
       }));
-      autoGasToggleBtn.addEventListener('click', () => {
-        ensureAudio();
-        autoGasEnabled = !autoGasEnabled;
-        applyAutoGasPref(true);
-        autoGasToggleBtn.blur();
-      });
       applyAutoGasPref(false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
@@ -1444,6 +1436,12 @@
         }
         soundToggleBtn.blur();
       });
+      autoGasBtn.addEventListener('click', () => {
+        autoGasEnabled = !autoGasEnabled;
+        ensureAudio();
+        applyAutoGasPref(true);
+        autoGasBtn.blur();
+      });
 
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
@@ -1478,6 +1476,7 @@
             lobbyState.biome = null; raceMeta.biome = null;
             knownCars.clear(); lastStateQual = null;
             $('hudReconnect').style.display = 'none';
+            updateEngineSound(0, false, false); updateRainSound('sunny', false);
             announceStatus('', 'assertive', { key: 'hudReconnect' });
             showScreen('join');
             showBannerError(joinError, 'Spojení se serverem bylo ukončeno.');
@@ -2393,13 +2392,16 @@
       window.addEventListener('pointerup', endSteering);
       window.addEventListener('pointercancel', endSteering);
 
-      function updateGasVisual() {
-        const autoGasActive = Boolean(
-          autoGasEnabled &&
+      function isRaceInputActive() {
+        return Boolean(
+          screens.race &&
+          screens.race.classList.contains('active') &&
           serverState &&
           (serverState.phase === 'countdown' || serverState.phase === 'race')
         );
-        gasPressed = autoGasActive || gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
+      }
+      function updateGasVisual() {
+        gasPressed = (autoGasEnabled && isRaceInputActive()) || gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
         gasPedal.classList.toggle('pressed', gasPressed);
         gasPedal.classList.toggle('auto-active', autoGasEnabled);
         gasPedal.setAttribute('aria-pressed', String(gasPressed));
@@ -2491,12 +2493,11 @@
         }
       });
 
-      const isHudToggleFocused = () => document.activeElement === soundToggleBtn || document.activeElement === autoGasToggleBtn;
       window.addEventListener('keydown', (e) => {
         if (!screens.race.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (isHudToggleFocused() && (e.code === 'Space' || e.key === ' ')) return;
+        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -2507,7 +2508,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !(isHudToggleFocused() && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn) && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
