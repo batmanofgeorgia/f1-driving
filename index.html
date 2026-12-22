@@ -118,6 +118,7 @@
     .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .preset-track-btn { min-height: 44px; }
+    .preset-track-btn[aria-pressed="true"] { background: linear-gradient(180deg, #1d4ed8 0%, #1e40af 100%); border: 2px solid #93c5fd; color: #ffffff; box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(71, 85, 105, 0.85); border-radius: 10px; padding: 0 4px 0 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
     .orientation-hint-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .orientation-hint-main svg { width: 18px; height: 18px; color: #cbd5e1; flex-shrink: 0; }
@@ -138,6 +139,10 @@
     .draw-zoom-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.95); border-color: #94a3b8; }
     .draw-zoom-btn:disabled { opacity: 0.72; cursor: default; }
     #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
+    #drawCanvas:focus-visible { outline: 2.5px solid #fbbf24; outline-offset: 2px; box-shadow: 0 0 0 1px #f59e0b, 0 0 18px rgba(245, 158, 11, 0.35); }
+    .draw-kbd-bar { width: 100%; border-radius: 10px; border: 1px solid rgba(51, 65, 85, 0.85); background: rgba(15, 23, 42, 0.92); padding: 7px 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 12px; line-height: 1.35; }
+    .draw-kbd-status { font-weight: 600; color: #f1f5f9; font-variant-numeric: tabular-nums; }
+    .draw-kbd-hint { color: #cbd5e1; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
     .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
@@ -268,6 +273,7 @@
       #gasPedal.pressed::after { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
+      .preset-track-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       input[type="text"]:focus-visible,
       .btn:focus-visible,
       #inviteBtn:focus-visible,
@@ -281,6 +287,7 @@
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
       #autoGasBtn:focus-visible,
+      #drawCanvas:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
     }
@@ -497,10 +504,10 @@
       </header>
       <div id="drawError" class="error-banner"></div>
       <div class="preset-row">
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
+        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
+        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
+        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
+        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
       </div>
       <div id="orientationHint" class="orientation-hint" role="note">
         <div class="orientation-hint-main">
@@ -522,7 +529,11 @@
           </div>
           <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Obnovit přiblížení na 1×" disabled>1,0×</button>
         </div>
-        <canvas id="drawCanvas" width="1600" height="900"></canvas>
+        <canvas id="drawCanvas" width="1600" height="900" tabindex="0" role="application" aria-label="Plátno editoru tratě — kreslení smyčky klávesnicí nebo myší" aria-describedby="drawKeyboardHint"></canvas>
+      </div>
+      <div id="drawKeyboardBar" class="draw-kbd-bar">
+        <span id="drawKeyboardStatus" class="draw-kbd-status" role="status" aria-live="polite" aria-atomic="true">Kurzor: 800, 450 · Body: 0 (min. 6)</span>
+        <span id="drawKeyboardHint" class="draw-kbd-hint">Šipky: pohyb · Shift: jemně · Mezerník: přidat bod · Backspace: zpět</span>
       </div>
       <div class="draw-controls">
         <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
@@ -777,6 +788,7 @@
           stopSoundPresetPreview();
         }
         if (name !== 'draw') {
+          drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
         }
@@ -785,8 +797,10 @@
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
         } else if (name === 'draw') {
+          if (typeof clampDrawCursor === 'function') clampDrawCursor();
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
+          if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
           if (typeof startDrawPulseLoop === 'function') startDrawPulseLoop();
         } else if (name === 'race') {
           ensureCarSpritesLoaded();
@@ -892,6 +906,8 @@
       let clearConfirmPending = false, clearConfirmTimer = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
+      let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
+      let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
       const CAM_NORMAL_TOP_KMH = 376 * 0.4;
@@ -2244,10 +2260,16 @@
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
+            drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
+            if (typeof clampDrawCursor === 'function') clampDrawCursor();
             if (!msg.hasTrack) {
               trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
               rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
+              if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+            }
+            if (typeof updateDrawKeyboardStatus === 'function') {
+              updateDrawKeyboardStatus(`Svět změněn na ${WORLD_W} × ${WORLD_H}`);
             }
             if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
           }
@@ -2279,6 +2301,7 @@
           if (pendingTrackSave) {
             pendingTrackSave = false;
             rawDrawPoints = [];
+            if (typeof setActivePreset === 'function') setActivePreset(null);
             clearDrawDraft();
             if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
           } else if (screens.draw.classList.contains('active')) {
@@ -2612,8 +2635,44 @@
       const resetZoomBtn = $('resetZoomBtn');
       const drawStatusPill = $('drawStatusPill');
       const drawStatusText = $('drawStatusText');
+      const drawKeyboardStatus = $('drawKeyboardStatus');
+      const presetTrackBtns = Array.from(document.querySelectorAll('.preset-track-btn'));
       const orientationHint = $('orientationHint');
       const dismissHintBtn = $('dismissHintBtn');
+
+      function clampDrawWorldPoint(x, y) {
+        return {
+          x: Math.max(ROAD_HALF + 10, Math.min(WORLD_W - ROAD_HALF - 10, x)),
+          y: Math.max(ROAD_HALF + 10, Math.min(WORLD_H - ROAD_HALF - 10, y))
+        };
+      }
+
+      function clampDrawCursor() {
+        const clamped = clampDrawWorldPoint(drawCursor.x, drawCursor.y);
+        drawCursor.x = Math.round(clamped.x);
+        drawCursor.y = Math.round(clamped.y);
+      }
+
+      function getDrawKeyboardStep(fine) {
+        const baseStep = Math.max(24, Math.round(WORLD_W / 25));
+        return fine ? Math.max(6, Math.round(baseStep / 4)) : baseStep;
+      }
+
+      function setActivePreset(presetKey) {
+        activePresetKey = presetKey || null;
+        for (const btn of presetTrackBtns) {
+          setPressedState(btn, Boolean(activePresetKey && btn.dataset.preset === activePresetKey));
+        }
+      }
+
+      function updateDrawKeyboardStatus(prefixText) {
+        if (!drawKeyboardStatus) return;
+        const cx = Math.round(drawCursor.x);
+        const cy = Math.round(drawCursor.y);
+        const ptsCount = rawDrawPoints.length;
+        const summary = `Kurzor: ${cx}, ${cy} · Body: ${ptsCount} (min. 6)`;
+        drawKeyboardStatus.textContent = prefixText ? `${prefixText} · ${summary}` : summary;
+      }
 
       if (dismissHintBtn && orientationHint) {
         dismissHintBtn.addEventListener('click', () => {
@@ -2981,16 +3040,93 @@
         }
       }
 
-      document.querySelectorAll('.preset-track-btn').forEach(btn => {
+      presetTrackBtns.forEach(btn => {
         btn.addEventListener('click', () => {
           cancelClearConfirm();
           pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          setActivePreset(btn.dataset.preset);
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus(`Načten okruh ${btn.textContent.trim()}`);
         });
+      });
+
+      drawCanvas.addEventListener('focus', () => {
+        drawCanvasFocused = true;
+        drawKeyboardUsed = true;
+        clampDrawCursor();
+        updateDrawKeyboardStatus();
+        renderDrawCanvas();
+      });
+
+      drawCanvas.addEventListener('blur', () => {
+        drawCanvasFocused = false;
+        renderDrawCanvas();
+      });
+
+      drawCanvas.addEventListener('keydown', (e) => {
+        if (!screens.draw.classList.contains('active')) return;
+        const key = e.key;
+        const isArrow = key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
+        const isPlace = e.code === 'Space' || key === ' ' || key === 'Enter';
+        const isUndoKey = key === 'Backspace' || key === 'z' || key === 'Z';
+        if (!isArrow && !isPlace && !isUndoKey) return;
+        if (e.altKey || ((e.ctrlKey || e.metaKey) && !isUndoKey)) return;
+
+        e.preventDefault();
+        drawKeyboardUsed = true;
+        clampDrawCursor();
+
+        if (isArrow) {
+          const step = getDrawKeyboardStep(e.shiftKey);
+          let nx = drawCursor.x, ny = drawCursor.y;
+          if (key === 'ArrowLeft') nx -= step;
+          else if (key === 'ArrowRight') nx += step;
+          else if (key === 'ArrowUp') ny -= step;
+          else if (key === 'ArrowDown') ny += step;
+          const clamped = clampDrawWorldPoint(nx, ny);
+          drawCursor.x = Math.round(clamped.x);
+          drawCursor.y = Math.round(clamped.y);
+          updateDrawKeyboardStatus();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (isPlace) {
+          cancelClearConfirm();
+          setActivePreset(null);
+          showBannerError(drawError, '');
+          if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
+          const pt = clampDrawWorldPoint(drawCursor.x, drawCursor.y);
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 4) {
+            updateDrawKeyboardStatus('Posuň kurzor pro další bod');
+            return;
+          }
+          pushDrawUndo(rawDrawPoints);
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus();
+          return;
+        }
+
+        if (isUndoKey) {
+          if (rawDrawPoints.length === 0) return;
+          cancelClearConfirm();
+          setActivePreset(null);
+          showBannerError(drawError, '');
+          pushDrawUndo(rawDrawPoints);
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          rawDrawPoints.pop();
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus();
+        }
       });
 
       if (resetZoomBtn) {
@@ -3089,8 +3225,10 @@
           }
           pendingDraw = null;
           isDrawingTrack = true;
+          setActivePreset(null);
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus();
           return;
         }
 
@@ -3135,6 +3273,7 @@
           }
           saveDrawDraft();
           refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus();
         }
       };
       drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
@@ -3163,9 +3302,11 @@
           cancelClearConfirm();
           rawDrawPoints = drawUndoStack.pop();
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          setActivePreset(null);
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus();
         });
       }
 
@@ -3183,9 +3324,11 @@
         pushDrawUndo(rawDrawPoints);
         rawDrawPoints = [];
         isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+        setActivePreset(null);
         clearDrawDraft();
         showBannerError(drawError, '');
         refreshDrawValidationAndUI();
+        updateDrawKeyboardStatus('Trať vymazána');
       });
 
       $('cancelDrawBtn').addEventListener('click', () => {
@@ -3232,8 +3375,6 @@
 
         if (rawDrawPoints.length === 0 && bakedWorldCanvas) {
           ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
-          ctx.restore();
-          return;
         }
 
         if (rawDrawPoints.length > 0) {
@@ -3332,6 +3473,66 @@
           ctx.beginPath();
           ctx.arc(p0.x, p0.y, 13, 0, TAU);
           ctx.fill();
+
+          // Numbered waypoint markers for sparse / keyboard-placed points
+          if (rawDrawPoints.length > 1 && rawDrawPoints.length <= 40) {
+            ctx.save();
+            const markerR = Math.max(12, Math.min(18, 14 / Math.max(0.75, Math.min(1.4, scale))));
+            const fontSize = Math.round(markerR * 0.95);
+            ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (let i = 1; i < rawDrawPoints.length; i++) {
+              const wp = rawDrawPoints[i];
+              ctx.fillStyle = '#1e293b';
+              ctx.strokeStyle = '#f8fafc';
+              ctx.lineWidth = Math.max(2, 2.5 / Math.max(0.75, Math.min(1.5, scale)));
+              ctx.beginPath();
+              ctx.arc(wp.x, wp.y, markerR, 0, TAU);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#f8fafc';
+              ctx.fillText(String(i), wp.x, wp.y + 0.5);
+            }
+            ctx.restore();
+          }
+        }
+
+        // Keyboard cursor crosshair reticle (visible when canvas is focused or keyboard mode used)
+        if (drawCanvasFocused || drawKeyboardUsed) {
+          const cx = drawCursor.x, cy = drawCursor.y;
+          ctx.save();
+          ctx.translate(cx, cy);
+          // Outer gold glow ring
+          ctx.beginPath();
+          ctx.arc(0, 0, 24, 0, TAU);
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = Math.max(3, 2.5 / scale);
+          ctx.stroke();
+          // Inner cyan ring
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, 0, TAU);
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = Math.max(2.5, 2 / scale);
+          ctx.stroke();
+          // Crosshair ticks
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = Math.max(3, 2.5 / scale);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-34, 0); ctx.lineTo(-14, 0);
+          ctx.moveTo(14, 0); ctx.lineTo(34, 0);
+          ctx.moveTo(0, -34); ctx.lineTo(0, -14);
+          ctx.moveTo(0, 14); ctx.lineTo(0, 34);
+          ctx.stroke();
+          // Center precision dot
+          ctx.beginPath();
+          ctx.arc(0, 0, 3.5, 0, TAU);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fill();
+          ctx.restore();
         }
 
         ctx.restore();
