@@ -126,7 +126,8 @@
     .orientation-hint-close:hover { color: #ffffff; }
     .draw-canvas-wrap { position: relative; flex: 1; min-height: 220px; display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
     .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 6px; pointer-events: none; }
-    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; max-width: calc(100% - 122px); padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .draw-hud-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 32px; padding: 5px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .draw-status-pill .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
     .draw-status-pill.is-valid { background: rgba(6, 78, 59, 0.92); border: 1px solid rgba(52, 211, 153, 0.6); color: #6ee7b7; }
     .draw-status-pill.is-valid .status-dot { background: #34d399; }
@@ -135,9 +136,16 @@
     .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
     .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
     .draw-zoom-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 11px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(148, 163, 184, 0.45); color: #e2e8f0; font-size: 11.5px; font-weight: 700; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; }
+    .draw-zoom-btn[hidden] { display: none; }
     .draw-zoom-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.95); border-color: #94a3b8; }
     .draw-zoom-btn:disabled { opacity: 0.72; cursor: default; }
+    .draw-pan-btn[aria-pressed="true"],
+    .draw-pan-btn.active,
+    .draw-pan-btn[aria-pressed="true"]:hover:not(:disabled),
+    .draw-pan-btn.active:hover:not(:disabled) { background: rgba(30, 64, 175, 0.94); border-color: #60a5fa; color: #ffffff; }
     #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
+    #drawCanvas.pan-mode { cursor: grab; }
+    #drawCanvas.pan-mode.panning { cursor: grabbing; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
     .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
@@ -169,6 +177,7 @@
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
     #resetZoomBtn:focus-visible,
+    #panModeBtn:focus-visible,
     #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
     .hud-exit-btn:focus-visible,
@@ -235,6 +244,19 @@
       #leaderboard .lb-dot { width: 7px; height: 7px; }
       #steeringZone { height: 54vh; height: 54dvh; }
       #gasPedal { border-radius: 14px; font-size: clamp(15px, 4.5vmin, 20px); }
+      #drawScreen { padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+      .draw-container { gap: 4px; }
+      .draw-header { flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
+      .draw-title { font-size: 13.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #drawDimsLabel { font-size: 11px !important; white-space: nowrap; flex-shrink: 0; }
+      .preset-row { gap: 4px; }
+      .preset-track-btn { min-height: 32px; padding: 4px 6px; font-size: 11.5px; }
+      .draw-canvas-wrap { min-height: 0; padding: 3px; border-radius: 10px; }
+      .draw-canvas-hud { top: 6px; left: 6px; right: 6px; gap: 4px; }
+      .draw-status-pill { min-height: 28px; padding: 3px 9px; font-size: 11px; }
+      .draw-zoom-btn { min-height: 32px; min-width: 36px; padding: 0 9px; font-size: 11px; }
+      .draw-controls { gap: 4px; }
+      .draw-controls .btn { min-height: 34px; padding: 5px 6px; font-size: 12px; }
     }
     @media (pointer: coarse) {
       #gasPedal::after,
@@ -520,7 +542,10 @@
             <span class="status-dot" aria-hidden="true"></span>
             <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
           </div>
-          <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Obnovit přiblížení na 1×" disabled>1,0×</button>
+          <div class="draw-hud-actions">
+            <button id="panModeBtn" type="button" class="draw-zoom-btn draw-pan-btn" aria-pressed="false" aria-label="Přepnout režim posouvání plátna" hidden>Posun</button>
+            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Obnovit přiblížení na 1×" disabled>1,0×</button>
+          </div>
         </div>
         <canvas id="drawCanvas" width="1600" height="900"></canvas>
       </div>
@@ -779,6 +804,7 @@
         if (name !== 'draw') {
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+          if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
         }
         if (name === 'lobby') {
           ensureCarSpritesLoaded();
@@ -864,7 +890,26 @@
       function restoreDrawDraftIfNeeded() {
         if (rawDrawPoints.length === 0) {
           const draft = loadDrawDraft();
-          if (draft) rawDrawPoints = draft;
+          if (draft) {
+            rawDrawPoints = draft;
+          } else if (
+            !drawBackdropSuppressed &&
+            lobbyState.hasTrack &&
+            trackData &&
+            Array.isArray(trackData.center) &&
+            trackData.center.length > 0 &&
+            trackDataMapSize === (lobbyState.mapSize || 'standard')
+          ) {
+            const hydrated = [];
+            const limit = Math.min(trackData.center.length, MAX_TRACK_RAW_POINTS);
+            for (let i = 0; i < limit; i++) {
+              const p = trackData.center[i];
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+                hydrated.push({ x: p.x, y: p.y });
+              }
+            }
+            if (hydrated.length > 0) rawDrawPoints = hydrated;
+          }
         }
       }
 
@@ -873,16 +918,17 @@
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitArmed = false, hudExitTimer = null;
-      let trackData = null, showFpsDebug = false;
+      let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
-      let rawDrawPoints = [], isDrawingTrack = false;
+      let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
-      let isPinchingDraw = false, drawPinchStart = null;
+      let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
+      let drawPanMode = false, singlePanDrag = null;
       let drawZoom = 1, drawPanX = 0, drawPanY = 0;
       const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3;
       const DRAW_SNAP_RADIUS = 68;
@@ -2245,8 +2291,8 @@
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
             $('drawDimsLabel').textContent = `Svět ${WORLD_W} × ${WORLD_H}`;
             if (!msg.hasTrack) {
-              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
-              rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); resetDrawZoom(false);
+              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); resetDrawZoom(false);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             }
             if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
@@ -2268,7 +2314,8 @@
           }
           syncClientLoops();
         } else if (msg.type === 'track') {
-          trackData = msg; lobbyState.hasTrack = true;
+          trackData = msg; trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
+          drawBackdropSuppressed = false;
           showBannerError(drawError, '');
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           clearSkidMarks();
@@ -2562,6 +2609,7 @@
         if (isHost) {
           showBannerError(drawError, '');
           cancelClearConfirm();
+          drawBackdropSuppressed = false;
           restoreDrawDraftIfNeeded();
           showScreen('draw');
         }
@@ -2609,6 +2657,7 @@
       const undoTrackBtn = $('undoTrackBtn');
       const clearTrackBtn = $('clearTrackBtn');
       const saveTrackBtn = $('saveTrackBtn');
+      const panModeBtn = $('panModeBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const drawStatusPill = $('drawStatusPill');
       const drawStatusText = $('drawStatusText');
@@ -2669,8 +2718,22 @@
       }
 
       function updateZoomPillUI() {
+        const isZoomedIn = drawZoom > 1.01;
+        if (!isZoomedIn && drawPanMode) {
+          drawPanMode = false;
+          singlePanDrag = null;
+          if (drawCanvas) drawCanvas.classList.remove('panning');
+        }
+        if (panModeBtn) {
+          panModeBtn.hidden = !isZoomedIn;
+          panModeBtn.setAttribute('aria-pressed', drawPanMode ? 'true' : 'false');
+          panModeBtn.classList.toggle('active', drawPanMode);
+        }
+        if (drawCanvas) {
+          drawCanvas.classList.toggle('pan-mode', drawPanMode && isZoomedIn);
+        }
         if (!resetZoomBtn) return;
-        const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
+        const zoomed = isZoomedIn || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         resetZoomBtn.textContent = zoomed ? `${label} · Reset` : label;
         resetZoomBtn.disabled = !zoomed;
@@ -2679,8 +2742,22 @@
 
       function resetDrawZoom(shouldRender = true) {
         drawZoom = 1; drawPanX = 0; drawPanY = 0;
+        drawPanMode = false; singlePanDrag = null;
+        if (drawCanvas) drawCanvas.classList.remove('pan-mode', 'panning');
         updateZoomPillUI();
         if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function resetDrawTransientGestures() {
+        isDrawingTrack = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        singlePanDrag = null;
+        isPinchingDraw = false;
+        drawPinchStart = null;
+        drawStrokePausedByPinch = false;
+        drawActivePointers.clear();
+        if (drawCanvas) drawCanvas.classList.remove('panning');
       }
 
       function resizeDrawCanvas() {
@@ -2986,15 +3063,41 @@
           cancelClearConfirm();
           pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          drawBackdropSuppressed = false;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; singlePanDrag = null; drawStrokePausedByPinch = false;
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
         });
       });
 
+      if (panModeBtn) {
+        panModeBtn.addEventListener('click', () => {
+          if (drawZoom <= 1.01) return;
+          drawPanMode = !drawPanMode;
+          singlePanDrag = null;
+          if (drawCanvas) drawCanvas.classList.remove('panning');
+          updateZoomPillUI();
+        });
+      }
+
       if (resetZoomBtn) {
         resetZoomBtn.addEventListener('click', () => resetDrawZoom(true));
+      }
+
+      function finalizeDrawStroke() {
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        if (rawDrawPoints.length >= 6) {
+          const first = rawDrawPoints[0];
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
+            rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+          }
+        }
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
       }
 
       function beginPinchZoom() {
@@ -3016,13 +3119,13 @@
         try { drawCanvas.setPointerCapture(e.pointerId); } catch {}
         drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
 
-        // If already actively drawing a real stroke, ignore extra/palm pointers completely
-        if (isDrawingTrack && drawPointerId !== null && e.pointerId !== drawPointerId && rawDrawPoints.length >= 4) {
-          return;
-        }
-
-        // Two fingers down while idle or before stroke committed -> enter pinch-zoom/pan
+        // Two fingers down -> pause active stroke (if any) and enter pinch-zoom/pan
         if (drawActivePointers.size === 2) {
+          if (singlePanDrag) {
+            singlePanDrag = null;
+            drawPointerId = null;
+            drawCanvas.classList.remove('panning');
+          }
           if (pendingDraw) {
             pendingDraw = null;
             drawPointerId = null;
@@ -3031,14 +3134,38 @@
             if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
             else rawDrawPoints = [];
             isDrawingTrack = false;
+            drawStrokePausedByPinch = false;
             drawPointerId = null;
             refreshDrawValidationAndUI();
+          } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
+            // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
+            drawStrokePausedByPinch = true;
+            drawPointerId = null;
           }
           beginPinchZoom();
           return;
         }
 
         if (drawActivePointers.size > 2 || isPinchingDraw) return;
+
+        if (drawStrokePausedByPinch) {
+          finalizeDrawStroke();
+        }
+
+        // In Pan mode while zoomed in, single-finger drag pans without modifying rawDrawPoints
+        if (drawPanMode && drawZoom > 1.01) {
+          cancelClearConfirm();
+          drawPointerId = e.pointerId;
+          singlePanDrag = {
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startPanX: drawPanX,
+            startPanY: drawPanY
+          };
+          drawCanvas.classList.add('panning');
+          return;
+        }
 
         // First pointer down: stage as pendingDraw until drag threshold is crossed
         cancelClearConfirm();
@@ -3075,6 +3202,17 @@
           return;
         }
 
+        if (singlePanDrag && e.pointerId === singlePanDrag.pointerId) {
+          e.preventDefault();
+          drawPanX = singlePanDrag.startPanX + (e.clientX - singlePanDrag.startClientX);
+          drawPanY = singlePanDrag.startPanY + (e.clientY - singlePanDrag.startClientY);
+          clampDrawPan();
+          updateZoomPillUI();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (drawStrokePausedByPinch) return;
         if (e.pointerId !== drawPointerId) return;
 
         if (pendingDraw) {
@@ -3112,6 +3250,23 @@
             isPinchingDraw = false;
             drawPinchStart = null;
           }
+          if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
+            finalizeDrawStroke();
+          }
+          return;
+        }
+
+        if (drawStrokePausedByPinch) {
+          if (drawActivePointers.size === 0) {
+            finalizeDrawStroke();
+          }
+          return;
+        }
+
+        if (singlePanDrag && e.pointerId === singlePanDrag.pointerId) {
+          singlePanDrag = null;
+          drawPointerId = null;
+          drawCanvas.classList.remove('panning');
           return;
         }
 
@@ -3124,17 +3279,7 @@
         }
 
         if (isDrawingTrack) {
-          isDrawingTrack = false;
-          drawPointerId = null;
-          if (rawDrawPoints.length >= 6) {
-            const first = rawDrawPoints[0];
-            const last = rawDrawPoints[rawDrawPoints.length - 1];
-            if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
-              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
-            }
-          }
-          saveDrawDraft();
-          refreshDrawValidationAndUI();
+          finalizeDrawStroke();
         }
       };
       drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
@@ -3162,7 +3307,7 @@
           if (drawUndoStack.length === 0) return;
           cancelClearConfirm();
           rawDrawPoints = drawUndoStack.pop();
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; singlePanDrag = null; drawStrokePausedByPinch = false;
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
@@ -3182,7 +3327,8 @@
         cancelClearConfirm();
         pushDrawUndo(rawDrawPoints);
         rawDrawPoints = [];
-        isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+        drawBackdropSuppressed = true;
+        isDrawingTrack = false; drawPointerId = null; pendingDraw = null; singlePanDrag = null; drawStrokePausedByPinch = false;
         clearDrawDraft();
         showBannerError(drawError, '');
         refreshDrawValidationAndUI();
@@ -3230,7 +3376,7 @@
         ctx.lineWidth = Math.max(2, 2 / scale);
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
 
-        if (rawDrawPoints.length === 0 && bakedWorldCanvas) {
+        if (rawDrawPoints.length === 0 && bakedWorldCanvas && !drawBackdropSuppressed) {
           ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
           ctx.restore();
           return;
