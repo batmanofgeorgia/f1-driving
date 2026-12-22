@@ -2567,7 +2567,8 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     gasPedal: {
       classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
       setAttribute(k, v) { pedalAttrs[k] = v; }
-    }
+    },
+    resetSteeringInput: () => {}
   };
   vm.runInNewContext(`${gasHelpersMatch[0]}; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`, gasSandbox);
 
