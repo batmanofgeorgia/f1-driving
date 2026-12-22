@@ -1440,6 +1440,10 @@ function createGameEngine(options) {
         joinedPlayer = null;
         departing.ws = null;
         removeDisconnectedPlayer(departing);
+        clearUnjoinedTimer();
+        if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          ws.close(1000, 'Left');
+        }
         return;
       }
       if (!joinedPlayer.isHost) return;
