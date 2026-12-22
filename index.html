@@ -33,7 +33,8 @@
     }
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-    #lobbyScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active, #finishScreen.active { justify-content: flex-start; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active { scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -63,6 +64,7 @@
     .section-title { font-size: 11.5px; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.6px; margin-bottom: 5px; }
     .summary-pills { display: flex; flex-wrap: wrap; gap: 5px; }
     .pill { background: #090d16; border: 1px solid #334155; border-radius: 999px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; color: #e2e8f0; }
+    .players-list, .results-list, .lb-list { list-style: none; margin: 0; padding: 0; }
     .players-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
     .player-item { display: flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; padding: 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
     .player-meta { display: flex; flex-direction: column; min-width: 0; }
@@ -252,7 +254,7 @@
         <div id="summaryPills" class="summary-pills"></div>
         <div>
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
-          <div id="playersList" class="players-list"></div>
+          <ul id="playersList" class="players-list" role="list"></ul>
           <div class="invite-row">
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
@@ -463,7 +465,7 @@
       </div>
     </div>
     <canvas id="minimapCanvas" width="160" height="90" role="img" aria-label="Minimapa tratě a polohy vozů"></canvas>
-    <div id="leaderboard" role="region" aria-label="Pořadí jezdců"></div>
+    <div id="leaderboard" role="region" aria-label="Pořadí jezdců"><ol class="lb-list" role="list"></ol></div>
     <div id="startLights"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
     <div id="countdownBanner"></div>
     <div id="steeringZone" aria-hidden="true"></div>
@@ -502,7 +504,7 @@
     <div class="card">
       <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
-      <div id="resultsList" class="results-list"></div>
+      <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
       <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
       <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
     </div>
@@ -530,6 +532,12 @@
         if (cls) e.className = cls;
         if (txt !== undefined) e.textContent = txt;
         return e;
+      };
+      const mkColorDot = (cls, color) => {
+        const dot = mkEl('span', cls);
+        dot.setAttribute('aria-hidden', 'true');
+        if (color) dot.style.backgroundColor = color;
+        return dot;
       };
 
       const CAR_MODELS = [
@@ -645,7 +653,7 @@
           : $('inviteBtn')),
         draw: () => screens.draw.querySelector('.preset-track-btn'),
         race: () => screens.race,
-        finish: () => (isHost && isElementFocusable(backToLobbyBtn) ? backToLobbyBtn : $('finishTitle'))
+        finish: () => $('finishTitle')
       };
       function showScreen(name, focusTarget) {
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
@@ -666,6 +674,8 @@
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
           resizeRaceCanvas();
           if (typeof updateGasVisual === 'function') updateGasVisual();
+        } else if (name === 'finish') {
+          screens.finish.scrollTop = 0;
         }
         const activeScreen = screens[name];
         if (!activeScreen) return;
@@ -1800,8 +1810,8 @@
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
         for (const p of list) {
-          const item = mkEl('div', 'player-item');
-          const dot = mkEl('span', 'color-dot'); dot.style.backgroundColor = p.color;
+          const item = mkEl('li', 'player-item');
+          const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
           meta.append(
             mkEl('span', 'player-name', p.name + (p.id === myId ? ' (vy)' : '')),
@@ -2524,19 +2534,31 @@
         }
       }, 1000 / 30);
 
+      let lastLeaderboardSnapshot = null;
       function updateLeaderboard() {
         if (!leaderboardEl || !serverState || !serverState.cars) return;
         const sorted = serverState.cars.toSorted((a, b) => (a.rank || 99) - (b.rank || 99));
-        leaderboardEl.replaceChildren();
+        const snapshot = sorted.map(car =>
+          `${car.id}|${car.id === myId ? 1 : 0}|${car.rank || ''}|${car.name || ''}|${car.color || ''}|${car.lap || ''}|${car.finished ? 1 : 0}|${car.eliminated ? 1 : 0}|${car.exploded ? 1 : 0}`
+        ).join('\n');
+        if (snapshot === lastLeaderboardSnapshot) return;
+        lastLeaderboardSnapshot = snapshot;
+        let lbList = leaderboardEl.querySelector('ol.lb-list');
+        if (!lbList) {
+          lbList = mkEl('ol', 'lb-list');
+          lbList.setAttribute('role', 'list');
+          leaderboardEl.replaceChildren(lbList);
+        }
+        const rows = [];
         for (const car of sorted) {
-          const row = mkEl('div', 'lb-row'), dot = mkEl('span', 'lb-dot');
-          dot.style.backgroundColor = car.color || '#fff';
+          const row = mkEl('li', 'lb-row'), dot = mkColorDot('lb-dot', car.color || '#fff');
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
           const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (vy)' : ''} · ${status}`;
           if (car.id === myId) row.style.fontWeight = '900';
           row.append(dot, mkEl('span', '', lbText));
-          leaderboardEl.appendChild(row);
+          rows.push(row);
         }
+        lbList.replaceChildren(...rows);
       }
 
       let lastHudUpdate = 0, lastStartLightsOn = 0;
@@ -3287,8 +3309,8 @@
       function renderResultsList(results, isQual) {
         resultsList.replaceChildren();
         for (const r of results) {
-          const row = mkEl('div', 'result-row'), main = mkEl('div', 'result-main');
-          const dot = mkEl('span', 'color-dot'); dot.style.backgroundColor = r.color;
+          const row = mkEl('li', 'result-row'), main = mkEl('div', 'result-main');
+          const dot = mkColorDot('color-dot', r.color);
           const statusSpan = mkEl('span', 'result-status');
           if (isQual) {
             statusSpan.style.color = '#f5c518';
