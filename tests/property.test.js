@@ -2564,9 +2564,88 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     `.hud-chip.warn text contrast must be >= 4.5:1 (got ${warnContrast.toFixed(2)}:1 for ${warnFgMatch[1]} on ${warnBgMatch[1]})`
   );
 
-  // 5. #soundToggleBtn blurs on click
+  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, blur on click, Space guards, and host/guest lobby controls
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+
+  assert.ok(
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
+  );
+  const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
+  assert.ok(/min-height:\s*24px/.test(hudSoundBtnRule) && /min-width:\s*24px/.test(hudSoundBtnRule), '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)');
+  assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
+  assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
+  assert.ok(INDEX_HTML.includes("'Auto-plyn: ZAP'") && INDEX_HTML.includes("'Auto-plyn: VYP'"), '#autoGasBtn must toggle between Auto-plyn: ZAP and Auto-plyn: VYP');
+  const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(
+    autoGasClickMatch &&
+    autoGasClickMatch[0].includes('ensureAudio()') &&
+    autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
+    autoGasClickMatch[0].includes('autoGasBtn.blur()'),
+    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and blur()'
+  );
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
+    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+  );
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host auto-throttle checkbox must exist in #tabSettings'
+  );
+  assert.ok(
+    /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
+    'localStorage writes for auto-throttle preference must be wrapped in try/catch'
+  );
+
+  // Behavioral check: autoGasEnabled engages gasPressed only during active countdown/race and is preserved by clearDrivingInputs()
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch, 'isRaceInputActive, updateGasVisual, and clearDrivingInputs must exist');
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+  const gasSandbox = {
+    screens: { race: { classList: { active: false, contains(c) { return c === 'active' && this.active; } } } },
+    serverState: null,
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(`${gasHelpersMatch[0]}; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`, gasSandbox);
+
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Auto-throttle must stay inactive outside race screen');
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  gasSandbox.screens.race.classList.active = true;
+  gasSandbox.serverState = { phase: 'race' };
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, true, 'Auto-throttle must engage gasPressed during active race');
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+  assert.equal(pedalClasses.has('pressed'), true);
+
+  gasSandbox.keysDown.left = true;
+  gasSandbox.gasPointerIds.add(1);
+  gasSandbox.clearDrivingInputs();
+  assert.equal(gasSandbox.autoGasEnabled, true, 'clearDrivingInputs must preserve autoGasEnabled preference');
+  assert.equal(gasSandbox.keysDown.left, false, 'clearDrivingInputs must clear transient key holds');
+  assert.equal(gasSandbox.gasPointerIds.size, 0, 'clearDrivingInputs must clear transient pointer holds');
+
+  gasSandbox.screens.race.classList.active = false;
+  gasSandbox.clearDrivingInputs();
+  assert.equal(gasSandbox.gasPressed, false, 'Leaving race screen must disengage gasPressed even when autoGasEnabled is true');
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+  assert.equal(gasSandbox.autoGasEnabled, true, 'Leaving race screen must preserve saved autoGasEnabled preference');
 
   // 6. Unified WASD + Arrow + Space controls with screen/input guards and blur reset
   assert.ok(INDEX_HTML.includes("e.code === 'KeyA'"), 'Left steering must support KeyA');
