@@ -2513,6 +2513,57 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/#gasPedal:focus-visible/.test(styleBlock), '#gasPedal must have :focus-visible outline');
   assert.ok(INDEX_HTML.includes("gasPedal.setAttribute('aria-pressed', String(gasPressed))"), 'updateGasVisual must sync aria-pressed');
 
+  // 4b. #steeringWheel resting/held opacity, dual-contrast rim strokes, pointer capture, and opaque .hud-chip.warn contrast
+  const wheelRule = styleBlock.match(/#steeringWheel\s*\{[^}]*\}/);
+  assert.ok(wheelRule, '#steeringWheel CSS rule must exist');
+  assert.ok(!/opacity\s*:\s*0\.2\b/.test(wheelRule[0]), '#steeringWheel must not use 0.2 resting opacity');
+  const wheelOpacityMatch = wheelRule[0].match(/opacity\s*:\s*([0-9.]+)/);
+  assert.ok(wheelOpacityMatch && Number(wheelOpacityMatch[1]) >= 0.8, '#steeringWheel resting opacity must be >= 0.8');
+  const wheelHeldRule = styleBlock.match(/#steeringWheel\.held\s*\{[^}]*\}/);
+  assert.ok(wheelHeldRule, '#steeringWheel.held CSS rule must exist');
+  const wheelHeldOpacityMatch = wheelHeldRule[0].match(/opacity\s*:\s*([0-9.]+)/);
+  assert.ok(wheelHeldOpacityMatch && Number(wheelHeldOpacityMatch[1]) >= 0.9, '#steeringWheel.held opacity must be >= 0.9');
+
+  const wheelSvgMatch = INDEX_HTML.match(/<svg\s+id="steeringWheel"[\s\S]*?<\/svg>/);
+  assert.ok(wheelSvgMatch, '#steeringWheel SVG markup must exist');
+  assert.ok(
+    /<circle[^>]*r="70"[^>]*stroke="#090d16"/.test(wheelSvgMatch[0]),
+    '#steeringWheel SVG must include #090d16 outer rim stroke for bright biomes'
+  );
+  assert.ok(
+    /<circle[^>]*r="70"[^>]*stroke="#e2e8f0"/.test(wheelSvgMatch[0]),
+    '#steeringWheel SVG must include #e2e8f0 inner highlight ring for dark biomes'
+  );
+  assert.ok(
+    INDEX_HTML.includes('steeringZone.setPointerCapture(e.pointerId)'),
+    'Touch steering pointer capture must remain intact'
+  );
+
+  const chipBaseRule = styleBlock.match(/\.hud-chip\s*\{[^}]*\}/);
+  const chipWarnRule = styleBlock.match(/\.hud-chip\.warn\s*\{[^}]*\}/);
+  assert.ok(chipBaseRule && chipWarnRule, '.hud-chip and .hud-chip.warn CSS rules must exist');
+  assert.ok(!/background(?:-color)?\s*:\s*rgba\(/i.test(chipWarnRule[0]), '.hud-chip.warn must use an opaque background (not rgba)');
+  const warnBgMatch = chipWarnRule[0].match(/background(?:-color)?\s*:\s*(#[0-9a-f]{6})\b/i);
+  assert.ok(warnBgMatch, '.hud-chip.warn must specify an opaque 6-digit hex background color');
+  const warnFgMatch =
+    chipWarnRule[0].match(/(?:^|[;\s])color\s*:\s*(#[0-9a-f]{6})\b/i) ||
+    chipBaseRule[0].match(/(?:^|[;\s])color\s*:\s*(#[0-9a-f]{6})\b/i);
+  assert.ok(warnFgMatch, '.hud-chip.warn must resolve to a 6-digit hex text color');
+  const hexLuminance = (hex) => {
+    const ch = [1, 3, 5].map((i) => {
+      const s = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+  const lBg = hexLuminance(warnBgMatch[1]);
+  const lFg = hexLuminance(warnFgMatch[1]);
+  const warnContrast = (Math.max(lBg, lFg) + 0.05) / (Math.min(lBg, lFg) + 0.05);
+  assert.ok(
+    warnContrast >= 4.5,
+    `.hud-chip.warn text contrast must be >= 4.5:1 (got ${warnContrast.toFixed(2)}:1 for ${warnFgMatch[1]} on ${warnBgMatch[1]})`
+  );
+
   // 5. #soundToggleBtn blurs on click
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
