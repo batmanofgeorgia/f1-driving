@@ -8673,3 +8673,259 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
 });
+
+// PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold and resyncs with a single full non-delta snapshot
+test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold, resyncs with full snapshot, and exempts critical messages', async () => {
+  assert.ok(
+    Number.isInteger(srv.WS_STATE_BACKPRESSURE_BYTES) && srv.WS_STATE_BACKPRESSURE_BYTES > 0,
+    'WS_STATE_BACKPRESSURE_BYTES must be exported as a positive integer'
+  );
+
+  // 1. Unit engine checks: healthy fast path, backpressure drops, shared single-build recovery snapshot, frozen-car recovery, and critical message exemption
+  const threshold = 1024;
+  const eng = srv.createGameEngine({ wsStateBackpressureBytes: threshold });
+  const track = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(2929)), 1600, 900).track;
+
+  const makeMockWs = () => ({
+    readyState: WebSocket.OPEN,
+    bufferedAmount: 0,
+    needsFullState: false,
+    sent: [],
+    send(raw) { this.sent.push(raw); }
+  });
+  const healthyWs = makeMockWs();
+  const stalledWsA = makeMockWs();
+  const stalledWsB = makeMockWs();
+
+  const players = Array.from({ length: 8 }, (_, idx) => ({
+    id: idx + 1,
+    name: idx < 3 ? `Human${idx + 1}` : `[BOT] Bot${idx}`,
+    color: srv.PLAYER_COLORS[idx],
+    carModel: srv.CAR_MODELS[idx].id,
+    isHost: idx === 0,
+    isBot: idx >= 3,
+    botSlotIdx: Math.max(0, idx - 3),
+    botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+    botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+    ws: idx === 0 ? healthyWs : (idx === 1 ? stalledWsA : (idx === 2 ? stalledWsB : null)),
+    car: null,
+    inputHeading: 0,
+    inputGas: true
+  }));
+
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+  eng.setupRaceStart(null);
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  // Initial phase-transition full snapshot is exempt from backpressure drops and clears needsFullState
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  eng.broadcastState();
+  assert.equal(healthyWs.sent.length, 1);
+  assert.equal(stalledWsA.sent.length, 1, 'Initial race full snapshot must bypass backpressure drop');
+  assert.equal(stalledWsA.needsFullState, false, 'Full snapshot must clear needsFullState');
+  const initSnap = JSON.parse(stalledWsA.sent[0]);
+  assert.equal(initSnap.delta, undefined);
+  assert.equal(initSnap.cars.length, 8);
+
+  // Clear logs and stall both stalledWsA and stalledWsB while healthyWs stays at 0 bufferedAmount
+  healthyWs.sent.length = 0;
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+  stalledWsA.bufferedAmount = threshold + 1;
+  stalledWsB.bufferedAmount = threshold + 2048;
+
+  // Transition 3 cars to finished, eliminated, and exploded while stalledWsA & stalledWsB are backed up
+  players[3].car.finished = true; players[3].car.speed = 0; players[3].car.speedKmh = 0;
+  players[4].car.eliminated = true; players[4].car.speed = 0; players[4].car.speedKmh = 0;
+  players[5].car.exploded = true; players[5].car.speed = 0; players[5].car.speedKmh = 0;
+
+  for (let tick = 0; tick < 10; tick++) {
+    eng.stepPhysics();
+    eng.broadcastState();
+  }
+  assert.equal(healthyWs.sent.length, 10, 'Healthy socket must receive all 10 ephemeral race ticks');
+  assert.equal(stalledWsA.sent.length, 0, 'Backed-up socket A must drop ephemeral race frames');
+  assert.equal(stalledWsB.sent.length, 0, 'Backed-up socket B must drop ephemeral race frames');
+  assert.equal(stalledWsA.needsFullState, true, 'Backed-up socket A must set needsFullState');
+  assert.equal(stalledWsB.needsFullState, true, 'Backed-up socket B must set needsFullState');
+
+  // Verify healthy client is receiving delta:true frames omitting the 3 frozen cars
+  const healthyLast = JSON.parse(healthyWs.sent[healthyWs.sent.length - 1]);
+  assert.equal(healthyLast.delta, true, 'Healthy client must receive delta:true frames');
+  assert.equal(healthyLast.cars.length, 5, 'Healthy client delta frame must omit 3 frozen cars');
+
+  // Critical messages (lobby, finish) still deliver to backed-up sockets without being dropped
+  eng.broadcastLobby();
+  assert.equal(stalledWsA.sent.length, 1, 'Critical lobby message must not be dropped under backpressure');
+  assert.equal(JSON.parse(stalledWsA.sent[0]).type, 'lobby');
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+
+  // Recover both stalled sockets on the exact same tick (bufferedAmount drops to threshold)
+  stalledWsA.bufferedAmount = threshold;
+  stalledWsB.bufferedAmount = 0;
+  healthyWs.sent.length = 0;
+
+  eng.stepPhysics();
+  eng.broadcastState(); // recovery tick
+  eng.stepPhysics();
+  eng.broadcastState(); // subsequent normal delta tick
+
+  assert.equal(healthyWs.sent.length, 2);
+  assert.equal(JSON.parse(healthyWs.sent[0]).delta, true, 'Healthy client must stay on delta fast path during other sockets recovery');
+  assert.equal(JSON.parse(healthyWs.sent[1]).delta, true);
+
+  assert.equal(stalledWsA.sent.length, 2);
+  assert.equal(stalledWsB.sent.length, 2);
+  assert.equal(stalledWsA.sent[0], stalledWsB.sent[0], 'Sockets recovering on the same tick must share the exact same full-state JSON');
+  assert.equal(stalledWsA.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+  assert.equal(stalledWsB.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+
+  const recSnap = JSON.parse(stalledWsA.sent[0]);
+  const recNext = JSON.parse(stalledWsA.sent[1]);
+  assert.equal(recSnap.delta, undefined, 'First frame after recovery must be a full non-delta snapshot');
+  assert.equal(recSnap.cars.length, 8, 'Recovery snapshot must include all 8 cars');
+  assert.equal(recNext.delta, true, 'Tick immediately after recovery must resume delta frames');
+  assert.equal(recNext.cars.length, 5, 'Delta frame after recovery must omit already-frozen cars');
+
+  // Verify client knownCars merge logic from index.html reconstructs exact finished/eliminated/exploded statuses
+  const vm = require('vm');
+  const decodeFnMatch = INDEX_HTML.match(/function decodeCarTuple\(entry\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(decodeFnMatch, 'decodeCarTuple not found in index.html');
+  const knownCars = new Map();
+  const decodeSandbox = {
+    raceMeta: {
+      mode: 'time',
+      players: new Map(players.map(p => [p.id, { id: p.id, name: p.name, color: p.color, carModel: p.carModel }]))
+    }
+  };
+  vm.createContext(decodeSandbox);
+  vm.runInContext(decodeFnMatch[0], decodeSandbox);
+  const applyStateMsg = (msg) => {
+    if (!msg.delta) {
+      knownCars.clear();
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    } else {
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    }
+  };
+  applyStateMsg(initSnap);
+  assert.equal(knownCars.get(4).finished, false);
+  assert.equal(knownCars.get(5).eliminated, false);
+  assert.equal(knownCars.get(6).exploded, false);
+  applyStateMsg(recSnap);
+  applyStateMsg(recNext);
+  assert.equal(knownCars.size, 8);
+  assert.equal(knownCars.get(4).finished, true, 'Recovered knownCars must show finished car');
+  assert.equal(knownCars.get(5).eliminated, true, 'Recovered knownCars must show eliminated car');
+  assert.equal(knownCars.get(6).exploded, true, 'Recovered knownCars must show exploded car');
+
+  // Critical finish + qualFinish transitions still deliver to backed-up sockets
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  stalledWsA.sent.length = 0;
+  eng.finishRace();
+  const finishTypes = stalledWsA.sent.map(s => JSON.parse(s).type);
+  assert.ok(finishTypes.includes('state'), 'Finish full state snapshot must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('finish'), 'Critical finish control message must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('lobby'), 'Critical lobby control message must deliver to backed-up socket');
+  assert.equal(stalledWsA.needsFullState, false, 'Finish full snapshot must clear needsFullState');
+
+  // 2. Live createAppServer TCP stall test: bounded bufferedAmount over 5s/10s/20s simulated ticks across 8 clients + clean recovery
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const clients = [];
+    for (let i = 0; i < 8; i++) {
+      const c = await connectWs();
+      c.ws.send(JSON.stringify({ type: 'join', name: `StallP${i + 1}` }));
+      await waitFor(c.msgs, m => m.type === 'welcome');
+      clients.push(c);
+    }
+    clients[0].ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2930)) }));
+    await waitFor(clients[0].msgs, m => m.type === 'track');
+    clients[0].ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'countdown');
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'race');
+
+    const livePlayers = app.engine.getState().players;
+    // Cork all 8 server-side TCP sockets to simulate saturated send buffers across 5s, 10s, and 20s (600 ticks at 30 Hz)
+    for (const p of livePlayers) p.ws._socket.cork();
+
+    const maxAllowedPerSocket = srv.WS_STATE_BACKPRESSURE_BYTES + 1024; // threshold + generous 1-frame margin
+    for (let tick = 1; tick <= 600; tick++) {
+      app.engine.stepPhysics();
+      app.engine.stepPhysics();
+      app.engine.broadcastState();
+      if (tick === 150 || tick === 300 || tick === 600) {
+        for (const p of livePlayers) {
+          assert.ok(
+            p.ws.bufferedAmount <= maxAllowedPerSocket,
+            `Tick ${tick}: bufferedAmount ${p.ws.bufferedAmount} exceeded bound ${maxAllowedPerSocket}`
+          );
+          assert.equal(p.ws.needsFullState, true, `Tick ${tick}: stalled socket must have needsFullState=true`);
+        }
+      }
+    }
+    const total8Buffered = livePlayers.reduce((s, p) => s + p.ws.bufferedAmount, 0);
+    assert.ok(
+      total8Buffered <= maxAllowedPerSocket * 8,
+      `Total 8-client bufferedAmount ${total8Buffered} must stay bounded <= ${maxAllowedPerSocket * 8}`
+    );
+
+    // Freeze car 2 (finished) and car 3 (exploded) while all sockets are stalled
+    livePlayers[1].car.finished = true; livePlayers[1].car.speed = 0; livePlayers[1].car.speedKmh = 0;
+    livePlayers[2].car.exploded = true; livePlayers[2].car.speed = 0; livePlayers[2].car.speedKmh = 0;
+    app.engine.broadcastState();
+    app.engine.broadcastState();
+
+    // Uncork client 0 and verify clean recovery with full non-delta snapshot containing frozen car statuses
+    clients[0].msgs.length = 0;
+    livePlayers[0].ws._socket.uncork();
+    await new Promise((r) => setTimeout(r, 120));
+    const recoveredFull = clients[0].msgs.find(m =>
+      m.type === 'state' && m.phase === 'race' && !m.delta && Array.isArray(m.cars) && m.cars.length === 8 &&
+      m.cars.some(t => t[0] === livePlayers[1].id && (t[7] & 1) !== 0) &&
+      m.cars.some(t => t[0] === livePlayers[2].id && (t[7] & 4) !== 0)
+    );
+    assert.ok(recoveredFull, 'Uncorked client must receive a full non-delta snapshot with updated finished & exploded statuses');
+    assert.equal(livePlayers[0].ws.needsFullState, false, 'Recovered live socket must clear needsFullState');
+    assert.ok(
+      clients[0].msgs.length < 60,
+      `Recovered client should not receive an unbounded stale burst (got ${clients[0].msgs.length} msgs)`
+    );
+    // Uncork remaining sockets cleanly before close
+    for (let i = 1; i < livePlayers.length; i++) livePlayers[i].ws._socket.uncork();
+  } finally {
+    for (const ws of openSockets) { try { ws.terminate(); } catch {} }
+    app.server.closeAllConnections();
+    await app.close();
+  }
+});
