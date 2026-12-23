@@ -381,10 +381,12 @@ test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish 
   for (let i = 0; i < 30; i++) {
     const ms = rng.bool() ? 'large' : 'standard';
     host.clientSend({ type: 'mapSize', mapSize: ms });
-    assert.equal(eng.getState().trackData, null, 'Switching mapSize must clear stale trackData');
     const { w, h } = srv.MAP_SIZES[ms];
     assert.equal(eng.getState().worldW, w);
     assert.equal(eng.getState().worldH, h);
+    const rescaled = eng.getState().trackData;
+    assert.ok(rescaled !== null, 'Switching mapSize must preserve/rescale active trackData');
+    assert.ok(rescaled.center.every(p => p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h), 'Rescaled track must stay within new world bounds');
     const sample = Array.from({ length: 90 }, (_, k) => {
       const a = (k / 90) * Math.PI * 2;
       return { x: w / 2 + Math.cos(a) * (560 + 95 * Math.cos(2 * a) - 45 * Math.sin(3 * a)) * (w / 1600), y: h / 2 + Math.sin(a) * (290 + 55 * Math.sin(2 * a)) * (h / 900) };
@@ -3009,11 +3011,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the 15 visual-only display:none banners/HUD/finish/lobby notice containers carry duplicate live-region roles
+  // 2. None of the 19 visual-only display:none/hidden banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
     'hudReconnect', 'startLights', 'countdownBanner',
+    'hudWrongWay', 'hudLapToast', 'reconnectBanner', 'lobbyStatusPill',
     'qualNote', 'finishGuestWait',
     'soloNote', 'guestLobbyNotice'
   ];
@@ -3022,6 +3025,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     assert.ok(tagMatch, `#${id} container must exist`);
     assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
     assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
+  }
+  // Static guard: no hidden-toggled element (display:none or hidden attr) may declare a local live-region role or active aria-live
+  const bodyMarkup = INDEX_HTML.match(/<body>([\s\S]*?)<script>/i)[1];
+  const hiddenToggledTags = bodyMarkup.match(/<[a-z][^>]*(?:style="[^"]*display\s*:\s*none[^"]*"|\bhidden\b)[^>]*>/gi) || [];
+  for (const tag of hiddenToggledTags) {
+    assert.ok(!/\brole="(alert|status)"/.test(tag), `Hidden-toggled element must not declare local role="alert" or role="status": ${tag}`);
+    assert.ok(!/\baria-live="(polite|assertive)"/.test(tag), `Hidden-toggled element must not declare local aria-live="polite|assertive": ${tag}`);
   }
   assert.ok(
     /<button\s+[^>]*id="backToLobbyBtn"[^>]*type="button"|<button\s+[^>]*type="button"[^>]*id="backToLobbyBtn"/.test(INDEX_HTML),
@@ -3038,12 +3048,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     'updateHUD must update #startLights accessible text on each light step'
   );
 
-  // 2b. All 11 status flows route through announceStatus and transition deduplication works in a vm sandbox
+  // 2b. All status flows route through announceStatus and transition deduplication works in a vm sandbox
   assert.match(INDEX_HTML, /function showBannerError[\s\S]*?announceStatus\(msg,\s*'assertive',\s*\{\s*repeat:\s*true\s*\}\)/, 'showBannerError must announce assertively with repeat: true');
   assert.match(INDEX_HTML, /function showLobbyInfo[\s\S]*?announceStatus\(msg,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLobbyInfo must announce politely with repeat: true');
-  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must announce #hudReconnect assertively');
-  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #hudReconnect assertively');
+  assert.match(INDEX_HTML, /announceStatus\(bannerEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #reconnectBanner assertively outside #raceScreen');
+  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(showWrongWay \? hudWrongWay\.textContent : '',\s*'assertive',\s*\{\s*key:\s*'hudWrongWay'\s*\}\)/, 'updateHUD must announce #hudWrongWay assertively and clear when hidden');
+  assert.match(INDEX_HTML, /function showLapToast[\s\S]*?announceStatus\(text,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLapToast must announce politely with repeat: true');
+  assert.match(INDEX_HTML, /async function loadLobbyStatus[\s\S]*?announceStatus\(formatted\.text,\s*'polite',\s*\{\s*key:\s*'lobbyStatusPill'\s*\}\)/, 'loadLobbyStatus must announce formatted lobby status politely');
   assert.match(INDEX_HTML, /announceStatus\(isOffNow \? 'MIMO TRAŤ' : '',\s*'assertive',\s*\{\s*key:\s*'hudOffWarn'\s*\}\)/, 'updateHUD must throttle #hudOffWarn to MIMO TRAŤ on entry');
+  assert.match(INDEX_HTML, /const HUD_ANNOUNCE_KEYS = \[[^\]]*'hudWrongWay'/, 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 
   const announceBlockMatch = INDEX_HTML.match(
     /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
@@ -3108,8 +3123,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(alertText, 'Neplatná trať.');
   assert.equal(alertWrites.length, prevAlertWrites + 2);
 
-  // resetHudAnnouncements clears HUD keys so next race announces fresh state
+  // resetHudAnnouncements clears HUD keys (including hudWrongWay) so next race announces fresh state
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), false);
   announceSandbox.resetHudAnnouncements();
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  flushRaf();
+  assert.equal(alertText, 'ŠPATNÝ SMĚR');
   assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
   assert.equal(statusText, '');
   flushRaf();
@@ -3865,20 +3885,23 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // Send collapsing 180-point track
+    // Send collapsing 180-point track (must leave preloaded trackData intact)
+    const prevTrack = app.engine.getState().trackData;
+    assert.ok(prevTrack !== null, 'Fresh room must start with preloaded default track');
     c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
     const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
     assert.ok(
       errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
       `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
     );
-    assert.equal(app.engine.getState().trackData, null);
+    assert.equal(app.engine.getState().trackData, prevTrack);
 
     // Server must remain healthy and accept a valid track, broadcasting it to both clients
     const validTrack = makeParametricTrack(makeRng(2525));
+    const c1Before = c1.msgs.length, c2Before = c2.msgs.length;
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
-    const t1 = await waitFor(c1.msgs, m => m.type === 'track');
-    const t2 = await waitFor(c2.msgs, m => m.type === 'track');
+    const t1 = await waitFor(c1.msgs, (m, i) => i >= c1Before && m.type === 'track');
+    const t2 = await waitFor(c2.msgs, (m, i) => i >= c2Before && m.type === 'track');
     assert.equal(t1.c.length, srv.TRACK_N * 2);
     assert.equal(t2.c.length, srv.TRACK_N * 2);
 
@@ -4032,18 +4055,18 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   assert.equal(sandbox.bakeCalls.length, 6);
 });
 
-// PROP-26 (perf): Skid marks use a zero-GC ring buffer and viewport-culled batched rendering without mutating bakedWorldCanvas
-test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutating bakedWorldCanvas and reset between races', () => {
+// PROP-26 (perf): Skid marks use a zero-GC ring buffer + incremental offscreen canvas layer without mutating bakedWorldCanvas
+test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer without mutating bakedWorldCanvas and reset cleanly', () => {
   const vm = require('vm');
 
-  // 1. Extract constants, ring buffer declaration, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
+  // 1. Extract constants, ring buffer + offscreen layer declaration, ensureSkidLayer, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
   const skidConstMatch = INDEX_HTML.match(/\bSKID_MAX\s*=\s*(\d+)/);
   assert.ok(skidConstMatch, 'SKID_MAX constant must be defined in index.html');
   const SKID_MAX = Number(skidConstMatch[1]);
   assert.ok(SKID_MAX >= 400 && SKID_MAX % 2 === 0, `SKID_MAX must be an even positive bound, got ${SKID_MAX}`);
 
-  const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[^}]*\}/);
-  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer and clearSkidMarks must exist');
+  const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer, offscreen layer helpers, and clearSkidMarks must exist');
 
   const paintMatch = INDEX_HTML.match(/function paintSkidMark\(car\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(paintMatch, 'paintSkidMark must exist');
@@ -4053,14 +4076,52 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
 
-  // 2. Execute extracted functions in a vm sandbox with a throwing bakedWorldCanvas trap
+  // 2. Execute extracted functions in a vm sandbox with mock offscreen canvas & throwing bakedWorldCanvas trap
   let bakedMutated = false;
+  const createdCanvases = [];
+  const makeMockCtx = () => {
+    const fills = [];
+    const clears = [];
+    const drawImages = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    const ctx = {
+      fillStyle: '',
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() { fills.push({ fillStyle: ctx.fillStyle, arcs: currentArcs.slice(), moves: currentMoves.slice() }); },
+      clearRect(x, y, w, h) { clears.push({ x, y, w, h }); },
+      drawImage(...args) { drawImages.push(args); }
+    };
+    return { ctx, fills, clears, drawImages };
+  };
+
   const sandbox = {
     TAU: Math.PI * 2,
     SKID_MAX,
+    WORLD_W: 1600,
+    WORLD_H: 900,
     Float32Array,
     Uint8Array,
     Math,
+    document: {
+      createElement(tag) {
+        assert.equal(tag, 'canvas', 'ensureSkidLayer must only create canvas elements');
+        const mock = makeMockCtx();
+        const cv = {
+          width: 0,
+          height: 0,
+          _mock: mock,
+          getContext(kind) {
+            assert.equal(kind, '2d');
+            return mock.ctx;
+          }
+        };
+        createdCanvases.push(cv);
+        return cv;
+      }
+    },
     bakedWorldCanvas: {
       getContext() {
         bakedMutated = true;
@@ -4075,11 +4136,12 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
      this.paintSkidMark = paintSkidMark;
      this.renderSkidMarks = renderSkidMarks;
      this.clearSkidMarks = clearSkidMarks;
-     this.getState = () => ({ skidHead, skidCount, skidX, skidY, skidOff });`,
+     this.setWorldSize = (w, h) => { WORLD_W = w; WORLD_H = h; };
+     this.getState = () => ({ skidHead, skidCount, skidPending, skidLayerCanvas, skidX, skidY, skidOff });`,
     sandbox
   );
 
-  // 3. Sliding predicate & early-exit guards
+  // 3. Sliding predicate & early-exit guards (no canvas created while skidCount === 0)
   sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.38, speedKmh: 90, off: false });
   assert.equal(sandbox.getState().skidCount, 0, 'steer === 0.38 on-track must not record skid marks');
 
@@ -4094,12 +4156,18 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
     assert.equal(sandbox.getState().skidCount, 0, `${flag} car must not record skid marks`);
   }
 
+  const mIdle = makeMockCtx();
+  sandbox.renderSkidMarks(mIdle.ctx, { x: 800, y: 450 }, 500, 500);
+  assert.equal(mIdle.drawImages.length, 0, 'Idle race with skidCount === 0 must emit zero drawImage calls');
+  assert.equal(createdCanvases.length, 0, 'Idle race must not allocate skidLayerCanvas before marks exist');
+
   // Valid on-track slide -> 2 rear-wheel marks with exact geometry
   const h = 0.6;
   sandbox.paintSkidMark({ x: 300, y: 400, heading: h, steer: -0.5, speedKmh: 110, off: false });
   let st = sandbox.getState();
   assert.equal(bakedMutated, false, 'paintSkidMark must never touch bakedWorldCanvas');
   assert.equal(st.skidCount, 2);
+  assert.equal(st.skidPending, 2);
   const bx = 300 - Math.cos(h) * 12, by = 400 - Math.sin(h) * 12;
   const dx = Math.sin(h) * 8.5, dy = Math.cos(h) * 8.5;
   assert.ok(Math.abs(st.skidX[0] - (bx + dx)) < 1e-3 && Math.abs(st.skidY[0] - (by - dy)) < 1e-3, 'Left rear wheel position must match');
@@ -4111,66 +4179,106 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   sandbox.paintSkidMark({ x: 1200, y: 700, heading: 0, steer: 0, speedKmh: 60, off: true });
   st = sandbox.getState();
   assert.equal(st.skidCount, 4);
+  assert.equal(st.skidPending, 4);
   assert.equal(st.skidOff[2], 1);
   assert.equal(st.skidOff[3], 1);
 
-  // 4. Viewport culling & batched rendering
-  const makeMockCtx = () => {
-    const fills = [];
-    let currentArcs = [];
-    let currentMoves = [];
-    const ctx = {
-      fillStyle: '',
-      beginPath() { currentArcs = []; currentMoves = []; },
-      moveTo(x, y) { currentMoves.push({ x, y }); },
-      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
-      fill() { fills.push({ fillStyle: ctx.fillStyle, arcs: currentArcs.slice(), moves: currentMoves.slice() }); }
-    };
-    return { ctx, fills };
-  };
+  // 4. Incremental flushing to offscreen layer & clipped blit to main ctx
+  const mFrame1 = makeMockCtx();
+  sandbox.renderSkidMarks(mFrame1.ctx, { x: 300, y: 400 }, 150, 150);
+  assert.equal(createdCanvases.length, 1, 'Offscreen skidLayerCanvas must be allocated once on demand');
+  const layer = createdCanvases[0];
+  assert.equal(layer.width, 1600);
+  assert.equal(layer.height, 900);
+  assert.equal(sandbox.getState().skidPending, 0, 'skidPending must reset to 0 after flushing');
 
-  // Camera focused near (300, 400) with hw=150, hh=150 -> only the 2 on-track marks are visible
-  const mCulled = makeMockCtx();
-  sandbox.renderSkidMarks(mCulled.ctx, { x: 300, y: 400 }, 150, 150);
-  assert.equal(mCulled.fills.length, 1, 'Only visible on-track batch should call fill()');
-  assert.equal(mCulled.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(mCulled.fills[0].arcs.length, 2);
-  assert.equal(mCulled.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
+  // Offscreen layer received both on-track and off-track batches (2 fills, 2 arcs each)
+  assert.equal(layer._mock.fills.length, 2, 'Initial flush must draw on-track and off-track batches onto skidLayerCtx');
+  assert.equal(layer._mock.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(layer._mock.fills[0].arcs.length, 2);
+  assert.equal(layer._mock.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
   for (let i = 0; i < 2; i++) {
-    assert.equal(mCulled.fills[0].arcs[i].r, 2.3);
-    assert.ok(Math.abs(mCulled.fills[0].moves[i].x - (mCulled.fills[0].arcs[i].x + 2.3)) < 1e-4);
-    assert.ok(Math.abs(mCulled.fills[0].moves[i].y - mCulled.fills[0].arcs[i].y) < 1e-4);
+    assert.equal(layer._mock.fills[0].arcs[i].r, 2.3);
+    assert.ok(Math.abs(layer._mock.fills[0].moves[i].x - (layer._mock.fills[0].arcs[i].x + 2.3)) < 1e-4);
+    assert.ok(Math.abs(layer._mock.fills[0].moves[i].y - layer._mock.fills[0].arcs[i].y) < 1e-4);
   }
+  assert.equal(layer._mock.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
+  assert.equal(layer._mock.fills[1].arcs.length, 2);
 
-  // Fallback camera (camC === null, hw=1e9, hh=1e9) -> both on-track and off-track batches render
-  const mFull = makeMockCtx();
-  sandbox.renderSkidMarks(mFull.ctx, null, 1e9, 1e9);
-  assert.equal(mFull.fills.length, 2, 'Both on-track and off-track batches must render when camC is null');
-  assert.equal(mFull.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(mFull.fills[0].arcs.length, 2);
-  assert.equal(mFull.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
-  assert.equal(mFull.fills[1].arcs.length, 2);
+  // Main ctx received zero arc fills and exactly one clipped drawImage blit
+  assert.equal(mFrame1.fills.length, 0, 'Main ctx must not tessellate skid arcs directly');
+  assert.equal(mFrame1.drawImages.length, 1, 'Main ctx must emit one drawImage blit');
+  assert.deepEqual(mFrame1.drawImages[0], [layer, 150, 250, 300, 300, 150, 250, 300, 300]);
 
-  // 5. Ring buffer wrap-around overwrites oldest marks in O(1) without growing past SKID_MAX
+  // Next frame with no new marks -> zero offscreen fills, still 1 drawImage blit
+  const mFrame2 = makeMockCtx();
+  sandbox.renderSkidMarks(mFrame2.ctx, { x: 100, y: 100 }, 250, 250);
+  assert.equal(layer._mock.fills.length, 2, 'Steady-state frame with skidPending === 0 must emit zero offscreen fills');
+  assert.equal(mFrame2.drawImages.length, 1);
+  // Bounds clamped to [0, WORLD_W] x [0, WORLD_H]
+  assert.deepEqual(mFrame2.drawImages[0], [layer, 0, 0, 350, 350, 0, 0, 350, 350]);
+
+  // Adding 2 new on-track marks flushes ONLY those 2 marks (1 fill, 2 arcs)
+  sandbox.paintSkidMark({ x: 500, y: 300, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+  assert.equal(sandbox.getState().skidPending, 2);
+  const mFrame3 = makeMockCtx();
+  sandbox.renderSkidMarks(mFrame3.ctx, null, 1e9, 1e9);
+  assert.equal(sandbox.getState().skidPending, 0);
+  assert.equal(layer._mock.fills.length, 3, 'Incremental flush must only draw the 1 active batch for new marks');
+  assert.equal(layer._mock.fills[2].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(layer._mock.fills[2].arcs.length, 2, 'Incremental flush must only tessellate the 2 newly appended marks');
+  // Fallback overview (camC === null) blits full layer without clipping
+  assert.equal(mFrame3.drawImages.length, 1);
+  assert.deepEqual(mFrame3.drawImages[0], [layer, 0, 0]);
+
+  // Out-of-bounds camera safely skips drawImage
+  const mOffscreenCam = makeMockCtx();
+  sandbox.renderSkidMarks(mOffscreenCam.ctx, { x: 5000, y: 5000 }, 100, 100);
+  assert.equal(mOffscreenCam.drawImages.length, 0, 'Out-of-world camera bounds must not invoke drawImage with empty rect');
+
+  // 5. World resize (standard 1600x900 -> large 2400x1350) resizes skidLayerCanvas and clears stale marks
+  const clearsBeforeResize = layer._mock.clears.length;
+  sandbox.setWorldSize(2400, 1350);
+  const mResized = makeMockCtx();
+  sandbox.renderSkidMarks(mResized.ctx, null, 1e9, 1e9);
+  assert.equal(layer.width, 2400, 'World resize must update skidLayerCanvas.width');
+  assert.equal(layer.height, 1350, 'World resize must update skidLayerCanvas.height');
+  assert.equal(layer._mock.clears.length, clearsBeforeResize + 1, 'World resize must clear stale marks via clearRect');
+  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
+
+  // 6. Clean reset via clearSkidMarks & ring buffer wrap-around / overflow flush
+  const clearsBeforeReset = layer._mock.clears.length;
   sandbox.clearSkidMarks();
   assert.equal(sandbox.getState().skidCount, 0);
   assert.equal(sandbox.getState().skidHead, 0);
+  assert.equal(sandbox.getState().skidPending, 0);
+  assert.equal(layer._mock.clears.length, clearsBeforeReset + 1, 'clearSkidMarks must clear skidLayerCanvas');
+  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
 
   const mEmpty = makeMockCtx();
   sandbox.renderSkidMarks(mEmpty.ctx, null, 1e9, 1e9);
-  assert.equal(mEmpty.fills.length, 0, 'Empty ring buffer must emit zero fill calls');
+  assert.equal(mEmpty.drawImages.length, 0, 'Empty ring buffer after clearSkidMarks must emit zero draw calls');
 
-  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity
+  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity before rendering
   for (let i = 0; i < totalCalls; i++) {
     sandbox.paintSkidMark({ x: 10 + i, y: 20, heading: 0, steer: 0.6, speedKmh: 120, off: false });
   }
   st = sandbox.getState();
   assert.equal(st.skidCount, SKID_MAX, 'skidCount must clamp at SKID_MAX');
+  assert.equal(st.skidPending, SKID_MAX, 'skidPending must clamp at SKID_MAX');
   assert.equal(st.skidHead, 10, 'skidHead must wrap cleanly modulo SKID_MAX');
   // Slot 0 was overwritten by call i = SKID_MAX / 2 (x = 10 + SKID_MAX/2, bx = x - 12)
   assert.ok(Math.abs(st.skidX[0] - (10 + SKID_MAX / 2 - 12)) < 1e-3, 'Oldest slot must be overwritten on wrap');
 
-  // 6. Reset hooks and renderLoop ordering in index.html
+  const fillsBeforeOverflow = layer._mock.fills.length;
+  const mOverflow = makeMockCtx();
+  sandbox.renderSkidMarks(mOverflow.ctx, null, 1e9, 1e9);
+  assert.equal(sandbox.getState().skidPending, 0);
+  assert.equal(layer._mock.fills.length, fillsBeforeOverflow + 1, 'Overflow flush must render all SKID_MAX entries in one batch');
+  assert.equal(layer._mock.fills[fillsBeforeOverflow].arcs.length, SKID_MAX, 'Overflow flush must draw exactly SKID_MAX entries once');
+  assert.equal(bakedMutated, false, 'bakedWorldCanvas must remain untouched throughout all skid-mark operations');
+
+  // 7. Reset hooks and renderLoop ordering in index.html
   assert.match(INDEX_HTML, /msg\.type === 'raceMeta'[\s\S]*?clearSkidMarks\(\);/, 'raceMeta must clear skid marks');
   assert.match(INDEX_HTML, /if \(!msg\.hasTrack\)\s*\{[^}]*clearSkidMarks\(\);/, 'Clearing track on !msg.hasTrack must clear skid marks');
   assert.match(INDEX_HTML, /msg\.type === 'track'[\s\S]*?clearSkidMarks\(\);/, 'Loading a new track must clear skid marks');
@@ -6203,7 +6311,7 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     assert.equal(res0.headers.get('cache-control'), 'no-store');
     const body0 = await res0.json();
     assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'totalPlayers']);
-    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: false, canJoin: true });
+    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true });
 
     // 1b. Join 2 humans + 2 bots + draw track -> live counts update and no PII leaks
     const host = await openWs();
@@ -6367,14 +6475,16 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
       },
       replaceChildren(...nodes) { this.children = nodes; }
     };
+    const announcements = [];
     const sandbox = {
       $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
       mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
-      fetch: fetchImpl
+      fetch: fetchImpl,
+      announceStatus: (msg, politeness, opts) => { announcements.push({ msg, politeness, opts }); return true; }
     };
     vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, sandbox);
     await sandbox.loadLobbyStatus();
-    return { pill: pillMock, classes: Array.from(classes) };
+    return { pill: pillMock, classes: Array.from(classes), announcements };
   }
 
   const okRes = await runLobbyStatusFetch(async () => ({
@@ -6384,9 +6494,14 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
   assert.equal(okRes.pill.hidden, false, 'Successful status fetch must reveal #lobbyStatusPill');
   assert.ok(okRes.pill.children[1].textContent.includes('2/8'), 'Pill text must include player count and capacity');
   assert.ok(okRes.pill.children[1].textContent.includes('Lobby'), 'Pill text must include race phase');
+  assert.equal(okRes.announcements.length, 1, 'Successful status fetch must announce lobby status once');
+  assert.equal(okRes.announcements[0].msg, okRes.pill.children[1].textContent);
+  assert.equal(okRes.announcements[0].politeness, 'polite');
+  assert.equal(okRes.announcements[0].opts.key, 'lobbyStatusPill');
 
   const failRes = await runLobbyStatusFetch(async () => { throw new Error('offline'); });
   assert.equal(failRes.pill.hidden, true, 'Failed status fetch must degrade gracefully and keep pill hidden');
+  assert.equal(failRes.announcements.length, 0, 'Failed status fetch must not announce status');
 });
 
 // PROP-27: Wrong-way telemetry, immediate mid-race leave, solo Časovka rank, and #hudExitBtn confirmation
@@ -6472,6 +6587,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   const gWs = makeMockSocket(eng2);
   hWs.clientSend({ type: 'join', name: 'HostPlayer' });
   gWs.clientSend({ type: 'join', name: 'GuestPlayer' });
+  hWs.clientSend({ type: 'bots', count: 0 });
   eng2.setConfig({ trackData: track, gameMode: 'time' });
   hWs.clientSend({ type: 'start' });
   eng2.setConfig({ gamePhase: 'race', countdownT: 0 });
@@ -6488,13 +6604,13 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
 
   // 3. Index.html HUD invariants
   assert.ok(INDEX_HTML.includes('<span id="hudPos">P1/1</span>'), '#hudPos must default to P1/1');
-  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Časovka in solo races');
-  assert.match(INDEX_HTML, /<div id="hudWrongWay"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*style="display:none;"[^>]*>ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts with role="alert", aria-live="assertive", and ŠPATNÝ SMĚR');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in solo races');
+  assert.match(INDEX_HTML, /<div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts as a visual-only banner with ŠPATNÝ SMĚR');
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
   assert.ok(INDEX_HTML.includes('openConfirmDialog({'), '#hudExitBtn must open shared native confirmation dialog');
-  assert.ok(!INDEX_HTML.includes('hudExitTimer'), '#hudExitBtn must not use a timed auto-reset confirmation');
+  assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Confirmations must not use auto-expiring timers');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
@@ -6718,8 +6834,8 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
   assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
   assert.ok(
-    /<div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"><\/div>/.test(hudAlertsMatch[1]),
-    '#hudLapToast must exist inside .hud-alerts with role="status", aria-live="polite", and aria-atomic="true"'
+    /<div id="hudLapToast" class="hud-chip lap-toast"><\/div>/.test(hudAlertsMatch[1]),
+    '#hudLapToast must exist inside .hud-alerts as a visual-only container without local live-region attributes'
   );
   const lapToastRule = styleBlock.match(/\.hud-chip\.lap-toast\s*\{[^}]*\}/);
   assert.ok(lapToastRule && /pointer-events\s*:\s*none/.test(lapToastRule[0]), '.hud-chip.lap-toast must set pointer-events: none');
@@ -6903,6 +7019,87 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29: Inline mode rules, contextual solo notices, qualifying summary pill, explosion HUD label, and tangent-based wrong-way hysteresis
+test('PROP-29: Inline mode rules, solo settings banner +1 bot, qualifying summary pill, explosion off-track label, and tangent-based wrong-way hysteresis', () => {
+  const rng = makeRng(2929);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  // 1. Tangent-based wrong-way hysteresis: brief spin / low speed must NOT trigger wrongWay; sustained >=0.4s reverse MUST trigger bit 32
+  const hostWs = makeMockSocket(eng);
+  hostWs.clientSend({ type: 'join', name: 'TangentHost' });
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal' });
+  hostWs.clientSend({ type: 'start' });
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const p0 = eng.getState().players[0];
+
+  // Brief backward blip (15 ticks = 0.25s < 0.4s) must not trigger wrongWay
+  for (let i = 0; i < 15; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.car.heading = Math.atan2(-tang.ty, -tang.tx);
+    p0.car.cosH = Math.cos(p0.car.heading);
+    p0.car.sinH = Math.sin(p0.car.heading);
+    p0.inputHeading = p0.car.heading;
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, false, 'Brief backward motion (< 0.4s) must not trigger wrongWay');
+
+  // Continue reversing to reach sustained >= 0.4s (30 more ticks = 45 total)
+  for (let i = 0; i < 30; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.inputHeading = Math.atan2(-tang.ty, -tang.tx);
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, true, 'Sustained backward motion (>= 0.4s) against track tangent must set wrongWay');
+  hostWs.inbox.length = 0;
+  eng.broadcastState();
+  const revState = hostWs.inbox.find(m => m.type === 'state');
+  assert.ok(revState && (revState.cars[0][7] & 32) === 32, 'serializeCarTuple must set bit 32 when wrongWay is true');
+
+  // Low-speed crawl backwards (< 25 u/s) must not raise wrongWay from scratch
+  p0.car.wrongWay = false;
+  p0.car.wrongWayTicks = 0;
+  p0.car.vx = -5 * track.tangents[p0.car.trackIdx].tx;
+  p0.car.vy = -5 * track.tangents[p0.car.trackIdx].ty;
+  p0.car.speed = 5;
+  p0.inputGas = false;
+  for (let i = 0; i < 40; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Low-speed backward jitter must not trigger wrongWay');
+
+  // 2. Contextual solo lockout banner & +1 bot action inside #tabSettings
+  const tabSettingsBlock = INDEX_HTML.match(/<div id="tabSettings"[\s\S]*?<!-- TAB 3: TRATĚ/);
+  assert.ok(tabSettingsBlock, '#tabSettings block must exist');
+  assert.ok(tabSettingsBlock[0].includes('id="soloSettingsBanner"'), '#soloSettingsBanner must live inside #tabSettings');
+  assert.ok(tabSettingsBlock[0].includes('id="addOneBotBtn"'), '#addOneBotBtn must live inside #soloSettingsBanner');
+  assert.ok(tabSettingsBlock[0].includes('+1 bot'), '#addOneBotBtn must display +1 bot');
+  assert.ok(tabSettingsBlock[0].includes('id="modeRuleCaption"'), '#modeRuleCaption must live inside #tabSettings below Herní režim');
+  assert.ok(tabSettingsBlock[0].includes('id="qualSoloNote"'), '#qualSoloNote must live inside #tabSettings below Kvalifikace před závodem');
+  assert.ok(INDEX_HTML.includes("addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"), '#addOneBotBtn must send bots: 1 when host clicks');
+
+  // 3. Dynamic mode rule captions for all three modes + solo mode
+  assert.ok(INDEX_HTML.includes('MODE_RULE_CAPTIONS'), 'MODE_RULE_CAPTIONS must be defined');
+  assert.ok(INDEX_HTML.includes('SOLO_MODE_RULE_CAPTION'), 'SOLO_MODE_RULE_CAPTION must be defined');
+  assert.ok(INDEX_HTML.includes("time: 'Časovka: 3 kola na nejlepší celkový čas.'"), 'Časovka rule caption must explain 3-lap time race');
+  assert.ok(INDEX_HTML.includes('Vyřazování: po každém kole vypadávají'), 'Vyřazování rule caption must explain lap elimination');
+  assert.ok(INDEX_HTML.includes('Výbuch: při srážce dvou aut vybouchne'), 'Výbuch rule caption must explain off-track collision explosion');
+
+  // 4. Qualifying summary pill in #summaryPills when qualifying && >= 2 cars
+  assert.ok(
+    INDEX_HTML.includes("if (lobbyState.qualifying && list.length >= 2)") &&
+    INDEX_HTML.includes("mkEl('span', 'pill', 'Kvalifikace (1 kolo)')"),
+    'updateLobbyUI must append Kvalifikace (1 kolo) pill when qualifying is enabled with >= 2 cars'
+  );
+
+  // 5. Explosion off-track HUD label, solo rank, and assertive wrong-way announcement
+  assert.ok(INDEX_HTML.includes('Mimo trať (výbuch): 0.0 s'), '#hudOffLap default text must include explosion context');
+  assert.ok(INDEX_HTML.includes('`Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`'), 'updateHUD must format #hudOffLap with explosion context');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in 1-car solo races');
+  assert.ok(INDEX_HTML.includes("announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' })"), 'updateHUD must announce ŠPATNÝ SMĚR assertively via announceStatus');
+  assert.ok(INDEX_HTML.includes("'hudWrongWay'"), 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 });
 
 // PROP-28 (tactile): Unified tactile feedback dispatcher, iOS/reduced-motion visual fallbacks, micro-audio, kerb detection, and Czech haptics toggle
@@ -7291,9 +7488,10 @@ test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<
     assert.ok(hostWelcome && hostWelcome.sessionToken);
 
     const sampleRaw = makeParametricTrack(makeRng(2929));
+    const beforeDraw = host.inbox.length;
     host.clientSend({ type: 'draw', raw: sampleRaw });
 
-    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    const drawIdx = host.inbox.findIndex((m, i) => i >= beforeDraw && m.type === 'track');
     assert.ok(drawIdx >= 0, 'draw must emit a track frame');
     const drawRaw = host.rawInbox[drawIdx];
     const drawMsg = host.inbox[drawIdx];
@@ -7405,7 +7603,9 @@ test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<
     assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
     assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
     s2.clientSend({ type: 'mapSize', mapSize: 'large' });
-    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    const resizedTrack = eng2.getState().trackData;
+    assert.ok(resizedTrack && resizedTrack !== built2.track, 'mapSize change must replace trackData for the new dimensions');
+    assert.notEqual(resizedTrack._trackMsgJson, built2.track._trackMsgJson, 'mapSize change must emit a fresh cached track frame for the new dimensions');
     eng2.clearAllReconnectTimers();
     eng2.clearAllUnjoinedTimers();
   } finally {
@@ -7643,6 +7843,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
     guest.clientSend({ type: 'join', name: 'QualGuest', carModel: 'ferrari' });
     const wg = guest.inbox.find(m => m.type === 'welcome');
 
+    host.clientSend({ type: 'bots', count: 0 });
     host.clientSend({ type: 'qualifying', qualifying: true });
     host.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2901)) });
     host.clientSend({ type: 'start' });
@@ -7741,7 +7942,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   let renderedResults = null;
   let joinStatusCalls = 0;
   const finishTitleEl = { textContent: '' };
-  const qualNoteEl = { style: { display: '' } };
+  const qualNoteEl = { style: { display: '' }, textContent: '' };
   const finishSandbox = {
     $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
     myId: null,
@@ -7753,6 +7954,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
       join: { classList: { contains: () => true } },
       draw: { classList: { contains: () => false } }
     },
+    announceStatus: () => {},
     updateEngineSound: () => {},
     updateRainSound: () => {},
     playTone: (...args) => toneCalls.push(args),
@@ -7796,6 +7998,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   const dedupSandbox = {
     $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
     mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    announceStatus: () => {},
     fetch: () => {
       fetchCount++;
       return new Promise((resolve) => { resolveFetch = resolve; });
@@ -8087,7 +8290,7 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
 // PROP-28 (auto-gas UX): Coast hold on #gasPedal, full-width #steeringZone when Auto-plyn is active, stacking order & forced-colors support
 test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to 100vw, stacking order & cleanup hold', () => {
   const vm = require('node:vm');
-  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
 
   // 1. CSS: #raceScreen.auto-gas-active #steeringZone expands to 100vw while manual #steeringZone retains cap & stacking order z-index 32 > 30
   assert.ok(
@@ -8263,6 +8466,10 @@ test('PROP-29 [a11y]: Shared native confirmation dialog eliminates timeouts, man
   assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Vymazání tratě zrušeno.'"), 'Cancelling track clear must announce via announceStatus');
   assert.ok(INDEX_HTML.includes("hostExit ? 'Vrátit se do lobby?' : 'Odejít ze závodu?'"), '#hudExitBtn must use role-appropriate Czech titles');
   assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Odchod ze závodu zrušen.'"), 'Cancelling race exit must announce via announceStatus');
+
+  // Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
+  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
+  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
 
   // Forced-colors active rules
   const forcedMatch = INDEX_HTML.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -8513,6 +8720,268 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
   }
 });
 
+// PROP-29 [onboarding]: Preloaded Monza circuit, default 3 AI bots, host-only presetTrack, mapSize track rescaling/fallback, and inline #tabRace presets
+test('PROP-29 [onboarding]: Preloaded Monza, default 3 bots, presetTrack validation/rate-limit, mapSize rescaling/fallback & inline lobby presets', () => {
+  // 1. Fresh engine preloads Monza and botCountTarget = 3
+  const eng = srv.createGameEngine();
+  const st0 = eng.getState();
+  assert.equal(st0.botCountTarget, 3, 'Fresh engine must initialize botCountTarget to 3');
+  assert.ok(st0.trackData && st0.trackData.center.length === srv.TRACK_N, 'Fresh engine must preload Monza trackData');
+  assert.equal(st0.activePreset, 'monza', 'Fresh engine activePreset must be monza');
+
+  // 2. Host joins fresh room -> receives preloaded track + lobby with 1 host + 3 bots + activePreset='monza'
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'SoloHost' });
+  const hostTrack = host.inbox.find(m => m.type === 'track');
+  const hostLobby = host.inbox.find(m => m.type === 'lobby');
+  assert.ok(hostTrack && Array.isArray(hostTrack.c) && hostTrack.c.length === srv.TRACK_N * 2, 'Host must receive preloaded track immediately on join');
+  assert.ok(hostLobby, 'Host must receive lobby snapshot on join');
+  assert.equal(hostLobby.hasTrack, true);
+  assert.equal(hostLobby.activePreset, 'monza');
+  assert.equal(hostLobby.botCount, 3);
+  assert.equal(hostLobby.players.length, 4);
+  assert.equal(hostLobby.players.filter(p => p.isBot).length, 3);
+
+  // 3. Guest joins -> receives preloaded track automatically, cannot invoke presetTrack
+  const guest = makeMockSocket(eng);
+  guest.clientSend({ type: 'join', name: 'GuestDriver' });
+  assert.ok(guest.inbox.some(m => m.type === 'track'), 'Guest must receive preloaded track on join');
+  guest.inbox.length = 0;
+  host.inbox.length = 0;
+  guest.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  assert.equal(eng.getState().activePreset, 'monza', 'Guest presetTrack must be ignored');
+  assert.equal(host.inbox.length, 0, 'Guest presetTrack must not broadcast');
+
+  // 4. Host switches through all 4 F1 presets and rejects invalid/prototype keys cleanly
+  for (const key of ['monaco', 'silverstone', 'redbull', 'monza']) {
+    host.inbox.length = 0;
+    guest.inbox.length = 0;
+    host.clientSend({ type: 'presetTrack', preset: key });
+    const tMsg = host.inbox.find(m => m.type === 'track');
+    const lMsg = host.inbox.find(m => m.type === 'lobby');
+    assert.ok(tMsg && Array.isArray(tMsg.c) && tMsg.c.length === srv.TRACK_N * 2, `presetTrack(${key}) must broadcast track`);
+    assert.ok(lMsg && lMsg.activePreset === key && lMsg.hasTrack === true, `presetTrack(${key}) must update activePreset`);
+    assert.ok(guest.inbox.some(m => m.type === 'track'), `Guest must receive track update for ${key}`);
+  }
+  for (const badKey of ['unknown', '', null, 123, 'toString', '__proto__', 'constructor']) {
+    host.inbox.length = 0;
+    host.clientSend({ type: 'presetTrack', preset: badKey });
+    assert.ok(host.inbox.some(m => m.type === 'trackError'), `Invalid preset ${String(badKey)} must return trackError`);
+    assert.equal(eng.getState().activePreset, 'monza', 'Invalid preset must not mutate activePreset');
+  }
+
+  // 5. mapSize change rescales active preset track and broadcasts track BEFORE lobby
+  host.clientSend({ type: 'presetTrack', preset: 'silverstone' });
+  const stdLen = eng.getState().trackData.length;
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'large' });
+  const trackIdx = host.inbox.findIndex(m => m.type === 'track');
+  const lobbyIdx = host.inbox.findIndex(m => m.type === 'lobby');
+  assert.ok(trackIdx !== -1 && lobbyIdx !== -1 && trackIdx < lobbyIdx, 'mapSize must broadcast track before lobby');
+  assert.equal(eng.getState().worldW, 2400);
+  assert.equal(eng.getState().worldH, 1350);
+  assert.equal(eng.getState().activePreset, 'silverstone');
+  assert.ok(eng.getState().trackData.length > stdLen * 1.3, 'Rescaled large track must be proportionally longer');
+
+  // 6. Custom drawn track clears activePreset to null and rescales on mapSize change
+  const customLarge = makeParametricTrack(makeRng(2901), 2400, 1350);
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: customLarge });
+  assert.equal(eng.getState().activePreset, null, 'Custom draw must clear activePreset to null');
+  assert.ok(host.inbox.some(m => m.type === 'lobby' && m.activePreset === null));
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  assert.ok(eng.getState().trackData !== null, 'Custom track must rescale cleanly from large to standard');
+  assert.equal(eng.getState().activePreset, null, 'Valid rescaled custom track must keep activePreset null');
+  assert.ok(host.inbox.findIndex(m => m.type === 'track') < host.inbox.findIndex(m => m.type === 'lobby'));
+
+  // 7. Custom track valid on large (2400x1350) that becomes too short on standard (1600x900) falls back to monza + lobbyInfo
+  host.clientSend({ type: 'mapSize', mapSize: 'large' });
+  const smallLargeLoop = Array.from({ length: 48 }, (_, k) => {
+    const a = (k / 48) * Math.PI * 2;
+    return { x: 1200 + Math.cos(a) * 135, y: 675 + Math.sin(a) * 135 };
+  });
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: smallLargeLoop });
+  assert.equal(eng.getState().activePreset, null, 'Small valid large-map loop must be accepted');
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  assert.ok(eng.getState().trackData !== null, 'Fallback must never leave trackData null');
+  assert.equal(eng.getState().activePreset, 'monza', 'Failed rescaled custom track must fall back to monza');
+  assert.ok(host.inbox.some(m => m.type === 'lobbyInfo' && m.message.includes('Monza')), 'Fallback must notify host via lobbyInfo');
+
+  // 8. presetTrack enforces drawLimiter rate limit
+  const engRate = srv.createGameEngine();
+  const hRate = makeMockSocket(engRate);
+  hRate.clientSend({ type: 'join', name: 'SpamHost' });
+  hRate.inbox.length = 0;
+  for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 3; i++) {
+    hRate.clientSend({ type: 'presetTrack', preset: i % 2 === 0 ? 'monaco' : 'monza' });
+  }
+  assert.ok(
+    hRate.inbox.some(m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))),
+    'presetTrack must enforce drawLimiter token bucket'
+  );
+
+  // 9. Markup & client JS wiring in index.html
+  const tabRaceSlice = INDEX_HTML.slice(INDEX_HTML.indexOf('id="tabRace"'), INDEX_HTML.indexOf('id="tabSettings"'));
+  assert.ok(tabRaceSlice.includes('id="lobbyPresetRow"'), '#tabRace must contain #lobbyPresetRow');
+  assert.ok(tabRaceSlice.indexOf('id="lobbyPresetRow"') < tabRaceSlice.indexOf('id="lobbyTrackCanvas"'), '#lobbyPresetRow must appear directly above #lobbyTrackCanvas');
+  for (const key of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(tabRaceSlice.includes(`data-lobby-preset="${key}"`), `#tabRace missing inline preset button for ${key}`);
+  }
+  assert.ok(INDEX_HTML.includes("syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset"), 'updateLobbyUI must sync .lobby-preset-btn aria-pressed to lobbyState.activePreset');
+  assert.ok(INDEX_HTML.includes("type: 'presetTrack', preset: b.dataset.lobbyPreset"), 'Inline preset buttons must send presetTrack WS messages');
+  assert.ok(INDEX_HTML.includes("msg.type === 'lobbyInfo'"), 'Client must handle lobbyInfo WS messages');
+});
+
+// PROP-29 (mobile ergonomics): Auto-plyn ergonomic coast/wheel positioning and lower-zone #autoGasLowerBtn toggle sync
+test('PROP-29 [mobile ergonomics]: Auto-plyn repositions coast pedal to bottom-left, resting wheel to bottom-right, and syncs #autoGasLowerBtn', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. Ergonomic positioning under #raceScreen.auto-gas-active
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#gasPedal\s*\{[^}]*left:\s*var\(--wheel-left\)[^}]*right:\s*auto/.test(styleBlock),
+    '#raceScreen.auto-gas-active #gasPedal must move to bottom-left so right-thumb steering is unobstructed'
+  );
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#steeringWheel:not\(\.held\)\s*\{[^}]*left:\s*auto[^}]*right:\s*var\(--gas-right\)/.test(styleBlock),
+    '#raceScreen.auto-gas-active #steeringWheel:not(.held) must rest at bottom-right'
+  );
+
+  // 2. Lower-zone #autoGasLowerBtn markup, 44px touch target, coarse-pointer visibility, and pointer isolation
+  assert.ok(
+    /<button\s+type="button"\s+id="autoGasLowerBtn"\s+aria-pressed="false">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
+    '#autoGasLowerBtn must be a semantic button inside #raceScreen with Czech default label'
+  );
+  const lowerBtnRule = styleBlock.match(/\n\s*#autoGasLowerBtn\s*\{[^}]*\}/)[0];
+  assert.ok(
+    /min-height:\s*var\(--touch-min\)/.test(lowerBtnRule) && /min-width:\s*var\(--touch-min\)/.test(lowerBtnRule),
+    '#autoGasLowerBtn must meet >= 44px touch target size via --touch-min'
+  );
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(
+    coarseMatch && /#autoGasLowerBtn\s*\{[^}]*display:\s*inline-flex/.test(coarseMatch[0]),
+    '@media (pointer: coarse) must display #autoGasLowerBtn'
+  );
+  assert.ok(
+    /const isolateAutoGasPointer = \(e\) => \{ e\.stopPropagation\(\); \};[\s\S]*?autoGasLowerBtn\.addEventListener\('pointerdown', isolateAutoGasPointer\)/.test(INDEX_HTML),
+    '#autoGasLowerBtn must stopPropagation on pointerdown to prevent starting a steering drag'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('pointerup',\s*\(e\)\s*=>\s*\{\s*e\.stopPropagation\(\);\s*endGas\(e\);\s*\}\)/.test(INDEX_HTML),
+    '#gasPedal must stopPropagation on pointerup'
+  );
+
+  // 3. Behavioral VM check: applyAutoGasPref syncs #autoGasLowerBtn alongside #autoGasBtn
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
+
+  const raceClasses = new Set(['active']);
+  const pedalClasses = new Set();
+  const topBtnAttrs = {};
+  const lowerBtnAttrs = {};
+  const sb = {
+    document: { querySelectorAll: () => [] },
+    localStorage: { setItem: () => {} },
+    AUTO_GAS_KEY: 'k',
+    screens: {
+      race: {
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); }
+        }
+      }
+    },
+    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { topBtnAttrs[k] = v; } },
+    autoGasLowerBtn: { textContent: '', setAttribute(k, v) { lowerBtnAttrs[k] = v; } },
+    serverState: { phase: 'race' },
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: 'PLYN',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute() {}
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(
+    `${gasHelpersMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref;`,
+    sb
+  );
+
+  sb.applyAutoGasPref(false);
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': ZAP');
+  assert.equal(sb.autoGasLowerBtn.textContent, 'Auto-plyn: ZAP');
+  assert.equal(topBtnAttrs['aria-pressed'], 'true');
+  assert.equal(lowerBtnAttrs['aria-pressed'], 'true');
+
+  sb.autoGasEnabled = false;
+  sb.applyAutoGasPref(false);
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': VYP');
+  assert.equal(sb.autoGasLowerBtn.textContent, 'Auto-plyn: VYP');
+  assert.equal(topBtnAttrs['aria-pressed'], 'false');
+  assert.equal(lowerBtnAttrs['aria-pressed'], 'false');
+});
+
+// PROP-29 [ux]: Restructured lobby tabs with progressive disclosure, compact mobile car strip, and F1 presets
+test('PROP-29 [ux]: Grouped host rules, collapsed personal prefs details, horizontal mobile car strip, and F1 presets in #tabTracks', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. #tabSettings groups 8 host rules under "Pravidla závodu" and "Trať a podmínky"
+  const tabSettingsMatch = INDEX_HTML.match(/<div id="tabSettings"[\s\S]*?(?=\n\s*<!-- TAB 3:)/);
+  assert.ok(tabSettingsMatch, '#tabSettings section must exist');
+  const tabSettingsHtml = tabSettingsMatch[0];
+
+  const panels = tabSettingsHtml.match(/<section class="settings-panel"[\s\S]*?<\/section>/g) || [];
+  assert.equal(panels.length, 2, '#tabSettings must have 2 grouped host-rule panels');
+  assert.ok(panels[0].includes('Pravidla závodu'), 'First settings panel must be titled "Pravidla závodu"');
+  assert.ok(panels[1].includes('Trať a podmínky'), 'Second settings panel must be titled "Trať a podmínky"');
+  for (const id of ['botCountTitle', 'botDiffTitle', 'gameModeTitle', 'speedTitle']) {
+    assert.ok(panels[0].includes(`id="${id}"`), `"Pravidla závodu" must include #${id}`);
+  }
+  for (const id of ['weatherTitle', 'biomeTitle', 'mapSizeTitle', 'qualifyingTitle']) {
+    assert.ok(panels[1].includes(`id="${id}"`), `"Trať a podmínky" must include #${id}`);
+  }
+
+  // 2. Personal audio, haptics, and control toggles start collapsed inside native <details>
+  const detailsMatch = tabSettingsHtml.match(/<details\s+id="personalPrefsDetails"[^>]*>[\s\S]*?<\/details>/);
+  assert.ok(detailsMatch, '#tabSettings must contain <details id="personalPrefsDetails">');
+  assert.ok(!/<details\s+id="personalPrefsDetails"[^>]*\bopen\b/.test(detailsMatch[0]), 'Personal preferences <details> must start collapsed');
+  assert.ok(detailsMatch[0].includes('Osobní a pokročilé předvolby'), '<details> summary must be labeled "Osobní a pokročilé předvolby"');
+  for (const id of ['hostSoundPresetTitle', 'autoGasToggleHost', 'hapticsToggleHost', 'hostHandLayoutTitle']) {
+    assert.ok(detailsMatch[0].includes(`id="${id}"`), `Personal preferences <details> must contain #${id}`);
+  }
+
+  // 3. Mobile <= 440px compacts .car-grid into a horizontal flex strip
+  const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
+  assert.ok(
+    /\.car-grid\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileMediaMatch[0]),
+    '@media (max-width: 440px) must render .car-grid as a single-row horizontal scroll strip'
+  );
+
+  // 4. #tabTracks surfaces "Vestavěné okruhy F1" presets and gates cloud tracks behind authEnabled without env var leaks
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  const tabTracksHtml = tabTracksMatch[0];
+  assert.ok(tabTracksHtml.includes('Vestavěné okruhy F1'), '#tabTracks must include "Vestavěné okruhy F1" heading');
+  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(
+      new RegExp(`class="[^"]*lobby-preset-btn[^"]*"[^>]*data-preset="${preset}"`).test(tabTracksHtml),
+      `#tabTracks must include one-tap preset button for ${preset}`
+    );
+  }
+  assert.ok(tabTracksHtml.includes('id="cloudTracksSection"'), '#tabTracks must wrap cloud save & lists in #cloudTracksSection');
+  assert.ok(tabTracksHtml.includes('id="cloudTracksOfflineNote"'), '#tabTracks must include plain-language #cloudTracksOfflineNote');
+  assert.ok(!INDEX_HTML.includes('SUPABASE_URL') && !INDEX_HTML.includes('SUPABASE_ANON_KEY'), 'index.html must not expose raw SUPABASE_URL / SUPABASE_ANON_KEY env vars');
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
@@ -8638,4 +9107,260 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
   const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+});
+
+// PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold and resyncs with a single full non-delta snapshot
+test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold, resyncs with full snapshot, and exempts critical messages', async () => {
+  assert.ok(
+    Number.isInteger(srv.WS_STATE_BACKPRESSURE_BYTES) && srv.WS_STATE_BACKPRESSURE_BYTES > 0,
+    'WS_STATE_BACKPRESSURE_BYTES must be exported as a positive integer'
+  );
+
+  // 1. Unit engine checks: healthy fast path, backpressure drops, shared single-build recovery snapshot, frozen-car recovery, and critical message exemption
+  const threshold = 1024;
+  const eng = srv.createGameEngine({ wsStateBackpressureBytes: threshold });
+  const track = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(2929)), 1600, 900).track;
+
+  const makeMockWs = () => ({
+    readyState: WebSocket.OPEN,
+    bufferedAmount: 0,
+    needsFullState: false,
+    sent: [],
+    send(raw) { this.sent.push(raw); }
+  });
+  const healthyWs = makeMockWs();
+  const stalledWsA = makeMockWs();
+  const stalledWsB = makeMockWs();
+
+  const players = Array.from({ length: 8 }, (_, idx) => ({
+    id: idx + 1,
+    name: idx < 3 ? `Human${idx + 1}` : `[BOT] Bot${idx}`,
+    color: srv.PLAYER_COLORS[idx],
+    carModel: srv.CAR_MODELS[idx].id,
+    isHost: idx === 0,
+    isBot: idx >= 3,
+    botSlotIdx: Math.max(0, idx - 3),
+    botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+    botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+    ws: idx === 0 ? healthyWs : (idx === 1 ? stalledWsA : (idx === 2 ? stalledWsB : null)),
+    car: null,
+    inputHeading: 0,
+    inputGas: true
+  }));
+
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+  eng.setupRaceStart(null);
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  // Initial phase-transition full snapshot is exempt from backpressure drops and clears needsFullState
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  eng.broadcastState();
+  assert.equal(healthyWs.sent.length, 1);
+  assert.equal(stalledWsA.sent.length, 1, 'Initial race full snapshot must bypass backpressure drop');
+  assert.equal(stalledWsA.needsFullState, false, 'Full snapshot must clear needsFullState');
+  const initSnap = JSON.parse(stalledWsA.sent[0]);
+  assert.equal(initSnap.delta, undefined);
+  assert.equal(initSnap.cars.length, 8);
+
+  // Clear logs and stall both stalledWsA and stalledWsB while healthyWs stays at 0 bufferedAmount
+  healthyWs.sent.length = 0;
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+  stalledWsA.bufferedAmount = threshold + 1;
+  stalledWsB.bufferedAmount = threshold + 2048;
+
+  // Transition 3 cars to finished, eliminated, and exploded while stalledWsA & stalledWsB are backed up
+  players[3].car.finished = true; players[3].car.speed = 0; players[3].car.speedKmh = 0;
+  players[4].car.eliminated = true; players[4].car.speed = 0; players[4].car.speedKmh = 0;
+  players[5].car.exploded = true; players[5].car.speed = 0; players[5].car.speedKmh = 0;
+
+  for (let tick = 0; tick < 10; tick++) {
+    eng.stepPhysics();
+    eng.broadcastState();
+  }
+  assert.equal(healthyWs.sent.length, 10, 'Healthy socket must receive all 10 ephemeral race ticks');
+  assert.equal(stalledWsA.sent.length, 0, 'Backed-up socket A must drop ephemeral race frames');
+  assert.equal(stalledWsB.sent.length, 0, 'Backed-up socket B must drop ephemeral race frames');
+  assert.equal(stalledWsA.needsFullState, true, 'Backed-up socket A must set needsFullState');
+  assert.equal(stalledWsB.needsFullState, true, 'Backed-up socket B must set needsFullState');
+
+  // Verify healthy client is receiving delta:true frames omitting the 3 frozen cars
+  const healthyLast = JSON.parse(healthyWs.sent[healthyWs.sent.length - 1]);
+  assert.equal(healthyLast.delta, true, 'Healthy client must receive delta:true frames');
+  assert.equal(healthyLast.cars.length, 5, 'Healthy client delta frame must omit 3 frozen cars');
+
+  // Critical messages (lobby, finish) still deliver to backed-up sockets without being dropped
+  eng.broadcastLobby();
+  assert.equal(stalledWsA.sent.length, 1, 'Critical lobby message must not be dropped under backpressure');
+  assert.equal(JSON.parse(stalledWsA.sent[0]).type, 'lobby');
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+
+  // Recover both stalled sockets on the exact same tick (bufferedAmount drops to threshold)
+  stalledWsA.bufferedAmount = threshold;
+  stalledWsB.bufferedAmount = 0;
+  healthyWs.sent.length = 0;
+
+  eng.stepPhysics();
+  eng.broadcastState(); // recovery tick
+  eng.stepPhysics();
+  eng.broadcastState(); // subsequent normal delta tick
+
+  assert.equal(healthyWs.sent.length, 2);
+  assert.equal(JSON.parse(healthyWs.sent[0]).delta, true, 'Healthy client must stay on delta fast path during other sockets recovery');
+  assert.equal(JSON.parse(healthyWs.sent[1]).delta, true);
+
+  assert.equal(stalledWsA.sent.length, 2);
+  assert.equal(stalledWsB.sent.length, 2);
+  assert.equal(stalledWsA.sent[0], stalledWsB.sent[0], 'Sockets recovering on the same tick must share the exact same full-state JSON');
+  assert.equal(stalledWsA.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+  assert.equal(stalledWsB.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+
+  const recSnap = JSON.parse(stalledWsA.sent[0]);
+  const recNext = JSON.parse(stalledWsA.sent[1]);
+  assert.equal(recSnap.delta, undefined, 'First frame after recovery must be a full non-delta snapshot');
+  assert.equal(recSnap.cars.length, 8, 'Recovery snapshot must include all 8 cars');
+  assert.equal(recNext.delta, true, 'Tick immediately after recovery must resume delta frames');
+  assert.equal(recNext.cars.length, 5, 'Delta frame after recovery must omit already-frozen cars');
+
+  // Verify client knownCars merge logic from index.html reconstructs exact finished/eliminated/exploded statuses
+  const vm = require('vm');
+  const decodeFnMatch = INDEX_HTML.match(/function decodeCarTuple\(entry\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(decodeFnMatch, 'decodeCarTuple not found in index.html');
+  const knownCars = new Map();
+  const decodeSandbox = {
+    raceMeta: {
+      mode: 'time',
+      players: new Map(players.map(p => [p.id, { id: p.id, name: p.name, color: p.color, carModel: p.carModel }]))
+    }
+  };
+  vm.createContext(decodeSandbox);
+  vm.runInContext(decodeFnMatch[0], decodeSandbox);
+  const applyStateMsg = (msg) => {
+    if (!msg.delta) {
+      knownCars.clear();
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    } else {
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    }
+  };
+  applyStateMsg(initSnap);
+  assert.equal(knownCars.get(4).finished, false);
+  assert.equal(knownCars.get(5).eliminated, false);
+  assert.equal(knownCars.get(6).exploded, false);
+  applyStateMsg(recSnap);
+  applyStateMsg(recNext);
+  assert.equal(knownCars.size, 8);
+  assert.equal(knownCars.get(4).finished, true, 'Recovered knownCars must show finished car');
+  assert.equal(knownCars.get(5).eliminated, true, 'Recovered knownCars must show eliminated car');
+  assert.equal(knownCars.get(6).exploded, true, 'Recovered knownCars must show exploded car');
+
+  // Critical finish + qualFinish transitions still deliver to backed-up sockets
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  stalledWsA.sent.length = 0;
+  eng.finishRace();
+  const finishTypes = stalledWsA.sent.map(s => JSON.parse(s).type);
+  assert.ok(finishTypes.includes('state'), 'Finish full state snapshot must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('finish'), 'Critical finish control message must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('lobby'), 'Critical lobby control message must deliver to backed-up socket');
+  assert.equal(stalledWsA.needsFullState, false, 'Finish full snapshot must clear needsFullState');
+
+  // 2. Live createAppServer TCP stall test: bounded bufferedAmount over 5s/10s/20s simulated ticks across 8 clients + clean recovery
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const clients = [];
+    for (let i = 0; i < 8; i++) {
+      const c = await connectWs();
+      c.ws.send(JSON.stringify({ type: 'join', name: `StallP${i + 1}` }));
+      await waitFor(c.msgs, m => m.type === 'welcome');
+      clients.push(c);
+    }
+    clients[0].ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2930)) }));
+    await waitFor(clients[0].msgs, m => m.type === 'track');
+    clients[0].ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'countdown');
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'race');
+
+    const livePlayers = app.engine.getState().players;
+    // Cork all 8 server-side TCP sockets to simulate saturated send buffers across 5s, 10s, and 20s (600 ticks at 30 Hz)
+    for (const p of livePlayers) p.ws._socket.cork();
+
+    const maxAllowedPerSocket = srv.WS_STATE_BACKPRESSURE_BYTES + 1024; // threshold + generous 1-frame margin
+    for (let tick = 1; tick <= 600; tick++) {
+      app.engine.stepPhysics();
+      app.engine.stepPhysics();
+      app.engine.broadcastState();
+      if (tick === 150 || tick === 300 || tick === 600) {
+        for (const p of livePlayers) {
+          assert.ok(
+            p.ws.bufferedAmount <= maxAllowedPerSocket,
+            `Tick ${tick}: bufferedAmount ${p.ws.bufferedAmount} exceeded bound ${maxAllowedPerSocket}`
+          );
+          assert.equal(p.ws.needsFullState, true, `Tick ${tick}: stalled socket must have needsFullState=true`);
+        }
+      }
+    }
+    const total8Buffered = livePlayers.reduce((s, p) => s + p.ws.bufferedAmount, 0);
+    assert.ok(
+      total8Buffered <= maxAllowedPerSocket * 8,
+      `Total 8-client bufferedAmount ${total8Buffered} must stay bounded <= ${maxAllowedPerSocket * 8}`
+    );
+
+    // Freeze car 2 (finished) and car 3 (exploded) while all sockets are stalled
+    livePlayers[1].car.finished = true; livePlayers[1].car.speed = 0; livePlayers[1].car.speedKmh = 0;
+    livePlayers[2].car.exploded = true; livePlayers[2].car.speed = 0; livePlayers[2].car.speedKmh = 0;
+    app.engine.broadcastState();
+    app.engine.broadcastState();
+
+    // Uncork client 0 and verify clean recovery with full non-delta snapshot containing frozen car statuses
+    clients[0].msgs.length = 0;
+    livePlayers[0].ws._socket.uncork();
+    await new Promise((r) => setTimeout(r, 120));
+    const recoveredFull = clients[0].msgs.find(m =>
+      m.type === 'state' && m.phase === 'race' && !m.delta && Array.isArray(m.cars) && m.cars.length === 8 &&
+      m.cars.some(t => t[0] === livePlayers[1].id && (t[7] & 1) !== 0) &&
+      m.cars.some(t => t[0] === livePlayers[2].id && (t[7] & 4) !== 0)
+    );
+    assert.ok(recoveredFull, 'Uncorked client must receive a full non-delta snapshot with updated finished & exploded statuses');
+    assert.equal(livePlayers[0].ws.needsFullState, false, 'Recovered live socket must clear needsFullState');
+    assert.ok(
+      clients[0].msgs.length < 60,
+      `Recovered client should not receive an unbounded stale burst (got ${clients[0].msgs.length} msgs)`
+    );
+    // Uncork remaining sockets cleanly before close
+    for (let i = 1; i < livePlayers.length; i++) livePlayers[i].ws._socket.uncork();
+  } finally {
+    for (const ws of openSockets) { try { ws.terminate(); } catch {} }
+    app.server.closeAllConnections();
+    await app.close();
+  }
 });

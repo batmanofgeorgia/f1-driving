@@ -43,6 +43,7 @@ const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
 const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
+const WS_STATE_BACKPRESSURE_BYTES = 8 * 1024;
 const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
 const WS_MAX_CONNECTIONS_PER_IP = 12;
@@ -105,6 +106,44 @@ const VALID_SPEEDS = ['slow', 'normal', 'fast'];
 const VALID_WEATHERS = ['sunny', 'rain', 'foggy'];
 const VALID_BIOMES = ['europe', 'desert', 'monaco'];
 const VALID_BOT_DIFFICULTIES = ['easy', 'medium', 'hard', 'mixed'];
+const PRESET_CIRCUITS = {
+  monza: [
+    [0.20, 0.78], [0.76, 0.78], [0.85, 0.72], [0.86, 0.56], [0.78, 0.48],
+    [0.72, 0.36], [0.78, 0.20], [0.68, 0.14], [0.46, 0.22], [0.30, 0.22],
+    [0.16, 0.30], [0.14, 0.52], [0.16, 0.70]
+  ],
+  monaco: [
+    [0.22, 0.80], [0.58, 0.80], [0.72, 0.72], [0.84, 0.72], [0.88, 0.56],
+    [0.80, 0.44], [0.86, 0.26], [0.74, 0.15], [0.56, 0.18], [0.48, 0.34],
+    [0.36, 0.20], [0.20, 0.20], [0.14, 0.38], [0.22, 0.54], [0.15, 0.68]
+  ],
+  silverstone: [
+    [0.24, 0.76], [0.60, 0.78], [0.82, 0.68], [0.86, 0.48], [0.74, 0.36],
+    [0.80, 0.20], [0.64, 0.14], [0.46, 0.26], [0.36, 0.16], [0.18, 0.24],
+    [0.14, 0.44], [0.24, 0.56], [0.16, 0.68]
+  ],
+  redbull: [
+    [0.20, 0.82], [0.80, 0.82], [0.87, 0.62], [0.78, 0.34], [0.64, 0.14],
+    [0.42, 0.14], [0.22, 0.24], [0.30, 0.44], [0.14, 0.60], [0.14, 0.74]
+  ]
+};
+const DEFAULT_PRESET_KEY = 'monza';
+function isValidPresetKey(key) {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(PRESET_CIRCUITS, key);
+}
+function buildPresetTrackPoints(key, worldW = 1600, worldH = 900) {
+  const ctrl = isValidPresetKey(key) ? PRESET_CIRCUITS[key] : PRESET_CIRCUITS[DEFAULT_PRESET_KEY];
+  const pts = [];
+  const M = ctrl.length;
+  for (let i = 0; i < M; i++) {
+    const p0 = ctrl[i], p1 = ctrl[(i + 1) % M];
+    for (let s = 0; s < 8; s++) {
+      const t = s / 8;
+      pts.push({ x: (p0[0] + (p1[0] - p0[0]) * t) * worldW, y: (p0[1] + (p1[1] - p0[1]) * t) * worldH });
+    }
+  }
+  return pts;
+}
 const MIXED_TIERS = ['hard', 'medium', 'easy', 'hard', 'medium', 'easy', 'medium'];
 const BOT_DRIVER_NAMES = [
   '[BOT] Verstappen', '[BOT] Hamilton', '[BOT] Leclerc', '[BOT] Norris',
@@ -505,12 +544,15 @@ function createGameEngine(options) {
   const unjoinedTimeoutMs = options && Number.isFinite(options.wsUnjoinedTimeoutMs) && options.wsUnjoinedTimeoutMs > 0
     ? options.wsUnjoinedTimeoutMs
     : WS_UNJOINED_TIMEOUT_MS;
+  const stateBackpressureBytes = options && Number.isFinite(options.wsStateBackpressureBytes) && options.wsStateBackpressureBytes >= 0
+    ? options.wsStateBackpressureBytes
+    : WS_STATE_BACKPRESSURE_BYTES;
   const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
-  let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
+  let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
-  let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
+  let gamePhase = 'lobby', trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
@@ -523,6 +565,9 @@ function createGameEngine(options) {
     lastCountdownCeil = -1;
     forceFullStateBroadcast = false;
     frozenBroadcastIds.clear();
+    for (let i = 0; i < players.length; i++) {
+      if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
+    }
   }
 
   function setGamePhase(nextPhase) {
@@ -559,6 +604,10 @@ function createGameEngine(options) {
     unjoinedTimers.clear();
   }
 
+  function getActivePreset() {
+    return activeTrackSource && activeTrackSource.type === 'preset' ? activeTrackSource.key : null;
+  }
+
   function ensureSpatial() {
     if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH);
     return trackData ? trackData._spatial : null;
@@ -566,6 +615,16 @@ function createGameEngine(options) {
 
   function buildAndValidateTrack(rawPoints) {
     return buildAndValidateTrackForWorld(rawPoints, worldW, worldH);
+  }
+
+  {
+    const initialPreset = buildAndValidateTrackForWorld(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH), worldW, worldH);
+    if (initialPreset.ok) {
+      trackData = initialPreset.track;
+      ensureSpatial();
+    } else {
+      activeTrackSource = null;
+    }
   }
 
   function nearestTrackIdx(x, y) {
@@ -694,6 +753,35 @@ function createGameEngine(options) {
     }
   }
 
+  function broadcastFullStateRaw(jsonStr) {
+    for (let i = 0; i < openWsList.length; i++) {
+      const ws = openWsList[i];
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(jsonStr);
+        ws.needsFullState = false;
+      }
+    }
+  }
+
+  function broadcastRaceState(tickJson) {
+    let recoveryJson = null;
+    for (let i = 0; i < openWsList.length; i++) {
+      const ws = openWsList[i];
+      if (ws.readyState !== WebSocket.OPEN) continue;
+      if ((ws.bufferedAmount || 0) > stateBackpressureBytes) {
+        ws.needsFullState = true;
+        continue;
+      }
+      if (ws.needsFullState) {
+        if (recoveryJson === null) recoveryJson = buildFullStateJson();
+        ws.send(recoveryJson);
+        ws.needsFullState = false;
+      } else {
+        ws.send(tickJson);
+      }
+    }
+  }
+
   function broadcast(msgObj) {
     refreshOpenWs();
     if (openWsList.length > 0) broadcastRaw(JSON.stringify(msgObj));
@@ -753,7 +841,7 @@ function createGameEngine(options) {
         disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
       })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), phase: gamePhase
     });
   }
 
@@ -1102,17 +1190,20 @@ function createGameEngine(options) {
         if (nextDist > maxAllowed) nextDist = maxAllowed;
         if (nextDist > 360) nextDist = 360;
         c.lapDistance = nextDist;
+      }
 
-        if (stepDelta < 0) {
-          c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + Math.min(3, -stepDelta) * 5);
-          if (c.wrongWayTicks >= 30) c.wrongWay = true;
-        } else if (stepDelta > 0) {
-          c.wrongWayTicks = 0;
-          c.wrongWay = false;
-        } else if (c.wrongWayTicks > 0) {
-          c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 15 ? 2 : 0.5));
-          if (c.wrongWayTicks === 0) c.wrongWay = false;
-        }
+      const tangX = sp.tx[c.trackIdx], tangY = sp.ty[c.trackIdx];
+      const velDot = c.vx * tangX + c.vy * tangY;
+      const headDot = fx * tangX + fy * tangY;
+      if (c.speed > 25 && velDot < -20 && headDot < -0.35) {
+        c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + 1);
+        if (c.wrongWayTicks >= 24) c.wrongWay = true;
+      } else if (velDot > 15 && headDot > 0.2) {
+        c.wrongWayTicks = 0;
+        c.wrongWay = false;
+      } else if (c.wrongWayTicks > 0) {
+        c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 25 ? 2 : 1));
+        if (c.wrongWayTicks === 0) c.wrongWay = false;
       }
 
       if (!c.off) {
@@ -1256,7 +1347,7 @@ function createGameEngine(options) {
         lastCountdownLight = lightsOn;
         lastCountdownCeil = cdNum;
         forceFullStateBroadcast = false;
-        broadcastRaw(buildFullStateJson());
+        broadcastFullStateRaw(buildFullStateJson());
         return;
       }
       if (lightsOn === lastCountdownLight && cdNum === lastCountdownCeil) return;
@@ -1277,7 +1368,7 @@ function createGameEngine(options) {
       }
       lastBroadcastPhase = gamePhase;
       forceFullStateBroadcast = false;
-      broadcastRaw(json);
+      broadcastFullStateRaw(json);
       return;
     }
 
@@ -1297,11 +1388,10 @@ function createGameEngine(options) {
       includedCars++;
       if (isFrozen) frozenBroadcastIds.add(c.id);
     }
-    if (includedCars < totalCars) {
-      broadcastRaw(`{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`);
-    } else {
-      broadcastRaw(`{"type":"state","phase":"race","cars":[${carsJson}]}`);
-    }
+    const tickJson = includedCars < totalCars
+      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`
+      : `{"type":"state","phase":"race","cars":[${carsJson}]}`;
+    broadcastRaceState(tickJson);
   }
 
   function removeDisconnectedPlayer(targetPlayer) {
@@ -1365,6 +1455,7 @@ function createGameEngine(options) {
     }
 
     ws.isAlive = true;
+    ws.needsFullState = false;
     if (typeof ws.on === 'function') {
       ws.on('error', () => {});
       ws.on('pong', () => { ws.isAlive = true; });
@@ -1412,7 +1503,10 @@ function createGameEngine(options) {
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
-          if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(buildFullStateJson());
+            ws.needsFullState = false;
+          }
         }
         if (gamePhase === 'finish') {
           sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, reconnected: true });
@@ -1499,20 +1593,87 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; trackData = null; broadcastLobby();
+        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h;
+        let rebuilt = null;
+        if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
+          rebuilt = buildAndValidateTrack(buildPresetTrackPoints(activeTrackSource.key, worldW, worldH));
+        } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
+          const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
+          rebuilt = buildAndValidateTrack(scaledPoints);
+        }
+        if (rebuilt && rebuilt.ok) {
+          trackData = rebuilt.track;
+          ensureSpatial();
+        } else {
+          const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
+          const fallback = buildAndValidateTrack(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH));
+          if (fallback.ok) {
+            trackData = fallback.track;
+            activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
+            ensureSpatial();
+          } else {
+            trackData = null;
+            activeTrackSource = null;
+          }
+          if (wasCustom) {
+            sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
+          }
+        }
+        if (trackData) {
+          refreshOpenWs();
+          if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
+        }
+        broadcastLobby();
+      } else if (msg.type === 'presetTrack') {
+        if (!drawLimiter.take()) {
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          return;
+        }
+        if (!isValidPresetKey(msg.preset)) {
+          sendTo(ws, { type: 'trackError', errors: ['Neznámý přednastavený okruh.'] });
+          return;
+        }
+        const prevTrack = trackData;
+        const prevTrackSource = activeTrackSource;
+        try {
+          const v = buildAndValidateTrack(buildPresetTrackPoints(msg.preset, worldW, worldH));
+          if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          trackData = v.track;
+          activeTrackSource = { type: 'preset', key: msg.preset };
+          ensureSpatial();
+        } catch (err) {
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+          console.error('Failed to build preset track:', err);
+          sendTo(ws, { type: 'trackError', errors: ['Přednastavený okruh se nepodařilo načíst.'] });
+          return;
+        }
+        refreshOpenWs();
+        if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
+        broadcastLobby();
       } else if (msg.type === 'draw') {
         if (!drawLimiter.take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
           return;
         }
         const prevTrack = trackData;
+        const prevTrackSource = activeTrackSource;
         try {
           const v = buildAndValidateTrack(msg.raw);
           if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          const normalized = [];
+          for (let i = 0; i < msg.raw.length; i++) {
+            const p = msg.raw[i];
+            if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+              normalized.push({ x: p.x / worldW, y: p.y / worldH });
+            }
+          }
           trackData = v.track;
+          activeTrackSource = { type: 'custom', normalized };
           ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
           console.error('Failed to validate or index drawn track:', err);
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
           return;
@@ -1559,11 +1720,11 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
-      if (patch.trackData !== undefined) { trackData = patch.trackData; if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH); }
+      if (patch.trackData !== undefined) { trackData = patch.trackData; if (!trackData) activeTrackSource = null; if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH); }
       if (patch.players !== undefined) { players = patch.players; refreshOpenWs(); resetBroadcastTracking(); }
       if (patch.botCountTarget !== undefined) botCountTarget = patch.botCountTarget;
       if (patch.botDifficulty !== undefined) botDifficulty = patch.botDifficulty;
@@ -2291,6 +2452,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const wsUnjoinedTimeoutMs = Number.isFinite(opts.wsUnjoinedTimeoutMs) && opts.wsUnjoinedTimeoutMs > 0
     ? opts.wsUnjoinedTimeoutMs
     : WS_UNJOINED_TIMEOUT_MS;
+  const envBackpressureBytes = env.WS_STATE_BACKPRESSURE_BYTES !== undefined ? Number(env.WS_STATE_BACKPRESSURE_BYTES) : NaN;
+  const wsStateBackpressureBytes = Number.isFinite(opts.wsStateBackpressureBytes) && opts.wsStateBackpressureBytes >= 0
+    ? opts.wsStateBackpressureBytes
+    : (Number.isFinite(envBackpressureBytes) && envBackpressureBytes >= 0 ? envBackpressureBytes : WS_STATE_BACKPRESSURE_BYTES);
   const trustProxy = normalizeTrustProxyHops(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
@@ -2327,7 +2492,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
   }
 
-  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs });
+  const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
   const sb = createSupabaseClient(env);
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
@@ -2677,11 +2842,12 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
+  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
