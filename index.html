@@ -116,6 +116,22 @@
     .track-row-sub { font-size: 11px; color: #94a3b8; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
     .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
+    .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .settings-panel-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #94a3b8; border-bottom: 1px solid #222c40; padding-bottom: 6px; margin-bottom: 1px; }
+    .settings-details { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
+    .settings-details-summary::-webkit-details-marker { display: none; }
+    .settings-details-summary:hover { background: rgba(30, 41, 59, 0.55); }
+    .settings-details-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .settings-details-title { font-size: 13px; font-weight: 700; color: #f1f5f9; line-height: 1.25; }
+    .settings-details-sub { font-size: 11px; font-weight: 500; color: #94a3b8; line-height: 1.25; }
+    .settings-details-chevron { width: 18px; height: 18px; color: #94a3b8; flex-shrink: 0; transition: transform 0.16s ease; }
+    .settings-details[open] .settings-details-chevron { transform: rotate(90deg); }
+    .settings-details-body { border-top: 1px solid #222c40; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
+    .cloud-tracks-section[hidden] { display: none; }
+    .offline-note { background: #0c1220; border: 1px solid #242f45; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
+    .offline-note[hidden] { display: none; }
     .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
     .lobby-status-pill { display: inline-flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; border-radius: 999px; padding: 4px 11px; font-size: 12px; font-weight: 700; color: #e2e8f0; max-width: 100%; text-align: center; }
     .lobby-status-pill[hidden] { display: none; }
@@ -214,6 +230,7 @@
     .tab-btn:focus-visible,
     .car-card:focus-visible,
     .seg-btn:focus-visible,
+    .settings-details-summary:focus-visible,
     .solo-add-bot-btn:focus-visible,
     #addOneBotBtn:focus-visible,
     .checkbox-row input:focus-visible,
@@ -316,7 +333,19 @@
       .race-menu-popover { bottom: calc(var(--gas-h) + 10px); }
     }
     @media (max-width: 440px) {
-      .car-grid { grid-template-columns: repeat(2, 1fr); }
+      #lobbyScreen { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px)); }
+      #lobbyScreen > .card { padding: 12px 14px; }
+      #lobbyScreen .card h1 { font-size: 22px; margin-bottom: 2px; }
+      #lobbyScreen .lobby-tabs { margin: 7px 0; }
+      #lobbyScreen .tab-pane { gap: 7px; }
+      #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
+      .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 6px; padding-bottom: 2px; scrollbar-width: none; }
+      .car-grid::-webkit-scrollbar { display: none; }
+      .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
+      .car-grid .car-card.selected { padding: 3.5px 2.5px; }
+      .car-grid .car-card img { width: 56px; height: 28px; }
+      .car-grid .car-card canvas { width: 48px; height: 26px; }
+      #lobbyTrackCanvas { max-width: 300px; }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { top: calc(78px + env(safe-area-inset-top, 0px)); width: 124px; }
@@ -406,6 +435,7 @@
       .tab-btn:focus-visible,
       .car-card:focus-visible,
       .seg-btn:focus-visible,
+      .settings-details-summary:focus-visible,
       .solo-add-bot-btn:focus-visible,
       #addOneBotBtn:focus-visible,
       .checkbox-row input:focus-visible,
@@ -506,124 +536,160 @@
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
       <div id="tabSettings" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnSettings">
-        <div id="soloSettingsBanner" class="solo-settings-banner" role="note" style="display:none;">
-          <p class="solo-settings-text">Sólo režim: bez botů jedeš jen Časovku. Vyřazování, Výbuch a Kvalifikace vyžadují alespoň 2 auta.</p>
-          <button id="addOneBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
-        </div>
-        <div>
-          <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="0">0</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="1">1</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="2">2</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="3">3</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="4">4</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="5">5</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="6">6</button>
-            <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="7">7</button>
+        <section class="settings-panel" aria-labelledby="panelRaceRulesTitle">
+          <h2 class="settings-panel-title" id="panelRaceRulesTitle">Pravidla závodu</h2>
+          <div id="soloSettingsBanner" class="solo-settings-banner" role="note" style="display:none;">
+            <p class="solo-settings-text">Sólo režim: bez botů jedeš jen Časovku. Vyřazování, Výbuch a Kvalifikace vyžadují alespoň 2 auta.</p>
+            <button id="addOneBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="botDiffTitle">Obtížnost AI botů</h2>
-          <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(2, 1fr);">
-            <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="easy">Lehká</button>
-            <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="medium">Střední</button>
-            <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="hard">Těžká</button>
-            <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="mixed">Smíšená</button>
+          <div>
+            <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
+            <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="0">0</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="1">1</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="2">2</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="3">3</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="4">4</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="5">5</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="6">6</button>
+              <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="7">7</button>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="gameModeTitle">Herní režim</h2>
-          <div class="segmented-group" role="group" aria-labelledby="gameModeTitle">
-            <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="time">Časovka</button>
-            <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="elimination">Vyřazování</button>
-            <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="explosion">Výbuch</button>
+          <div>
+            <h2 class="section-title" id="botDiffTitle">Obtížnost AI botů</h2>
+            <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(2, 1fr);">
+              <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="easy">Lehká</button>
+              <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="medium">Střední</button>
+              <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="hard">Těžká</button>
+              <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="mixed">Smíšená</button>
+            </div>
+          </div>
+          <div>
+            <h2 class="section-title" id="gameModeTitle">Herní režim</h2>
+            <div class="segmented-group" role="group" aria-labelledby="gameModeTitle">
+              <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="time">Časovka</button>
+              <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="elimination">Vyřazování</button>
+              <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="explosion">Výbuch</button>
+            </div>
           </div>
           <p id="modeRuleCaption" class="mode-rule-caption">Časovka: 3 kola na nejlepší celkový čas.</p>
-        </div>
-        <div>
-          <h2 class="section-title" id="speedTitle">Rychlost formulí</h2>
-          <div class="segmented-group" role="group" aria-labelledby="speedTitle">
-            <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="slow">Pomalé</button>
-            <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="normal">Normální</button>
-            <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="fast">Rychlé</button>
+          <div>
+            <h2 class="section-title" id="speedTitle">Rychlost formulí</h2>
+            <div class="segmented-group" role="group" aria-labelledby="speedTitle">
+              <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="slow">Pomalé</button>
+              <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="normal">Normální</button>
+              <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="fast">Rychlé</button>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="weatherTitle">Počasí na trati</h2>
-          <div class="segmented-group" role="group" aria-labelledby="weatherTitle">
-            <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="sunny">Slunečno</button>
-            <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="rain">Déšť</button>
-            <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="foggy">Mlha</button>
+        </section>
+
+        <section class="settings-panel" aria-labelledby="panelTrackConditionsTitle">
+          <h2 class="settings-panel-title" id="panelTrackConditionsTitle">Trať a podmínky</h2>
+          <div>
+            <h2 class="section-title" id="weatherTitle">Počasí na trati</h2>
+            <div class="segmented-group" role="group" aria-labelledby="weatherTitle">
+              <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="sunny">Slunečno</button>
+              <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="rain">Déšť</button>
+              <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="foggy">Mlha</button>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="biomeTitle">Biom tratě</h2>
-          <div class="segmented-group" role="group" aria-labelledby="biomeTitle">
-            <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="europe">Evropa</button>
-            <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="desert">Poušť (Noc)</button>
-            <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="monaco">Monako</button>
+          <div>
+            <h2 class="section-title" id="biomeTitle">Biom tratě</h2>
+            <div class="segmented-group" role="group" aria-labelledby="biomeTitle">
+              <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="europe">Evropa</button>
+              <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="desert">Poušť (Noc)</button>
+              <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="monaco">Monako</button>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="mapSizeTitle">Velikost mapy</h2>
-          <div class="segmented-group" role="group" aria-labelledby="mapSizeTitle" style="grid-template-columns: repeat(2, 1fr);">
-            <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="standard">Standardní</button>
-            <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="large">Velká</button>
+          <div>
+            <h2 class="section-title" id="mapSizeTitle">Velikost mapy</h2>
+            <div class="segmented-group" role="group" aria-labelledby="mapSizeTitle" style="grid-template-columns: repeat(2, 1fr);">
+              <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="standard">Standardní</button>
+              <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="large">Velká</button>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2 class="section-title" id="qualifyingTitle">Kvalifikace před závodem</h2>
-          <div class="segmented-group" role="group" aria-labelledby="qualifyingTitle" style="grid-template-columns: repeat(2, 1fr);">
-            <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="false">Rovnou závod</button>
-            <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="true">Kvalifikace (1 kolo)</button>
+          <div>
+            <h2 class="section-title" id="qualifyingTitle">Kvalifikace před závodem</h2>
+            <div class="segmented-group" role="group" aria-labelledby="qualifyingTitle" style="grid-template-columns: repeat(2, 1fr);">
+              <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="false">Rovnou závod</button>
+              <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="true">Kvalifikace (1 kolo)</button>
+            </div>
           </div>
           <p id="qualSoloNote" class="qual-solo-note" style="display:none;">Dostupné při 2 a více autech na roštu.</p>
-        </div>
-        <div>
-          <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="hostSoundPresetTitle">
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
+        </section>
+
+        <details id="personalPrefsDetails" class="settings-details">
+          <summary class="settings-details-summary">
+            <span class="settings-details-heading">
+              <span class="settings-details-title">Osobní a pokročilé předvolby</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika</span>
+            </span>
+            <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </summary>
+          <div class="settings-details-body">
+            <div>
+              <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostSoundPresetTitle">
+                <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
+                <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
+                <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">
+              <span>Auto-plyn (jízda jedním prstem bez držení pedálu)</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
+              <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
+            </label>
+            <div>
+              <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
+                <button type="button" class="seg-btn hand-layout-btn" aria-pressed="true" data-hand-layout="left">Volant vlevo</button>
+                <button type="button" class="seg-btn hand-layout-btn" aria-pressed="false" data-hand-layout="right">Volant vpravo</button>
+              </div>
+            </div>
           </div>
-        </div>
-        <label class="checkbox-row">
-          <input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">
-          <span>Auto-plyn (jízda jedním prstem bez držení pedálu)</span>
-        </label>
-        <label class="checkbox-row">
-          <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
-          <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-        </label>
-        <div>
-          <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="hostHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
-            <button type="button" class="seg-btn hand-layout-btn" aria-pressed="true" data-hand-layout="left">Volant vlevo</button>
-            <button type="button" class="seg-btn hand-layout-btn" aria-pressed="false" data-hand-layout="right">Volant vpravo</button>
-          </div>
-        </div>
+        </details>
       </div>
 
       <!-- TAB 3: TRATĚ (host-only) -->
       <div id="tabTracks" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnTracks" hidden>
-        <div>
-          <h2 class="section-title">Uložit aktuální trať do účtu</h2>
-          <label for="favTrackName">Název tratě:</label>
-          <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
-          <label class="checkbox-row">
-            <input type="checkbox" id="favTrackPublic">
-            <span>Zveřejnit do společné galerie tratí</span>
-          </label>
-          <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
+        <section id="lobbyPresetsSection" class="settings-panel" aria-labelledby="lobbyPresetsTitle">
+          <h2 class="settings-panel-title" id="lobbyPresetsTitle">Vestavěné okruhy F1</h2>
+          <p class="track-row-sub">Načti hotový okruh jedním klepnutím — hned se zobrazí v záložce Závod.</p>
+          <div class="preset-row" role="group" aria-labelledby="lobbyPresetsTitle">
+            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monza" style="width:100%;">Monza</button>
+            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monaco" style="width:100%;">Monako</button>
+            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
+            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
+          </div>
+        </section>
+        <div id="cloudTracksOfflineNote" class="offline-note" role="note" hidden style="display:none;">
+          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 výše nebo si nakreslit vlastní trať.
         </div>
-        <div>
-          <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
-          <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
-        </div>
-        <div>
-          <h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí</h2>
-          <ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"></ul>
+        <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
+          <div>
+            <h2 class="section-title">Uložit aktuální trať do účtu</h2>
+            <label for="favTrackName">Název tratě:</label>
+            <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
+            <label class="checkbox-row">
+              <input type="checkbox" id="favTrackPublic">
+              <span>Zveřejnit do společné galerie tratí</span>
+            </label>
+            <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
+          </div>
+          <div>
+            <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
+            <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
+          </div>
+          <div>
+            <h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí</h2>
+            <ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"></ul>
+          </div>
         </div>
       </div>
 
@@ -1550,6 +1616,21 @@
         });
       });
 
+      const SOUND_PRESET_LABELS = { f1: 'F1', v8: 'V8', electro: 'Elektro' };
+      function updatePersonalPrefsSummary() {
+        const el = $('personalPrefsSummary');
+        if (!el) return;
+        let curSound = 'f1';
+        try { if (typeof soundPreset === 'string') curSound = soundPreset; } catch {}
+        const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
+        let curHand = 'left';
+        try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
+        const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
+        if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
+        if (autoGasEnabled) parts.push('Auto-plyn');
+        el.textContent = parts.join(' · ');
+      }
+
       showFpsDebug = new URLSearchParams(window.location.search).get('debug') === '1';
       if ($('hudDebug')) $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
 
@@ -1563,6 +1644,7 @@
 
       function applyWasdShortcutsPref(persist = false) {
         if (!wasdShortcutsEnabled) clearDrivingInputs();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(WASD_SHORTCUTS_KEY, String(wasdShortcutsEnabled)); } catch {}
         }
@@ -1580,6 +1662,7 @@
           autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
         }
         updateGasVisual();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled)); } catch {}
         }
@@ -1599,6 +1682,7 @@
           hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled));
         }
         if (!hapticsEnabled) clearTactileVisuals();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(HAPTICS_KEY, String(hapticsEnabled)); } catch {}
         }
@@ -1631,6 +1715,7 @@
         if (resetSteering && typeof resetSteeringInput === 'function') {
           resetSteeringInput();
         }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(HAND_LAYOUT_KEY, handLayout); } catch {}
         }
@@ -1739,18 +1824,27 @@
       function updateAuthUI() {
         const loginBtn = $('googleLoginBtn'), row = $('authStatusRow');
         const tracksBtn = $('tabBtnTracks'), tracksPane = $('tabTracks');
-        const showTracks = Boolean(appConfig.authEnabled);
+        const cloudSec = $('cloudTracksSection'), offlineNote = $('cloudTracksOfflineNote');
+        const enabled = Boolean(appConfig.authEnabled);
         if (tracksBtn) {
-          tracksBtn.hidden = !showTracks;
-          if (tracksBtn.style) tracksBtn.style.display = showTracks ? '' : 'none';
+          tracksBtn.hidden = !enabled;
+          if (tracksBtn.style) tracksBtn.style.display = enabled ? '' : 'none';
         }
         if (tracksPane) {
-          tracksPane.hidden = !showTracks;
-          if (!showTracks && tracksPane.classList && tracksPane.classList.contains('active') && typeof activateLobbyTab === 'function') {
+          tracksPane.hidden = !enabled;
+          if (!enabled && tracksPane.classList && tracksPane.classList.contains('active') && typeof activateLobbyTab === 'function') {
             activateLobbyTab('race');
           }
         }
-        if (!appConfig.authEnabled) { loginBtn.style.display = 'none'; row.style.display = 'none'; return; }
+        if (cloudSec) {
+          cloudSec.hidden = !enabled;
+          if (cloudSec.style) cloudSec.style.display = enabled ? 'flex' : 'none';
+        }
+        if (offlineNote) {
+          offlineNote.hidden = enabled;
+          if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
+        }
+        if (!enabled) { loginBtn.style.display = 'none'; row.style.display = 'none'; return; }
         if (authUser) {
           loginBtn.style.display = 'none';
           row.style.display = 'flex';
@@ -1919,11 +2013,17 @@
       // Cloud tracks (myTracks + publicTracks gallery)
       const trackPointsCache = new Map();
       async function fetchCloudTracks() {
+        const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
+        const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
         if (!appConfig.authEnabled) {
+          if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
+          if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
           myTracksListEl.replaceChildren();
           publicTracksListEl.replaceChildren();
           return;
         }
+        if (cloudSec) { cloudSec.hidden = false; cloudSec.style.display = 'flex'; }
+        if (offlineNote) { offlineNote.hidden = true; offlineNote.style.display = 'none'; }
         try {
           const data = await apiFetch('/api/tracks');
           renderTrackList(myTracksListEl, data.myTracks || [], true);
@@ -2227,6 +2327,7 @@
         if (engineOscs) engineOscs.forEach((o, idx) => { o.type = p.w[idx]; });
         if (engineShaper && audioCtx) engineShaper.curve = makeDistortionCurve(p.dist);
         document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === soundPreset));
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
       }
       function ensureAudio() {
         if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
@@ -3785,6 +3886,19 @@
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
           updateDrawKeyboardStatus(`Načten okruh ${btn.textContent.trim()}`);
+        });
+      });
+
+      document.querySelectorAll('.lobby-preset-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          if (!isHost) return;
+          const pts = buildPresetPoints(btn.dataset.preset);
+          rawDrawPoints = pts;
+          saveDrawDraft();
+          showBannerError(lobbyError, '');
+          sendMsg({ type: 'draw', raw: pts });
+          showLobbyInfo(`Okruh ${btn.textContent.trim()} načten.`);
+          activateLobbyTab('race');
         });
       });
 

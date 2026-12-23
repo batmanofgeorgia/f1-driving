@@ -8574,6 +8574,59 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
   }
 });
 
+// PROP-29 [ux]: Restructured lobby tabs with progressive disclosure, compact mobile car strip, and F1 presets
+test('PROP-29 [ux]: Grouped host rules, collapsed personal prefs details, horizontal mobile car strip, and F1 presets in #tabTracks', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. #tabSettings groups 8 host rules under "Pravidla závodu" and "Trať a podmínky"
+  const tabSettingsMatch = INDEX_HTML.match(/<div id="tabSettings"[\s\S]*?(?=\n\s*<!-- TAB 3:)/);
+  assert.ok(tabSettingsMatch, '#tabSettings section must exist');
+  const tabSettingsHtml = tabSettingsMatch[0];
+
+  const panels = tabSettingsHtml.match(/<section class="settings-panel"[\s\S]*?<\/section>/g) || [];
+  assert.equal(panels.length, 2, '#tabSettings must have 2 grouped host-rule panels');
+  assert.ok(panels[0].includes('Pravidla závodu'), 'First settings panel must be titled "Pravidla závodu"');
+  assert.ok(panels[1].includes('Trať a podmínky'), 'Second settings panel must be titled "Trať a podmínky"');
+  for (const id of ['botCountTitle', 'botDiffTitle', 'gameModeTitle', 'speedTitle']) {
+    assert.ok(panels[0].includes(`id="${id}"`), `"Pravidla závodu" must include #${id}`);
+  }
+  for (const id of ['weatherTitle', 'biomeTitle', 'mapSizeTitle', 'qualifyingTitle']) {
+    assert.ok(panels[1].includes(`id="${id}"`), `"Trať a podmínky" must include #${id}`);
+  }
+
+  // 2. Personal audio, haptics, and control toggles start collapsed inside native <details>
+  const detailsMatch = tabSettingsHtml.match(/<details\s+id="personalPrefsDetails"[^>]*>[\s\S]*?<\/details>/);
+  assert.ok(detailsMatch, '#tabSettings must contain <details id="personalPrefsDetails">');
+  assert.ok(!/<details\s+id="personalPrefsDetails"[^>]*\bopen\b/.test(detailsMatch[0]), 'Personal preferences <details> must start collapsed');
+  assert.ok(detailsMatch[0].includes('Osobní a pokročilé předvolby'), '<details> summary must be labeled "Osobní a pokročilé předvolby"');
+  for (const id of ['hostSoundPresetTitle', 'autoGasToggleHost', 'hapticsToggleHost', 'hostHandLayoutTitle']) {
+    assert.ok(detailsMatch[0].includes(`id="${id}"`), `Personal preferences <details> must contain #${id}`);
+  }
+
+  // 3. Mobile <= 440px compacts .car-grid into a horizontal flex strip
+  const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
+  assert.ok(
+    /\.car-grid\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileMediaMatch[0]),
+    '@media (max-width: 440px) must render .car-grid as a single-row horizontal scroll strip'
+  );
+
+  // 4. #tabTracks surfaces "Vestavěné okruhy F1" presets and gates cloud tracks behind authEnabled without env var leaks
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  const tabTracksHtml = tabTracksMatch[0];
+  assert.ok(tabTracksHtml.includes('Vestavěné okruhy F1'), '#tabTracks must include "Vestavěné okruhy F1" heading');
+  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(
+      new RegExp(`class="[^"]*lobby-preset-btn[^"]*"[^>]*data-preset="${preset}"`).test(tabTracksHtml),
+      `#tabTracks must include one-tap preset button for ${preset}`
+    );
+  }
+  assert.ok(tabTracksHtml.includes('id="cloudTracksSection"'), '#tabTracks must wrap cloud save & lists in #cloudTracksSection');
+  assert.ok(tabTracksHtml.includes('id="cloudTracksOfflineNote"'), '#tabTracks must include plain-language #cloudTracksOfflineNote');
+  assert.ok(!INDEX_HTML.includes('SUPABASE_URL') && !INDEX_HTML.includes('SUPABASE_ANON_KEY'), 'index.html must not expose raw SUPABASE_URL / SUPABASE_ANON_KEY env vars');
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
