@@ -4115,7 +4115,7 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
 
   let createdBaseCanvases = [];
   const mainCtx = makeStubCtx();
-  const minimapCanvas = { width: 160, height: 90, getContext: () => mainCtx };
+  const minimapCanvas = { width: 160, height: 90, clientWidth: 160, clientHeight: 90, getContext: () => mainCtx };
   const documentStub = {
     createElement(tag) {
       assert.equal(tag, 'canvas');
@@ -4198,6 +4198,7 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
   assert.equal(createdBaseCanvases.length, 1, 'minimapBase must be reused when inputs are unchanged');
 
   minimapCanvas.width = 200;
+  minimapCanvas.clientWidth = 200;
   harness.renderMinimap();
   assert.equal(createdBaseCanvases.length, 2, 'minimapBase must invalidate when canvas width changes');
 
@@ -6111,6 +6112,213 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29: HiDPI minimap/lobbyTrack canvases, redesigned #finishScreen podium & metric cards, and unified HUD radius/border tokens
+test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/metric cards, and unified HUD radius tokens', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. Unified HUD radius tokens in :root and applied across #raceScreen HUD chrome
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.match(rootRule, /--radius-hud-sm:\s*8px;/, ':root must define --radius-hud-sm: 8px');
+  assert.match(rootRule, /--radius-hud-md:\s*12px;/, ':root must define --radius-hud-md: 12px');
+  assert.match(rootRule, /--radius-hud-lg:\s*16px;/, ':root must define --radius-hud-lg: 16px');
+
+  for (const sel of ['.hud-chip', '.hud-sound-btn', '.hud-exit-btn']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-sm\)/, `${sel} must use var(--radius-hud-sm)`);
+  }
+  for (const sel of ['.hud-bar', '#minimapCanvas', '#leaderboard', '#startLights']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-md\)/, `${sel} must use var(--radius-hud-md)`);
+  }
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.match(gasRule, /border-radius:\s*var\(--radius-hud-lg\)/, '#gasPedal must use var(--radius-hud-lg)');
+
+  // #minimapCanvas and #leaderboard normalized to 1px borders
+  const minimapRule = styleBlock.match(/\n\s*#minimapCanvas\s*\{[^}]*\}/)[0];
+  const leaderboardRule = styleBlock.match(/\n\s*#leaderboard\s*\{[^}]*\}/)[0];
+  assert.match(minimapRule, /border:\s*1px solid/, '#minimapCanvas must use 1px border');
+  assert.match(leaderboardRule, /border:\s*1px solid/, '#leaderboard must use 1px border');
+
+  // 2. Finish card CSS rules: non-wrapping tabular .result-status, podium accents, 2x2 metric grid, ellipsis truncation
+  const resultStatusRule = styleBlock.match(/\n\s*\.result-status\s*\{[^}]*\}/)[0];
+  assert.match(resultStatusRule, /white-space:\s*nowrap/, '.result-status must declare white-space: nowrap');
+  assert.match(resultStatusRule, /font-variant-numeric:\s*tabular-nums/, '.result-status must use tabular-nums');
+  for (const podium of ['podium-1', 'podium-2', 'podium-3']) {
+    assert.ok(styleBlock.includes(`.result-row.${podium}::before`), `Stylesheet must define .result-row.${podium}::before accent bar`);
+  }
+  const resultMetricsRule = styleBlock.match(/\n\s*\.result-metrics\s*\{[^}]*\}/)[0];
+  assert.match(resultMetricsRule, /grid-template-columns:\s*repeat\(2,/, '.result-metrics must use a 2-column grid');
+  const driverNameRule = styleBlock.match(/\n\s*\.result-driver-name\s*\{[^}]*\}/)[0];
+  assert.match(driverNameRule, /text-overflow:\s*ellipsis/, '.result-driver-name must truncate with ellipsis');
+
+  // 3. drawTrackPreview scales #lobbyTrackCanvas backing buffer by Math.min(dpr, 2)
+  const drawPreviewMatch = INDEX_HTML.match(/function drawTrackPreview\(canvas, td\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(drawPreviewMatch, 'drawTrackPreview must exist');
+  const previewCanvas = {
+    width: 340,
+    height: 191,
+    clientWidth: 320,
+    clientHeight: 180,
+    textContent: '',
+    getBoundingClientRect: () => ({ width: 320, height: 180 }),
+    getContext: () => ({ fillStyle: '', fillRect: () => {}, drawImage: () => {} }),
+    setAttribute: () => {}
+  };
+  const previewSb = {
+    window: { devicePixelRatio: 3 },
+    BIOME_NAMES: { europe: 'Evropa' },
+    lobbyState: { weather: 'sunny', biome: 'europe' },
+    bakedWorldCanvas: { stub: true },
+    bakeRealistic3DTrack: () => {}
+  };
+  vm.runInNewContext(`${drawPreviewMatch[0]}; this.drawTrackPreview = drawTrackPreview;`, previewSb);
+  previewSb.drawTrackPreview(previewCanvas, { center: [{ x: 0, y: 0 }], length: 1200 });
+  assert.equal(previewCanvas.width, 640, '#lobbyTrackCanvas width must scale by capped 2x DPR (320 * 2)');
+  assert.equal(previewCanvas.height, 360, '#lobbyTrackCanvas height must scale by capped 2x DPR (180 * 2)');
+  previewSb.window.devicePixelRatio = undefined;
+  previewSb.drawTrackPreview(previewCanvas, null);
+  assert.equal(previewCanvas.width, 320, '#lobbyTrackCanvas must fall back to 1x when DPR is missing');
+  assert.equal(previewCanvas.height, 180);
+
+  // 4. renderMinimap scales #minimapCanvas by Math.min(dpr, 2) and rebuilds minimapBase when backing size changes
+  const renderMinimapMatch = INDEX_HTML.match(/let minimapBase = null;\s*\n\s*function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMinimapMatch, 'renderMinimap must exist');
+  let baseBuildCount = 0;
+  let minimapCssW = 136, minimapCssH = 77;
+  const noopCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {}, moveTo: () => {}, lineTo: () => {},
+    closePath: () => {}, stroke: () => {}, arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 160,
+    height: 90,
+    getBoundingClientRect: () => ({ width: minimapCssW, height: minimapCssH }),
+    getContext: () => noopCtx
+  };
+  const minimapSb = {
+    window: { devicePixelRatio: 3 },
+    minimapCanvas: mockMinimap,
+    trackData: { center: [{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }] },
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars: new Map([[1, { id: 1, x: 200, y: 200, color: '#22c55e' }]]),
+    myId: 1,
+    raceMeta: { weather: 'sunny' },
+    lobbyState: { weather: 'sunny' },
+    document: {
+      createElement: () => {
+        baseBuildCount++;
+        return { width: 0, height: 0, getContext: () => noopCtx };
+      }
+    }
+  };
+  vm.runInNewContext(`${renderMinimapMatch[0]}; this.renderMinimap = renderMinimap;`, minimapSb);
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 272, '#minimapCanvas width must scale by capped 2x DPR (136 * 2)');
+  assert.equal(mockMinimap.height, 154, '#minimapCanvas height must scale by capped 2x DPR (77 * 2)');
+  assert.equal(baseBuildCount, 1, 'minimapBase must be built once for initial backing size');
+  minimapSb.renderMinimap();
+  assert.equal(baseBuildCount, 1, 'minimapBase must be reused when track and backing size are unchanged');
+  minimapCssW = 112; minimapCssH = 63;
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 224, '#minimapCanvas must update backing width on layout resize');
+  assert.equal(mockMinimap.height, 126);
+  assert.equal(baseBuildCount, 2, 'minimapBase must rebuild when backing buffer size changes');
+
+  // 5. renderResultsList renders podium accents, two-line driver identity, 2x2 metric grid, lap chips, and compact qualifying rows
+  const renderResultsMatch = INDEX_HTML.match(/function renderResultsList\(results, isQual\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderResultsMatch, 'renderResultsList must exist');
+  function makeMockEl(tag, cls, txt) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: txt !== undefined ? String(txt) : '',
+      style: {},
+      children: [],
+      classList: {
+        add: (...names) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const n of names) set.add(n);
+          el.className = Array.from(set).join(' ');
+        },
+        contains: (name) => el.className.split(/\s+/).includes(name)
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { for (const n of nodes) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      queryAll(clsName) {
+        const out = [];
+        const walk = (node) => {
+          if (node.classList && node.classList.contains(clsName)) out.push(node);
+          for (const c of (node.children || [])) walk(c);
+        };
+        walk(el);
+        return out;
+      }
+    };
+    return el;
+  }
+  const resultsListEl = makeMockEl('ol', 'results-list');
+  const resultsSb = {
+    resultsList: resultsListEl,
+    mkEl: makeMockEl,
+    mkColorDot: (cls, color) => { const d = makeMockEl('span', cls); d.style.background = color; return d; },
+    CAR_MODELS: [{ id: 'hyper', name: 'Hyper Wing' }, { id: 'retro', name: 'Retro Cigar' }],
+    CAR_MODEL_BY_ID: { hyper: { id: 'hyper', name: 'Hyper Wing' }, retro: { id: 'retro', name: 'Retro Cigar' } },
+    formatRaceTime: (ms) => {
+      const s = Math.floor(ms / 1000);
+      const mins = String(Math.floor(s / 60)).padStart(2, '0');
+      const secs = String(s % 60).padStart(2, '0');
+      const cs = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+      return `${mins}:${secs}.${cs}`;
+    }
+  };
+  vm.runInNewContext(`${renderResultsMatch[0]}; this.renderResultsList = renderResultsList;`, resultsSb);
+
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 72450, bestLap: 35800, maxSpeedKmh: 318.4, offSecondsTotal: 0.4, gapToWinner: null, lapTimes: [36650, 35800] },
+    { position: 2, name: '[BOT] Verstappen', color: '#f59e0b', carModel: 'hyper', totalTime: 73910, bestLap: 36810, maxSpeedKmh: 312, offSecondsTotal: 2.4, gapToWinner: 1460, lapTimes: [37100, 36810] },
+    { position: 3, name: '[BOT] Hamilton', color: '#ef4444', carModel: 'unknown', totalTime: 75220, bestLap: null, maxSpeedKmh: 0, offSecondsTotal: 0, gapToWinner: 2770, lapTimes: [] },
+    { position: 4, name: '[BOT] Leclerc', color: '#dc2626', carModel: 'retro', status: 'exploded', totalTime: null, bestLap: 39400, maxSpeedKmh: 301, offSecondsTotal: 5.1, gapToWinner: undefined }
+  ], false);
+
+  assert.equal(resultsListEl.children.length, 4);
+  assert.ok(resultsListEl.children[0].classList.contains('podium-1'), 'P1 card must have podium-1 class');
+  assert.ok(resultsListEl.children[1].classList.contains('podium-2'), 'P2 card must have podium-2 class');
+  assert.ok(resultsListEl.children[2].classList.contains('podium-3'), 'P3 card must have podium-3 class');
+  assert.ok(!/podium-/.test(resultsListEl.children[3].className), 'P4 retired card must not have a podium class');
+
+  const p1 = resultsListEl.children[0];
+  assert.equal(p1.queryAll('result-driver-name')[0].textContent, 'Hráč');
+  assert.equal(p1.queryAll('result-driver-model')[0].textContent, 'Hyper Wing');
+  assert.equal(p1.queryAll('result-status')[0].textContent, '01:12.45');
+  assert.equal(p1.queryAll('result-metric').length, 4, 'Race card must render 4 metric cells in 2x2 grid');
+  assert.equal(p1.queryAll('result-lap-chip').length, 2, 'P1 card must render 2 lap chips');
+  assert.ok(p1.queryAll('result-lap-chip')[1].classList.contains('is-best'), 'Best lap chip must be highlighted');
+
+  const p4 = resultsListEl.children[3];
+  assert.equal(p4.queryAll('result-status')[0].textContent, 'vybouchl');
+  assert.ok(p4.queryAll('result-status')[0].classList.contains('is-exploded'));
+  assert.equal(p4.queryAll('result-laps').length, 0, 'Driver with no lapTimes must omit empty lap chip bar');
+
+  // Qualifying mode stays compact without metric grid or lap chips
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 35800 },
+    { position: 2, name: '[BOT] Norris', color: '#38bdf8', carModel: 'retro', totalTime: null }
+  ], true);
+  assert.equal(resultsListEl.children.length, 2);
+  assert.equal(resultsListEl.children[0].queryAll('result-metrics').length, 0, 'Qualifying mode must stay compact without metric grid');
+  assert.equal(resultsListEl.children[0].queryAll('result-laps').length, 0, 'Qualifying mode must stay compact without lap chips');
+  assert.equal(resultsListEl.children[1].queryAll('result-status')[0].textContent, 'nedojel');
 });
 
 // PROP-28 (auto-gas UX): Coast hold on #gasPedal, full-width #steeringZone when Auto-plyn is active, stacking order & forced-colors support
