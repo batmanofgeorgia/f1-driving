@@ -2267,6 +2267,37 @@
         };
       }
 
+      function decodeTrackPayload(msg) {
+        let center = null;
+        if (Array.isArray(msg.c) && msg.c.length >= 6) {
+          const n = Math.floor(msg.c.length / 2);
+          center = new Array(n);
+          for (let i = 0; i < n; i++) {
+            center[i] = { x: msg.c[i * 2], y: msg.c[i * 2 + 1] };
+          }
+        } else if (Array.isArray(msg.center)) {
+          center = msg.center;
+        }
+        if (!center || center.length === 0) return msg;
+        let left = Array.isArray(msg.left) && msg.left.length === center.length ? msg.left : null;
+        let right = Array.isArray(msg.right) && msg.right.length === center.length ? msg.right : null;
+        if (!left || !right) {
+          const n = center.length;
+          left = new Array(n);
+          right = new Array(n);
+          for (let i = 0; i < n; i++) {
+            const c = center[i], pPrev = center[(i + n - 1) % n], pNext = center[(i + 1) % n];
+            const dx = pNext.x - pPrev.x, dy = pNext.y - pPrev.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+            const ux = dx / len, uy = dy / len;
+            left[i] = { x: Math.round((c.x - uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y + ux * ROAD_HALF) * 10) / 10 };
+            right[i] = { x: Math.round((c.x + uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y - ux * ROAD_HALF) * 10) / 10 };
+          }
+        }
+        const decoded = { type: 'track', center, left, right, length: msg.length };
+        if (msg.reconnected) decoded.reconnected = true;
+        return decoded;
+      }
+
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
@@ -2339,7 +2370,7 @@
           }
           syncClientLoops();
         } else if (msg.type === 'track') {
-          trackData = msg; lobbyState.hasTrack = true;
+          trackData = decodeTrackPayload(msg); lobbyState.hasTrack = true;
           showBannerError(drawError, '');
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           clearSkidMarks();

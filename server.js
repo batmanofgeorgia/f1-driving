@@ -699,8 +699,32 @@ function createGameEngine(options) {
     if (openWsList.length > 0) broadcastRaw(JSON.stringify(msgObj));
   }
 
+  function sendRaw(ws, jsonStr) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(jsonStr);
+  }
+
   function sendTo(ws, msgObj) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msgObj));
+  }
+
+  function getTrackMsgJson(track, reconnected = false) {
+    if (!track._trackMsgJson) {
+      const center = track.center;
+      const n = center.length;
+      const c = new Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        c[i * 2] = center[i].x;
+        c[i * 2 + 1] = center[i].y;
+      }
+      track._trackMsgJson = JSON.stringify({ type: 'track', c, length: track.length });
+    }
+    if (reconnected) {
+      if (!track._trackReconnectMsgJson) {
+        track._trackReconnectMsgJson = `${track._trackMsgJson.slice(0, -1)},"reconnected":true}`;
+      }
+      return track._trackReconnectMsgJson;
+    }
+    return track._trackMsgJson;
   }
 
   function buildRaceMetaPayload() {
@@ -1384,7 +1408,7 @@ function createGameEngine(options) {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
+        if (trackData) sendRaw(ws, getTrackMsgJson(trackData, true));
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
@@ -1423,7 +1447,7 @@ function createGameEngine(options) {
           type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color,
           carModel: joinedPlayer.carModel, name: joinedPlayer.name, sessionToken
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
         broadcastLobby();
         return;
       }
@@ -1489,7 +1513,8 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
           return;
         }
-        broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        refreshOpenWs();
+        if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
       } else if (msg.type === 'start') {
         syncBots();
