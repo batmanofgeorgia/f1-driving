@@ -6576,6 +6576,221 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-28 (tactile): Unified tactile feedback dispatcher, iOS/reduced-motion visual fallbacks, micro-audio, kerb detection, and Czech haptics toggle
+test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 events with iOS/reduced-motion fallbacks, micro-audio, and persisted Czech toggle', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. HUD & lobby Czech haptics toggle controls, ARIA, localStorage try/catch, focus-visible, Space guard
+  assert.ok(
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Haptika: ZAP<\/button>/.test(INDEX_HTML),
+    '#hapticsToggleBtn must exist in .hud-bar with semantic button markup and Czech default label'
+  );
+  assert.ok(INDEX_HTML.includes("'Haptika: ZAP'") && INDEX_HTML.includes("'Haptika: VYP'"), '#hapticsToggleBtn must toggle between Haptika: ZAP and Haptika: VYP');
+  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'applyHapticsPref must sync #hapticsToggleBtn aria-pressed');
+  assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
+  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
+    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+  );
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host haptics checkbox must exist in #tabSettings'
+  );
+  assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
+
+  // 2. Direct race event sites route through triggerTactileFeedback
+  assert.ok(/triggerTactileFeedback\('explosion'\)/.test(INDEX_HTML), 'Explosion must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('collision'\)/.test(INDEX_HTML), 'Collision must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('offTrack'/.test(INDEX_HTML), 'Off-track must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('kerb'/.test(INDEX_HTML), 'Kerb contact must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('slipstream'/.test(INDEX_HTML), 'Slipstream must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights and GO must route through triggerTactileFeedback');
+  assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\('lap'/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
+
+  // 3. Behavioral VM tests for triggerTactileFeedback, renderTactileRimOverlay, getTactileRimCanvas, and detectCornerKerbContact
+  const dispatcherBlockMatch = INDEX_HTML.match(/function vibrate\(pattern\)[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
+  assert.ok(dispatcherBlockMatch, 'Tactile feedback dispatcher block must exist');
+  const rimBlockMatch = INDEX_HTML.match(/function getTactileRimCanvas\(rimKey, rimRgb, cw, ch\)[\s\S]*?function renderTactileRimOverlay\(ctx, cw, ch, nowMs\)[\s\S]*?\n      \}/);
+  assert.ok(rimBlockMatch, 'Tactile rim canvas & overlay helpers must exist');
+
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      set,
+      add(...cls) { for (const c of cls) set.add(c); },
+      remove(...cls) { for (const c of cls) set.delete(c); },
+      contains(c) { return set.has(c); }
+    };
+  };
+
+  const timers = new Map();
+  let nextTimer = 1;
+  const tones = [];
+  const noises = [];
+  const vibrations = [];
+  let createdRimCanvases = 0;
+
+  const sandbox = {
+    ROAD_HALF: 58,
+    hapticsEnabled: true,
+    soundOn: false,
+    prefersReducedMotion: false,
+    audioCtx: null,
+    wasMyCarOff: false,
+    wasMyCarSlip: false,
+    wasMyCarKerb: false,
+    lastOffHapticAt: 0,
+    navigator: {}, // iOS Safari: no navigator.vibrate
+    steeringWheel: { classList: makeClassList() },
+    startLightsEl: { classList: makeClassList() },
+    countdownBanner: { classList: makeClassList() },
+    playTone: (freq, dur, type, vol, delay) => tones.push({ freq, dur, type, vol, delay }),
+    playNoiseBurst: (dur, vol, filterFreq) => noises.push({ dur, vol, filterFreq }),
+    setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    document: {
+      createElement: () => {
+        createdRimCanvases++;
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save() {},
+            translate() {},
+            scale() {},
+            restore() {},
+            createRadialGradient: () => ({ addColorStop() {} }),
+            fillRect() {}
+          })
+        };
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    `${dispatcherBlockMatch[0]}\n${rimBlockMatch[0]}\n` +
+    `this.triggerTactileFeedback = triggerTactileFeedback;\n` +
+    `this.resetTactileFeedbackState = resetTactileFeedbackState;\n` +
+    `this.clearTactileVisuals = clearTactileVisuals;\n` +
+    `this.getTactileRimCanvas = getTactileRimCanvas;\n` +
+    `this.renderTactileRimOverlay = renderTactileRimOverlay;\n` +
+    `this.detectCornerKerbContact = detectCornerKerbContact;\n` +
+    `this.tactileRimState = tactileRimState;`,
+    sandbox
+  );
+
+  // 3a. All 7 events fire visual fallbacks on iOS Safari (no vibrate, muted audio, audioCtx=null) without error
+  const allEvents = ['collision', 'explosion', 'offTrack', 'kerb', 'slipstream', 'startLight', 'lap'];
+  let t = 1000;
+  for (const ev of allEvents) {
+    const res = sandbox.triggerTactileFeedback(ev, { now: t });
+    assert.equal(res.fired, true, `${ev} must fire on iOS Safari fallback`);
+    assert.equal(res.vibrated, false, `${ev} must not vibrate when navigator.vibrate is absent`);
+    assert.equal(res.visual, true, `${ev} must emit visual fallback when navigator.vibrate is absent`);
+    assert.equal(res.audio, false, `${ev} must stay silent when soundOn is false`);
+    assert.ok(sandbox.tactileRimState.rimKey, `${ev} must populate tactileRimState`);
+    t += 1200;
+  }
+
+  // Verify DOM class hooks for kerb, slipstream, startLight (light & go), and lap
+  sandbox.resetTactileFeedbackState();
+  sandbox.triggerTactileFeedback('kerb', { now: 2000 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-kerb'), 'kerb must apply tactile-kerb class to #steeringWheel');
+  sandbox.triggerTactileFeedback('slipstream', { now: 2100 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-slipstream'), 'slipstream must apply tactile-slipstream class to #steeringWheel');
+  sandbox.triggerTactileFeedback('startLight', { kind: 'light', lightsOn: 5, now: 2200 });
+  assert.ok(sandbox.startLightsEl.classList.contains('tactile-pulse'), 'startLight step must apply tactile-pulse to #startLights');
+  const goRes = sandbox.triggerTactileFeedback('startLight', { kind: 'go', now: 2300 });
+  assert.equal(goRes.fired, true, 'startLight go step must not be blocked by light-step cooldown');
+  assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
+  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
+
+  // 3b. Per-event cooldown throttling
+  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
+  assert.equal(dupKerb.fired, false, 'Rapid kerb within cooldown must be throttled');
+  assert.equal(dupKerb.reason, 'throttled');
+  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 2400 });
+  assert.equal(afterCooldownKerb.fired, true, 'Kerb after cooldown window must fire');
+
+  // 3c. Canvas rim overlay: cached offscreen gradient normally, static strokeRect under prefersReducedMotion
+  const drawCalls = [];
+  const mockCtx = {
+    globalAlpha: 1,
+    strokeStyle: '',
+    lineWidth: 0,
+    save() {},
+    restore() {},
+    drawImage(img, x, y) { drawCalls.push({ kind: 'drawImage', img, x, y, alpha: this.globalAlpha }); },
+    strokeRect(x, y, w, h) { drawCalls.push({ kind: 'strokeRect', x, y, w, h, alpha: this.globalAlpha, strokeStyle: this.strokeStyle }); }
+  };
+  sandbox.prefersReducedMotion = false;
+  sandbox.triggerTactileFeedback('collision', { now: 5000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5100);
+  assert.equal(drawCalls.filter(c => c.kind === 'drawImage').length, 2, 'Normal mode must draw cached rim canvas');
+  assert.equal(createdRimCanvases, 1, 'getTactileRimCanvas must cache offscreen canvas per rimKey+size');
+
+  drawCalls.length = 0;
+  sandbox.prefersReducedMotion = true;
+  sandbox.triggerTactileFeedback('explosion', { now: 7000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7250);
+  const strokeCalls = drawCalls.filter(c => c.kind === 'strokeRect');
+  assert.equal(strokeCalls.length, 2, 'prefersReducedMotion must render static strokeRect border');
+  assert.equal(strokeCalls[0].alpha, strokeCalls[1].alpha, 'prefersReducedMotion rim border alpha must stay fixed (no oscillation)');
+
+  // 3d. Subtle micro-audio for kerb & slipstream only when soundOn=true and audioCtx is active
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  tones.length = 0;
+  noises.length = 0;
+  const kerbAudioRes = sandbox.triggerTactileFeedback('kerb', { now: 9000 });
+  const slipAudioRes = sandbox.triggerTactileFeedback('slipstream', { now: 9100 });
+  assert.equal(kerbAudioRes.audio, true);
+  assert.equal(slipAudioRes.audio, true);
+  assert.ok(tones.length >= 2 && noises.length >= 2, 'kerb and slipstream must synthesize subtle tone/noise cues');
+  assert.ok(tones.every(x => x.vol <= 0.08) && noises.every(x => x.vol <= 0.1), 'Micro-audio volume must stay subtle to avoid clipping engine audio');
+
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.audioCtx = { state: 'suspended' };
+  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 10000 });
+  assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
+  assert.equal(tones.length + noises.length, 0);
+
+  // 3e. Native vibration fires when navigator.vibrate exists and hapticsEnabled=true; suppressed when hapticsEnabled=false
+  sandbox.navigator = { vibrate: (p) => { vibrations.push(p); return true; } };
+  sandbox.prefersReducedMotion = false;
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  const vibRes = sandbox.triggerTactileFeedback('collision', { now: 11000 });
+  assert.equal(vibRes.vibrated, true);
+  assert.deepEqual(vibrations[vibrations.length - 1], 25);
+
+  vibrations.length = 0;
+  sandbox.hapticsEnabled = false;
+  const disabledRes = sandbox.triggerTactileFeedback('explosion', { now: 13000 });
+  assert.equal(disabledRes.fired, false, 'Disabling haptics must suppress all tactile output');
+  assert.equal(disabledRes.reason, 'disabled');
+  assert.equal(vibrations.length, 0);
+
+  // 3f. detectCornerKerbContact detects corner kerbs near ROAD_HALF and ignores straights / off-track / slow cars
+  const td = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }] };
+  const curv = new Float32Array([0.02, 0.22, 0.01]);
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: false }, td, curv), true, 'Car riding corner kerb must be detected');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 10, speedKmh: 120, off: false }, td, curv), false, 'Car in middle of corner lane must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 0, y: 54, speedKmh: 120, off: false }, td, curv), false, 'Car near straight edge (|curv| < 0.11) must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 10, off: false }, td, curv), false, 'Stopped/very slow car must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: true }, td, curv), false, 'Off-track car must not trigger kerb');
+});
+
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
 test('PROP-28 [perf]: Particles cull off-screen spawns/draws, expire off-screen bursts, and batch Canvas 2D draws by color and quantized alpha', () => {
   const vm = require('node:vm');
