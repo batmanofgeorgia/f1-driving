@@ -511,7 +511,7 @@ function createGameEngine(options) {
   let botCountTarget = 0, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
   let gamePhase = 'lobby', trackData = null, countdownT = 0, raceTime = 0;
-  let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [];
+  let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
   const frozenBroadcastIds = new Set();
@@ -769,7 +769,7 @@ function createGameEngine(options) {
       for (const p of players) if (!ordered.includes(p)) ordered.push(p);
     }
     countdownT = COUNTDOWN_DURATION; raceTime = 0; currentEliminationLap = 1;
-    explosionOrderCounter = 0; eliminationOrderCounter = 0; lastResults = [];
+    explosionOrderCounter = 0; eliminationOrderCounter = 0; lastResults = []; lastQualResults = [];
     resetBroadcastTracking();
 
     ordered.forEach((p, idx) => {
@@ -842,7 +842,7 @@ function createGameEngine(options) {
         gapToWinner: (c.finished && winnerTime !== null) ? Math.round((c.elapsed - winnerTime) * 100) / 100 : null
       };
     });
-    isQualifyingRace = false; qualifyingOrder = null;
+    isQualifyingRace = false; qualifyingOrder = null; lastQualResults = [];
     broadcastState();
     broadcast({ type: 'finish', mode: gameMode, results: lastResults });
     broadcastLobby();
@@ -855,23 +855,24 @@ function createGameEngine(options) {
     const ordered = cars.filter(c => c.finished).sort((a, b) => (a.elapsed - b.elapsed) || (a.id - b.id))
       .concat(cars.filter(c => !c.finished).sort((a, b) => (b.progress - a.progress) || (a.id - b.id)));
     qualifyingOrder = ordered.map(c => c.id);
+    lastQualResults = ordered.map((c, idx) => ({
+      position: idx + 1, id: c.id, name: c.name, color: c.color, carModel: c.carModel || 'f1',
+      status: c.finished ? 'finished' : 'unfinished',
+      totalTime: c.finished ? Math.round(c.elapsed * 100) / 100 : null,
+      progress: Math.round(c.progress * 10) / 10,
+      lapTimes: c.lapTimes.map(t => Math.round(t * 100) / 100)
+    }));
     setGamePhase('qualPause');
     broadcast({
       type: 'qualFinish',
-      results: ordered.map((c, idx) => ({
-        position: idx + 1, id: c.id, name: c.name, color: c.color, carModel: c.carModel || 'f1',
-        status: c.finished ? 'finished' : 'unfinished',
-        totalTime: c.finished ? Math.round(c.elapsed * 100) / 100 : null,
-        progress: Math.round(c.progress * 10) / 10,
-        lapTimes: c.lapTimes.map(t => Math.round(t * 100) / 100)
-      }))
+      results: lastQualResults
     });
     broadcastLobby();
     clearQualTimer();
     qualTimer = setTimeout(() => {
       qualTimer = null;
       if (gamePhase !== 'qualPause') return;
-      if (!trackData || players.length < 1) { setGamePhase('lobby'); broadcastLobby(); return; }
+      if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
@@ -1311,7 +1312,7 @@ function createGameEngine(options) {
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
       clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
-      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null;
+      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
       return;
     }
     if (wasHost) {
@@ -1413,6 +1414,11 @@ function createGameEngine(options) {
           sendTo(ws, buildRaceMetaPayload());
           if (ws && ws.readyState === WebSocket.OPEN) ws.send(buildFullStateJson());
         }
+        if (gamePhase === 'finish') {
+          sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, reconnected: true });
+        } else if (gamePhase === 'qualPause') {
+          sendTo(ws, { type: 'qualFinish', results: lastQualResults, reconnected: true });
+        }
         return;
       }
 
@@ -1468,7 +1474,7 @@ function createGameEngine(options) {
       }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1549,7 +1555,7 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
@@ -2328,7 +2334,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
         if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
         const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
-        const inserted = await sb.rest('tracks', {
+        const inserted = await sb.rest(`tracks?select=${TRACK_META_SELECT}`, {
           method: 'POST',
           token,
           prefer: 'return=representation',
@@ -2369,7 +2375,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
-          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
+          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
