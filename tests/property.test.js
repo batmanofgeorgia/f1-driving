@@ -3430,30 +3430,21 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
   );
 
-  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
-  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
-  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
-  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
-  assert.ok(
-    baseHudRight >= baseLbRight + baseLbWidth + 8,
-    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
-  );
+  // 5b. Base and portrait mobile (<=440px) HUD grid reflow clears #leaderboard with zero horizontal overlap
+  const raceScreenRule = styleBlock.match(/(?:^|\n)\s*#raceScreen\s*\{[^}]*\}/)[0];
+  const hudGridRule = styleBlock.match(/(?:^|\n)\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--hud-right-col\)/.test(hudGridRule), '.race-hud-grid must place .hud-top in minmax(0, 1fr) and right stack in var(--hud-right-col)');
+  assert.ok(/gap:\s*var\(--hud-gap\)/.test(hudGridRule), '.race-hud-grid must separate columns with var(--hud-gap)');
+  const baseHudGap = Number(raceScreenRule.match(/--hud-gap:\s*(\d+)px/)[1]);
+  assert.ok(baseHudGap >= 8, `Base --hud-gap (${baseHudGap}px) must leave at least 8px gap beside #leaderboard`);
   const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
   const portraitBlock = portraitMediaMatch[1];
   assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
-  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
-  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
-  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
-  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
-  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
-  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
-  assert.ok(
-    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
-    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
-  );
+  const portraitRaceRule = portraitBlock.match(/#raceScreen\s*\{[^}]*\}/);
+  assert.ok(portraitRaceRule, 'Portrait <=440px query must update #raceScreen grid tokens');
+  assert.ok(/--hud-right-col:\s*124px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must set --hud-right-col: 124px');
+  assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -4584,8 +4575,11 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(screenRule), '.screen must declare height: 100dvh with 100% fallback');
   assert.ok(/overscroll-behavior-y\s*:\s*contain\b/.test(screenRule), '.screen must declare overscroll-behavior-y: contain');
 
+  const raceHudGridRule = styleBlock.match(/\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
+
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/height\s*:\s*68vh\s*;[\s\S]*height\s*:\s*68dvh\b/.test(steeringZoneRule), '#steeringZone must declare height: 68dvh with 68vh fallback');
+  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -4612,19 +4606,15 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/--gas-right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), '--gas-right must include env(safe-area-inset-right, 0px)');
   assert.ok(/--gas-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(rootRule), '--gas-bottom must include env(safe-area-inset-bottom, 0px)');
 
-  // 6. Safe-area inset offsets on fixed HUD overlays
-  const hudTopRule = styleBlock.match(/\.hud-top\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(hudTopRule), '.hud-top must offset top with safe-area-inset-top');
-  assert.ok(/left\s*:[^;]*env\(safe-area-inset-left,\s*0px\)/.test(hudTopRule), '.hud-top must offset left with safe-area-inset-left');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(hudTopRule), '.hud-top must offset right with safe-area-inset-right');
-
-  const minimapRule = styleBlock.match(/#minimapCanvas\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset right with safe-area-inset-right');
-
-  const lbRule = styleBlock.match(/#leaderboard\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(lbRule), '#leaderboard must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(lbRule), '#leaderboard must offset right with safe-area-inset-right');
+  // 6. Safe-area inset offsets on race HUD grid shell
+  const raceScreenRule = styleBlock.match(/#raceScreen\s*\{[^}]*\}/)[0];
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    assert.ok(raceScreenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `#raceScreen HUD padding tokens must include env(safe-area-inset-${edge}, 0px)`);
+  }
+  assert.ok(
+    /padding\s*:\s*var\(--hud-pad-top\)\s+var\(--hud-pad-right\)\s+var\(--hud-pad-bottom\)\s+var\(--hud-pad-left\)/.test(raceHudGridRule),
+    '.race-hud-grid must apply safe-area padding tokens'
+  );
 
   // 7. Safe-area padding on screens and action bars
   for (const edge of ['top', 'right', 'bottom', 'left']) {
@@ -5552,9 +5542,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -9254,9 +9245,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -9617,3 +9609,49 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     await app.close();
   }
 });
+
+// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell eliminates collisions across portrait and compact landscape
+test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center band, and lower #steeringZone with safe-area tokens', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const raceHtmlMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
+  assert.ok(raceHtmlMatch, '#raceScreen markup must exist');
+  const raceHtml = raceHtmlMatch[0];
+
+  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), .hud-center-band (#startLights + #countdownBanner), and #steeringZone
+  const gridMatch = raceHtml.match(/<div class="race-hud-grid">[\s\S]*?<\/div>\s*\n\s*<svg id="steeringWheel"/);
+  assert.ok(gridMatch, '#raceScreen must wrap HUD regions inside .race-hud-grid');
+  const gridHtml = gridMatch[0];
+  for (const snippet of [
+    'class="hud-top"',
+    'class="hud-right-stack"',
+    'id="minimapCanvas"',
+    'id="leaderboard"',
+    'class="hud-center-band"',
+    'id="startLights"',
+    'id="countdownBanner"',
+    'id="steeringZone"'
+  ]) {
+    assert.ok(gridHtml.includes(snippet), `.race-hud-grid must contain ${snippet}`);
+  }
+
+  // 2. CSS: .race-hud-grid is a fixed pointer-events: none CSS Grid with shared custom properties on #raceScreen
+  const gridRule = styleBlock.match(/\n\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/position:\s*fixed/.test(gridRule), '.race-hud-grid must be position: fixed');
+  assert.ok(/display:\s*grid/.test(gridRule), '.race-hud-grid must use display: grid');
+  assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
+  assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
+
+  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
+  const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
+  const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
+  assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
+  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+
+  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
+  assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+});
+
