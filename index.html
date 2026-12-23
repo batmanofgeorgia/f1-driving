@@ -251,6 +251,10 @@
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
+      #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { top: calc(78px + env(safe-area-inset-top, 0px)); width: 124px; }
+      .hud-top { right: calc(140px + env(safe-area-inset-right, 0px)); }
+      .hud-chip { white-space: normal; }
     }
     @media (max-width: 600px) and (orientation: portrait) {
       .hud-top { right: calc(140px + env(safe-area-inset-right, 0px)); gap: 4px; }
@@ -593,8 +597,8 @@
           <span id="hudSpeed">0 km/h</span>
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
-        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk: ZAP</button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn: VYP</button>
+        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
         <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Přepnout stranu volantu">Volant: L</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
@@ -1236,7 +1240,8 @@
         });
         if (screens.race) screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
         if (autoGasBtn) {
-          autoGasBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
+          const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = autoGasEnabled ? ': ZAP' : ': VYP';
           autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
         }
         updateGasVisual();
@@ -2098,20 +2103,19 @@
       }
       soundToggleBtn.addEventListener('click', () => {
         soundOn = !soundOn;
-        soundToggleBtn.textContent = soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP';
+        const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+        if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
         soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
         if (!soundOn && audioCtx) {
           stopSoundPresetPreview();
           if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
           if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
         }
-        soundToggleBtn.blur();
       });
       autoGasBtn.addEventListener('click', () => {
         autoGasEnabled = !autoGasEnabled;
         ensureAudio();
         applyAutoGasPref(true);
-        autoGasBtn.blur();
       });
       handLayoutBtn.addEventListener('click', () => {
         handLayout = handLayout === 'right' ? 'left' : 'right';
