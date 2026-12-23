@@ -2813,15 +2813,24 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   gasSandbox.serverState = { phase: 'race' };
   gasSandbox.updateGasVisual();
   assert.equal(gasSandbox.gasPressed, true, 'Auto-throttle must engage gasPressed during active race');
-  assert.equal(pedalAttrs['aria-pressed'], 'true');
-  assert.equal(pedalClasses.has('pressed'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'false', 'Coast pedal is not pressed at rest while auto-throttle is engaged');
+  assert.equal(pedalClasses.has('coast-mode'), true, 'Auto-throttle must place #gasPedal in coast-mode');
+  assert.equal(pedalClasses.has('coasting'), false, 'Coast pedal must not be coasting at rest');
+  assert.equal(pedalClasses.has('pressed'), false, 'Manual .pressed class must stay off in coast-mode');
 
   gasSandbox.keysDown.left = true;
   gasSandbox.gasPointerIds.add(1);
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Holding #gasPedal during auto-throttle must cut throttle (coast)');
+  assert.equal(pedalClasses.has('coasting'), true, 'Holding #gasPedal during auto-throttle must set .coasting');
+  assert.equal(pedalAttrs['aria-pressed'], 'true', 'Holding coast pedal must set aria-pressed="true"');
   gasSandbox.clearDrivingInputs();
   assert.equal(gasSandbox.autoGasEnabled, true, 'clearDrivingInputs must preserve autoGasEnabled preference');
   assert.equal(gasSandbox.keysDown.left, false, 'clearDrivingInputs must clear transient key holds');
   assert.equal(gasSandbox.gasPointerIds.size, 0, 'clearDrivingInputs must clear transient pointer holds');
+  assert.equal(gasSandbox.gasPressed, true, 'Clearing coast hold during active race must resume auto-throttle');
+  assert.equal(pedalClasses.has('coasting'), false, 'Clearing coast hold must remove .coasting');
+  assert.equal(pedalAttrs['aria-pressed'], 'false', 'Clearing coast hold must reset aria-pressed="false"');
 
   gasSandbox.screens.race.classList.active = false;
   gasSandbox.clearDrivingInputs();
@@ -6102,6 +6111,149 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-28 (auto-gas UX): Coast hold on #gasPedal, full-width #steeringZone when Auto-plyn is active, stacking order & forced-colors support
+test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to 100vw, stacking order & cleanup hold', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. CSS: #raceScreen.auto-gas-active #steeringZone expands to 100vw while manual #steeringZone retains cap & stacking order z-index 32 > 30
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock),
+    '#raceScreen.auto-gas-active #steeringZone must set width: 100vw and max-width: 100vw'
+  );
+  const steeringZoneRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
+  const gasPedalRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  const szZ = Number(steeringZoneRule.match(/z-index:\s*(\d+)/)[1]);
+  const gpZ = Number(gasPedalRule.match(/z-index:\s*(\d+)/)[1]);
+  assert.equal(szZ, 30, '#steeringZone must keep z-index: 30');
+  assert.equal(gpZ, 32, '#gasPedal must keep z-index: 32 above #steeringZone');
+
+  // 2. CSS: coast-mode & coasting styles + forced-colors support
+  assert.ok(/#gasPedal\.coast-mode\s*\{[^}]*\}/.test(styleBlock), '#gasPedal.coast-mode CSS rule must exist');
+  assert.ok(/#gasPedal\.coast-mode::before\s*\{[^}]*content:\s*"VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode::before must render VOLNOBĚH caption');
+  assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must use a double border non-color cue');
+  assert.ok(/#gasPedal\.coast-mode\.coasting::before\s*\{[^}]*content:\s*"▼ VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode.coasting::before must render ▼ VOLNOBĚH cue');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
+  assert.ok(forcedMatch[0].includes('#gasPedal.coast-mode') && forcedMatch[0].includes('#gasPedal.coast-mode.coasting'), 'forced-colors must style coast-mode and coasting states');
+
+  // 3. JS: applyAutoGasPref toggles .auto-gas-active on #raceScreen; lostpointercapture clears gasPointerIds
+  assert.ok(
+    /function applyAutoGasPref[\s\S]*?screens\.race\.classList\.toggle\('auto-gas-active',\s*autoGasEnabled\)/.test(INDEX_HTML),
+    'applyAutoGasPref must toggle auto-gas-active class on screens.race'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete\(e\.pointerId\)/.test(INDEX_HTML),
+    'gasPedal must handle lostpointercapture to prevent stuck coast holds'
+  );
+
+  // 4. Behavioral VM test: auto-gas coast hold (pointer + keyboard), release, manual toggle, and phase exit
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
+
+  const raceClasses = new Set(['active']);
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+  const autoGasBtnAttrs = {};
+  const sb = {
+    document: { querySelectorAll: () => [] },
+    localStorage: { setItem: () => {} },
+    AUTO_GAS_KEY: 'k',
+    screens: {
+      race: {
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); }
+        }
+      }
+    },
+    autoGasBtn: { textContent: '', setAttribute(k, v) { autoGasBtnAttrs[k] = v; } },
+    serverState: { phase: 'race' },
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: 'PLYN',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(
+    `${gasHelpersMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    sb
+  );
+
+  // Auto-plyn ON at rest
+  sb.applyAutoGasPref(false);
+  assert.equal(raceClasses.has('auto-gas-active'), true, 'auto-gas-active class set on #raceScreen');
+  assert.equal(sb.gasPressed, true, 'Throttle engaged by default during active race');
+  assert.equal(sb.gasPedal.textContent, 'UBRAT', 'Pedal relabeled to UBRAT');
+  assert.equal(pedalClasses.has('coast-mode'), true);
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+  assert.ok(pedalAttrs['aria-label'].includes('volnoběh'), 'aria-label describes coast action');
+
+  // Pointer hold on #gasPedal -> coasting (gasPressed = false)
+  sb.gasPointerIds.add(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Pointer hold on #gasPedal cuts throttle');
+  assert.equal(pedalClasses.has('coasting'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+
+  // Pointer release -> immediately resumes auto-throttle
+  sb.gasPointerIds.delete(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Releasing #gasPedal immediately resumes throttle');
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  // Keyboard hold on focused #gasPedal -> coasting
+  sb.gasButtonKeyHeld = true;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Button key hold on #gasPedal cuts throttle');
+  assert.equal(pedalClasses.has('coasting'), true);
+  sb.gasButtonKeyHeld = false;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Releasing button key resumes throttle');
+
+  // Toggle Auto-plyn OFF mid-race -> restores manual PLYN mode & removes auto-gas-active
+  sb.autoGasEnabled = false;
+  sb.applyAutoGasPref(false);
+  assert.equal(raceClasses.has('auto-gas-active'), false, 'auto-gas-active class removed when Auto-plyn disabled');
+  assert.equal(sb.gasPressed, false, 'Manual mode requires holding pedal to accelerate');
+  assert.equal(sb.gasPedal.textContent, 'PLYN', 'Pedal relabeled back to PLYN');
+  assert.equal(pedalClasses.has('coast-mode'), false);
+  assert.equal(pedalClasses.has('pressed'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  // Manual press-to-accelerate works identically
+  sb.gasPointerIds.add(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Manual press engages throttle');
+  assert.equal(pedalClasses.has('pressed'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+  sb.gasPointerIds.delete(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Manual release cuts throttle');
+  assert.equal(pedalClasses.has('pressed'), false);
+
+  // Race phase exit clears coast hold cleanly
+  sb.autoGasEnabled = true;
+  sb.applyAutoGasPref(false);
+  sb.gasPointerIds.add(11);
+  sb.updateGasVisual();
+  assert.equal(pedalClasses.has('coasting'), true);
+  sb.serverState = { phase: 'finish' };
+  sb.clearDrivingInputs();
+  assert.equal(sb.gasPressed, false, 'Phase exit disengages throttle');
+  assert.equal(pedalClasses.has('coasting'), false, 'Phase exit clears coasting state');
+  assert.equal(sb.gasPointerIds.size, 0, 'Phase exit clears pointer holds');
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
