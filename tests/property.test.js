@@ -9617,3 +9617,48 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     await app.close();
   }
 });
+
+// PROP-30 (mobile landscape ergonomics): Sticky #finishScreen dock, 2-column 44px #drawScreen side rail, and coarse-pointer #drawKeyboardBar hiding
+test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor side rail, and coarse-pointer keyboard bar rule', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+
+  // 1. #finishScreen pins .portrait-bottom-action with position: sticky and safe-area-inset-bottom
+  const finishDockRule = landscapeBlock.match(/#finishScreen\s+\.portrait-bottom-action\s*\{[^}]*\}/);
+  assert.ok(finishDockRule, 'Landscape media query must style #finishScreen .portrait-bottom-action');
+  assert.ok(/position:\s*sticky/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must use position: sticky');
+  assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
+  assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
+
+  // 2. #drawScreen uses two-column .draw-workspace grid and 2-column sub-grids in .draw-side-rail
+  assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
+
+  // 3. All editor buttons restore 44px (--touch-min) touch targets in landscape
+  for (const [label, pattern] of [
+    ['.preset-track-btn', /\.preset-track-btn\s*\{[^}]*\}/],
+    ['.draw-zoom-btn', /\.draw-zoom-btn\s*\{[^}]*\}/],
+    ['.draw-controls .btn', /\.draw-controls\s+\.btn\s*\{[^}]*\}/]
+  ]) {
+    const m = landscapeBlock.match(pattern);
+    assert.ok(m, `Landscape query must declare ${label}`);
+    assert.ok(/min-height:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-height: var(--touch-min)`);
+    assert.ok(/min-width:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-width: var(--touch-min)`);
+  }
+
+  // 4. Coarse-pointer landscape media query hides #drawKeyboardBar unless #drawCanvas has :focus-visible
+  const coarseLandscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseLandscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse)');
+  assert.ok(/#drawKeyboardBar\s*\{\s*display:\s*none;\s*\}/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must hide #drawKeyboardBar');
+  assert.ok(/:has\(#drawCanvas:focus-visible\)\s*#drawKeyboardBar/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must restore #drawKeyboardBar on #drawCanvas:focus-visible');
+
+  // 5. Structural wrappers exist in #drawScreen markup
+  assert.ok(INDEX_HTML.includes('<div class="draw-workspace">'), '#drawScreen must include .draw-workspace');
+  assert.ok(INDEX_HTML.includes('<div class="draw-main">'), '#drawScreen must include .draw-main');
+  assert.ok(INDEX_HTML.includes('<div class="draw-side-rail">'), '#drawScreen must include .draw-side-rail');
+});
+
