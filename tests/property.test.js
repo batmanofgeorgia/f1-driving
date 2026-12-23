@@ -1012,12 +1012,13 @@ test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, 
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      if (req.url === '/auth/v1/user') {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname === '/auth/v1/user') {
         res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
         res.end(JSON.stringify({ id: 'user-1', email: 'driver@example.com', user_metadata: { name: 'Tester' } }));
         return;
       }
-      if (req.url === '/rest/v1/tracks' && req.method === 'POST') {
+      if (u.pathname === '/rest/v1/tracks' && req.method === 'POST') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         savedTracks.push(body);
         res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
@@ -1529,7 +1530,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const created = { id: makeUuid(999), created_at: '2026-01-02T00:00:00.000Z', ...body };
           dbTracks.push(created);
           res.writeHead(201, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([created]));
+          res.end(JSON.stringify([projectRow(created, select)]));
           return;
         }
         if (req.method === 'PATCH') {
@@ -1538,7 +1539,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const found = dbTracks.find((t) => t.id === id && t.owner_id === owner);
           if (found) Object.assign(found, body);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(found ? [found] : []));
+          res.end(JSON.stringify(found ? [projectRow(found, select)] : []));
           return;
         }
         if (req.method === 'DELETE') {
@@ -1633,21 +1634,52 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'PATCH', body: '{"is_public":true}' })).status, 401);
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'DELETE' })).status, 401);
 
+    restCalls.length = 0;
     const postRes = await fetch(`${base}/api/tracks`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: points360, is_public: false })
     });
     assert.equal(postRes.status, 201);
-    const createdId = (await postRes.json()).track.id;
+    const postRaw = await postRes.text();
+    const postData = JSON.parse(postRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'POST /api/tracks must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `POST /api/tracks must not select points, got: ${restCalls[0].select}`);
+    assert.equal('points' in postData.track, false, 'POST /api/tracks response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in postData.track, `POST /api/tracks response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(postRaw, 'utf8') < 1024, `Expected POST /api/tracks payload < 1 KB, got ${Buffer.byteLength(postRaw, 'utf8')} B`);
+    const createdId = postData.track.id;
 
+    // Verify full 360-point geometry was still persisted on POST and is returned by GET /api/tracks/:id
+    const createdFullRes = await fetch(`${base}/api/tracks/${createdId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(createdFullRes.status, 200);
+    assert.equal((await createdFullRes.json()).track.points.length, 360);
+
+    restCalls.length = 0;
     const patchRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_public: true })
     });
     assert.equal(patchRes.status, 200);
-    assert.equal((await patchRes.json()).track.is_public, true);
+    const patchRaw = await patchRes.text();
+    const patchData = JSON.parse(patchRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'PATCH /api/tracks/:id must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `PATCH /api/tracks/:id must not select points, got: ${restCalls[0].select}`);
+    assert.equal(patchData.track.is_public, true);
+    assert.equal('points' in patchData.track, false, 'PATCH /api/tracks/:id response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in patchData.track, `PATCH /api/tracks/:id response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(patchRaw, 'utf8') < 1024, `Expected PATCH /api/tracks/:id payload < 1 KB, got ${Buffer.byteLength(patchRaw, 'utf8')} B`);
+
+    const patchMissingRes = await fetch(`${base}/api/tracks/${makeUuid(888)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchMissingRes.status, 200);
+    assert.equal((await patchMissingRes.json()).track, undefined);
 
     const delRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'DELETE',
