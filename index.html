@@ -5386,14 +5386,23 @@
         const tag = el.tagName.toUpperCase();
         return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
       }
+      function isInteractiveControl(target) {
+        return target instanceof Element && Boolean(target.closest('button, a[href], input, select, textarea, [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]'));
+      }
+      function isSingleCharacterDrivingKey(e) {
+        return e.code === 'Space' || e.key === ' ' ||
+          e.code === 'KeyW' || e.key === 'w' || e.key === 'W' ||
+          e.code === 'KeyA' || e.key === 'a' || e.key === 'A' ||
+          e.code === 'KeyD' || e.key === 'd' || e.key === 'D';
+      }
       function getDrivingAction(e) {
         if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') return 'left';
         if (e.code === 'ArrowRight' || e.key === 'ArrowRight') return 'right';
-        if (e.code === 'ArrowUp' || e.code === 'Space' || e.key === 'ArrowUp' || e.key === ' ') return 'up';
+        if (e.code === 'ArrowUp' || e.key === 'ArrowUp') return 'up';
         if (wasdShortcutsEnabled) {
           if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A') return 'left';
           if (e.code === 'KeyD' || e.key === 'd' || e.key === 'D') return 'right';
-          if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W') return 'up';
+          if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W' || e.code === 'Space' || e.key === ' ') return 'up';
         }
         return null;
       }
@@ -5449,7 +5458,7 @@
         }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn || document.activeElement === autoGasLowerBtn || document.activeElement === raceMenuBtn || document.activeElement === hudExitBtn) && (e.code === 'Space' || e.key === ' ')) return;
+        if ((isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e)) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -5460,7 +5469,8 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn || document.activeElement === autoGasLowerBtn || document.activeElement === raceMenuBtn || document.activeElement === hudExitBtn) && (e.code === 'Space' || e.key === ' '))) {
+        const interactiveSingleChar = (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e);
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !isTextInputFocused(document.activeElement) && !interactiveSingleChar) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
