@@ -5145,7 +5145,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
-  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearTrackConfirm'), 'Missing guarded drawing state variables');
 
   // 1b. Portrait orientation hint dismissal must move focus before hiding #orientationHint and announce politely
   const hintBlockStart = INDEX_HTML.indexOf('if (dismissHintBtn && orientationHint) {');
@@ -6518,8 +6518,8 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
-  assert.ok(INDEX_HTML.includes("hudExitBtn.textContent = 'Potvrdit?'"), '#hudExitBtn must show Potvrdit? on first tap');
-  assert.ok(INDEX_HTML.includes('setTimeout(() => resetHudExitConfirm(), 3000)'), '#hudExitBtn confirmation must expire after 3 seconds');
+  assert.ok(INDEX_HTML.includes("hudExitConfirm = createInlineConfirm({") && INDEX_HTML.includes("armedText: 'Potvrdit?'"), '#hudExitBtn must arm Potvrdit? via shared untimed inline confirmation helper');
+  assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Inline confirmations must not use auto-expiring timers');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
@@ -8572,6 +8572,118 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
     await app.close();
     await new Promise((resolve) => mockSb.close(resolve));
   }
+});
+
+// PROP-29: Shared untimed inline confirmation helper with polite status announcements, Escape/blur/outside cancel, Space exemption, and forced-colors CSS
+test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announcements, Space exemption, and forced-colors styles', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. No confirmation timers remain
+  assert.ok(!INDEX_HTML.includes('clearConfirmTimer'), 'clearConfirmTimer must be removed');
+  assert.ok(!INDEX_HTML.includes('hudExitTimer'), 'hudExitTimer must be removed');
+
+  // 2. Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
+  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
+  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
+
+  // 3. Forced-colors CSS covers confirmation states and #hudExitBtn focus-visible
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, 'Stylesheet must include @media (forced-colors: active)');
+  const forcedBlock = forcedMatch[0];
+  assert.match(forcedBlock, /\.btn-confirm-danger[\s\S]*?\.hud-exit-btn\.confirming\s*\{[^}]*forced-color-adjust:\s*none;[^}]*background:\s*Highlight[^}]*color:\s*HighlightText[^}]*border:\s*3px solid HighlightText/s, '@media (forced-colors: active) must style .btn-confirm-danger and .hud-exit-btn.confirming with Highlight/HighlightText and 3px border');
+  assert.ok(forcedBlock.includes('.hud-exit-btn:focus-visible') && forcedBlock.includes('#hudExitBtn:focus-visible'), '@media (forced-colors: active) must include .hud-exit-btn:focus-visible and #hudExitBtn:focus-visible');
+
+  // 4. Execute createInlineConfirm in a vm sandbox to verify untimed arm, confirm, Escape, blur, outside pointerdown, and announcements
+  const helperMatch = INDEX_HTML.match(/function createInlineConfirm\(config\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(helperMatch, 'createInlineConfirm helper must exist in index.html');
+
+  const announced = [];
+  const winListeners = {};
+  const docListeners = {};
+  const btnListeners = {};
+  const classSet = new Set();
+  const attrs = new Map();
+  const fakeButton = {
+    textContent: 'Vymazat',
+    classList: {
+      add: (c) => classSet.add(c),
+      remove: (c) => classSet.delete(c),
+      contains: (c) => classSet.has(c)
+    },
+    setAttribute: (k, v) => attrs.set(k, v),
+    removeAttribute: (k) => attrs.delete(k),
+    contains: (node) => node === fakeButton,
+    addEventListener: (ev, fn) => { (btnListeners[ev] ||= []).push(fn); }
+  };
+  const sandbox = {
+    announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); return true; },
+    window: { addEventListener: (ev, fn) => { (winListeners[ev] ||= []).push(fn); } },
+    document: { addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); } }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`${helperMatch[0]}; globalThis.createInlineConfirm = createInlineConfirm;`, sandbox);
+
+  let confirmCount = 0;
+  let allowArm = true;
+  const ctrl = sandbox.createInlineConfirm({
+    button: fakeButton,
+    armedClass: 'btn-confirm-danger',
+    armedText: 'Potvrdit?',
+    getDefaultText: () => 'Vymazat',
+    getDefaultAriaLabel: () => null,
+    getArmedAriaLabel: () => 'Potvrdit vymazání tratě',
+    getArmAnnouncement: () => 'Arm prompt',
+    getCancelAnnouncement: () => 'Cancel prompt',
+    canArm: () => allowArm,
+    onConfirm: () => { confirmCount++; }
+  });
+
+  // First click arms & announces politely with repeat: true
+  btnListeners.click.forEach(fn => fn());
+  assert.equal(ctrl.isArmed(), true);
+  assert.equal(fakeButton.textContent, 'Potvrdit?');
+  assert.equal(classSet.has('btn-confirm-danger'), true);
+  assert.equal(attrs.get('aria-label'), 'Potvrdit vymazání tratě');
+  assert.equal(announced[announced.length - 1].msg, 'Arm prompt');
+  assert.equal(announced[announced.length - 1].politeness, 'polite');
+  assert.equal(announced[announced.length - 1].opts.repeat, true);
+
+  // Escape cancels & announces cancellation
+  let escapePrevented = false;
+  winListeners.keydown.forEach(fn => fn({ key: 'Escape', preventDefault: () => { escapePrevented = true; } }));
+  assert.equal(escapePrevented, true);
+  assert.equal(ctrl.isArmed(), false);
+  assert.equal(fakeButton.textContent, 'Vymazat');
+  assert.equal(classSet.has('btn-confirm-danger'), false);
+  assert.equal(attrs.has('aria-label'), false);
+  assert.equal(announced[announced.length - 1].msg, 'Cancel prompt');
+  assert.equal(announced[announced.length - 1].politeness, 'polite');
+  assert.equal(announced[announced.length - 1].opts.repeat, true);
+
+  // Arm then blur cancels & announces cancellation
+  btnListeners.click.forEach(fn => fn());
+  assert.equal(ctrl.isArmed(), true);
+  btnListeners.blur.forEach(fn => fn());
+  assert.equal(ctrl.isArmed(), false);
+  assert.equal(announced[announced.length - 1].msg, 'Cancel prompt');
+
+  // Arm then outside pointerdown cancels & announces; subsequent blur does NOT double-announce
+  const countBeforeOutside = announced.length;
+  btnListeners.click.forEach(fn => fn());
+  docListeners.pointerdown.forEach(fn => fn({ target: {} }));
+  assert.equal(ctrl.isArmed(), false);
+  assert.equal(announced.length, countBeforeOutside + 2);
+  btnListeners.blur.forEach(fn => fn());
+  assert.equal(announced.length, countBeforeOutside + 2, 'Blur after outside pointerdown must not double-announce');
+
+  // Arm then second click confirms without cancellation announcement
+  const countBeforeConfirm = announced.length;
+  btnListeners.click.forEach(fn => fn());
+  btnListeners.click.forEach(fn => fn());
+  assert.equal(ctrl.isArmed(), false);
+  assert.equal(confirmCount, 1);
+  assert.equal(announced.length, countBeforeConfirm + 1, 'Confirming must not emit cancellation announcement');
 });
 
 // PROP-29 (mobile ergonomics): Auto-plyn ergonomic coast/wheel positioning and lower-zone #autoGasLowerBtn toggle sync

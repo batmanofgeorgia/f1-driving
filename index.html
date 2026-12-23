@@ -445,6 +445,8 @@
       #gasPedal.coast-mode.coasting::before { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
+      .btn-confirm-danger,
+      .hud-exit-btn.confirming { forced-color-adjust: none; background: Highlight !important; background-image: none !important; color: HighlightText !important; border: 3px solid HighlightText !important; box-shadow: none; transition: none; }
       .preset-track-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .draw-zoom-btn { background: ButtonFace; background-image: none; color: ButtonText; border: 1px solid ButtonText; box-shadow: none; }
       .draw-mode-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
@@ -469,6 +471,8 @@
       #resetZoomBtn:focus-visible,
       #dismissHintBtn:focus-visible,
       #autoGasBtn:focus-visible,
+      .hud-exit-btn:focus-visible,
+      #hudExitBtn:focus-visible,
       #autoGasLowerBtn:focus-visible,
       #drawCanvas:focus-visible,
       #raceMenuBtn:focus-visible,
@@ -1189,7 +1193,7 @@
       let authToken = null, authUser = null;
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
-      let hudExitArmed = false, hudExitTimer = null;
+      let hudExitConfirm = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -1208,7 +1212,7 @@
       const DRAW_UNDO_MAX = 25;
       const DRAW_TRACK_N = 360, DRAW_MIN_TRACK_LENGTH = 700, DRAW_MIN_SELF_DIST = 96, DRAW_MIN_SELF_DIST_SQ = DRAW_MIN_SELF_DIST * DRAW_MIN_SELF_DIST, DRAW_MAX_RAW_POINTS = 5000;
       let drawUndoStack = [];
-      let clearConfirmPending = false, clearConfirmTimer = null;
+      let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
@@ -1383,6 +1387,73 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+      }
+
+      function createInlineConfirm(config) {
+        const button = config && config.button;
+        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+        let armed = false;
+
+        function applyDefaultState() {
+          button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
+          if (config.armedClass) button.classList.remove(config.armedClass);
+          const defaultAria = typeof config.getDefaultAriaLabel === 'function' ? config.getDefaultAriaLabel() : null;
+          if (defaultAria) button.setAttribute('aria-label', defaultAria);
+          else button.removeAttribute('aria-label');
+        }
+
+        function reset(announce = false) {
+          const wasArmed = armed;
+          armed = false;
+          applyDefaultState();
+          if (wasArmed && announce) {
+            const msg = typeof config.getCancelAnnouncement === 'function' ? config.getCancelAnnouncement() : '';
+            if (msg) announceStatus(msg, 'polite', { repeat: true });
+          }
+        }
+
+        function arm() {
+          armed = true;
+          button.textContent = typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?');
+          if (config.armedClass) button.classList.add(config.armedClass);
+          const armedAria = typeof config.getArmedAriaLabel === 'function' ? config.getArmedAriaLabel() : null;
+          if (armedAria) button.setAttribute('aria-label', armedAria);
+          const msg = typeof config.getArmAnnouncement === 'function' ? config.getArmAnnouncement() : '';
+          if (msg) announceStatus(msg, 'polite', { repeat: true });
+        }
+
+        button.addEventListener('click', () => {
+          if (!armed) {
+            if (typeof config.canArm === 'function' && !config.canArm()) return;
+            arm();
+            return;
+          }
+          reset(false);
+          if (typeof config.onConfirm === 'function') config.onConfirm();
+        });
+
+        button.addEventListener('blur', () => {
+          if (armed) reset(true);
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if (armed && e.key === 'Escape') {
+            e.preventDefault();
+            reset(true);
+          }
+        });
+
+        document.addEventListener('pointerdown', (e) => {
+          if (armed && e.target && !button.contains(e.target)) {
+            reset(true);
+          }
+        }, true);
+
+        return {
+          isArmed: () => armed,
+          reset,
+          cancel: () => reset(true)
+        };
       }
 
       function syncFinishStatusAnnouncement() {
@@ -2693,55 +2764,50 @@
         });
       }
 
-      function resetHudExitConfirm() {
-        hudExitArmed = false;
-        clearTimeout(hudExitTimer);
-        hudExitTimer = null;
-        if (hudExitBtn) {
-          hudExitBtn.textContent = isHost ? 'Lobby' : 'Odejít';
-          hudExitBtn.classList.remove('confirming');
-          hudExitBtn.setAttribute('aria-label', isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu');
-        }
+      function resetHudExitConfirm(announce = false) {
+        if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
-      hudExitBtn.addEventListener('click', () => {
-        if (!hudExitArmed) {
-          hudExitArmed = true;
-          hudExitBtn.textContent = 'Potvrdit?';
-          hudExitBtn.classList.add('confirming');
-          hudExitBtn.setAttribute('aria-label', isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu');
-          clearTimeout(hudExitTimer);
-          hudExitTimer = setTimeout(() => resetHudExitConfirm(), 3000);
-          return;
-        }
-        resetHudExitConfirm();
-        if (isHost) {
-          sendMsg({ type: 'toLobby' });
-        } else {
-          intentionalLeave = true;
-          clearTimeout(reconnectTimer);
-          reconnectTimer = null;
-          reconnectAttempts = 0;
-          sendMsg({ type: 'leave' });
-          sessionToken = null;
-          myId = null;
-          isHost = false;
-          lobbyState.biome = null;
-          raceMeta.biome = null;
-          knownCars.clear();
-          lastStateQual = null;
-          serverState = null;
-          renderCars.clear();
-          updateEngineSound(0, false, false);
-          updateRainSound('sunny', false);
-          $('hudReconnect').style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudReconnect' });
-          const sockToClose = ws;
-          ws = null;
-          if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
-            sockToClose.close(1000, 'Player left');
+      hudExitConfirm = createInlineConfirm({
+        button: hudExitBtn,
+        armedClass: 'confirming',
+        armedText: 'Potvrdit?',
+        getDefaultText: () => (isHost ? 'Lobby' : 'Odejít'),
+        getDefaultAriaLabel: () => (isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu'),
+        getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
+        getArmAnnouncement: () => (isHost
+          ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
+          : 'Potvrď odchod ze závodu dalším stiskem, nebo zruš klávesou Escape.'),
+        getCancelAnnouncement: () => (isHost ? 'Návrat do lobby zrušen.' : 'Odchod ze závodu zrušen.'),
+        onConfirm: () => {
+          if (isHost) {
+            sendMsg({ type: 'toLobby' });
+          } else {
+            intentionalLeave = true;
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+            reconnectAttempts = 0;
+            sendMsg({ type: 'leave' });
+            sessionToken = null;
+            myId = null;
+            isHost = false;
+            lobbyState.biome = null;
+            raceMeta.biome = null;
+            knownCars.clear();
+            lastStateQual = null;
+            serverState = null;
+            renderCars.clear();
+            updateEngineSound(0, false, false);
+            updateRainSound('sunny', false);
+            $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
+            const sockToClose = ws;
+            ws = null;
+            if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
+              sockToClose.close(1000, 'Player left');
+            }
+            showBannerError(joinError, '');
+            showScreen('join');
           }
-          showBannerError(joinError, '');
-          showScreen('join');
         }
       });
 
@@ -3332,7 +3398,7 @@
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
-        if (!hudExitArmed) resetHudExitConfirm();
+        if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
       }
 
       const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
@@ -3514,14 +3580,8 @@
         if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
       }
 
-      function cancelClearConfirm() {
-        if (clearConfirmTimer) { clearTimeout(clearConfirmTimer); clearConfirmTimer = null; }
-        clearConfirmPending = false;
-        if (clearTrackBtn) {
-          clearTrackBtn.textContent = 'Vymazat';
-          clearTrackBtn.classList.remove('btn-confirm-danger');
-          clearTrackBtn.removeAttribute('aria-label');
-        }
+      function cancelClearConfirm(announce = false) {
+        if (clearTrackConfirm) clearTrackConfirm.reset(announce);
       }
 
       function getDrawViewportMetrics() {
@@ -4348,26 +4408,27 @@
         });
       }
 
-      clearTrackBtn.addEventListener('click', () => {
-        if (rawDrawPoints.length === 0) return;
-        if (!clearConfirmPending) {
-          clearConfirmPending = true;
-          clearTrackBtn.textContent = 'Potvrdit?';
-          clearTrackBtn.classList.add('btn-confirm-danger');
-          clearTrackBtn.setAttribute('aria-label', 'Potvrdit vymazání tratě');
-          clearConfirmTimer = setTimeout(() => cancelClearConfirm(), 3500);
-          return;
+      clearTrackConfirm = createInlineConfirm({
+        button: clearTrackBtn,
+        armedClass: 'btn-confirm-danger',
+        armedText: 'Potvrdit?',
+        getDefaultText: () => 'Vymazat',
+        getDefaultAriaLabel: () => null,
+        getArmedAriaLabel: () => 'Potvrdit vymazání tratě',
+        getArmAnnouncement: () => 'Potvrď vymazání tratě dalším stiskem, nebo zruš klávesou Escape.',
+        getCancelAnnouncement: () => 'Vymazání tratě zrušeno.',
+        canArm: () => rawDrawPoints.length > 0,
+        onConfirm: () => {
+          pushDrawUndo(rawDrawPoints);
+          rawDrawPoints = [];
+          drawBackdropSuppressed = true;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
+          setActivePreset(null);
+          clearDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          updateDrawKeyboardStatus('Trať vymazána');
         }
-        cancelClearConfirm();
-        pushDrawUndo(rawDrawPoints);
-        rawDrawPoints = [];
-        drawBackdropSuppressed = true;
-        isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
-        setActivePreset(null);
-        clearDrawDraft();
-        showBannerError(drawError, '');
-        refreshDrawValidationAndUI();
-        updateDrawKeyboardStatus('Trať vymazána');
       });
 
       $('cancelDrawBtn').addEventListener('click', () => {
