@@ -2158,7 +2158,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 19, 'All 19 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -7706,3 +7706,48 @@ test('PROP-29 [mobile ux]: Lobby, draw editor, and race HUD strip desktop contro
   );
 });
 
+
+// PROP-29 (mobile ergonomics): Mirror steering and throttle controls with local persistence, safe-area insets, and mid-race pointer reset
+test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingHandLayoutV1 persistence, lobby/HUD sync, and floating wheel reset", () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. :root and landscape media query declare --wheel-right and --gas-left with vmin + safe-area insets
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), ":root must declare --wheel-right with vmin and safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(rootRule), ":root must declare --gas-left with vmin and safe-area-inset-left");
+
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --wheel-right with safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --gas-left with safe-area-inset-left");
+
+  // 2. #raceScreen.controls-swapped mirrors only lower touch controls
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringZone\s*\{[^}]*left:\s*auto;\s*right:\s*0;/.test(styleBlock), "Swapped mode must anchor #steeringZone to right: 0");
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringWheel\s*\{[^}]*left:\s*auto;\s*right:\s*var\(--wheel-right\);/.test(styleBlock), "Swapped mode must anchor #steeringWheel to right: var(--wheel-right)");
+  assert.ok(/#raceScreen\.controls-swapped\s+#gasPedal\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\);/.test(styleBlock), "Swapped mode must anchor #gasPedal to left: var(--gas-left)");
+  assert.ok(!/#raceScreen\.controls-swapped\s+(?:#minimapCanvas|#leaderboard|\.hud-top)/.test(styleBlock), "Swapped mode must not move top-screen HUD elements");
+
+  // 3. Host, guest, and HUD markup + focus-visible
+  assert.ok(INDEX_HTML.includes('id="guestHandLayoutTitle"') && INDEX_HTML.includes('id="hostHandLayoutTitle"'), "Both guest and host lobby sections must include handedness controls");
+  const handBtns = INDEX_HTML.match(/class="seg-btn hand-layout-btn"[^>]*data-hand-layout="(?:left|right)"/g) || [];
+  assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
+  assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
+  assert.ok(
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant: L<\/button>/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant: L"
+  );
+  assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
+
+  // 4. LocalStorage key, data-hand/controls-swapped sync, floating wheel right cleanup, and mid-race reset
+  assert.ok(INDEX_HTML.includes("const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';"), "Storage key must be f1DrivingHandLayoutV1");
+  const applyFn = INDEX_HTML.match(/function applyHandLayoutPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(applyFn, "applyHandLayoutPref must exist");
+  assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
+  assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
+  assert.ok(applyFn[0].includes("'Volant: P'") && applyFn[0].includes("'Volant: L'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
+
+  const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
+  const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+});
