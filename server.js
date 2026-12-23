@@ -1138,17 +1138,20 @@ function createGameEngine(options) {
         if (nextDist > maxAllowed) nextDist = maxAllowed;
         if (nextDist > 360) nextDist = 360;
         c.lapDistance = nextDist;
+      }
 
-        if (stepDelta < 0) {
-          c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + Math.min(3, -stepDelta) * 5);
-          if (c.wrongWayTicks >= 30) c.wrongWay = true;
-        } else if (stepDelta > 0) {
-          c.wrongWayTicks = 0;
-          c.wrongWay = false;
-        } else if (c.wrongWayTicks > 0) {
-          c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 15 ? 2 : 0.5));
-          if (c.wrongWayTicks === 0) c.wrongWay = false;
-        }
+      const tangX = sp.tx[c.trackIdx], tangY = sp.ty[c.trackIdx];
+      const velDot = c.vx * tangX + c.vy * tangY;
+      const headDot = fx * tangX + fy * tangY;
+      if (c.speed > 25 && velDot < -20 && headDot < -0.35) {
+        c.wrongWayTicks = Math.min(60, (c.wrongWayTicks || 0) + 1);
+        if (c.wrongWayTicks >= 24) c.wrongWay = true;
+      } else if (velDot > 15 && headDot > 0.2) {
+        c.wrongWayTicks = 0;
+        c.wrongWay = false;
+      } else if (c.wrongWayTicks > 0) {
+        c.wrongWayTicks = Math.max(0, c.wrongWayTicks - (c.speed < 25 ? 2 : 1));
+        if (c.wrongWayTicks === 0) c.wrongWay = false;
       }
 
       if (!c.off) {
@@ -2123,18 +2126,84 @@ function sendJson(req, res, status, obj) {
 
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
 
-function loadStaticHtmlCache(paths = indexHtmlPaths) {
+function computeHtmlEtags(htmlCache, htmlCsp = '') {
+  if (!htmlCache) return null;
+  const csp = typeof htmlCsp === 'string' ? htmlCsp : '';
+  const hashFor = (encoding, buf) => {
+    const digest = crypto.createHash('sha256')
+      .update(encoding)
+      .update('\0')
+      .update(csp)
+      .update('\0')
+      .update(buf)
+      .digest('hex')
+      .slice(0, 24);
+    return `"${digest}-${encoding}"`;
+  };
+  return {
+    br: hashFor('br', htmlCache.br),
+    gzip: hashFor('gzip', htmlCache.gzip),
+    identity: hashFor('identity', htmlCache.raw)
+  };
+}
+
+function stripWeakEtagPrefix(tag) {
+  return tag.startsWith('W/') ? tag.slice(2) : tag;
+}
+
+function matchesIfNoneMatch(ifNoneMatchHeader, currentEtag) {
+  if (!currentEtag || !ifNoneMatchHeader) return false;
+  const raw = Array.isArray(ifNoneMatchHeader)
+    ? ifNoneMatchHeader.join(',')
+    : (typeof ifNoneMatchHeader === 'string' ? ifNoneMatchHeader : '');
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*') return true;
+
+  const targetOpaque = stripWeakEtagPrefix(currentEtag.trim());
+  let i = 0;
+  const len = trimmed.length;
+  while (i < len) {
+    while (i < len && (trimmed[i] === ' ' || trimmed[i] === '\t' || trimmed[i] === ',')) i++;
+    if (i >= len) break;
+    if (trimmed[i] === '*') {
+      let j = i + 1;
+      while (j < len && (trimmed[j] === ' ' || trimmed[j] === '\t')) j++;
+      if (j === len || trimmed[j] === ',') return true;
+    }
+    const start = i;
+    let inQuotes = false;
+    while (i < len) {
+      const ch = trimmed[i];
+      if (ch === '"') inQuotes = !inQuotes;
+      else if (ch === ',' && !inQuotes) break;
+      i++;
+    }
+    const token = trimmed.slice(start, i).trim();
+    if (!token) continue;
+    const opaque = stripWeakEtagPrefix(token);
+    if (opaque.length >= 2 && opaque[0] === '"' && opaque[opaque.length - 1] === '"' && opaque === targetOpaque) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function loadStaticHtmlCache(paths = indexHtmlPaths, sb = null) {
   for (const p of paths) {
     try {
       const raw = fs.readFileSync(p);
       const htmlText = raw.toString('utf8');
-      return {
+      const cache = {
         raw,
         gzip: zlib.gzipSync(raw, { level: 9 }),
         br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }),
         scriptHashes: computeInlineBlockHashes(htmlText, 'script'),
         styleHashes: computeInlineBlockHashes(htmlText, 'style')
       };
+      cache.csp = buildHtmlCsp(cache, sb);
+      cache.etags = computeHtmlEtags(cache, cache.csp);
+      return cache;
     } catch {}
   }
   return null;
@@ -2225,10 +2294,28 @@ function normalizeClientIp(rawIp) {
   return ip || 'unknown';
 }
 
+function normalizeTrustProxyHops(trustProxy) {
+  if (trustProxy === true) return 1;
+  if (Number.isInteger(trustProxy) && trustProxy > 0) return trustProxy;
+  return 0;
+}
+
 function getClientIp(req, trustProxy = false) {
-  if (trustProxy && req && req.headers && typeof req.headers['x-forwarded-for'] === 'string') {
-    const first = req.headers['x-forwarded-for'].split(',')[0].trim();
-    if (first) return normalizeClientIp(first);
+  const hops = normalizeTrustProxyHops(trustProxy);
+  if (hops > 0 && req && req.headers) {
+    const rawHeader = req.headers['x-forwarded-for'];
+    const headerStr = Array.isArray(rawHeader)
+      ? rawHeader.join(',')
+      : (typeof rawHeader === 'string' ? rawHeader : '');
+    if (headerStr) {
+      const parts = headerStr
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (parts.length >= hops) {
+        return normalizeClientIp(parts[parts.length - hops]);
+      }
+    }
   }
   const remote = req && req.socket ? req.socket.remoteAddress : '';
   return normalizeClientIp(remote);
@@ -2250,7 +2337,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const wsStateBackpressureBytes = Number.isFinite(opts.wsStateBackpressureBytes) && opts.wsStateBackpressureBytes >= 0
     ? opts.wsStateBackpressureBytes
     : (Number.isFinite(envBackpressureBytes) && envBackpressureBytes >= 0 ? envBackpressureBytes : WS_STATE_BACKPRESSURE_BYTES);
-  const trustProxy = Boolean(opts.trustProxy);
+  const trustProxy = normalizeTrustProxyHops(opts.trustProxy);
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
   let closed = false;
@@ -2288,8 +2375,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
   const sb = createSupabaseClient(env);
-  let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
-  let htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
+  let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
     '/manifest.json': loadStaticAsset('public/manifest.json', 'application/manifest+json; charset=utf-8', 'public, max-age=3600'),
@@ -2306,7 +2392,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     staticAssets[`/assets/props/${prop}.webp`] = loadStaticAsset(`public/assets/props/${prop}.webp`, 'image/webp', IMMUTABLE_WEBP);
   }
 
-  const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate', Vary: 'Accept-Encoding' };
+  const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };
 
   async function handleApi(req, res, urlPath) {
@@ -2507,14 +2593,42 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
     if (urlPath === '/' || urlPath === '/index.html') {
       if (!htmlCache) {
-        htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths);
-        htmlCsp = htmlCache ? buildHtmlCsp(htmlCache, sb) : '';
+        htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
       }
       if (!htmlCache) { res.writeHead(500, withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' })); res.end('Chybi index.html'); return; }
       const ae = (req.headers && req.headers['accept-encoding']) || '';
-      if (ae.includes('br')) { res.writeHead(200, withSecurityHeaders(req, { ...BR_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.br); }
-      else if (ae.includes('gzip')) { res.writeHead(200, withSecurityHeaders(req, { ...GZ_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.gzip); }
-      else { res.writeHead(200, withSecurityHeaders(req, { ...BASE_H, 'Content-Security-Policy': htmlCsp })); res.end(htmlCache.raw); }
+      let baseHeaders;
+      let body;
+      let etag;
+      if (ae.includes('br')) {
+        baseHeaders = BR_H;
+        body = htmlCache.br;
+        etag = htmlCache.etags.br;
+      } else if (ae.includes('gzip')) {
+        baseHeaders = GZ_H;
+        body = htmlCache.gzip;
+        etag = htmlCache.etags.gzip;
+      } else {
+        baseHeaders = BASE_H;
+        body = htmlCache.raw;
+        etag = htmlCache.etags.identity;
+      }
+      if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
+        res.writeHead(304, withSecurityHeaders(req, {
+          'Cache-Control': BASE_H['Cache-Control'],
+          Vary: BASE_H.Vary,
+          ETag: etag,
+          'Content-Security-Policy': htmlCache.csp
+        }));
+        res.end();
+        return;
+      }
+      res.writeHead(200, withSecurityHeaders(req, {
+        ...baseHeaders,
+        ETag: etag,
+        'Content-Security-Policy': htmlCache.csp
+      }));
+      res.end(body);
     } else {
       res.writeHead(404, withSecurityHeaders(req, { 'Content-Type': 'text/plain; charset=utf-8' }));
       res.end('404 Nenalezeno');
@@ -2616,5 +2730,5 @@ module.exports = {
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, createGameEngine, createSupabaseClient, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
 };
