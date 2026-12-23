@@ -1012,12 +1012,13 @@ test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, 
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      if (req.url === '/auth/v1/user') {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname === '/auth/v1/user') {
         res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
         res.end(JSON.stringify({ id: 'user-1', email: 'driver@example.com', user_metadata: { name: 'Tester' } }));
         return;
       }
-      if (req.url === '/rest/v1/tracks' && req.method === 'POST') {
+      if (u.pathname === '/rest/v1/tracks' && req.method === 'POST') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         savedTracks.push(body);
         res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
@@ -1371,6 +1372,22 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     const idleClose = await waitForClose(idle.ws, 1500);
     assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
 
+    // Joining then sending leave must close the socket and release the wss.clients slot
+    const leaver = await openTimeoutWs();
+    leaver.ws.send(JSON.stringify({ type: 'join', name: 'LeavingPlayer' }));
+    await waitForMsg(leaver.msgs, m => m.type === 'welcome');
+    leaver.ws.send(JSON.stringify({ type: 'leave' }));
+    const leaverClose = await waitForClose(leaver.ws, 1500);
+    assert.ok(
+      leaverClose.code === 1000 || leaverClose.code === 1008,
+      `Expected 1000 or 1008 when leaving, got ${leaverClose.code}`
+    );
+    const deadline = Date.now() + 500;
+    while (timeoutApp.wss.clients.size > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(timeoutApp.wss.clients.size, 0, 'Server must release wss.clients slot after leave');
+
     // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
     const joined = await openTimeoutWs();
     joined.ws.send(JSON.stringify({ type: 'join', name: 'StayOpen' }));
@@ -1529,7 +1546,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const created = { id: makeUuid(999), created_at: '2026-01-02T00:00:00.000Z', ...body };
           dbTracks.push(created);
           res.writeHead(201, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([created]));
+          res.end(JSON.stringify([projectRow(created, select)]));
           return;
         }
         if (req.method === 'PATCH') {
@@ -1538,7 +1555,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const found = dbTracks.find((t) => t.id === id && t.owner_id === owner);
           if (found) Object.assign(found, body);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(found ? [found] : []));
+          res.end(JSON.stringify(found ? [projectRow(found, select)] : []));
           return;
         }
         if (req.method === 'DELETE') {
@@ -1633,21 +1650,52 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'PATCH', body: '{"is_public":true}' })).status, 401);
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'DELETE' })).status, 401);
 
+    restCalls.length = 0;
     const postRes = await fetch(`${base}/api/tracks`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: points360, is_public: false })
     });
     assert.equal(postRes.status, 201);
-    const createdId = (await postRes.json()).track.id;
+    const postRaw = await postRes.text();
+    const postData = JSON.parse(postRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'POST /api/tracks must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `POST /api/tracks must not select points, got: ${restCalls[0].select}`);
+    assert.equal('points' in postData.track, false, 'POST /api/tracks response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in postData.track, `POST /api/tracks response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(postRaw, 'utf8') < 1024, `Expected POST /api/tracks payload < 1 KB, got ${Buffer.byteLength(postRaw, 'utf8')} B`);
+    const createdId = postData.track.id;
 
+    // Verify full 360-point geometry was still persisted on POST and is returned by GET /api/tracks/:id
+    const createdFullRes = await fetch(`${base}/api/tracks/${createdId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(createdFullRes.status, 200);
+    assert.equal((await createdFullRes.json()).track.points.length, 360);
+
+    restCalls.length = 0;
     const patchRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_public: true })
     });
     assert.equal(patchRes.status, 200);
-    assert.equal((await patchRes.json()).track.is_public, true);
+    const patchRaw = await patchRes.text();
+    const patchData = JSON.parse(patchRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'PATCH /api/tracks/:id must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `PATCH /api/tracks/:id must not select points, got: ${restCalls[0].select}`);
+    assert.equal(patchData.track.is_public, true);
+    assert.equal('points' in patchData.track, false, 'PATCH /api/tracks/:id response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in patchData.track, `PATCH /api/tracks/:id response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(patchRaw, 'utf8') < 1024, `Expected PATCH /api/tracks/:id payload < 1 KB, got ${Buffer.byteLength(patchRaw, 'utf8')} B`);
+
+    const patchMissingRes = await fetch(`${base}/api/tracks/${makeUuid(888)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchMissingRes.status, 200);
+    assert.equal((await patchMissingRes.json()).track, undefined);
 
     const delRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'DELETE',
@@ -3220,8 +3268,8 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
     const t1 = await waitFor(c1.msgs, m => m.type === 'track');
     const t2 = await waitFor(c2.msgs, m => m.type === 'track');
-    assert.equal(t1.center.length, srv.TRACK_N);
-    assert.equal(t2.center.length, srv.TRACK_N);
+    assert.equal(t1.c.length, srv.TRACK_N * 2);
+    assert.equal(t2.c.length, srv.TRACK_N * 2);
 
     // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
     for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
@@ -3522,7 +3570,7 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -3949,6 +3997,46 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     /document\.addEventListener\('visibilitychange',[\s\S]*?document\.hidden[\s\S]*?clearDrivingInputs\(\)/.test(INDEX_HTML),
     'document visibilitychange when hidden must call clearDrivingInputs()'
   );
+
+  // 7. Regression: no getBoundingClientRect() inside updateSteeringFromClientPoint, cachedWheelSize maintained, single pointermove listener
+  assert.ok(
+    INDEX_HTML.includes('let cachedWheelSize = 140;'),
+    'cachedWheelSize must be declared with default 140'
+  );
+  assert.ok(
+    !upBody.includes('getBoundingClientRect'),
+    'updateSteeringFromClientPoint must not call getBoundingClientRect() during pointermove'
+  );
+  assert.ok(
+    upBody.includes('cachedWheelSize'),
+    'updateSteeringFromClientPoint must use cachedWheelSize'
+  );
+  const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFnMatch, 'positionFloatingWheel must exist');
+  assert.ok(
+    posFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'positionFloatingWheel must refresh cachedWheelSize from positive wheelRect.width'
+  );
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeFnMatch, 'handleRaceViewportResize must exist');
+  assert.ok(
+    resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
+  assert.equal(
+    pointerMoveSteeringListeners.length,
+    1,
+    `Expected exactly 1 pointermove listener calling updateSteeringFromClientPoint, found ${pointerMoveSteeringListeners.length}`
+  );
+  assert.ok(
+    /window\.addEventListener\('pointermove',[^\n]*e\.preventDefault\(\)[^\n]*updateSteeringFromClientPoint/.test(INDEX_HTML),
+    'Single window pointermove listener must call e.preventDefault() and updateSteeringFromClientPoint'
+  );
+  assert.ok(
+    !/steeringZone\.addEventListener\('pointermove'/.test(INDEX_HTML),
+    'steeringZone must not attach a duplicate pointermove listener'
+  );
 });
 
 // PROP-26: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
@@ -4115,7 +4203,7 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
 
   let createdBaseCanvases = [];
   const mainCtx = makeStubCtx();
-  const minimapCanvas = { width: 160, height: 90, getContext: () => mainCtx };
+  const minimapCanvas = { width: 160, height: 90, clientWidth: 160, clientHeight: 90, getContext: () => mainCtx };
   const documentStub = {
     createElement(tag) {
       assert.equal(tag, 'canvas');
@@ -4198,6 +4286,7 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
   assert.equal(createdBaseCanvases.length, 1, 'minimapBase must be reused when inputs are unchanged');
 
   minimapCanvas.width = 200;
+  minimapCanvas.clientWidth = 200;
   harness.renderMinimap();
   assert.equal(createdBaseCanvases.length, 2, 'minimapBase must invalidate when canvas width changes');
 
@@ -6111,6 +6200,970 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
+test('PROP-28 [perf]: Particles cull off-screen spawns/draws, expire off-screen bursts, and batch Canvas 2D draws by color and quantized alpha', () => {
+  const vm = require('node:vm');
+
+  const partMaxMatch = INDEX_HTML.match(/\bPARTICLE_MAX\s*=\s*(\d+)/);
+  assert.ok(partMaxMatch, 'PARTICLE_MAX must be defined in index.html');
+  const PARTICLE_MAX = Number(partMaxMatch[1]);
+
+  const poolDeclMatch = INDEX_HTML.match(/const PARTICLE_ALPHA_BUCKETS = \d+;[\s\S]*?let particleCount = 0;/);
+  assert.ok(poolDeclMatch, 'Particle batch bucket structures and particlePool must be declared in index.html');
+
+  const spawnMatch = INDEX_HTML.match(/function spawnParticle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const burstMatch = INDEX_HTML.match(/function spawnExplosionBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const sparkMatch = INDEX_HTML.match(/function spawnSparkBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const updateMatch = INDEX_HTML.match(/function updateAndRenderTireParticles\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spawnMatch && burstMatch && sparkMatch && updateMatch, 'Particle functions must exist in index.html');
+  assert.ok(!updateMatch[0].includes('rgba('), 'updateAndRenderTireParticles must not format per-particle rgba(...) strings');
+
+  const sandbox = {
+    TAU: Math.PI * 2,
+    PARTICLE_MAX,
+    Float32Array,
+    Int16Array,
+    Map,
+    Math,
+    prefersReducedMotion: false,
+    renderCars: new Map()
+  };
+  vm.runInNewContext(
+    `${poolDeclMatch[0]}
+     ${spawnMatch[0]}
+     ${burstMatch[0]}
+     ${sparkMatch[0]}
+     ${updateMatch[0]}
+     this.spawnParticle = spawnParticle;
+     this.spawnExplosionBurst = spawnExplosionBurst;
+     this.spawnSparkBurst = spawnSparkBurst;
+     this.updateAndRenderTireParticles = updateAndRenderTireParticles;
+     this.getParticleCount = () => particleCount;
+     this.setParticleCount = (n) => { particleCount = n; };
+     this.getParticlePool = () => particlePool;
+     this.PARTICLE_ALPHA_BUCKETS = PARTICLE_ALPHA_BUCKETS;`,
+    sandbox
+  );
+
+  const makeMockCtx = () => {
+    const fills = [];
+    const fillStyleHistory = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    let _fillStyle = '';
+    const ctx = {
+      globalAlpha: 1,
+      get fillStyle() { return _fillStyle; },
+      set fillStyle(v) { _fillStyle = v; fillStyleHistory.push(v); },
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() {
+        fills.push({
+          fillStyle: _fillStyle,
+          globalAlpha: ctx.globalAlpha,
+          arcs: currentArcs.slice(),
+          moves: currentMoves.slice()
+        });
+      }
+    };
+    return { ctx, fills, fillStyleHistory };
+  };
+
+  // 1. Off-screen cars do not spawn rain/dirt/smoke particles; on-screen cars do
+  sandbox.renderCars.set(1, { id: 1, x: 500, y: 500, heading: 0, speedKmh: 160, off: false, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(2, { id: 2, x: 2500, y: 2500, heading: 0, speedKmh: 180, off: true, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(3, { id: 3, x: -1200, y: 500, heading: 0, speedKmh: 0, off: false, exploded: true, eliminated: false, finished: false });
+
+  const m1 = makeMockCtx();
+  for (let f = 0; f < 10; f++) {
+    sandbox.updateAndRenderTireParticles(m1.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  }
+  assert.equal(sandbox.getParticleCount(), 20, 'Only the on-screen car (2 particles/frame * 10 frames) should spawn particles');
+  assert.equal(m1.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after particle rendering');
+
+  // Last frame drew 20 visible rain particles in far fewer than 20 fill calls using solid rgb(...) styles
+  const mBatch = makeMockCtx();
+  sandbox.renderCars.clear();
+  sandbox.updateAndRenderTireParticles(mBatch.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  const totalDrawn = mBatch.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(totalDrawn, 20, 'All 20 on-screen particles must be drawn');
+  assert.ok(mBatch.fills.length <= sandbox.PARTICLE_ALPHA_BUCKETS, `Expected <= ${sandbox.PARTICLE_ALPHA_BUCKETS} batched fill calls for single color, got ${mBatch.fills.length}`);
+  assert.ok(mBatch.fills.length < totalDrawn, 'Batched fill() calls must be strictly fewer than particle count');
+  for (const batch of mBatch.fills) {
+    assert.match(batch.fillStyle, /^rgb\(\d+,\d+,\d+\)$/, `Batch fillStyle must be cached solid rgb(...), got ${batch.fillStyle}`);
+    assert.ok(batch.globalAlpha > 0 && batch.globalAlpha <= 1, `Batch globalAlpha must be in (0, 1], got ${batch.globalAlpha}`);
+    assert.equal(batch.moves.length, batch.arcs.length, 'Every batched arc must have a preceding moveTo to avoid connecting lines');
+    for (let j = 0; j < batch.arcs.length; j++) {
+      assert.ok(Math.abs(batch.moves[j].x - (batch.arcs[j].x + batch.arcs[j].r)) < 1e-4);
+      assert.ok(Math.abs(batch.moves[j].y - batch.arcs[j].y) < 1e-4);
+    }
+  }
+  assert.equal(mBatch.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after batched pass');
+
+  // 2. Boundary culling (hw + p.r / hh + p.r) and off-screen burst expiry
+  sandbox.setParticleCount(0);
+  // Just inside X boundary: |608 - 500| = 108 <= hw(100) + r(10) = 110 -> visible
+  sandbox.spawnParticle(608, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Just outside X boundary: |615 - 500| = 115 > hw(100) + r(10) = 110 -> culled
+  sandbox.spawnParticle(615, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Off-screen explosion & spark bursts -> must not draw, must still expire cleanly
+  sandbox.spawnExplosionBurst(3000, 3000);
+  sandbox.spawnSparkBurst(3000, 3000);
+  assert.equal(sandbox.getParticleCount(), 2 + 36 + 10);
+
+  const mBoundary = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mBoundary.ctx, 0.05, 'sunny', { x: 500, y: 500 }, 100, 100);
+  const boundaryDrawn = mBoundary.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(boundaryDrawn, 1, 'Only the single particle within hw + p.r should be drawn');
+
+  // Full-world overview fallback (camC === null) draws ALL live particles across multiple colors
+  const mOverview = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mOverview.ctx, 0.05, 'sunny', null, 1e9, 1e9);
+  const overviewDrawn = mOverview.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(overviewDrawn, sandbox.getParticleCount(), 'camC === null must draw all live particles without culling');
+  assert.ok(mOverview.fills.length < overviewDrawn, 'Multi-color bursts must still be batched into fewer fill() calls than particles');
+
+  // Advance time past max burst life (0.9s + 1.0s) -> all particles expire cleanly even while off-screen
+  const mExpire = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mExpire.ctx, 1.5, 'sunny', { x: 500, y: 500 }, 100, 100);
+  assert.equal(sandbox.getParticleCount(), 0, 'All off-screen and on-screen particles must expire cleanly');
+  assert.equal(mExpire.fills.length, 0, 'Zero live particles must emit zero fill calls');
+  assert.equal(mExpire.ctx.globalAlpha, 1);
+
+  // 3. prefersReducedMotion clears pool and emits zero draws
+  sandbox.spawnParticle(500, 500, 0, 0, 5, 0.5, '200,225,255', 1.0, 0);
+  sandbox.prefersReducedMotion = true;
+  const mReduced = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mReduced.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 200);
+  assert.equal(sandbox.getParticleCount(), 0);
+  assert.equal(mReduced.fills.length, 0);
+});
+
+// PROP-29 [perf]: Flat cached centerline track frames & client-side edge derivation
+test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<5KB) and client derives left/right within 0.5px', () => {
+  const eng = srv.createGameEngine();
+  const makeRawCaptureSocket = (engine) => {
+    const handlers = {};
+    const rawInbox = [];
+    const inbox = [];
+    const ws = {
+      readyState: WebSocket.OPEN,
+      on(ev, fn) { handlers[ev] = fn; },
+      send(data) {
+        const str = typeof data === 'string' ? data : data.toString();
+        rawInbox.push(str);
+        inbox.push(JSON.parse(str));
+      },
+      close() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); },
+      clientSend(obj) { handlers.message(JSON.stringify(obj)); },
+      rawInbox,
+      inbox
+    };
+    engine.handleConnection(ws);
+    return ws;
+  };
+
+  try {
+    const host = makeRawCaptureSocket(eng);
+    host.clientSend({ type: 'join', name: 'TrackHost' });
+    const hostWelcome = host.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.sessionToken);
+
+    const sampleRaw = makeParametricTrack(makeRng(2929));
+    host.clientSend({ type: 'draw', raw: sampleRaw });
+
+    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    assert.ok(drawIdx >= 0, 'draw must emit a track frame');
+    const drawRaw = host.rawInbox[drawIdx];
+    const drawMsg = host.inbox[drawIdx];
+    const serverTrack = eng.getState().trackData;
+
+    assert.equal(Array.isArray(drawMsg.c), true, 'track frame must carry flat array c');
+    assert.equal(drawMsg.c.length, srv.TRACK_N * 2, 'c must contain 720 numbers (360 x,y pairs)');
+    assert.ok(drawMsg.c.every(v => typeof v === 'number' && Number.isFinite(v)), 'every entry in c must be a finite number');
+    assert.equal(drawMsg.length, serverTrack.length);
+    assert.equal('center' in drawMsg, false, 'track frame must not include center');
+    assert.equal('left' in drawMsg, false, 'track frame must not include left');
+    assert.equal('right' in drawMsg, false, 'track frame must not include right');
+    assert.ok(Buffer.byteLength(drawRaw, 'utf8') < 5000, `draw track frame must be < 5000 bytes, got ${Buffer.byteLength(drawRaw, 'utf8')}`);
+    assert.equal(serverTrack._trackMsgJson, drawRaw, '_trackMsgJson must cache exact serialized draw frame');
+
+    // Verify join reuses cached _trackMsgJson without re-serializing track payload
+    const origStringify = JSON.stringify;
+    let trackStringifyCount = 0;
+    JSON.stringify = function patchedStringify(val, ...rest) {
+      if (val && typeof val === 'object' && val.type === 'track') trackStringifyCount++;
+      return origStringify.call(this, val, ...rest);
+    };
+    let guestRaw, reconRaw, reconMsg;
+    try {
+      const guest = makeRawCaptureSocket(eng);
+      guest.clientSend({ type: 'join', name: 'TrackGuest' });
+      const guestIdx = guest.inbox.findIndex(m => m.type === 'track');
+      assert.ok(guestIdx >= 0, 'join must emit a track frame when trackData exists');
+      guestRaw = guest.rawInbox[guestIdx];
+      assert.equal(guestRaw, drawRaw, 'join must emit byte-identical cached track frame');
+
+      // Disconnect host and reconnect to verify cached reconnect track frame
+      host.close();
+      const hostRe = makeRawCaptureSocket(eng);
+      hostRe.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx = hostRe.inbox.findIndex(m => m.type === 'track');
+      assert.ok(reconIdx >= 0, 'reconnect must emit a track frame');
+      reconRaw = hostRe.rawInbox[reconIdx];
+      reconMsg = hostRe.inbox[reconIdx];
+      assert.equal(reconMsg.reconnected, true, 'reconnect track frame must preserve reconnected: true');
+      assert.deepEqual(reconMsg.c, drawMsg.c, 'reconnect track frame must carry identical c array');
+      assert.equal(reconMsg.length, drawMsg.length, 'reconnect track frame must carry identical length');
+      assert.equal('left' in reconMsg, false);
+      assert.equal('right' in reconMsg, false);
+      assert.ok(Buffer.byteLength(reconRaw, 'utf8') < 5000, `reconnect track frame must be < 5000 bytes, got ${Buffer.byteLength(reconRaw, 'utf8')}`);
+      assert.equal(serverTrack._trackReconnectMsgJson, reconRaw, '_trackReconnectMsgJson must cache serialized reconnect frame');
+
+      // Second reconnect reuses _trackReconnectMsgJson too
+      hostRe.close();
+      const hostRe2 = makeRawCaptureSocket(eng);
+      hostRe2.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx2 = hostRe2.inbox.findIndex(m => m.type === 'track');
+      assert.equal(hostRe2.rawInbox[reconIdx2], reconRaw, 'subsequent reconnect must emit byte-identical cached frame');
+      assert.equal(trackStringifyCount, 0, 'join and reconnect must reuse cached _trackMsgJson without calling JSON.stringify');
+    } finally {
+      JSON.stringify = origStringify;
+    }
+
+    // Client decodeTrackPayload reconstructs center, left, right matching server edges within 0.5 px
+    const fnMatch = INDEX_HTML.match(/function decodeTrackPayload\(msg\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(fnMatch, 'index.html must define decodeTrackPayload(msg)');
+    const vm = require('vm');
+    const sandbox = { ROAD_HALF: srv.ROAD_HALF };
+    vm.createContext(sandbox);
+    vm.runInContext(fnMatch[0], sandbox);
+
+    const decoded = sandbox.decodeTrackPayload(drawMsg);
+    assert.equal(decoded.type, 'track');
+    assert.equal(decoded.length, serverTrack.length);
+    assert.equal(decoded.center.length, srv.TRACK_N);
+    assert.equal(decoded.left.length, srv.TRACK_N);
+    assert.equal(decoded.right.length, srv.TRACK_N);
+
+    let maxDiff = 0;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      assert.equal(decoded.center[i].x, serverTrack.center[i].x);
+      assert.equal(decoded.center[i].y, serverTrack.center[i].y);
+      maxDiff = Math.max(
+        maxDiff,
+        Math.abs(decoded.left[i].x - serverTrack.left[i].x),
+        Math.abs(decoded.left[i].y - serverTrack.left[i].y),
+        Math.abs(decoded.right[i].x - serverTrack.right[i].x),
+        Math.abs(decoded.right[i].y - serverTrack.right[i].y)
+      );
+    }
+    assert.ok(maxDiff <= 0.5, `Client-derived left/right edges must match server within 0.5 px, got maxDiff=${maxDiff}`);
+
+    // Legacy fallback: payloads carrying center/left/right still decode cleanly
+    const legacy = sandbox.decodeTrackPayload({
+      type: 'track',
+      center: serverTrack.center,
+      left: serverTrack.left,
+      right: serverTrack.right,
+      length: serverTrack.length
+    });
+    assert.equal(legacy.center, serverTrack.center);
+    assert.equal(legacy.left, serverTrack.left);
+    assert.equal(legacy.right, serverTrack.right);
+
+    // Lazy cache on setConfig injection & automatic clear on mapSize change
+    const eng2 = srv.createGameEngine();
+    const built2 = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3030)), 1600, 900);
+    assert.equal(built2.ok, true);
+    assert.equal(built2.track._trackMsgJson, undefined, 'Freshly built track has no cached JSON until sent');
+    eng2.setConfig({ trackData: built2.track });
+    const s2 = makeRawCaptureSocket(eng2);
+    s2.clientSend({ type: 'join', name: 'InjectedHost' });
+    const s2Idx = s2.inbox.findIndex(m => m.type === 'track');
+    assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
+    assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
+    s2.clientSend({ type: 'mapSize', mapSize: 'large' });
+    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    eng2.clearAllReconnectTimers();
+    eng2.clearAllUnjoinedTimers();
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+  }
+});
+
+// PROP-28 (perf): Pooled and in-place diffed leaderboard DOM rows with zero steady-state churn
+test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears fontWeight on rank swaps, handles count changes, and resets on transitions', () => {
+  const vm = require('vm');
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(lbBlockMatch, 'Pooled leaderboard block (leaderboardRowPool + resetLeaderboard + updateLeaderboard) must exist in index.html');
+
+  // Verify transition wiring in showScreen and handleServerMessage
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch && showScreenMatch[0].includes('resetLeaderboard()'), 'showScreen must call resetLeaderboard() when leaving race');
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(
+    handleMsgMatch[0],
+    /if \(msg\.phase === 'lobby'\) \{[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage lobby transition must call resetLeaderboard()'
+  );
+  assert.match(
+    handleMsgMatch[0],
+    /msg\.phase === 'countdown' && prevPhase !== 'countdown'[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage countdown/qualifying/lobby state transition must call resetLeaderboard()'
+  );
+
+  // Build instrumented lightweight DOM stub
+  const stats = {
+    createdElements: 0,
+    appendChildCalls: 0,
+    removeCalls: 0,
+    replaceChildrenCalls: 0,
+    textWrites: 0,
+    colorWrites: 0,
+    fontWeightWrites: 0
+  };
+
+  function makeNode(tag) {
+    let _text = '';
+    let _bg = '';
+    let _fw = '';
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      parentNode: null,
+      childNodes: [],
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { stats.colorWrites++; _bg = v; },
+        get fontWeight() { return _fw; },
+        set fontWeight(v) { stats.fontWeightWrites++; _fw = v; }
+      },
+      get textContent() { return _text; },
+      set textContent(v) { stats.textWrites++; _text = String(v); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...children) {
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      appendChild(c) {
+        stats.appendChildCalls++;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        return c;
+      },
+      remove() {
+        stats.removeCalls++;
+        if (node.parentNode) {
+          const idx = node.parentNode.childNodes.indexOf(node);
+          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
+          node.parentNode = null;
+        }
+      },
+      replaceChildren(...children) {
+        stats.replaceChildrenCalls++;
+        for (const old of node.childNodes) old.parentNode = null;
+        node.childNodes = [];
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      querySelector(sel) {
+        if (sel === 'ol.lb-list') {
+          return node.childNodes.find(c => c.tagName === 'OL' && c.className === 'lb-list') || null;
+        }
+        return null;
+      }
+    };
+    return node;
+  }
+
+  const lbListInitial = makeNode('ol');
+  lbListInitial.className = 'lb-list';
+  lbListInitial.setAttribute('role', 'list');
+  const leaderboardEl = makeNode('div');
+  leaderboardEl.append(lbListInitial);
+
+  const mkEl = (tag, cls, txt) => {
+    stats.createdElements++;
+    const e = makeNode(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const mkColorDot = (cls, color) => {
+    const dot = mkEl('span', cls);
+    dot.setAttribute('aria-hidden', 'true');
+    if (color) dot.style.backgroundColor = color;
+    return dot;
+  };
+
+  const sandbox = {
+    leaderboardEl,
+    mkEl,
+    mkColorDot,
+    myId: 1,
+    serverState: null
+  };
+
+  vm.runInNewContext(`
+    ${lbBlockMatch[0]}
+    this.updateLeaderboard = updateLeaderboard;
+    this.resetLeaderboard = resetLeaderboard;
+    this.getPoolLen = () => leaderboardRowPool.length;
+    this.getActiveCount = () => leaderboardActiveCount;
+  `, sandbox);
+
+  const makeCars = (n) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    rank: i + 1,
+    name: `Driver${i + 1}`,
+    color: `#11223${i}`,
+    lap: 1,
+    finished: false,
+    eliminated: false,
+    exploded: false
+  }));
+
+  // 1. Initial 8-car render allocates exactly 24 elements (8 * 3)
+  sandbox.serverState = { cars: makeCars(8) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, 24, 'Initial 8-car build must allocate exactly 24 elements');
+  assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
+  assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
+  assert.equal(lbListInitial.childNodes.length, 8);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty) · K1');
+
+  // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
+  const snapBefore = { ...stats };
+  for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
+  assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
+
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
+  const swapped = makeCars(8);
+  swapped[0].rank = 2; // Driver1 (myId) drops to P2
+  swapped[1].rank = 1; // Driver2 rises to P1
+  sandbox.serverState = { cars: swapped };
+  const beforeSwap = { ...stats };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, beforeSwap.createdElements, 'Rank swap must allocate 0 elements');
+  assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
+  assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
+  assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap must update text on only 2 rows');
+  assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
+  assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2 · K1');
+  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty) · K1');
+
+  // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
+  sandbox.serverState = { cars: makeCars(5) };
+  sandbox.updateLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 5, 'Shrinking to 5 cars must leave exactly 5 DOM rows');
+  assert.equal(sandbox.getActiveCount(), 5);
+  assert.equal(sandbox.getPoolLen(), 8, 'Pool retains detached rows for reuse');
+
+  const allocBeforeRegrow = stats.createdElements;
+  sandbox.serverState = { cars: makeCars(7) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeRegrow, 'Regrowing within pool capacity must allocate 0 elements');
+  assert.equal(lbListInitial.childNodes.length, 7);
+
+  // 5. Mid-race reconnect (myId changes) updates highlight in place with 0 allocations
+  const allocBeforeReconnect = stats.createdElements;
+  sandbox.myId = 3;
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeReconnect);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty) · K1');
+
+  // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
+  sandbox.resetLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 0);
+  assert.equal(sandbox.getActiveCount(), 0);
+  assert.equal(sandbox.getPoolLen(), 0);
+});
+
+// PROP-29: Replay cached finish/qualFinish payloads on reconnect & visibility-gated join status refresh
+test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on reconnect, and refreshes #lobbyStatusPill on join screen', async () => {
+  const vm = require('vm');
+
+  // 1. Server: finishQualifying caches lastQualResults, reconnect during qualPause replays qualFinish,
+  //    6s timer transitions to countdown and clears lastQualResults, and toLobby/finishRace clear lastQualResults
+  const origSetTimeout = global.setTimeout;
+  const qualTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === 6000) qualTimers.push({ fn: () => fn(...args), handle });
+    return handle;
+  };
+
+  try {
+    const eng = srv.createGameEngine();
+    const host = makeMockSocket(eng);
+    const guest = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'QualHost', carModel: 'f1' });
+    const wh = host.inbox.find(m => m.type === 'welcome');
+    guest.clientSend({ type: 'join', name: 'QualGuest', carModel: 'ferrari' });
+    const wg = guest.inbox.find(m => m.type === 'welcome');
+
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    host.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2901)) });
+    host.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+
+    // Finish qualifying
+    const stBeforeQual = eng.getState();
+    stBeforeQual.players[0].car.finished = true;
+    stBeforeQual.players[0].car.elapsed = 12.34;
+    stBeforeQual.players[1].car.finished = true;
+    stBeforeQual.players[1].car.elapsed = 14.56;
+    eng.finishQualifying();
+
+    assert.equal(eng.getPhase(), 'qualPause');
+    const cachedQual = eng.getState().lastQualResults;
+    assert.equal(cachedQual.length, 2, 'finishQualifying must cache lastQualResults');
+    assert.equal(cachedQual[0].name, 'QualHost');
+    assert.equal(cachedQual[1].name, 'QualGuest');
+
+    // Guest disconnects and reconnects during qualPause -> receives qualFinish with reconnected: true
+    guest.disconnect();
+    const guestRe = makeMockSocket(eng);
+    guestRe.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const replayedQual = guestRe.inbox.find(m => m.type === 'qualFinish');
+    assert.ok(replayedQual, 'Reconnect during qualPause must replay qualFinish');
+    assert.equal(replayedQual.reconnected, true, 'Replayed qualFinish must carry reconnected: true');
+    assert.deepEqual(replayedQual.results, cachedQual, 'Replayed qualFinish results must match cached lastQualResults');
+
+    // Firing the 6s qualTimer enters countdown, calls setupRaceStart, and clears lastQualResults
+    assert.equal(qualTimers.length, 1);
+    guestRe.inbox.length = 0;
+    clearTimeout(qualTimers[0].handle);
+    qualTimers[0].fn();
+    assert.equal(eng.getPhase(), 'countdown', '6s qualTimer must transition qualPause to countdown');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'setupRaceStart must clear lastQualResults');
+    assert.ok(guestRe.inbox.some(m => m.type === 'state' && m.phase === 'countdown'), 'Reconnected player must receive countdown state after qualPause');
+
+    // Finish main race -> caches lastResults, clears lastQualResults, and replays finish on host & guest reconnect
+    eng.setConfig({ gamePhase: 'race' });
+    const stMain = eng.getState();
+    stMain.players[0].car.finished = true;
+    stMain.players[0].car.elapsed = 35.12;
+    stMain.players[1].car.finished = true;
+    stMain.players[1].car.elapsed = 37.89;
+    eng.finishRace();
+
+    assert.equal(eng.getPhase(), 'finish');
+    const cachedFinish = eng.getState().lastResults;
+    assert.equal(cachedFinish.length, 2);
+    assert.deepEqual(eng.getState().lastQualResults, [], 'finishRace must keep lastQualResults cleared');
+
+    host.disconnect();
+    const hostRe = makeMockSocket(eng);
+    hostRe.clientSend({ type: 'reconnect', sessionToken: wh.sessionToken });
+    const hostReFinish = hostRe.inbox.find(m => m.type === 'finish');
+    assert.ok(hostReFinish, 'Host reconnect during finish must replay finish payload');
+    assert.equal(hostReFinish.reconnected, true, 'Replayed finish must carry reconnected: true');
+    assert.equal(hostReFinish.mode, eng.getState().gameMode);
+    assert.deepEqual(hostReFinish.results, cachedFinish);
+
+    guestRe.disconnect();
+    const guestRe2 = makeMockSocket(eng);
+    guestRe2.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const guestReFinish = guestRe2.inbox.find(m => m.type === 'finish');
+    assert.ok(guestReFinish && guestReFinish.reconnected === true, 'Guest reconnect during finish must replay finish payload');
+    assert.deepEqual(guestReFinish.results, cachedFinish);
+
+    // Verify toLobby clears lastQualResults when returning from qualPause
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    hostRe.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+    eng.finishQualifying();
+    assert.equal(eng.getState().lastQualResults.length, 2);
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'toLobby must clear lastQualResults');
+
+    eng.clearQualTimer();
+    eng.clearAllReconnectTimers();
+  } finally {
+    for (const t of qualTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 2. Client: finish with reconnected: true skips fanfare, updates host controls, and opens #finishScreen
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?if\s*\(\s*!msg\.reconnected\s*\)[\s\S]*?playTone\(/, 'finish branch must skip victory fanfare when msg.reconnected is true');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?updateLobbyUI\(\);[\s\S]*?renderResultsList\(/, 'finish branch must update host controls via updateLobbyUI()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'error'[\s\S]*?loadLobbyStatus\(\);/, 'error branch must refresh lobby status after join error');
+
+  const toneCalls = [];
+  const shownScreens = [];
+  let lobbyUiUpdates = 0;
+  let renderedResults = null;
+  let joinStatusCalls = 0;
+  const finishTitleEl = { textContent: '' };
+  const qualNoteEl = { style: { display: '' } };
+  const finishSandbox = {
+    $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
+    myId: null,
+    serverState: { phase: 'race' },
+    joinError: { id: 'joinError' },
+    drawError: { id: 'drawError' },
+    lobbyError: { id: 'lobbyError' },
+    screens: {
+      join: { classList: { contains: () => true } },
+      draw: { classList: { contains: () => false } }
+    },
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    playTone: (...args) => toneCalls.push(args),
+    updateLobbyUI: () => { lobbyUiUpdates++; },
+    renderResultsList: (res, isQual) => { renderedResults = { res, isQual }; },
+    showScreen: (name) => shownScreens.push(name),
+    syncClientLoops: () => {},
+    showBannerError: () => {},
+    resetSessionToJoin: () => {},
+    loadLobbyStatus: () => { joinStatusCalls++; }
+  };
+  vm.runInNewContext(`${handleMsgMatch[0]}; this.handleServerMessage = handleServerMessage;`, finishSandbox);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(toneCalls.length, 0, 'Reconnected finish must not play victory fanfare');
+  assert.equal(lobbyUiUpdates, 1, 'Reconnected finish must update host controls');
+  assert.deepEqual(shownScreens, ['finish'], 'Reconnected finish must open #finishScreen');
+  assert.equal(qualNoteEl.style.display, 'none');
+  assert.equal(renderedResults.isQual, false);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }] });
+  assert.equal(toneCalls.length, 4, 'Live finish without reconnected must play victory fanfare');
+
+  finishSandbox.handleServerMessage({ type: 'qualFinish', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(qualNoteEl.style.display, 'block', 'Reconnected qualFinish must show #qualNote');
+  assert.equal(renderedResults.isQual, true);
+
+  finishSandbox.handleServerMessage({ type: 'error', message: 'Závod právě probíhá.' });
+  assert.equal(joinStatusCalls, 1, 'Join error must trigger loadLobbyStatus()');
+
+  // 3. Client: loadLobbyStatus coalesces concurrent in-flight calls and recovers after completion/failure
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus block must exist');
+  let fetchCount = 0;
+  let resolveFetch = null;
+  const pillMock = {
+    hidden: true,
+    classList: { add() {}, remove() {} },
+    replaceChildren() {}
+  };
+  const dedupSandbox = {
+    $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
+    mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    fetch: () => {
+      fetchCount++;
+      return new Promise((resolve) => { resolveFetch = resolve; });
+    }
+  };
+  vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, dedupSandbox);
+  const p1 = dedupSandbox.loadLobbyStatus();
+  const p2 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 1, 'Concurrent loadLobbyStatus() calls must coalesce to a single in-flight fetch');
+  resolveFetch({ ok: true, json: async () => ({ phase: 'lobby', humanCount: 1, totalPlayers: 1, maxPlayers: 8, hasTrack: false, canJoin: true }) });
+  await Promise.all([p1, p2]);
+  const p3 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 2, 'Subsequent loadLobbyStatus() call after completion must start a new fetch');
+  resolveFetch({ ok: false });
+  await p3;
+
+  // 4. Client: visibility-gated 5-second join polling in syncClientLoops & wake/screen listeners
+  assert.match(INDEX_HTML, /if\s*\(\s*name === 'join'\s*\)\s*\{[\s\S]*?loadLobbyStatus\(\);/, 'showScreen("join") must call loadLobbyStatus()');
+  assert.match(INDEX_HTML, /window\.addEventListener\('pageshow',\s*refreshJoinLobbyStatusIfActive\)/, 'pageshow must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
+  assert.ok(INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);'), 'Startup must sync client loops and auto-reconnect when sessionToken exists');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+  const intervals = new Map();
+  let nextIv = 1;
+  let joinActive = true;
+  const pollSandbox = {
+    WebSocket: { OPEN: 1 },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: () => false } },
+      join: { classList: { contains: (c) => c === 'active' && joinActive } }
+    },
+    ws: null,
+    serverState: null,
+    renderRafId: null,
+    inputTimerId: null,
+    lobbyStatusTimerId: null,
+    LOBBY_STATUS_POLL_MS: 5000,
+    loadLobbyStatus: () => {},
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    startInputLoop: () => {},
+    stopInputLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextIv++; intervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { intervals.delete(id); }
+  };
+  vm.runInNewContext(`
+    ${extractFn('startLobbyStatusLoop')}
+    ${extractFn('stopLobbyStatusLoop')}
+    ${extractFn('syncClientLoops')}
+    this.syncClientLoops = syncClientLoops;
+  `, pollSandbox);
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Visible #joinScreen must start 1 lobby status interval');
+  assert.equal(Array.from(intervals.values())[0].ms, 5000, 'Join status poll interval must be 5000 ms');
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Repeated syncClientLoops must not leak duplicate join status intervals');
+
+  pollSandbox.document.hidden = true;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Hidden tab must stop join status polling');
+
+  pollSandbox.document.hidden = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Restoring visible tab on #joinScreen must restart join status polling');
+
+  joinActive = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Leaving #joinScreen must stop join status polling');
+});
+
+// PROP-29: HiDPI minimap/lobbyTrack canvases, redesigned #finishScreen podium & metric cards, and unified HUD radius/border tokens
+test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/metric cards, and unified HUD radius tokens', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. Unified HUD radius tokens in :root and applied across #raceScreen HUD chrome
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.match(rootRule, /--radius-hud-sm:\s*8px;/, ':root must define --radius-hud-sm: 8px');
+  assert.match(rootRule, /--radius-hud-md:\s*12px;/, ':root must define --radius-hud-md: 12px');
+  assert.match(rootRule, /--radius-hud-lg:\s*16px;/, ':root must define --radius-hud-lg: 16px');
+
+  for (const sel of ['.hud-chip', '.hud-sound-btn', '.hud-exit-btn']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-sm\)/, `${sel} must use var(--radius-hud-sm)`);
+  }
+  for (const sel of ['.hud-bar', '#minimapCanvas', '#leaderboard', '#startLights']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-md\)/, `${sel} must use var(--radius-hud-md)`);
+  }
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.match(gasRule, /border-radius:\s*var\(--radius-hud-lg\)/, '#gasPedal must use var(--radius-hud-lg)');
+
+  // #minimapCanvas and #leaderboard normalized to 1px borders
+  const minimapRule = styleBlock.match(/\n\s*#minimapCanvas\s*\{[^}]*\}/)[0];
+  const leaderboardRule = styleBlock.match(/\n\s*#leaderboard\s*\{[^}]*\}/)[0];
+  assert.match(minimapRule, /border:\s*1px solid/, '#minimapCanvas must use 1px border');
+  assert.match(leaderboardRule, /border:\s*1px solid/, '#leaderboard must use 1px border');
+
+  // 2. Finish card CSS rules: non-wrapping tabular .result-status, podium accents, 2x2 metric grid, ellipsis truncation
+  const resultStatusRule = styleBlock.match(/\n\s*\.result-status\s*\{[^}]*\}/)[0];
+  assert.match(resultStatusRule, /white-space:\s*nowrap/, '.result-status must declare white-space: nowrap');
+  assert.match(resultStatusRule, /font-variant-numeric:\s*tabular-nums/, '.result-status must use tabular-nums');
+  for (const podium of ['podium-1', 'podium-2', 'podium-3']) {
+    assert.ok(styleBlock.includes(`.result-row.${podium}::before`), `Stylesheet must define .result-row.${podium}::before accent bar`);
+  }
+  const resultMetricsRule = styleBlock.match(/\n\s*\.result-metrics\s*\{[^}]*\}/)[0];
+  assert.match(resultMetricsRule, /grid-template-columns:\s*repeat\(2,/, '.result-metrics must use a 2-column grid');
+  const driverNameRule = styleBlock.match(/\n\s*\.result-driver-name\s*\{[^}]*\}/)[0];
+  assert.match(driverNameRule, /text-overflow:\s*ellipsis/, '.result-driver-name must truncate with ellipsis');
+
+  // 3. drawTrackPreview scales #lobbyTrackCanvas backing buffer by Math.min(dpr, 2)
+  const drawPreviewMatch = INDEX_HTML.match(/function drawTrackPreview\(canvas, td\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(drawPreviewMatch, 'drawTrackPreview must exist');
+  const previewCanvas = {
+    width: 340,
+    height: 191,
+    clientWidth: 320,
+    clientHeight: 180,
+    textContent: '',
+    getBoundingClientRect: () => ({ width: 320, height: 180 }),
+    getContext: () => ({ fillStyle: '', fillRect: () => {}, drawImage: () => {} }),
+    setAttribute: () => {}
+  };
+  const previewSb = {
+    window: { devicePixelRatio: 3 },
+    BIOME_NAMES: { europe: 'Evropa' },
+    lobbyState: { weather: 'sunny', biome: 'europe' },
+    bakedWorldCanvas: { stub: true },
+    bakeRealistic3DTrack: () => {}
+  };
+  vm.runInNewContext(`${drawPreviewMatch[0]}; this.drawTrackPreview = drawTrackPreview;`, previewSb);
+  previewSb.drawTrackPreview(previewCanvas, { center: [{ x: 0, y: 0 }], length: 1200 });
+  assert.equal(previewCanvas.width, 640, '#lobbyTrackCanvas width must scale by capped 2x DPR (320 * 2)');
+  assert.equal(previewCanvas.height, 360, '#lobbyTrackCanvas height must scale by capped 2x DPR (180 * 2)');
+  previewSb.window.devicePixelRatio = undefined;
+  previewSb.drawTrackPreview(previewCanvas, null);
+  assert.equal(previewCanvas.width, 320, '#lobbyTrackCanvas must fall back to 1x when DPR is missing');
+  assert.equal(previewCanvas.height, 180);
+
+  // 4. renderMinimap scales #minimapCanvas by Math.min(dpr, 2) and rebuilds minimapBase when backing size changes
+  const renderMinimapMatch = INDEX_HTML.match(/let minimapBase = null;\s*\n\s*function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMinimapMatch, 'renderMinimap must exist');
+  let baseBuildCount = 0;
+  let minimapCssW = 136, minimapCssH = 77;
+  const noopCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {}, moveTo: () => {}, lineTo: () => {},
+    closePath: () => {}, stroke: () => {}, arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 160,
+    height: 90,
+    getBoundingClientRect: () => ({ width: minimapCssW, height: minimapCssH }),
+    getContext: () => noopCtx
+  };
+  const minimapSb = {
+    window: { devicePixelRatio: 3 },
+    minimapCanvas: mockMinimap,
+    trackData: { center: [{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }] },
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars: new Map([[1, { id: 1, x: 200, y: 200, color: '#22c55e' }]]),
+    myId: 1,
+    raceMeta: { weather: 'sunny' },
+    lobbyState: { weather: 'sunny' },
+    document: {
+      createElement: () => {
+        baseBuildCount++;
+        return { width: 0, height: 0, getContext: () => noopCtx };
+      }
+    }
+  };
+  vm.runInNewContext(`${renderMinimapMatch[0]}; this.renderMinimap = renderMinimap;`, minimapSb);
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 272, '#minimapCanvas width must scale by capped 2x DPR (136 * 2)');
+  assert.equal(mockMinimap.height, 154, '#minimapCanvas height must scale by capped 2x DPR (77 * 2)');
+  assert.equal(baseBuildCount, 1, 'minimapBase must be built once for initial backing size');
+  minimapSb.renderMinimap();
+  assert.equal(baseBuildCount, 1, 'minimapBase must be reused when track and backing size are unchanged');
+  minimapCssW = 112; minimapCssH = 63;
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 224, '#minimapCanvas must update backing width on layout resize');
+  assert.equal(mockMinimap.height, 126);
+  assert.equal(baseBuildCount, 2, 'minimapBase must rebuild when backing buffer size changes');
+
+  // 5. renderResultsList renders podium accents, two-line driver identity, 2x2 metric grid, lap chips, and compact qualifying rows
+  const renderResultsMatch = INDEX_HTML.match(/function renderResultsList\(results, isQual\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderResultsMatch, 'renderResultsList must exist');
+  function makeMockEl(tag, cls, txt) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: txt !== undefined ? String(txt) : '',
+      style: {},
+      children: [],
+      classList: {
+        add: (...names) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const n of names) set.add(n);
+          el.className = Array.from(set).join(' ');
+        },
+        contains: (name) => el.className.split(/\s+/).includes(name)
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { for (const n of nodes) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      queryAll(clsName) {
+        const out = [];
+        const walk = (node) => {
+          if (node.classList && node.classList.contains(clsName)) out.push(node);
+          for (const c of (node.children || [])) walk(c);
+        };
+        walk(el);
+        return out;
+      }
+    };
+    return el;
+  }
+  const resultsListEl = makeMockEl('ol', 'results-list');
+  const resultsSb = {
+    resultsList: resultsListEl,
+    mkEl: makeMockEl,
+    mkColorDot: (cls, color) => { const d = makeMockEl('span', cls); d.style.background = color; return d; },
+    CAR_MODELS: [{ id: 'hyper', name: 'Hyper Wing' }, { id: 'retro', name: 'Retro Cigar' }],
+    CAR_MODEL_BY_ID: { hyper: { id: 'hyper', name: 'Hyper Wing' }, retro: { id: 'retro', name: 'Retro Cigar' } },
+    formatRaceTime: (ms) => {
+      const s = Math.floor(ms / 1000);
+      const mins = String(Math.floor(s / 60)).padStart(2, '0');
+      const secs = String(s % 60).padStart(2, '0');
+      const cs = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+      return `${mins}:${secs}.${cs}`;
+    }
+  };
+  vm.runInNewContext(`${renderResultsMatch[0]}; this.renderResultsList = renderResultsList;`, resultsSb);
+
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 72450, bestLap: 35800, maxSpeedKmh: 318.4, offSecondsTotal: 0.4, gapToWinner: null, lapTimes: [36650, 35800] },
+    { position: 2, name: '[BOT] Verstappen', color: '#f59e0b', carModel: 'hyper', totalTime: 73910, bestLap: 36810, maxSpeedKmh: 312, offSecondsTotal: 2.4, gapToWinner: 1460, lapTimes: [37100, 36810] },
+    { position: 3, name: '[BOT] Hamilton', color: '#ef4444', carModel: 'unknown', totalTime: 75220, bestLap: null, maxSpeedKmh: 0, offSecondsTotal: 0, gapToWinner: 2770, lapTimes: [] },
+    { position: 4, name: '[BOT] Leclerc', color: '#dc2626', carModel: 'retro', status: 'exploded', totalTime: null, bestLap: 39400, maxSpeedKmh: 301, offSecondsTotal: 5.1, gapToWinner: undefined }
+  ], false);
+
+  assert.equal(resultsListEl.children.length, 4);
+  assert.ok(resultsListEl.children[0].classList.contains('podium-1'), 'P1 card must have podium-1 class');
+  assert.ok(resultsListEl.children[1].classList.contains('podium-2'), 'P2 card must have podium-2 class');
+  assert.ok(resultsListEl.children[2].classList.contains('podium-3'), 'P3 card must have podium-3 class');
+  assert.ok(!/podium-/.test(resultsListEl.children[3].className), 'P4 retired card must not have a podium class');
+
+  const p1 = resultsListEl.children[0];
+  assert.equal(p1.queryAll('result-driver-name')[0].textContent, 'Hráč');
+  assert.equal(p1.queryAll('result-driver-model')[0].textContent, 'Hyper Wing');
+  assert.equal(p1.queryAll('result-status')[0].textContent, '01:12.45');
+  assert.equal(p1.queryAll('result-metric').length, 4, 'Race card must render 4 metric cells in 2x2 grid');
+  assert.equal(p1.queryAll('result-lap-chip').length, 2, 'P1 card must render 2 lap chips');
+  assert.ok(p1.queryAll('result-lap-chip')[1].classList.contains('is-best'), 'Best lap chip must be highlighted');
+
+  const p4 = resultsListEl.children[3];
+  assert.equal(p4.queryAll('result-status')[0].textContent, 'vybouchl');
+  assert.ok(p4.queryAll('result-status')[0].classList.contains('is-exploded'));
+  assert.equal(p4.queryAll('result-laps').length, 0, 'Driver with no lapTimes must omit empty lap chip bar');
+
+  // Qualifying mode stays compact without metric grid or lap chips
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 35800 },
+    { position: 2, name: '[BOT] Norris', color: '#38bdf8', carModel: 'retro', totalTime: null }
+  ], true);
+  assert.equal(resultsListEl.children.length, 2);
+  assert.equal(resultsListEl.children[0].queryAll('result-metrics').length, 0, 'Qualifying mode must stay compact without metric grid');
+  assert.equal(resultsListEl.children[0].queryAll('result-laps').length, 0, 'Qualifying mode must stay compact without lap chips');
+  assert.equal(resultsListEl.children[1].queryAll('result-status')[0].textContent, 'nedojel');
 });
 
 // PROP-28 (auto-gas UX): Coast hold on #gasPedal, full-width #steeringZone when Auto-plyn is active, stacking order & forced-colors support
