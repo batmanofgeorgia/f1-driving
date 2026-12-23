@@ -4487,8 +4487,8 @@
       let minimapBase = null;
       function renderMinimap() {
         const ctx = minimapCanvas.getContext('2d'), w = minimapCanvas.width, h = minimapCanvas.height;
-        if (!trackData || !trackData.center) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
-        if (!minimapBase || minimapBase.track !== trackData) {
+        if (!trackData || !trackData.center || trackData.center.length === 0) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
+        if (!minimapBase || minimapBase.track !== trackData || minimapBase.w !== w || minimapBase.h !== h || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H) {
           const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
           const b = bc.getContext('2d');
           b.fillStyle = '#090d16'; b.fillRect(0, 0, w, h);
@@ -4496,17 +4496,43 @@
           b.strokeStyle = '#64748b'; b.lineWidth = ROAD_HALF * 1.6; b.lineCap = 'round'; b.lineJoin = 'round';
           b.beginPath(); b.moveTo(trackData.center[0].x, trackData.center[0].y);
           for (let i = 1; i < trackData.center.length; i++) b.lineTo(trackData.center[i].x, trackData.center[i].y);
-          b.closePath(); b.stroke(); b.restore();
-          minimapBase = { track: trackData, canvas: bc };
+          b.closePath(); b.stroke();
+          if (trackData.center.length >= 2) {
+            const c0 = trackData.center[0], c1 = trackData.center[1];
+            const startSpan = ROAD_HALF * 2.2;
+            const stripeCount = 5;
+            const stripeH = startSpan / stripeCount;
+            const barW = 28;
+            b.save();
+            b.translate(c0.x, c0.y);
+            b.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+            b.fillStyle = '#090d16';
+            b.fillRect(-barW / 2 - 6, -startSpan / 2 - 6, barW + 12, startSpan + 12);
+            for (let s = 0; s < stripeCount; s++) {
+              b.fillStyle = s % 2 === 0 ? '#ffffff' : '#0f172a';
+              b.fillRect(-barW / 2, -startSpan / 2 + s * stripeH, barW, stripeH);
+            }
+            b.restore();
+          }
+          b.restore();
+          minimapBase = { track: trackData, w, h, worldW: WORLD_W, worldH: WORLD_H, canvas: bc };
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
         const myMapCar = renderCars.get(myId);
         const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
-        for (const car of renderCars.values()) {
-          if (fogMinimap && car.id !== myId) continue;
-          ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
-          ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+        if (!fogMinimap) {
+          for (const car of renderCars.values()) {
+            if (car.id === myId) continue;
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+          }
+        }
+        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
+          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+          ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
+          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();
       }
@@ -4578,12 +4604,15 @@
 
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
         const isPortrait = ch > cw;
+        const isCompactLandscape = !isPortrait && ch <= 500;
         const minX = Math.min(36, cw / 2);
-        const maxX = Math.max(minX, cw - 36);
-        const minY = Math.min(isPortrait ? 138 : 44, ch / 2);
+        const rightPad = isCompactLandscape ? 176 : 36;
+        const maxX = Math.max(minX, cw - rightPad);
+        const topPad = isPortrait ? 138 : (isCompactLandscape ? 102 : 44);
+        const minY = Math.min(topPad, ch / 2);
         const bottomPad = isPortrait ? Math.max(210, Math.min(235, ch * 0.32)) : 44;
         const maxY = Math.max(minY, ch - bottomPad);
-        const originX = cw / 2;
+        const originX = Math.max(minX, Math.min(maxX, cw / 2));
         const originY = Math.max(minY, Math.min(maxY, anchorY));
         const dx = Math.cos(ang), dy = Math.sin(ang);
         let r = Math.min(160, Math.min(cw, ch) * 0.38);
@@ -4594,11 +4623,12 @@
         if (r < 0) r = 0;
         const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
         const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
-        const flipThreshold = isPortrait ? 178 : 76;
+        const flipThreshold = isPortrait ? 178 : (isCompactLandscape ? minY + 48 : 76);
         const flipped = ay < flipThreshold;
         const halfTextW = Math.ceil(textWidth / 2) + 8;
         const minLabelX = Math.min(halfTextW, cw / 2);
-        const maxLabelX = Math.max(minLabelX, cw - halfTextW);
+        const rightLabelBound = isCompactLandscape ? Math.max(0, cw - 146) : cw;
+        const maxLabelX = Math.max(minLabelX, Math.min(cw - halfTextW, rightLabelBound - halfTextW));
         out.ax = ax;
         out.ay = ay;
         out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));

@@ -4007,17 +4007,25 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(bias360 > 0, '360x640 must apply upward portrait bias');
   assert.ok(anchorY360 > 120 && anchorY360 < 463.6 - 150, `360x640 anchorY=${anchorY360} should sit well between top HUD and #gasPedal`);
 
-  // 5. Clamped off-track arrow polygon (26px tip + stroke) & distance label stay inside canvas across all 360 degrees
+  // 5. Clamped off-track arrow polygon (26px tip + stroke) & distance label stay inside canvas and clear landscape HUD/leaderboard across all 360 degrees
   const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
   const sampleTextW = 104; // "Trať 1234 j." at bold 16px sans-serif
   const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
-  for (const [cw, ch] of [[360, 640], [390, 844], [667, 375], [844, 390], [1280, 720]]) {
+  for (const [cw, ch] of [[360, 640], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 720]]) {
     const anchorY = ch / 2 - helpers.computePortraitBiasPx(cw, ch);
+    const isCompactLandscape = cw >= ch && ch <= 500;
+    const hudTopBottom = 72; // .hud-top spans y=6..72px in compact landscape
+    const leaderboardLeft = cw - 146; // #leaderboard is 138px wide at right: 8px (top: 74px)
+    const minimapLeft = cw - 120; // #minimapCanvas is 112px wide at right: 8px (y=6..69px)
     let sawFlipped = false;
     for (let deg = 0; deg < 360; deg += 3) {
       const ang = (deg * Math.PI) / 180;
       const res = helpers.computeClampedOffTrackArrow(cw, ch, anchorY, ang, sampleTextW, out);
       assert.equal(res, out, 'computeClampedOffTrackArrow must reuse output object (allocation-free)');
+      assert.ok(
+        Number.isFinite(res.ax) && Number.isFinite(res.ay) && Number.isFinite(res.labelX) && Number.isFinite(res.labelY),
+        `Arrow coordinates must be finite at ${cw}x${ch} deg=${deg}`
+      );
       if (res.flipped) sawFlipped = true;
       const c = Math.cos(ang), s = Math.sin(ang);
       for (const [vx, vy] of arrowVerts) {
@@ -4025,12 +4033,36 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
         const py = res.ay + vx * s + vy * c;
         assert.ok(px >= 2 && px <= cw - 2, `Arrow vertex X=${px.toFixed(1)} out of [0,${cw}] at ${cw}x${ch} deg=${deg}`);
         assert.ok(py >= 2 && py <= ch - 2, `Arrow vertex Y=${py.toFixed(1)} out of [0,${ch}] at ${cw}x${ch} deg=${deg}`);
+        if (isCompactLandscape) {
+          assert.ok(py > hudTopBottom, `Arrow vertex Y=${py.toFixed(1)} overlaps .hud-top (y<=72) at ${cw}x${ch} deg=${deg}`);
+          assert.ok(px < leaderboardLeft, `Arrow vertex X=${px.toFixed(1)} overlaps #leaderboard (x>=${leaderboardLeft}) at ${cw}x${ch} deg=${deg}`);
+          assert.ok(px < minimapLeft || py > 69, `Arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) overlaps #minimapCanvas at ${cw}x${ch} deg=${deg}`);
+        }
       }
       // Label horizontal and vertical bounds (16px bold text)
-      assert.ok(res.labelX - sampleTextW / 2 >= 2 && res.labelX + sampleTextW / 2 <= cw - 2, `Label X clipped at ${cw}x${ch} deg=${deg}`);
-      assert.ok(res.labelY - 16 >= 2 && res.labelY + 4 <= ch - 2, `Label Y clipped at ${cw}x${ch} deg=${deg} (labelY=${res.labelY})`);
+      const labelLeft = res.labelX - sampleTextW / 2;
+      const labelRight = res.labelX + sampleTextW / 2;
+      const labelTop = res.labelY - 16;
+      const labelBottom = res.labelY + 4;
+      assert.ok(labelLeft >= 2 && labelRight <= cw - 2, `Label X clipped at ${cw}x${ch} deg=${deg}`);
+      assert.ok(labelTop >= 2 && labelBottom <= ch - 2, `Label Y clipped at ${cw}x${ch} deg=${deg} (labelY=${res.labelY})`);
+      if (isCompactLandscape) {
+        assert.ok(labelTop > hudTopBottom, `Label top Y=${labelTop.toFixed(1)} overlaps .hud-top (y<=72) at ${cw}x${ch} deg=${deg}`);
+        assert.ok(labelRight < leaderboardLeft, `Label right X=${labelRight.toFixed(1)} overlaps #leaderboard (x>=${leaderboardLeft}) at ${cw}x${ch} deg=${deg}`);
+      }
     }
     if (ch <= 390) assert.ok(sawFlipped, `Short landscape ${cw}x${ch} must flip distance label below arrow near top edge`);
+  }
+
+  // 5b. Degenerate narrow/short viewport edge cases stay finite and inside canvas edges
+  for (const [cw, ch] of [[200, 150], [160, 120]]) {
+    for (let deg = 0; deg < 360; deg += 45) {
+      const res = helpers.computeClampedOffTrackArrow(cw, ch, ch / 2, (deg * Math.PI) / 180, sampleTextW, out);
+      assert.ok(Number.isFinite(res.ax) && res.ax >= 0 && res.ax <= cw, `Degenerate ax out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.ay) && res.ay >= 0 && res.ay <= ch, `Degenerate ay out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelX) && res.labelX >= 0 && res.labelX <= cw, `Degenerate labelX out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelY) && res.labelY >= 0 && res.labelY <= ch, `Degenerate labelY out of bounds at ${cw}x${ch}`);
+    }
   }
 
   // 6. renderLoop integration checks: countdown/reduced-motion zeroing, exponential damping, offset culling, fogHalfSq on focusCar
@@ -4038,6 +4070,172 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-26b: Minimap start/finish line, cache invalidation, player highlight drawn last, fog & spectator edge cases
+test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights myId last, and respects fog/spectator rules', () => {
+  const fnMatch = INDEX_HTML.match(/function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'Expected renderMinimap to exist in index.html');
+
+  function makeStubCtx() {
+    const ops = [];
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      lineCap: '',
+      lineJoin: '',
+      ops,
+      save() { ops.push({ op: 'save' }); },
+      restore() { ops.push({ op: 'restore' }); },
+      scale(x, y) { ops.push({ op: 'scale', x, y }); },
+      translate(x, y) { ops.push({ op: 'translate', x, y }); },
+      rotate(a) { ops.push({ op: 'rotate', a }); },
+      beginPath() { ops.push({ op: 'beginPath' }); },
+      closePath() { ops.push({ op: 'closePath' }); },
+      moveTo(x, y) { ops.push({ op: 'moveTo', x, y }); },
+      lineTo(x, y) { ops.push({ op: 'lineTo', x, y }); },
+      fillRect(x, y, w, h) { ops.push({ op: 'fillRect', x, y, w, h, fillStyle: ctx.fillStyle }); },
+      arc(x, y, r, s, e) { ops.push({ op: 'arc', x, y, r, s, e }); },
+      fill() { ops.push({ op: 'fill', fillStyle: ctx.fillStyle }); },
+      stroke() { ops.push({ op: 'stroke', strokeStyle: ctx.strokeStyle, lineWidth: ctx.lineWidth }); },
+      drawImage(img, x, y) { ops.push({ op: 'drawImage', img, x, y }); },
+    };
+    return ctx;
+  }
+
+  let createdBaseCanvases = [];
+  const mainCtx = makeStubCtx();
+  const minimapCanvas = { width: 160, height: 90, getContext: () => mainCtx };
+  const documentStub = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const bCtx = makeStubCtx();
+      const canvas = { width: 0, height: 0, getContext: () => bCtx, _ctx: bCtx };
+      createdBaseCanvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  const harness = new Function('document', 'minimapCanvas', `
+    const TAU = Math.PI * 2;
+    const ROAD_HALF = 58;
+    let WORLD_W = 1600, WORLD_H = 900;
+    let trackData = null;
+    let renderCars = new Map();
+    let myId = 'p1';
+    let raceMeta = { weather: 'sunny' };
+    let lobbyState = { weather: 'sunny' };
+    let minimapBase = null;
+    ${fnMatch[0]}
+    return {
+      renderMinimap,
+      setState(s) {
+        if ('WORLD_W' in s) WORLD_W = s.WORLD_W;
+        if ('WORLD_H' in s) WORLD_H = s.WORLD_H;
+        if ('trackData' in s) trackData = s.trackData;
+        if ('renderCars' in s) renderCars = s.renderCars;
+        if ('myId' in s) myId = s.myId;
+        if ('raceMeta' in s) raceMeta = s.raceMeta;
+        if ('lobbyState' in s) lobbyState = s.lobbyState;
+        if ('minimapBase' in s) minimapBase = s.minimapBase;
+      },
+      getBase: () => minimapBase,
+    };
+  `)(documentStub, minimapCanvas);
+
+  const trackA = { center: [{ x: 300, y: 400 }, { x: 400, y: 400 }, { x: 400, y: 600 }, { x: 300, y: 600 }] };
+  // Insert myId BEFORE rival2 to prove Map insertion order does not paint over myId
+  const cars = new Map([
+    ['r1', { id: 'r1', x: 320, y: 400, color: '#3b82f6' }],
+    ['p1', { id: 'p1', x: 350, y: 400, color: '#e11d2e' }],
+    ['r2', { id: 'r2', x: 350, y: 400, color: '#22c55e' }],
+  ]);
+
+  // 1. Start line rendered in minimapBase at center[0] rotated toward center[1] spanning ROAD_HALF * 2.2
+  harness.setState({ trackData: trackA, renderCars: cars, myId: 'p1', raceMeta: { weather: 'sunny' } });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 1, 'Should build minimapBase once on first render');
+  const baseOps = createdBaseCanvases[0]._ctx.ops;
+  const translateOp = baseOps.find((o) => o.op === 'translate');
+  const rotateOp = baseOps.find((o) => o.op === 'rotate');
+  assert.ok(translateOp && translateOp.x === 300 && translateOp.y === 400, 'Start line must translate to trackData.center[0]');
+  assert.ok(rotateOp && Math.abs(rotateOp.a - 0) < 1e-9, 'Start line must rotate to tangent toward trackData.center[1]');
+  const startRects = baseOps.filter((o) => o.op === 'fillRect' && o.x < 0);
+  assert.ok(startRects.some((r) => r.fillStyle === '#ffffff'), 'Start line must include high-contrast white stripes');
+  assert.ok(startRects.some((r) => r.fillStyle === '#0f172a' || r.fillStyle === '#090d16'), 'Start line must include dark stripes');
+  const stripeRects = startRects.filter((r) => r.fillStyle === '#ffffff' || r.fillStyle === '#0f172a');
+  const totalStripeSpan = stripeRects.reduce((acc, r) => acc + r.h, 0);
+  assert.ok(Math.abs(totalStripeSpan - 58 * 2.2) < 1e-6, `Start line stripes must span ROAD_HALF * 2.2, got ${totalStripeSpan}`);
+
+  // 2. myId is drawn LAST with larger radius (46..50) and dark + gold halo rings
+  const arcOps = mainCtx.ops.filter((o) => o.op === 'arc');
+  const fillOps = mainCtx.ops.filter((o) => o.op === 'fill');
+  const strokeOps = mainCtx.ops.filter((o) => o.op === 'stroke');
+  // Rivals r1 and r2 drawn first at r=34
+  assert.equal(fillOps[0].fillStyle, '#3b82f6', 'First rival r1 should draw before myId');
+  assert.equal(fillOps[1].fillStyle, '#22c55e', 'Second rival r2 (inserted after myId) should still draw before myId');
+  assert.equal(fillOps[fillOps.length - 1].fillStyle, '#e11d2e', 'Player myId must be drawn last');
+  const playerFillArc = arcOps[arcOps.length - 1];
+  assert.ok(playerFillArc.r >= 46 && playerFillArc.r <= 50, `Player radius ${playerFillArc.r} should be in [46, 50]`);
+  const rivalArcs = arcOps.slice(0, 2);
+  assert.ok(rivalArcs.every((a) => a.r === 34), 'Rival dots should remain radius 34');
+  const lastTwoStrokes = strokeOps.slice(-2);
+  assert.ok(lastTwoStrokes.some((s) => s.strokeStyle === '#090d16'), 'Player highlight must include a dark outer ring');
+  assert.ok(lastTwoStrokes.some((s) => s.strokeStyle === '#f5c518'), 'Player highlight must include a gold ring');
+
+  // 3. Cache reuse & invalidation on trackData, canvas dimensions, WORLD_W, WORLD_H
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 1, 'minimapBase must be reused when inputs are unchanged');
+
+  minimapCanvas.width = 200;
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 2, 'minimapBase must invalidate when canvas width changes');
+
+  harness.setState({ WORLD_W: 2400 });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 3, 'minimapBase must invalidate when WORLD_W changes');
+
+  harness.setState({ WORLD_H: 1350 });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 4, 'minimapBase must invalidate when WORLD_H changes');
+
+  harness.setState({ trackData: { center: [{ x: 100, y: 100 }] } });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 5, 'minimapBase must invalidate when trackData changes');
+  assert.equal(
+    createdBaseCanvases[4]._ctx.ops.filter((o) => o.op === 'rotate').length,
+    0,
+    'Start line marker must be skipped when trackData.center.length < 2'
+  );
+
+  // 4. Foggy weather hides rivals while still drawing myMapCar
+  mainCtx.ops.length = 0;
+  harness.setState({ trackData: trackA, raceMeta: { weather: 'foggy' } });
+  harness.renderMinimap();
+  const fogFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(fogFills.length, 1, 'Foggy minimap must only draw myMapCar');
+  assert.equal(fogFills[0].fillStyle, '#e11d2e', 'Foggy minimap must still render myMapCar');
+
+  // 5. Absent or eliminated myMapCar skips player overlay without throwing
+  mainCtx.ops.length = 0;
+  harness.setState({ raceMeta: { weather: 'sunny' }, myId: 'missing-spectator' });
+  assert.doesNotThrow(() => harness.renderMinimap(), 'Missing myMapCar must not throw');
+  const specFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(specFills.length, 3, 'Spectator with missing myId should draw all cars as rivals without player overlay');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'No gold player halo when myMapCar is absent');
+
+  mainCtx.ops.length = 0;
+  const elimCars = new Map([
+    ['p1', { id: 'p1', x: 350, y: 400, color: '#e11d2e', eliminated: true }],
+    ['r1', { id: 'r1', x: 320, y: 400, color: '#3b82f6' }],
+  ]);
+  harness.setState({ renderCars: elimCars, myId: 'p1', raceMeta: { weather: 'foggy' } });
+  assert.doesNotThrow(() => harness.renderMinimap(), 'Eliminated myMapCar must not throw');
+  const elimFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(elimFills.length, 1, 'Eliminated player in spectator mode sees rival on minimap');
+  assert.equal(elimFills[0].fillStyle, '#3b82f6');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay');
 });
 
 // PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility
