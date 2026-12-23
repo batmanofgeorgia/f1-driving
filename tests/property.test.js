@@ -1372,6 +1372,22 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     const idleClose = await waitForClose(idle.ws, 1500);
     assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
 
+    // Joining then sending leave must close the socket and release the wss.clients slot
+    const leaver = await openTimeoutWs();
+    leaver.ws.send(JSON.stringify({ type: 'join', name: 'LeavingPlayer' }));
+    await waitForMsg(leaver.msgs, m => m.type === 'welcome');
+    leaver.ws.send(JSON.stringify({ type: 'leave' }));
+    const leaverClose = await waitForClose(leaver.ws, 1500);
+    assert.ok(
+      leaverClose.code === 1000 || leaverClose.code === 1008,
+      `Expected 1000 or 1008 when leaving, got ${leaverClose.code}`
+    );
+    const deadline = Date.now() + 500;
+    while (timeoutApp.wss.clients.size > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(timeoutApp.wss.clients.size, 0, 'Server must release wss.clients slot after leave');
+
     // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
     const joined = await openTimeoutWs();
     joined.ws.send(JSON.stringify({ type: 'join', name: 'StayOpen' }));
