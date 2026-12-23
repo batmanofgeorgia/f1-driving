@@ -146,7 +146,7 @@
     }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
+    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(168px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px; padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
@@ -224,6 +224,18 @@
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
     }
+    @media (max-width: 600px) and (orientation: portrait) {
+      .hud-top { right: calc(140px + env(safe-area-inset-right, 0px)); gap: 4px; }
+      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-speed-track { display: none; }
+      .hud-sound-btn,
+      .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
+      #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { top: calc(76px + env(safe-area-inset-top, 0px)); width: 124px; padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #startLights { top: max(40%, 215px); }
+    }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
         --wheel-size: clamp(92px, 26vmin, 112px);
@@ -240,6 +252,7 @@
       #leaderboard { top: calc(74px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 138px; padding: 4px 6px; font-size: 10px; line-height: 1.2; }
       #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #startLights { top: 50%; }
       #steeringZone { height: 54vh; height: 54dvh; }
       #gasPedal { border-radius: 14px; font-size: clamp(15px, 4.5vmin, 20px); }
     }
@@ -4514,8 +4527,8 @@
       let minimapBase = null;
       function renderMinimap() {
         const ctx = minimapCanvas.getContext('2d'), w = minimapCanvas.width, h = minimapCanvas.height;
-        if (!trackData || !trackData.center) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
-        if (!minimapBase || minimapBase.track !== trackData) {
+        if (!trackData || !trackData.center || trackData.center.length === 0) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
+        if (!minimapBase || minimapBase.track !== trackData || minimapBase.w !== w || minimapBase.h !== h || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H) {
           const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
           const b = bc.getContext('2d');
           b.fillStyle = '#090d16'; b.fillRect(0, 0, w, h);
@@ -4523,17 +4536,43 @@
           b.strokeStyle = '#64748b'; b.lineWidth = ROAD_HALF * 1.6; b.lineCap = 'round'; b.lineJoin = 'round';
           b.beginPath(); b.moveTo(trackData.center[0].x, trackData.center[0].y);
           for (let i = 1; i < trackData.center.length; i++) b.lineTo(trackData.center[i].x, trackData.center[i].y);
-          b.closePath(); b.stroke(); b.restore();
-          minimapBase = { track: trackData, canvas: bc };
+          b.closePath(); b.stroke();
+          if (trackData.center.length >= 2) {
+            const c0 = trackData.center[0], c1 = trackData.center[1];
+            const startSpan = ROAD_HALF * 2.2;
+            const stripeCount = 5;
+            const stripeH = startSpan / stripeCount;
+            const barW = 28;
+            b.save();
+            b.translate(c0.x, c0.y);
+            b.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+            b.fillStyle = '#090d16';
+            b.fillRect(-barW / 2 - 6, -startSpan / 2 - 6, barW + 12, startSpan + 12);
+            for (let s = 0; s < stripeCount; s++) {
+              b.fillStyle = s % 2 === 0 ? '#ffffff' : '#0f172a';
+              b.fillRect(-barW / 2, -startSpan / 2 + s * stripeH, barW, stripeH);
+            }
+            b.restore();
+          }
+          b.restore();
+          minimapBase = { track: trackData, w, h, worldW: WORLD_W, worldH: WORLD_H, canvas: bc };
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
         const myMapCar = renderCars.get(myId);
         const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
-        for (const car of renderCars.values()) {
-          if (fogMinimap && car.id !== myId) continue;
-          ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
-          ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+        if (!fogMinimap) {
+          for (const car of renderCars.values()) {
+            if (car.id === myId) continue;
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+          }
+        }
+        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
+          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+          ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
+          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();
       }
@@ -4605,12 +4644,15 @@
 
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
         const isPortrait = ch > cw;
+        const isCompactLandscape = !isPortrait && ch <= 500;
         const minX = Math.min(36, cw / 2);
-        const maxX = Math.max(minX, cw - 36);
-        const minY = Math.min(isPortrait ? 138 : 44, ch / 2);
+        const rightPad = isCompactLandscape ? 176 : 36;
+        const maxX = Math.max(minX, cw - rightPad);
+        const topPad = isPortrait ? 138 : (isCompactLandscape ? 102 : 44);
+        const minY = Math.min(topPad, ch / 2);
         const bottomPad = isPortrait ? Math.max(210, Math.min(235, ch * 0.32)) : 44;
         const maxY = Math.max(minY, ch - bottomPad);
-        const originX = cw / 2;
+        const originX = Math.max(minX, Math.min(maxX, cw / 2));
         const originY = Math.max(minY, Math.min(maxY, anchorY));
         const dx = Math.cos(ang), dy = Math.sin(ang);
         let r = Math.min(160, Math.min(cw, ch) * 0.38);
@@ -4621,11 +4663,12 @@
         if (r < 0) r = 0;
         const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
         const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
-        const flipThreshold = isPortrait ? 178 : 76;
+        const flipThreshold = isPortrait ? 178 : (isCompactLandscape ? minY + 48 : 76);
         const flipped = ay < flipThreshold;
         const halfTextW = Math.ceil(textWidth / 2) + 8;
         const minLabelX = Math.min(halfTextW, cw / 2);
-        const maxLabelX = Math.max(minLabelX, cw - halfTextW);
+        const rightLabelBound = isCompactLandscape ? Math.max(0, cw - 146) : cw;
+        const maxLabelX = Math.max(minLabelX, Math.min(cw - halfTextW, rightLabelBound - halfTextW));
         out.ax = ax;
         out.ay = ay;
         out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
