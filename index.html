@@ -1000,6 +1000,7 @@
       const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, autoGasEnabled = false;
       let steeringOriginX = null, steeringOriginY = null;
+      let cachedWheelSize = 140;
       try {
         const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
         if (storedAutoGas === 'true') autoGasEnabled = true;
@@ -3772,7 +3773,8 @@
       }
       function positionFloatingWheel(cx, cy) {
         const wheelRect = steeringWheel.getBoundingClientRect();
-        const wheelSize = wheelRect.width > 0 ? wheelRect.width : 140;
+        if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
         const half = wheelSize / 2, margin = 8;
         const maxX = Math.max(half + margin, window.innerWidth - half - margin);
         const maxY = Math.max(half + margin, window.innerHeight - half - margin);
@@ -3811,8 +3813,7 @@
         const dist = Math.sqrt(distSq);
         steeringHeading = Math.atan2(dy, dx);
         updateWheelVisual();
-        const wheelRect = steeringWheel.getBoundingClientRect();
-        const wheelSize = wheelRect.width > 0 ? wheelRect.width : 140;
+        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
         const svgScale = 160 / wheelSize;
         const maxClientDist = STEERING_NUB_MAX_SVG / svgScale;
         const clampedDist = Math.min(dist, maxClientDist);
@@ -3830,7 +3831,6 @@
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
       });
-      steeringZone.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) { e.preventDefault(); updateSteeringFromClientPoint(e.clientX, e.clientY); } });
       const endSteering = (e) => { if (e.pointerId === steeringPointerId) resetSteeringInput(); };
       steeringZone.addEventListener('pointerup', endSteering);
       steeringZone.addEventListener('pointercancel', endSteering);
@@ -3839,7 +3839,7 @@
           resetSteeringInput();
         }
       });
-      window.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) updateSteeringFromClientPoint(e.clientX, e.clientY); });
+      window.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) { e.preventDefault(); updateSteeringFromClientPoint(e.clientX, e.clientY); } });
       window.addEventListener('pointerup', endSteering);
       window.addEventListener('pointercancel', endSteering);
 
@@ -4696,7 +4696,12 @@
       }
 
       function handleRaceViewportResize() {
-        if (screens.race.classList.contains('active')) { resizeRaceCanvas(); renderMinimap(); }
+        if (screens.race.classList.contains('active')) {
+          resizeRaceCanvas();
+          renderMinimap();
+          const wheelRect = steeringWheel.getBoundingClientRect();
+          if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+        }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
         if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
       }

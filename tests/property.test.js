@@ -3981,6 +3981,46 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     /document\.addEventListener\('visibilitychange',[\s\S]*?document\.hidden[\s\S]*?clearDrivingInputs\(\)/.test(INDEX_HTML),
     'document visibilitychange when hidden must call clearDrivingInputs()'
   );
+
+  // 7. Regression: no getBoundingClientRect() inside updateSteeringFromClientPoint, cachedWheelSize maintained, single pointermove listener
+  assert.ok(
+    INDEX_HTML.includes('let cachedWheelSize = 140;'),
+    'cachedWheelSize must be declared with default 140'
+  );
+  assert.ok(
+    !upBody.includes('getBoundingClientRect'),
+    'updateSteeringFromClientPoint must not call getBoundingClientRect() during pointermove'
+  );
+  assert.ok(
+    upBody.includes('cachedWheelSize'),
+    'updateSteeringFromClientPoint must use cachedWheelSize'
+  );
+  const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFnMatch, 'positionFloatingWheel must exist');
+  assert.ok(
+    posFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'positionFloatingWheel must refresh cachedWheelSize from positive wheelRect.width'
+  );
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeFnMatch, 'handleRaceViewportResize must exist');
+  assert.ok(
+    resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
+  assert.equal(
+    pointerMoveSteeringListeners.length,
+    1,
+    `Expected exactly 1 pointermove listener calling updateSteeringFromClientPoint, found ${pointerMoveSteeringListeners.length}`
+  );
+  assert.ok(
+    /window\.addEventListener\('pointermove',[^\n]*e\.preventDefault\(\)[^\n]*updateSteeringFromClientPoint/.test(INDEX_HTML),
+    'Single window pointermove listener must call e.preventDefault() and updateSteeringFromClientPoint'
+  );
+  assert.ok(
+    !/steeringZone\.addEventListener\('pointermove'/.test(INDEX_HTML),
+    'steeringZone must not attach a duplicate pointermove listener'
+  );
 });
 
 // PROP-26: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
