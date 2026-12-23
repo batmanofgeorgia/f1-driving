@@ -2760,6 +2760,237 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
 });
 
+// PROP-23b (a11y): Semantic saved track lists (<ul role="list" aria-labelledby>) with <li> items and track-specific Czech button labels
+test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and track-specific Czech button aria-labels', async () => {
+  const vm = require('vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. #tabTracks headings and <ul> containers have id, class="track-list", role="list", and matching aria-labelledby
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?<\/div>\s*\n\s*<footer id="hostLobbyControls"/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="myTracksTitle">Moje uložené tratě<\/h2>\s*\n\s*<ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"><\/ul>/,
+    '#myTracksList must be a <ul class="track-list" role="list" aria-labelledby="myTracksTitle"> under #myTracksTitle'
+  );
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí<\/h2>\s*\n\s*<ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"><\/ul>/,
+    '#publicTracksList must be a <ul class="track-list" role="list" aria-labelledby="publicTracksTitle"> under #publicTracksTitle'
+  );
+  assert.match(
+    styleBlock,
+    /\.track-list\s*\{[^}]*list-style\s*:\s*none\s*;/,
+    '.track-list CSS rule must suppress default list markers with list-style: none'
+  );
+
+  // 2. Execute fetchCloudTracks and renderTrackList in a VM sandbox
+  const fetchMatch = INDEX_HTML.match(/async function fetchCloudTracks\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMatch = INDEX_HTML.match(/function renderTrackList\(container, list, isOwnerList\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fetchMatch, 'fetchCloudTracks must exist');
+  assert.ok(renderMatch, 'renderTrackList must exist');
+
+  function createMockEl(tag, className = '', text = '') {
+    const el = {
+      tag: String(tag).toLowerCase(),
+      className,
+      textContent: text == null ? '' : String(text),
+      type: '',
+      disabled: false,
+      dataset: {},
+      attrs: {},
+      children: [],
+      parent: null,
+      listeners: {},
+      focused: false,
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      appendChild(child) {
+        child.parent = this;
+        this.children.push(child);
+        return child;
+      },
+      append(...nodes) {
+        for (const n of nodes) this.appendChild(n);
+      },
+      replaceChildren(...nodes) {
+        for (const c of this.children) c.parent = null;
+        this.children = [];
+        for (const n of nodes) this.appendChild(n);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parent;
+        }
+        return false;
+      },
+      closest(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : null;
+        let cur = this;
+        while (cur) {
+          if (cls && cur.className.split(/\s+/).includes(cls)) return cur;
+          cur = cur.parent;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (selector === '.track-row' && ch.className.split(/\s+/).includes('track-row')) out.push(ch);
+            else if (selector === 'button[data-track-id]' && ch.tag === 'button' && ch.dataset.trackId !== undefined) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      focus() {
+        this.focused = true;
+        sandbox.document.activeElement = this;
+      }
+    };
+    return el;
+  }
+
+  const myTracksListEl = createMockEl('ul', 'track-list');
+  const publicTracksListEl = createMockEl('ul', 'track-list');
+  const saveFavBtn = createMockEl('button', 'btn');
+  const favTrackNameEl = createMockEl('input');
+  let apiFetchImpl = async () => ({ myTracks: [], publicTracks: [] });
+
+  const sandbox = {
+    appConfig: { authEnabled: false },
+    authUser: null,
+    isHost: true,
+    lobbyState: { biome: 'europe', mapSize: 'standard' },
+    lobbyError: createMockEl('div'),
+    MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    trackPointsCache: new Map(),
+    myTracksListEl,
+    publicTracksListEl,
+    saveFavBtn,
+    favTrackNameEl,
+    document: { activeElement: null },
+    mkEl: (tag, cls, txt) => createMockEl(tag, cls || '', txt),
+    apiFetch: (...args) => apiFetchImpl(...args),
+    showBannerError: () => {},
+    sendMsg: () => {},
+    activateLobbyTab: () => {},
+    isElementFocusable: (el) => Boolean(el)
+  };
+
+  vm.runInNewContext(
+    `${fetchMatch[0]}\n${renderMatch[0]}\nthis.fetchCloudTracks = fetchCloudTracks;\nthis.renderTrackList = renderTrackList;`,
+    sandbox
+  );
+
+  // 3. fetchCloudTracks clears lists when auth is disabled and renders <li> on fetch error
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 0, 'Auth-disabled state must clear #myTracksList without exposing setup jargon');
+  assert.equal(publicTracksListEl.children.length, 0);
+
+  sandbox.appConfig.authEnabled = true;
+  apiFetchImpl = async () => { throw new Error('Síťová chyba'); };
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Fetch error message must be an <li>');
+  assert.equal(myTracksListEl.children[0].className, 'track-row-sub');
+  assert.equal(myTracksListEl.children[0].textContent, 'Síťová chyba');
+
+  // 4. renderTrackList unauthenticated & empty states render <li> children
+  sandbox.authUser = null;
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Unauthenticated owner prompt must be an <li>');
+
+  sandbox.authUser = { id: 'u1' };
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Empty owner list state must be an <li>');
+
+  sandbox.renderTrackList(publicTracksListEl, [], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li', 'Empty public list state must be an <li>');
+
+  // 5. Populated owner list renders li.track-row items and WCAG 2.5.3 track-specific Czech aria-labels
+  const ownerTracks = [
+    { id: 1, name: '  Moje Monza  ', map_size: 'standard', biome: 'europe', length: 1200, is_public: true },
+    { id: 2, name: 'Spa & <Monako>', map_size: 'large', biome: 'monaco', length: 2400, is_public: false },
+    { id: 3, name: '   ', map_size: 'standard', biome: 'desert', length: 900, is_public: false },
+    { id: 4, name: undefined, map_size: 'standard', biome: 'europe', length: 850, is_public: true }
+  ];
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(myTracksListEl.children.length, 4);
+  for (const row of myTracksListEl.children) {
+    assert.equal(row.tag, 'li', 'Each track row must be an <li>');
+    assert.equal(row.className, 'track-row');
+  }
+
+  const row1Btns = myTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Moje Monza'],
+      ['Skrýt', 'Skrýt trať Moje Monza'],
+      ['Smazat', 'Smazat trať Moje Monza']
+    ]
+  );
+
+  const row2Btns = myTracksListEl.children[1].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
+      ['Smazat', 'Smazat trať Spa & <Monako>']
+    ]
+  );
+
+  // Blank and missing track names fall back cleanly without trailing whitespace or "undefined"
+  const row3Btns = myTracksListEl.children[2].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Zveřejnit', 'Zveřejnit trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  const row4Btns = myTracksListEl.children[3].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Skrýt', 'Skrýt trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  // Focus restoration continues to work with li.track-row items
+  row2Btns[1].focus();
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
+  assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
+
+  // 6. Public list renders li.track-row items with only a labeled Load button
+  sandbox.renderTrackList(publicTracksListEl, [
+    { id: 10, name: 'Silverstone', map_size: 'large', biome: 'europe', length: 2100, owner_name: 'Karel' }
+  ], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li');
+  const pubBtns = publicTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    pubBtns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [['Načíst', 'Načíst trať Silverstone']]
+  );
+});
+
 // PROP-24 (a11y): Centralized persistent SR announcers, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
 test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
   const vm = require('vm');
