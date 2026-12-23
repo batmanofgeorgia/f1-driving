@@ -484,6 +484,145 @@ def verify_layout(screenshot_dir: str | None = None):
                 )
 
                 guest_ctx.close()
+
+                # 3. Verify #drawScreen portrait reflow and #orientationHint keyboard focus restoration
+                draw_validation_states = [
+                    ("is-neutral", "Nakresli smyčku nebo vyber okruh"),
+                    ("is-neutral", "Pusť pro uzavření smyčky"),
+                    ("is-neutral", "Kreslení · 1 250 m"),
+                    ("is-invalid", "Trať kříží sama sebe"),
+                    ("is-invalid", "Překryv silnice (< 96)"),
+                    ("is-invalid", "Příliš málo bodů (nakresli delší smyčku)"),
+                    ("is-invalid", "Příliš mnoho bodů (max. 5000)"),
+                    ("is-invalid", "Příliš krátká (min. 700 m)"),
+                    ("is-invalid", "Příliš krátká (412 / 700 m)"),
+                    ("is-valid", "Trať OK · 3 450 m"),
+                ]
+                host_page.click("#openDrawBtn")
+                host_page.wait_for_selector("#drawScreen.active", timeout=5000)
+
+                for vw, vh in [(320, 568), (375, 667)]:
+                    host_page.set_viewport_size({"width": vw, "height": vh})
+                    host_page.evaluate("""() => {
+                        const hint = document.getElementById('orientationHint');
+                        hint.classList.remove('dismissed');
+                        const zoomBtn = document.getElementById('resetZoomBtn');
+                        zoomBtn.textContent = '1,0×';
+                        zoomBtn.disabled = true;
+                    }""")
+                    host_page.wait_for_selector("#orientationHint", state="visible", timeout=5000)
+
+                    # Check orientation hint text reflow and 44x44 touch target
+                    hint_metrics = host_page.evaluate("""() => {
+                        const span = document.querySelector('.orientation-hint-main span');
+                        const closeBtn = document.getElementById('dismissHintBtn');
+                        const cRect = closeBtn.getBoundingClientRect();
+                        return {
+                            scrollWidth: span.scrollWidth,
+                            clientWidth: span.clientWidth,
+                            closeW: cRect.width,
+                            closeH: cRect.height,
+                        };
+                    }""")
+                    assert hint_metrics["scrollWidth"] <= hint_metrics["clientWidth"] + 1, (
+                        f".orientation-hint-main span overflowed at {vw}x{vh}: "
+                        f"{hint_metrics['scrollWidth']} > {hint_metrics['clientWidth']}"
+                    )
+                    assert hint_metrics["closeW"] >= 44 and hint_metrics["closeH"] >= 44, (
+                        f"#dismissHintBtn touch target too small at {vw}x{vh}: "
+                        f"{hint_metrics['closeW']}x{hint_metrics['closeH']}"
+                    )
+
+                    # Check all Czech validation states under both default (1,0×) and zoomed (2,0× · Reset) states
+                    for zoom_label, zoom_disabled in [("1,0×", True), ("2,0× · Reset", False)]:
+                        for cls, text in draw_validation_states:
+                            pill_metrics = host_page.evaluate(
+                                """({ cls, text, zoomLabel, zoomDisabled }) => {
+                                    const pill = document.getElementById('drawStatusPill');
+                                    const label = document.getElementById('drawStatusText');
+                                    const zoomBtn = document.getElementById('resetZoomBtn');
+                                    pill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+                                    pill.classList.add(cls);
+                                    label.textContent = text;
+                                    zoomBtn.textContent = zoomLabel;
+                                    zoomBtn.disabled = zoomDisabled;
+                                    const pRect = pill.getBoundingClientRect();
+                                    const zRect = zoomBtn.getBoundingClientRect();
+                                    return {
+                                        pillScrollW: pill.scrollWidth,
+                                        pillClientW: pill.clientWidth,
+                                        textScrollW: label.scrollWidth,
+                                        textClientW: label.clientWidth,
+                                        zoomW: zRect.width,
+                                        zoomH: zRect.height,
+                                        overlap: pRect.right > zRect.left + 0.5,
+                                    };
+                                }""",
+                                {"cls": cls, "text": text, "zoomLabel": zoom_label, "zoomDisabled": zoom_disabled},
+                            )
+                            assert pill_metrics["pillScrollW"] <= pill_metrics["pillClientW"] + 1, (
+                                f"#drawStatusPill overflowed at {vw}x{vh} ({zoom_label}, {text!r}): "
+                                f"{pill_metrics['pillScrollW']} > {pill_metrics['pillClientW']}"
+                            )
+                            assert pill_metrics["textScrollW"] <= pill_metrics["textClientW"] + 1, (
+                                f"#drawStatusText overflowed at {vw}x{vh} ({zoom_label}, {text!r}): "
+                                f"{pill_metrics['textScrollW']} > {pill_metrics['textClientW']}"
+                            )
+                            assert pill_metrics["zoomW"] >= 44 and pill_metrics["zoomH"] >= 44, (
+                                f"#resetZoomBtn touch target too small at {vw}x{vh} ({zoom_label}): "
+                                f"{pill_metrics['zoomW']}x{pill_metrics['zoomH']}"
+                            )
+                            assert not pill_metrics["overlap"], (
+                                f"#drawStatusPill overlapped #resetZoomBtn at {vw}x{vh} ({zoom_label}, {text!r})"
+                            )
+
+                    # Restore default empty state for screenshot and keyboard dismiss checks
+                    host_page.evaluate("""() => {
+                        const pill = document.getElementById('drawStatusPill');
+                        const label = document.getElementById('drawStatusText');
+                        const zoomBtn = document.getElementById('resetZoomBtn');
+                        pill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+                        pill.classList.add('is-neutral');
+                        label.textContent = 'Nakresli smyčku nebo vyber okruh';
+                        zoomBtn.textContent = '1,0×';
+                        zoomBtn.disabled = true;
+                    }""")
+                    if screenshot_dir:
+                        host_page.screenshot(path=os.path.join(screenshot_dir, f"draw-portrait-{vw}x{vh}.png"))
+
+                    # Test keyboard dismissal with both Enter and Space
+                    for key in ("Enter", "Space"):
+                        host_page.evaluate("""() => {
+                            const hint = document.getElementById('orientationHint');
+                            hint.classList.remove('dismissed');
+                            document.getElementById('resetZoomBtn').disabled = true;
+                            document.getElementById('dismissHintBtn').focus();
+                        }""")
+                        host_page.keyboard.press(key)
+                        focus_result = host_page.evaluate("""() => {
+                            const hint = document.getElementById('orientationHint');
+                            const draw = document.getElementById('drawScreen');
+                            const active = document.activeElement;
+                            return {
+                                hintHidden: getComputedStyle(hint).display === 'none',
+                                activeTag: active ? active.tagName : null,
+                                activeId: active ? active.id : null,
+                                activeDisabled: Boolean(active && active.disabled),
+                                insideDraw: Boolean(active && draw.contains(active) && active !== document.body),
+                            };
+                        }""")
+                        assert focus_result["hintHidden"], (
+                            f"#orientationHint stayed visible after pressing {key} at {vw}x{vh}"
+                        )
+                        assert focus_result["insideDraw"] and not focus_result["activeDisabled"], (
+                            f"Focus lost after dismissing #orientationHint via {key} at {vw}x{vh}: {focus_result}"
+                        )
+
+                    print(
+                        f"PASS drawScreen portrait {vw}x{vh}: zero overflow across {len(draw_validation_states)} "
+                        f"states, focus transferred on Enter/Space"
+                    )
+
                 host_ctx.close()
 
                 # 3. Verify #raceScreen HUD layout across portrait and landscape mobile viewports
