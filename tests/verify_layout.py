@@ -138,7 +138,7 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
             init = page.evaluate("""() => {
                 const wrap = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
                 const pill = document.getElementById('drawStatusPill').getBoundingClientRect();
-                const group = document.querySelector('.draw-zoom-group').getBoundingClientRect();
+                const group = document.querySelector('.draw-zoom-bar').getBoundingClientRect();
                 const zoomBtns = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn'].map(id => {
                     const el = document.getElementById(id);
                     const r = el.getBoundingClientRect();
@@ -156,11 +156,8 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
             assert init["panHidden"] and init["panDisplay"] == "none", (
                 f"Expected #drawPanPad hidden at 1,0x on {vw}x{vh}"
             )
-            assert init["pill"]["right"] <= init["group"]["left"] + 0.5, (
-                f"HUD pills overlap at 1,0x on {vw}x{vh}: pill.right={init['pill']['right']} > group.left={init['group']['left']}"
-            )
-            assert init["group"]["right"] <= init["wrap"]["right"] + 0.5, (
-                f"Zoom group overflows canvas wrap on {vw}x{vh}"
+            assert init["pill"]["bottom"] <= init["group"]["top"] + 0.5, (
+                f"Status pill overlaps zoom bar at 1,0x on {vw}x{vh}: pill.bottom={init['pill']['bottom']} > bar.top={init['group']['top']}"
             )
             for b in init["zoomBtns"]:
                 assert b["w"] >= 43.5 and b["h"] >= 43.5, (
@@ -176,7 +173,7 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
                 const wrap = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
                 const hud = document.querySelector('.draw-canvas-hud').getBoundingClientRect();
                 const pill = document.getElementById('drawStatusPill').getBoundingClientRect();
-                const group = document.querySelector('.draw-zoom-group').getBoundingClientRect();
+                const group = document.querySelector('.draw-zoom-bar').getBoundingClientRect();
                 const panPad = document.getElementById('drawPanPad');
                 const panRect = panPad.getBoundingClientRect();
                 const panBtns = ['panUpBtn', 'panLeftBtn', 'panRightBtn', 'panDownBtn'].map(id => {
@@ -198,11 +195,8 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
             assert "1,5×" in zoomed["resetText"], f"Expected 1,5× label, got {zoomed['resetText']}"
             assert not zoomed["zoomOutDisabled"] and not zoomed["resetDisabled"]
             assert not zoomed["panHidden"], f"Expected #drawPanPad visible when zoomed on {vw}x{vh}"
-            assert zoomed["pill"]["right"] <= zoomed["group"]["left"] + 0.5, (
-                f"HUD pills overlap when zoomed on {vw}x{vh}: pill.right={zoomed['pill']['right']} > group.left={zoomed['group']['left']}"
-            )
-            assert zoomed["group"]["right"] <= zoomed["wrap"]["right"] + 0.5, (
-                f"Zoom group overflows wrap when zoomed on {vw}x{vh}"
+            assert zoomed["pill"]["bottom"] <= zoomed["group"]["top"] + 0.5, (
+                f"Status pill overlaps zoom bar when zoomed on {vw}x{vh}: pill.bottom={zoomed['pill']['bottom']} > bar.top={zoomed['group']['top']}"
             )
             assert zoomed["panRect"]["top"] >= zoomed["hud"]["bottom"] - 0.5, (
                 f"Pan pad overlaps top HUD on {vw}x{vh}: pan.top={zoomed['panRect']['top']} < hud.bottom={zoomed['hud']['bottom']}"
@@ -709,50 +703,221 @@ def verify_layout(screenshot_dir: str | None = None):
                     + ", ".join(f"{c['id']}={c['cy']:.0f}px" for c in lobby_controls)
                 )
 
-                # 3b. Draw screen bottom toolbar, passive top status pill, portrait reflow & hint focus
-                p_page.click("#openDrawBtn")
-                p_page.wait_for_selector("#drawScreen.active", timeout=5000)
-                draw_metrics = p_page.evaluate("""() => {
+                # 3b. Verify #drawScreen bottom zoom/pan bar, presets toolbar, passive top status pill & interactions at 390x844
+                draw_page = host_page
+                draw_page.click("#openDrawBtn")
+                draw_page.wait_for_selector("#drawScreen.active", timeout=5000)
+
+                draw_layout = draw_page.evaluate("""() => {
+                    const hud = document.querySelector('.draw-canvas-hud');
+                    const statusPill = document.getElementById('drawStatusPill');
+                    const statusText = document.getElementById('drawStatusText');
+                    const wrapR = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
+                    const pillR = statusPill.getBoundingClientRect();
+                    const zoomBar = document.querySelector('.draw-zoom-bar');
+                    const controls = document.querySelector('.draw-controls');
                     const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
                         const r = b.getBoundingClientRect();
                         return { label: b.textContent.trim(), w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
                     });
-                    const zoomR = document.getElementById('resetZoomBtn').getBoundingClientRect();
-                    const controls = Array.from(document.querySelectorAll('.draw-controls .btn')).map(b => {
+                    const drawControls = Array.from(document.querySelectorAll('.draw-controls .btn')).map(b => {
                         const r = b.getBoundingClientRect();
                         return { id: b.id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
                     });
-                    const pill = document.getElementById('drawStatusPill');
-                    const pillR = pill.getBoundingClientRect();
-                    const wrapR = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
+                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn'];
+                    const buttons = {};
+                    for (const id of ids) {
+                        const el = document.getElementById(id);
+                        const r = el.getBoundingClientRect();
+                        buttons[id] = {
+                            width: r.width,
+                            height: r.height,
+                            top: r.top,
+                            bottom: r.bottom,
+                            cy: r.top + r.height / 2,
+                            disabled: el.disabled,
+                            text: el.textContent.trim(),
+                            ariaPressed: el.getAttribute('aria-pressed'),
+                        };
+                    }
+                    const zRect = zoomBar.getBoundingClientRect();
+                    const cRect = controls.getBoundingClientRect();
                     return {
-                        presets,
-                        zoom: { w: zoomR.width, h: zoomR.height, cy: (zoomR.top + zoomR.bottom) / 2 },
-                        controls,
+                        resetInHud: Boolean(hud && hud.querySelector('#resetZoomBtn')),
+                        statusTruncated: statusText.scrollWidth > statusText.clientWidth + 1,
+                        statusPillOverflow: statusPill.scrollWidth > statusPill.clientWidth + 1,
                         pillTopOffset: pillR.top - wrapR.top,
-                        pillPointerEvents: getComputedStyle(pill).pointerEvents,
+                        pillPointerEvents: getComputedStyle(statusPill).pointerEvents,
+                        zoomBarBottom: zRect.bottom,
+                        controlsTop: cRect.top,
+                        buttons,
+                        presets,
+                        drawControls,
                     };
                 }""")
-                for pr in draw_metrics["presets"]:
-                    assert pr["cy"] >= 380, f"Preset {pr['label']} cy={pr['cy']:.1f} < 380"
-                    assert pr["w"] >= 44 and pr["h"] >= 44
-                assert draw_metrics["zoom"]["cy"] >= 380, f"#resetZoomBtn cy={draw_metrics['zoom']['cy']:.1f} < 380"
-                assert draw_metrics["zoom"]["w"] >= 44 and draw_metrics["zoom"]["h"] >= 44
-                for dc in draw_metrics["controls"]:
-                    assert dc["cy"] >= 380, f"Draw #{dc['id']} cy={dc['cy']:.1f} < 380"
-                    assert dc["w"] >= 44 and dc["h"] >= 44
-                assert 0 <= draw_metrics["pillTopOffset"] <= 24, (
-                    f".draw-status-pill not at top of .draw-canvas-wrap (offset={draw_metrics['pillTopOffset']})"
+                assert not draw_layout["resetInHud"], "#resetZoomBtn must be removed from .draw-canvas-hud"
+                assert not draw_layout["statusTruncated"] and not draw_layout["statusPillOverflow"], (
+                    f"#drawStatusPill should not truncate full status text: {draw_layout}"
                 )
-                assert draw_metrics["pillPointerEvents"] == "none", (
-                    f".draw-status-pill should be passive pointer-events:none, got {draw_metrics['pillPointerEvents']}"
+                assert 0 <= draw_layout["pillTopOffset"] <= 24, (
+                    f".draw-status-pill not at top of .draw-canvas-wrap (offset={draw_layout['pillTopOffset']})"
                 )
-                if screenshot_dir:
-                    p_page.screenshot(path=os.path.join(screenshot_dir, "draw-390x844.png"))
+                assert draw_layout["pillPointerEvents"] == "none", (
+                    f".draw-status-pill should be passive pointer-events:none, got {draw_layout['pillPointerEvents']}"
+                )
+                assert draw_layout["zoomBarBottom"] <= draw_layout["controlsTop"] + 1, (
+                    f".draw-zoom-bar should sit above .draw-controls "
+                    f"({draw_layout['zoomBarBottom']} > {draw_layout['controlsTop']})"
+                )
+                for btn_id, metrics in draw_layout["buttons"].items():
+                    assert metrics["width"] >= 44 and metrics["height"] >= 44, (
+                        f"#{btn_id} below 44x44 hit target: {metrics['width']:.1f}x{metrics['height']:.1f}"
+                    )
+                    assert metrics["cy"] > 380, (
+                        f"#{btn_id} cy={metrics['cy']:.1f} is above 380px thumb threshold"
+                    )
+                for pr in draw_layout["presets"]:
+                    assert pr["cy"] >= 380 and pr["w"] >= 44 and pr["h"] >= 44, f"Preset invalid: {pr}"
+                for dc in draw_layout["drawControls"]:
+                    assert dc["cy"] >= 380 and dc["w"] >= 44 and dc["h"] >= 44, f"Draw control invalid: {dc}"
+                assert draw_layout["buttons"]["zoomOutBtn"]["disabled"] is True
+                assert draw_layout["buttons"]["resetZoomBtn"]["disabled"] is True
+                assert draw_layout["buttons"]["resetZoomBtn"]["text"] == "1,0×"
+                assert draw_layout["buttons"]["zoomInBtn"]["disabled"] is False
+                assert draw_layout["buttons"]["drawPanModeBtn"]["text"] == "Kreslit"
+                assert draw_layout["buttons"]["drawPanModeBtn"]["ariaPressed"] == "false"
                 print(
-                    f"PASS drawScreen thumb-reach 390x844: zoomCy={draw_metrics['zoom']['cy']:.0f}px, "
-                    f"presetsCy={[round(x['cy']) for x in draw_metrics['presets']]}"
+                    "PASS drawScreen zoom bar layout 390x844: "
+                    + ", ".join(
+                        f"{k}={v['width']:.0f}x{v['height']:.0f}@cy={v['cy']:.0f}"
+                        for k, v in draw_layout["buttons"].items()
+                    )
                 )
+
+                # Test discrete zoom stepping: 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> back to 1.0
+                expected_up = ["1,5×", "2,0×", "2,5×", "3,0×"]
+                for label in expected_up:
+                    draw_page.click("#zoomInBtn")
+                    state = draw_page.evaluate("""() => ({
+                        label: document.getElementById('resetZoomBtn').textContent.trim(),
+                        outDisabled: document.getElementById('zoomOutBtn').disabled,
+                        resetDisabled: document.getElementById('resetZoomBtn').disabled,
+                        inDisabled: document.getElementById('zoomInBtn').disabled,
+                    })""")
+                    assert state["label"] == label, f"Expected zoom {label}, got {state['label']}"
+                    assert state["outDisabled"] is False
+                    assert state["resetDisabled"] is False
+                    assert state["inDisabled"] is (label == "3,0×")
+
+                for label in ["2,5×", "2,0×", "1,5×", "1,0×"]:
+                    draw_page.click("#zoomOutBtn")
+                    state = draw_page.evaluate("""() => ({
+                        label: document.getElementById('resetZoomBtn').textContent.trim(),
+                        outDisabled: document.getElementById('zoomOutBtn').disabled,
+                        resetDisabled: document.getElementById('resetZoomBtn').disabled,
+                        inDisabled: document.getElementById('zoomInBtn').disabled,
+                    })""")
+                    assert state["label"] == label, f"Expected zoom {label}, got {state['label']}"
+                    assert state["outDisabled"] is (label == "1,0×")
+                    assert state["resetDisabled"] is (label == "1,0×")
+                    assert state["inDisabled"] is False
+                print("PASS drawScreen discrete zoom stepping 1,0× <-> 3,0×")
+
+                # Load preset circuit, activate Posun from 1.0x -> steps to 1.5x
+                draw_page.click('[data-preset="monza"]')
+                draw_page.click("#drawPanModeBtn")
+                pan_state = draw_page.evaluate("""() => ({
+                    label: document.getElementById('resetZoomBtn').textContent.trim(),
+                    modeText: document.getElementById('drawPanModeBtn').textContent.trim(),
+                    ariaPressed: document.getElementById('drawPanModeBtn').getAttribute('aria-pressed'),
+                    draft: sessionStorage.getItem('f1_draw_draft'),
+                    canvasData: document.getElementById('drawCanvas').toDataURL(),
+                })""")
+                assert pan_state["label"] == "1,5×", f"Activating Posun at 1.0x should step to 1,5×, got {pan_state['label']}"
+                assert pan_state["modeText"] == "Posun"
+                assert pan_state["ariaPressed"] == "true"
+                assert pan_state["draft"], "Expected preset track draft in sessionStorage"
+
+                if screenshot_dir:
+                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-390x844-pan.png"))
+
+                # Drag single finger in Posun mode -> canvas pans without modifying track points
+                canvas_box = draw_page.locator("#drawCanvas").bounding_box()
+                cx = canvas_box["x"] + canvas_box["width"] * 0.5
+                cy = canvas_box["y"] + canvas_box["height"] * 0.5
+                draw_page.mouse.move(cx, cy)
+                draw_page.mouse.down()
+                draw_page.mouse.move(cx + 70, cy + 45, steps=5)
+                draw_page.mouse.up()
+
+                after_pan = draw_page.evaluate("""() => ({
+                    draft: sessionStorage.getItem('f1_draw_draft'),
+                    canvasData: document.getElementById('drawCanvas').toDataURL(),
+                    statusClass: document.getElementById('drawStatusPill').className,
+                })""")
+                assert after_pan["draft"] == pan_state["draft"], "Panning in Posun mode must not alter track points"
+                assert after_pan["canvasData"] != pan_state["canvasData"], "Panning in Posun mode should move the rendered canvas"
+                assert "is-valid" in after_pan["statusClass"], "Preset track should remain valid after panning"
+
+                # Two-finger pinch during Posun mode cancels single-finger pan and adjusts zoom cleanly
+                pinch_result = draw_page.evaluate("""() => {
+                    const canvas = document.getElementById('drawCanvas');
+                    const rect = canvas.getBoundingClientRect();
+                    const cx = rect.left + rect.width * 0.5;
+                    const cy = rect.top + rect.height * 0.5;
+                    const fire = (type, pointerId, clientX, clientY) => {
+                        canvas.dispatchEvent(new PointerEvent(type, {
+                            bubbles: true,
+                            cancelable: true,
+                            pointerId,
+                            pointerType: 'touch',
+                            isPrimary: pointerId === 1,
+                            clientX,
+                            clientY,
+                        }));
+                    };
+                    fire('pointerdown', 1, cx - 25, cy);
+                    fire('pointerdown', 2, cx + 25, cy);
+                    fire('pointermove', 1, cx - 50, cy);
+                    fire('pointermove', 2, cx + 50, cy);
+                    const zoomedLabel = document.getElementById('resetZoomBtn').textContent.trim();
+                    fire('pointerup', 2, cx + 50, cy);
+                    fire('pointerup', 1, cx - 50, cy);
+                    return {
+                        zoomedLabel,
+                        draft: sessionStorage.getItem('f1_draw_draft'),
+                    };
+                }""")
+                zoom_val = float(pinch_result["zoomedLabel"].replace("×", "").replace(",", "."))
+                assert zoom_val > 1.55, f"Expected two-finger pinch in Posun mode to zoom > 1.5x, got {pinch_result['zoomedLabel']}"
+                assert pinch_result["draft"] == pan_state["draft"], "Two-finger pinch in Posun mode must not alter track points"
+
+                # Step zoom down via '-' to 1.0x while in Posun mode -> clamps pan & switches back to Kreslit
+                for _ in range(6):
+                    if draw_page.evaluate("() => document.getElementById('zoomOutBtn').disabled"):
+                        break
+                    draw_page.click("#zoomOutBtn")
+                reset_state = draw_page.evaluate("""() => ({
+                    label: document.getElementById('resetZoomBtn').textContent.trim(),
+                    resetDisabled: document.getElementById('resetZoomBtn').disabled,
+                    modeText: document.getElementById('drawPanModeBtn').textContent.trim(),
+                    ariaPressed: document.getElementById('drawPanModeBtn').getAttribute('aria-pressed'),
+                })""")
+                assert reset_state["label"] == "1,0×"
+                assert reset_state["resetDisabled"] is True
+                assert reset_state["modeText"] == "Kreslit"
+                assert reset_state["ariaPressed"] == "false"
+
+                # Re-opening #drawScreen resets interaction mode to Kreslit
+                draw_page.click("#drawPanModeBtn")
+                assert draw_page.get_attribute("#drawPanModeBtn", "aria-pressed") == "true"
+                draw_page.click("#cancelDrawBtn")
+                draw_page.wait_for_selector("#lobbyScreen.active", timeout=5000)
+                draw_page.click("#openDrawBtn")
+                draw_page.wait_for_selector("#drawScreen.active", timeout=5000)
+                assert draw_page.get_attribute("#drawPanModeBtn", "aria-pressed") == "false"
+                assert draw_page.text_content("#drawPanModeBtn").strip() == "Kreslit"
+                print("PASS drawScreen Posun pan, two-finger pinch, 1.0x auto-reset, and reopen reset")
 
                 # Verify #drawScreen portrait reflow and #orientationHint keyboard focus restoration
                 draw_validation_states = [
@@ -767,6 +932,7 @@ def verify_layout(screenshot_dir: str | None = None):
                     ("is-invalid", "Příliš krátká (412 / 700 m)"),
                     ("is-valid", "Trať OK · 3 450 m"),
                 ]
+
                 for vw, vh in [(320, 568), (375, 667)]:
                     host_page.set_viewport_size({"width": vw, "height": vh})
                     host_page.evaluate("""() => {
@@ -799,8 +965,8 @@ def verify_layout(screenshot_dir: str | None = None):
                         f"{hint_metrics['closeW']}x{hint_metrics['closeH']}"
                     )
 
-                    # Check all Czech validation states under both default (1,0×) and zoomed (2,0× · Reset) states
-                    for zoom_label, zoom_disabled in [("1,0×", True), ("2,0× · Reset", False)]:
+                    # Check all Czech validation states under both default (1,0×) and zoomed (2,0×) states
+                    for zoom_label, zoom_disabled in [("1,0×", True), ("2,0×", False)]:
                         for cls, text in draw_validation_states:
                             pill_metrics = host_page.evaluate(
                                 """({ cls, text, zoomLabel, zoomDisabled }) => {
@@ -814,7 +980,12 @@ def verify_layout(screenshot_dir: str | None = None):
                                     zoomBtn.disabled = zoomDisabled;
                                     const pRect = pill.getBoundingClientRect();
                                     const zRect = zoomBtn.getBoundingClientRect();
-                                    const overlaps = !(pRect.right <= zRect.left || pRect.left >= zRect.right || pRect.bottom <= zRect.top || pRect.top >= zRect.bottom);
+                                    const overlap = !(
+                                        pRect.right <= zRect.left + 0.5 ||
+                                        zRect.right <= pRect.left + 0.5 ||
+                                        pRect.bottom <= zRect.top + 0.5 ||
+                                        zRect.bottom <= pRect.top + 0.5
+                                    );
                                     return {
                                         pillScrollW: pill.scrollWidth,
                                         pillClientW: pill.clientWidth,
@@ -822,7 +993,7 @@ def verify_layout(screenshot_dir: str | None = None):
                                         textClientW: label.clientWidth,
                                         zoomW: zRect.width,
                                         zoomH: zRect.height,
-                                        overlap: overlaps,
+                                        overlap,
                                     };
                                 }""",
                                 {"cls": cls, "text": text, "zoomLabel": zoom_label, "zoomDisabled": zoom_disabled},
