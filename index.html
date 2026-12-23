@@ -390,6 +390,19 @@
       #startLights { top: 50%; }
       #steeringZone { height: 54vh; height: 54dvh; }
       #gasPedal { border-radius: var(--radius-hud-md); font-size: clamp(15px, 4.5vmin, 20px); }
+      #drawScreen { padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+      .draw-container { gap: 4px; }
+      .draw-header { flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
+      .draw-title { font-size: 13.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #drawDimsLabel { font-size: 11px !important; white-space: nowrap; flex-shrink: 0; }
+      .preset-row { gap: 4px; }
+      .preset-track-btn { min-height: 32px; padding: 4px 6px; font-size: 11.5px; }
+      .draw-canvas-wrap { min-height: 0; padding: 3px; border-radius: 10px; }
+      .draw-canvas-hud { top: 6px; left: 6px; right: 6px; gap: 4px; }
+      .draw-status-pill { min-height: 28px; padding: 3px 9px; font-size: 11px; }
+      .draw-zoom-btn { min-height: 32px; min-width: 36px; padding: 0 9px; font-size: 11px; }
+      .draw-controls { gap: 4px; }
+      .draw-controls .btn { min-height: 34px; padding: 5px 6px; font-size: 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -1040,6 +1053,7 @@
           drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+          if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
         if (name !== 'finish') {
@@ -1134,7 +1148,26 @@
       function restoreDrawDraftIfNeeded() {
         if (rawDrawPoints.length === 0) {
           const draft = loadDrawDraft();
-          if (draft) rawDrawPoints = draft;
+          if (draft) {
+            rawDrawPoints = draft;
+          } else if (
+            !drawBackdropSuppressed &&
+            lobbyState.hasTrack &&
+            trackData &&
+            Array.isArray(trackData.center) &&
+            trackData.center.length > 0 &&
+            trackDataMapSize === (lobbyState.mapSize || 'standard')
+          ) {
+            const hydrated = [];
+            const limit = Math.min(trackData.center.length, MAX_TRACK_RAW_POINTS);
+            for (let i = 0; i < limit; i++) {
+              const p = trackData.center[i];
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+                hydrated.push({ x: p.x, y: p.y });
+              }
+            }
+            if (hydrated.length > 0) rawDrawPoints = hydrated;
+          }
         }
       }
 
@@ -1143,16 +1176,16 @@
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitArmed = false, hudExitTimer = null;
-      let trackData = null, showFpsDebug = false;
+      let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
-      let rawDrawPoints = [], isDrawingTrack = false;
+      let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
-      let isPinchingDraw = false, drawPinchStart = null;
+      let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
       let drawInteractionMode = 'draw';
       let isSinglePanningDraw = false, drawPanPointerId = null, drawPanStart = null;
       let drawZoom = 1, drawPanX = 0, drawPanY = 0;
@@ -2962,8 +2995,8 @@
             drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
             if (typeof clampDrawCursor === 'function') clampDrawCursor();
             if (!msg.hasTrack) {
-              trackData = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
-              rawDrawPoints = []; drawUndoStack = []; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
+              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             }
@@ -2991,7 +3024,8 @@
           }
           syncClientLoops();
         } else if (msg.type === 'track') {
-          trackData = decodeTrackPayload(msg); lobbyState.hasTrack = true;
+          trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
+          drawBackdropSuppressed = false;
           showBannerError(drawError, '');
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           clearSkidMarks();
@@ -3316,6 +3350,7 @@
         if (isHost) {
           showBannerError(drawError, '');
           cancelClearConfirm();
+          drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
           restoreDrawDraftIfNeeded();
           showScreen('draw');
@@ -3575,6 +3610,18 @@
         }
         updateZoomPillUI();
         if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function resetDrawTransientGestures() {
+        isDrawingTrack = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        clearSinglePanState();
+        isPinchingDraw = false;
+        drawPinchStart = null;
+        drawStrokePausedByPinch = false;
+        drawActivePointers.clear();
+        if (drawCanvas) drawCanvas.classList.remove('is-panning');
       }
 
       function resizeDrawCanvas() {
@@ -3880,7 +3927,8 @@
           cancelClearConfirm();
           pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          drawBackdropSuppressed = false;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(btn.dataset.preset);
           saveDrawDraft();
           showBannerError(drawError, '');
@@ -4034,6 +4082,22 @@
         }
       });
 
+      function finalizeDrawStroke() {
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        if (rawDrawPoints.length >= 6) {
+          const first = rawDrawPoints[0];
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
+            rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+          }
+        }
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
+        if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+      }
+
       function beginPinchZoom() {
         const pts = Array.from(drawActivePointers.values());
         if (pts.length < 2) return;
@@ -4053,12 +4117,7 @@
         try { drawCanvas.setPointerCapture(e.pointerId); } catch {}
         drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
 
-        // If already actively drawing a real stroke, ignore extra/palm pointers completely
-        if (isDrawingTrack && drawPointerId !== null && e.pointerId !== drawPointerId && rawDrawPoints.length >= 4) {
-          return;
-        }
-
-        // Two fingers down while idle or before stroke committed -> enter pinch-zoom/pan
+        // Two fingers down -> pause active stroke (if any) and enter pinch-zoom/pan
         if (drawActivePointers.size === 2) {
           if (isSinglePanningDraw) {
             clearSinglePanState();
@@ -4071,14 +4130,23 @@
             if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
             else rawDrawPoints = [];
             isDrawingTrack = false;
+            drawStrokePausedByPinch = false;
             drawPointerId = null;
             refreshDrawValidationAndUI();
+          } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
+            // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
+            drawStrokePausedByPinch = true;
+            drawPointerId = null;
           }
           beginPinchZoom();
           return;
         }
 
         if (drawActivePointers.size > 2 || isPinchingDraw) return;
+
+        if (drawStrokePausedByPinch) {
+          finalizeDrawStroke();
+        }
 
         if (drawInteractionMode === 'pan') {
           cancelClearConfirm();
@@ -4139,6 +4207,7 @@
           return;
         }
 
+        if (drawStrokePausedByPinch) return;
         if (e.pointerId !== drawPointerId) return;
 
         if (pendingDraw) {
@@ -4178,6 +4247,16 @@
             isPinchingDraw = false;
             drawPinchStart = null;
           }
+          if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
+            finalizeDrawStroke();
+          }
+          return;
+        }
+
+        if (drawStrokePausedByPinch) {
+          if (drawActivePointers.size === 0) {
+            finalizeDrawStroke();
+          }
           return;
         }
 
@@ -4195,18 +4274,7 @@
         }
 
         if (isDrawingTrack) {
-          isDrawingTrack = false;
-          drawPointerId = null;
-          if (rawDrawPoints.length >= 6) {
-            const first = rawDrawPoints[0];
-            const last = rawDrawPoints[rawDrawPoints.length - 1];
-            if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
-              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
-            }
-          }
-          saveDrawDraft();
-          refreshDrawValidationAndUI();
-          updateDrawKeyboardStatus();
+          finalizeDrawStroke();
         }
       };
       drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
@@ -4239,7 +4307,7 @@
           if (drawUndoStack.length === 0) return;
           cancelClearConfirm();
           rawDrawPoints = drawUndoStack.pop();
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
           saveDrawDraft();
           showBannerError(drawError, '');
@@ -4261,7 +4329,8 @@
         cancelClearConfirm();
         pushDrawUndo(rawDrawPoints);
         rawDrawPoints = [];
-        isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+        drawBackdropSuppressed = true;
+        isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
         setActivePreset(null);
         clearDrawDraft();
         showBannerError(drawError, '');
@@ -4311,7 +4380,7 @@
         ctx.lineWidth = Math.max(2, 2 / scale);
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
 
-        if (rawDrawPoints.length === 0 && bakedWorldCanvas) {
+        if (rawDrawPoints.length === 0 && bakedWorldCanvas && !drawBackdropSuppressed) {
           ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
         }
 
