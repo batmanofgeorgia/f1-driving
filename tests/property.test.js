@@ -381,10 +381,12 @@ test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish 
   for (let i = 0; i < 30; i++) {
     const ms = rng.bool() ? 'large' : 'standard';
     host.clientSend({ type: 'mapSize', mapSize: ms });
-    assert.equal(eng.getState().trackData, null, 'Switching mapSize must clear stale trackData');
     const { w, h } = srv.MAP_SIZES[ms];
     assert.equal(eng.getState().worldW, w);
     assert.equal(eng.getState().worldH, h);
+    const rescaled = eng.getState().trackData;
+    assert.ok(rescaled !== null, 'Switching mapSize must preserve/rescale active trackData');
+    assert.ok(rescaled.center.every(p => p.x >= 0 && p.x <= w && p.y >= 0 && p.y <= h), 'Rescaled track must stay within new world bounds');
     const sample = Array.from({ length: 90 }, (_, k) => {
       const a = (k / 90) * Math.PI * 2;
       return { x: w / 2 + Math.cos(a) * (560 + 95 * Math.cos(2 * a) - 45 * Math.sin(3 * a)) * (w / 1600), y: h / 2 + Math.sin(a) * (290 + 55 * Math.sin(2 * a)) * (h / 900) };
@@ -3883,20 +3885,23 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // Send collapsing 180-point track
+    // Send collapsing 180-point track (must leave preloaded trackData intact)
+    const prevTrack = app.engine.getState().trackData;
+    assert.ok(prevTrack !== null, 'Fresh room must start with preloaded default track');
     c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
     const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
     assert.ok(
       errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
       `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
     );
-    assert.equal(app.engine.getState().trackData, null);
+    assert.equal(app.engine.getState().trackData, prevTrack);
 
     // Server must remain healthy and accept a valid track, broadcasting it to both clients
     const validTrack = makeParametricTrack(makeRng(2525));
+    const c1Before = c1.msgs.length, c2Before = c2.msgs.length;
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
-    const t1 = await waitFor(c1.msgs, m => m.type === 'track');
-    const t2 = await waitFor(c2.msgs, m => m.type === 'track');
+    const t1 = await waitFor(c1.msgs, (m, i) => i >= c1Before && m.type === 'track');
+    const t2 = await waitFor(c2.msgs, (m, i) => i >= c2Before && m.type === 'track');
     assert.equal(t1.c.length, srv.TRACK_N * 2);
     assert.equal(t2.c.length, srv.TRACK_N * 2);
 
@@ -6306,7 +6311,7 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     assert.equal(res0.headers.get('cache-control'), 'no-store');
     const body0 = await res0.json();
     assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'totalPlayers']);
-    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: false, canJoin: true });
+    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true });
 
     // 1b. Join 2 humans + 2 bots + draw track -> live counts update and no PII leaks
     const host = await openWs();
@@ -6582,6 +6587,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   const gWs = makeMockSocket(eng2);
   hWs.clientSend({ type: 'join', name: 'HostPlayer' });
   gWs.clientSend({ type: 'join', name: 'GuestPlayer' });
+  hWs.clientSend({ type: 'bots', count: 0 });
   eng2.setConfig({ trackData: track, gameMode: 'time' });
   hWs.clientSend({ type: 'start' });
   eng2.setConfig({ gamePhase: 'race', countdownT: 0 });
@@ -7482,9 +7488,10 @@ test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<
     assert.ok(hostWelcome && hostWelcome.sessionToken);
 
     const sampleRaw = makeParametricTrack(makeRng(2929));
+    const beforeDraw = host.inbox.length;
     host.clientSend({ type: 'draw', raw: sampleRaw });
 
-    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    const drawIdx = host.inbox.findIndex((m, i) => i >= beforeDraw && m.type === 'track');
     assert.ok(drawIdx >= 0, 'draw must emit a track frame');
     const drawRaw = host.rawInbox[drawIdx];
     const drawMsg = host.inbox[drawIdx];
@@ -7596,7 +7603,9 @@ test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<
     assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
     assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
     s2.clientSend({ type: 'mapSize', mapSize: 'large' });
-    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    const resizedTrack = eng2.getState().trackData;
+    assert.ok(resizedTrack && resizedTrack !== built2.track, 'mapSize change must replace trackData for the new dimensions');
+    assert.notEqual(resizedTrack._trackMsgJson, built2.track._trackMsgJson, 'mapSize change must emit a fresh cached track frame for the new dimensions');
     eng2.clearAllReconnectTimers();
     eng2.clearAllUnjoinedTimers();
   } finally {
@@ -7834,6 +7843,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
     guest.clientSend({ type: 'join', name: 'QualGuest', carModel: 'ferrari' });
     const wg = guest.inbox.find(m => m.type === 'welcome');
 
+    host.clientSend({ type: 'bots', count: 0 });
     host.clientSend({ type: 'qualifying', qualifying: true });
     host.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2901)) });
     host.clientSend({ type: 'start' });
@@ -8657,6 +8667,121 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
     await app.close();
     await new Promise((resolve) => mockSb.close(resolve));
   }
+});
+
+// PROP-29 [onboarding]: Preloaded Monza circuit, default 3 AI bots, host-only presetTrack, mapSize track rescaling/fallback, and inline #tabRace presets
+test('PROP-29 [onboarding]: Preloaded Monza, default 3 bots, presetTrack validation/rate-limit, mapSize rescaling/fallback & inline lobby presets', () => {
+  // 1. Fresh engine preloads Monza and botCountTarget = 3
+  const eng = srv.createGameEngine();
+  const st0 = eng.getState();
+  assert.equal(st0.botCountTarget, 3, 'Fresh engine must initialize botCountTarget to 3');
+  assert.ok(st0.trackData && st0.trackData.center.length === srv.TRACK_N, 'Fresh engine must preload Monza trackData');
+  assert.equal(st0.activePreset, 'monza', 'Fresh engine activePreset must be monza');
+
+  // 2. Host joins fresh room -> receives preloaded track + lobby with 1 host + 3 bots + activePreset='monza'
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'SoloHost' });
+  const hostTrack = host.inbox.find(m => m.type === 'track');
+  const hostLobby = host.inbox.find(m => m.type === 'lobby');
+  assert.ok(hostTrack && Array.isArray(hostTrack.c) && hostTrack.c.length === srv.TRACK_N * 2, 'Host must receive preloaded track immediately on join');
+  assert.ok(hostLobby, 'Host must receive lobby snapshot on join');
+  assert.equal(hostLobby.hasTrack, true);
+  assert.equal(hostLobby.activePreset, 'monza');
+  assert.equal(hostLobby.botCount, 3);
+  assert.equal(hostLobby.players.length, 4);
+  assert.equal(hostLobby.players.filter(p => p.isBot).length, 3);
+
+  // 3. Guest joins -> receives preloaded track automatically, cannot invoke presetTrack
+  const guest = makeMockSocket(eng);
+  guest.clientSend({ type: 'join', name: 'GuestDriver' });
+  assert.ok(guest.inbox.some(m => m.type === 'track'), 'Guest must receive preloaded track on join');
+  guest.inbox.length = 0;
+  host.inbox.length = 0;
+  guest.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  assert.equal(eng.getState().activePreset, 'monza', 'Guest presetTrack must be ignored');
+  assert.equal(host.inbox.length, 0, 'Guest presetTrack must not broadcast');
+
+  // 4. Host switches through all 4 F1 presets and rejects invalid/prototype keys cleanly
+  for (const key of ['monaco', 'silverstone', 'redbull', 'monza']) {
+    host.inbox.length = 0;
+    guest.inbox.length = 0;
+    host.clientSend({ type: 'presetTrack', preset: key });
+    const tMsg = host.inbox.find(m => m.type === 'track');
+    const lMsg = host.inbox.find(m => m.type === 'lobby');
+    assert.ok(tMsg && Array.isArray(tMsg.c) && tMsg.c.length === srv.TRACK_N * 2, `presetTrack(${key}) must broadcast track`);
+    assert.ok(lMsg && lMsg.activePreset === key && lMsg.hasTrack === true, `presetTrack(${key}) must update activePreset`);
+    assert.ok(guest.inbox.some(m => m.type === 'track'), `Guest must receive track update for ${key}`);
+  }
+  for (const badKey of ['unknown', '', null, 123, 'toString', '__proto__', 'constructor']) {
+    host.inbox.length = 0;
+    host.clientSend({ type: 'presetTrack', preset: badKey });
+    assert.ok(host.inbox.some(m => m.type === 'trackError'), `Invalid preset ${String(badKey)} must return trackError`);
+    assert.equal(eng.getState().activePreset, 'monza', 'Invalid preset must not mutate activePreset');
+  }
+
+  // 5. mapSize change rescales active preset track and broadcasts track BEFORE lobby
+  host.clientSend({ type: 'presetTrack', preset: 'silverstone' });
+  const stdLen = eng.getState().trackData.length;
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'large' });
+  const trackIdx = host.inbox.findIndex(m => m.type === 'track');
+  const lobbyIdx = host.inbox.findIndex(m => m.type === 'lobby');
+  assert.ok(trackIdx !== -1 && lobbyIdx !== -1 && trackIdx < lobbyIdx, 'mapSize must broadcast track before lobby');
+  assert.equal(eng.getState().worldW, 2400);
+  assert.equal(eng.getState().worldH, 1350);
+  assert.equal(eng.getState().activePreset, 'silverstone');
+  assert.ok(eng.getState().trackData.length > stdLen * 1.3, 'Rescaled large track must be proportionally longer');
+
+  // 6. Custom drawn track clears activePreset to null and rescales on mapSize change
+  const customLarge = makeParametricTrack(makeRng(2901), 2400, 1350);
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: customLarge });
+  assert.equal(eng.getState().activePreset, null, 'Custom draw must clear activePreset to null');
+  assert.ok(host.inbox.some(m => m.type === 'lobby' && m.activePreset === null));
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  assert.ok(eng.getState().trackData !== null, 'Custom track must rescale cleanly from large to standard');
+  assert.equal(eng.getState().activePreset, null, 'Valid rescaled custom track must keep activePreset null');
+  assert.ok(host.inbox.findIndex(m => m.type === 'track') < host.inbox.findIndex(m => m.type === 'lobby'));
+
+  // 7. Custom track valid on large (2400x1350) that becomes too short on standard (1600x900) falls back to monza + lobbyInfo
+  host.clientSend({ type: 'mapSize', mapSize: 'large' });
+  const smallLargeLoop = Array.from({ length: 48 }, (_, k) => {
+    const a = (k / 48) * Math.PI * 2;
+    return { x: 1200 + Math.cos(a) * 135, y: 675 + Math.sin(a) * 135 };
+  });
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: smallLargeLoop });
+  assert.equal(eng.getState().activePreset, null, 'Small valid large-map loop must be accepted');
+  host.inbox.length = 0;
+  host.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  assert.ok(eng.getState().trackData !== null, 'Fallback must never leave trackData null');
+  assert.equal(eng.getState().activePreset, 'monza', 'Failed rescaled custom track must fall back to monza');
+  assert.ok(host.inbox.some(m => m.type === 'lobbyInfo' && m.message.includes('Monza')), 'Fallback must notify host via lobbyInfo');
+
+  // 8. presetTrack enforces drawLimiter rate limit
+  const engRate = srv.createGameEngine();
+  const hRate = makeMockSocket(engRate);
+  hRate.clientSend({ type: 'join', name: 'SpamHost' });
+  hRate.inbox.length = 0;
+  for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 3; i++) {
+    hRate.clientSend({ type: 'presetTrack', preset: i % 2 === 0 ? 'monaco' : 'monza' });
+  }
+  assert.ok(
+    hRate.inbox.some(m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))),
+    'presetTrack must enforce drawLimiter token bucket'
+  );
+
+  // 9. Markup & client JS wiring in index.html
+  const tabRaceSlice = INDEX_HTML.slice(INDEX_HTML.indexOf('id="tabRace"'), INDEX_HTML.indexOf('id="tabSettings"'));
+  assert.ok(tabRaceSlice.includes('id="lobbyPresetRow"'), '#tabRace must contain #lobbyPresetRow');
+  assert.ok(tabRaceSlice.indexOf('id="lobbyPresetRow"') < tabRaceSlice.indexOf('id="lobbyTrackCanvas"'), '#lobbyPresetRow must appear directly above #lobbyTrackCanvas');
+  for (const key of ['monza', 'monaco', 'silverstone', 'redbull']) {
+    assert.ok(tabRaceSlice.includes(`data-lobby-preset="${key}"`), `#tabRace missing inline preset button for ${key}`);
+  }
+  assert.ok(INDEX_HTML.includes("syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset"), 'updateLobbyUI must sync .lobby-preset-btn aria-pressed to lobbyState.activePreset');
+  assert.ok(INDEX_HTML.includes("type: 'presetTrack', preset: b.dataset.lobbyPreset"), 'Inline preset buttons must send presetTrack WS messages');
+  assert.ok(INDEX_HTML.includes("msg.type === 'lobbyInfo'"), 'Client must handle lobbyInfo WS messages');
 });
 
 // PROP-29: Shared untimed inline confirmation helper with polite status announcements, Escape/blur/outside cancel, Space exemption, and forced-colors CSS

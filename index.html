@@ -101,6 +101,9 @@
     .mode-rule-caption { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #cbd5e1; }
     .qual-solo-note { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #fbbf24; }
     .track-preview-box { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .lobby-preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; margin-bottom: 8px; }
+    .lobby-preset-btn { border-radius: 999px; padding: 6px 5px; font-size: 11.5px; line-height: 1.15; min-width: 0; }
+    .lobby-preset-btn.selected { padding: 4.5px 3.5px; color: #f5c518; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 0; }
     .invite-status { margin-top: 2px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
@@ -531,6 +534,12 @@
         </div>
         <div>
           <h2 class="section-title">Závodní trať (<span id="trackStatusLabel">nenakreslena</span>)</h2>
+          <div id="lobbyPresetRow" class="lobby-preset-row host-only" role="group" aria-label="Přednastavené okruhy F1">
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monza">Monza</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monaco">Monako</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="silverstone">Silverstone</button>
+            <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="redbull">Red Bull Ring</button>
+          </div>
           <div class="track-preview-box"><canvas id="lobbyTrackCanvas" width="340" height="191" role="img" aria-label="Náhled závodní tratě: trať zatím není nakreslena">Náhled závodní tratě: trať zatím není nakreslena</canvas></div>
         </div>
         <div class="guest-only" style="display:none;">
@@ -1195,7 +1204,7 @@
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitConfirm = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, phase: 'lobby' };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
@@ -3117,6 +3126,11 @@
               rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+            } else if (trackData) {
+              trackDataMapSize = lobbyState.mapSize || 'standard';
+              bakeRealistic3DTrack(trackData, lobbyState.weather, lobbyState.biome);
+              drawTrackPreview(lobbyTrackCanvas, trackData);
+              renderMinimap();
             }
             if (typeof updateDrawKeyboardStatus === 'function') {
               updateDrawKeyboardStatus(`Svět změněn na ${WORLD_W} × ${WORLD_H}`);
@@ -3166,7 +3180,10 @@
           }
         } else if (msg.type === 'trackError') {
           pendingTrackSave = false;
-          showBannerError(drawError, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+          const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
+          showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+        } else if (msg.type === 'lobbyInfo') {
+          if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = lastStateQual;
@@ -3373,7 +3390,7 @@
 
         document.querySelectorAll('.host-only').forEach(el => {
           if (!el.classList.contains('tab-pane')) {
-            el.style.display = isHost ? (el.classList.contains('lobby-tabs') ? 'grid' : 'block') : 'none';
+            el.style.display = isHost ? ((el.classList.contains('lobby-tabs') || el.classList.contains('lobby-preset-row')) ? 'grid' : 'block') : 'none';
           }
         });
         document.querySelectorAll('.guest-only').forEach(el => { el.style.display = isHost ? 'none' : 'block'; });
@@ -3393,6 +3410,7 @@
         syncSeg('.hand-layout-btn', b => b.dataset.handLayout === handLayout, () => false);
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
+        syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
 
         if (screens.lobby && screens.lobby.classList.contains('active')) {
           ensureCarSpritesLoaded();
@@ -3430,6 +3448,7 @@
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
       bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
+      bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
       const addOneBotBtn = $('addOneBotBtn');
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
@@ -4049,7 +4068,7 @@
         });
       });
 
-      document.querySelectorAll('.lobby-preset-btn').forEach(btn => {
+      document.querySelectorAll('#lobbyPresetsSection .lobby-preset-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           if (!isHost) return;
           const pts = buildPresetPoints(btn.dataset.preset);
