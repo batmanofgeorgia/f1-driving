@@ -434,7 +434,7 @@ test('PROP-11..15 [v8-v9.5]: Off-track arrow/fog anti-cheat, ±PI angle interpol
 
   // PROP-14 (v9.4 + v10): Zero innerHTML anywhere in codebase + IME Enter guard + v10 lobby invite button
   assert.equal(INDEX_HTML.includes('.innerHTML'), false, 'index.html must use replaceChildren(), never innerHTML');
-  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v11/);
+  assert.equal(INDEX_HTML.includes('id="versionSubtitle"'), false, '#versionSubtitle changelog banner must be removed from lobby');
   assert.match(INDEX_HTML, /id="inviteBtn"/);
   assert.equal(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').includes('.innerHTML'), false);
   const shouldJoinOnKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
@@ -1012,12 +1012,13 @@ test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, 
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      if (req.url === '/auth/v1/user') {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname === '/auth/v1/user') {
         res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
         res.end(JSON.stringify({ id: 'user-1', email: 'driver@example.com', user_metadata: { name: 'Tester' } }));
         return;
       }
-      if (req.url === '/rest/v1/tracks' && req.method === 'POST') {
+      if (u.pathname === '/rest/v1/tracks' && req.method === 'POST') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         savedTracks.push(body);
         res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
@@ -1371,6 +1372,22 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     const idleClose = await waitForClose(idle.ws, 1500);
     assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
 
+    // Joining then sending leave must close the socket and release the wss.clients slot
+    const leaver = await openTimeoutWs();
+    leaver.ws.send(JSON.stringify({ type: 'join', name: 'LeavingPlayer' }));
+    await waitForMsg(leaver.msgs, m => m.type === 'welcome');
+    leaver.ws.send(JSON.stringify({ type: 'leave' }));
+    const leaverClose = await waitForClose(leaver.ws, 1500);
+    assert.ok(
+      leaverClose.code === 1000 || leaverClose.code === 1008,
+      `Expected 1000 or 1008 when leaving, got ${leaverClose.code}`
+    );
+    const deadline = Date.now() + 500;
+    while (timeoutApp.wss.clients.size > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(timeoutApp.wss.clients.size, 0, 'Server must release wss.clients slot after leave');
+
     // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
     const joined = await openTimeoutWs();
     joined.ws.send(JSON.stringify({ type: 'join', name: 'StayOpen' }));
@@ -1529,7 +1546,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const created = { id: makeUuid(999), created_at: '2026-01-02T00:00:00.000Z', ...body };
           dbTracks.push(created);
           res.writeHead(201, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([created]));
+          res.end(JSON.stringify([projectRow(created, select)]));
           return;
         }
         if (req.method === 'PATCH') {
@@ -1538,7 +1555,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const found = dbTracks.find((t) => t.id === id && t.owner_id === owner);
           if (found) Object.assign(found, body);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(found ? [found] : []));
+          res.end(JSON.stringify(found ? [projectRow(found, select)] : []));
           return;
         }
         if (req.method === 'DELETE') {
@@ -1633,21 +1650,52 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'PATCH', body: '{"is_public":true}' })).status, 401);
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'DELETE' })).status, 401);
 
+    restCalls.length = 0;
     const postRes = await fetch(`${base}/api/tracks`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: points360, is_public: false })
     });
     assert.equal(postRes.status, 201);
-    const createdId = (await postRes.json()).track.id;
+    const postRaw = await postRes.text();
+    const postData = JSON.parse(postRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'POST /api/tracks must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `POST /api/tracks must not select points, got: ${restCalls[0].select}`);
+    assert.equal('points' in postData.track, false, 'POST /api/tracks response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in postData.track, `POST /api/tracks response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(postRaw, 'utf8') < 1024, `Expected POST /api/tracks payload < 1 KB, got ${Buffer.byteLength(postRaw, 'utf8')} B`);
+    const createdId = postData.track.id;
 
+    // Verify full 360-point geometry was still persisted on POST and is returned by GET /api/tracks/:id
+    const createdFullRes = await fetch(`${base}/api/tracks/${createdId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(createdFullRes.status, 200);
+    assert.equal((await createdFullRes.json()).track.points.length, 360);
+
+    restCalls.length = 0;
     const patchRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_public: true })
     });
     assert.equal(patchRes.status, 200);
-    assert.equal((await patchRes.json()).track.is_public, true);
+    const patchRaw = await patchRes.text();
+    const patchData = JSON.parse(patchRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'PATCH /api/tracks/:id must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `PATCH /api/tracks/:id must not select points, got: ${restCalls[0].select}`);
+    assert.equal(patchData.track.is_public, true);
+    assert.equal('points' in patchData.track, false, 'PATCH /api/tracks/:id response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in patchData.track, `PATCH /api/tracks/:id response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(patchRaw, 'utf8') < 1024, `Expected PATCH /api/tracks/:id payload < 1 KB, got ${Buffer.byteLength(patchRaw, 'utf8')} B`);
+
+    const patchMissingRes = await fetch(`${base}/api/tracks/${makeUuid(888)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchMissingRes.status, 200);
+    assert.equal((await patchMissingRes.json()).track, undefined);
 
     const delRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'DELETE',
@@ -2110,7 +2158,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 19, 'All 19 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -2503,7 +2551,7 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   previewSandbox.drawTrackPreview(mockCanvas, { center: [{ x: 0, y: 0 }], length: 2456.4 });
   assert.ok(mockAttrs['aria-label'].includes('připravena'), 'Ready track preview aria-label must describe ready state');
   assert.ok(mockAttrs['aria-label'].includes('Monako'), 'Ready track preview aria-label must include active biome');
-  assert.ok(mockAttrs['aria-label'].includes('2456 j.'), 'Ready track preview aria-label must include rounded track length');
+  assert.ok(mockAttrs['aria-label'].includes('2456 m'), 'Ready track preview aria-label must include rounded track length in meters');
   assert.equal(mockCanvas.textContent, mockAttrs['aria-label'], 'Ready track preview fallback text must match aria-label');
 
   // 4. Clearing trackData on map size switch with !msg.hasTrack refreshes #lobbyTrackCanvas preview
@@ -2563,12 +2611,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the 13 visual-only display:none banners/HUD/finish containers carry duplicate live-region roles
+  // 2. None of the 15 visual-only display:none banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
     'hudReconnect', 'startLights', 'countdownBanner',
-    'qualNote', 'finishGuestWait'
+    'qualNote', 'finishGuestWait',
+    'soloNote', 'guestLobbyNotice'
   ];
   for (const id of visualOnlyIds) {
     const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
@@ -2745,6 +2794,93 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(statusText, '');
   flushRaf();
   assert.equal(statusText, guestWaitText);
+
+  // 2c. Lobby notices (#guestLobbyNotice, #soloNote) route through announceStatus and #tabRace syncs tabpanel role with isHost
+  assert.match(INDEX_HTML, /function showScreen\([\s\S]*?syncLobbyNoticeAnnouncements\(name === 'lobby'\)/, 'showScreen must sync lobby notice announcements when entering or leaving lobby');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyTabSemantics\(isHost\)/, 'updateLobbyUI must sync #tabRace tabpanel semantics with isHost');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyNoticeAnnouncements\(\)/, 'updateLobbyUI must sync lobby notice announcements');
+
+  const lobbyNoticeHelperMatch = INDEX_HTML.match(
+    /function syncLobbyNoticeAnnouncements\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyNoticeHelperMatch, 'syncLobbyNoticeAnnouncements helper must exist');
+  const lobbyTabHelperMatch = INDEX_HTML.match(
+    /function syncLobbyTabSemantics\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyTabHelperMatch, 'syncLobbyTabSemantics helper must exist');
+
+  const lobbyActiveClasses = new Set();
+  const guestNoticeNode = { style: { display: 'none' }, textContent: 'Čeká se na hostitele, až nastaví trať a odstartuje závod…' };
+  const soloNoteNode = { style: { display: 'none' }, textContent: 'Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!' };
+  const tabRaceAttrs = new Map([['role', 'tabpanel'], ['aria-labelledby', 'tabBtnRace']]);
+  const tabRaceNode = {
+    getAttribute(k) { return tabRaceAttrs.has(k) ? tabRaceAttrs.get(k) : null; },
+    setAttribute(k, v) { tabRaceAttrs.set(k, String(v)); },
+    removeAttribute(k) { tabRaceAttrs.delete(k); }
+  };
+  const lobbySandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { lobby: { classList: { contains: (c) => lobbyActiveClasses.has(c) } } },
+    guestLobbyNotice: guestNoticeNode,
+    lobbyTabPanes: { race: tabRaceNode },
+    isHost: true,
+    $(id) {
+      if (id === 'guestLobbyNotice') return guestNoticeNode;
+      if (id === 'soloNote') return soloNoteNode;
+      if (id === 'tabRace') return tabRaceNode;
+      return null;
+    }
+  };
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${lobbyNoticeHelperMatch[0]}\n${lobbyTabHelperMatch[0]}\nthis.syncLobbyNoticeAnnouncements = syncLobbyNoticeAnnouncements; this.syncLobbyTabSemantics = syncLobbyTabSemantics;`,
+    lobbySandbox
+  );
+
+  // Guest mode strips role and aria-labelledby from #tabRace; host handoff restores them
+  lobbySandbox.syncLobbyTabSemantics(false);
+  assert.equal(tabRaceNode.getAttribute('role'), null, 'Guest mode must remove role="tabpanel" from #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), null, 'Guest mode must remove aria-labelledby from #tabRace');
+  lobbySandbox.syncLobbyTabSemantics(true);
+  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Host mode must restore role="tabpanel" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Host mode must restore aria-labelledby="tabBtnRace" on #tabRace');
+
+  // Background lobby updates while lobby screen is inactive must not announce
+  const writesBeforeLobby = statusWrites.length;
+  guestNoticeNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesBeforeLobby, 'Hidden lobby screen must not announce guestLobbyNotice');
+
+  // Entering lobby announces guest notice once and deduplicates repeated updateLobbyUI calls
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, guestNoticeNode.textContent);
+  const writesAfterGuest = statusWrites.length;
+  assert.ok(writesAfterGuest > writesBeforeLobby, 'Entering lobby as guest must announce #guestLobbyNotice');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterGuest, 'Repeated updateLobbyUI calls must deduplicate #guestLobbyNotice');
+
+  // Host handoff hides guest notice and announces solo note once
+  guestNoticeNode.style.display = 'none';
+  soloNoteNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusText, soloNoteNode.textContent);
+  const writesAfterSolo = statusWrites.length;
+  assert.ok(writesAfterSolo > writesAfterGuest, 'Showing #soloNote must announce it via #srStatusAnnouncer');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterSolo, 'Repeated updateLobbyUI calls must deduplicate #soloNote');
+
+  // Leaving lobby resets keys so re-entering re-announces the visible notice
+  lobbyActiveClasses.delete('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(false);
+  assert.equal(statusWrites.length, writesAfterSolo, 'Leaving lobby must reset notice keys without spurious writes');
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, '', 'Re-announcing identical notice text must clear announcer before RAF write');
+  flushRaf();
+  assert.equal(statusText, soloNoteNode.textContent, 'Re-entering lobby must re-announce #soloNote');
 
   // 3. Canvases, leaderboard, and decorative elements
   for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {
@@ -2942,15 +3078,9 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Synced WASD checkbox toggles exist in both #tabSettings (host) and #tabRace .guest-only (guest)
-  assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest WASD toggle checkbox must exist inside .guest-only in #tabRace'
-  );
-  assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host WASD toggle checkbox must exist in #tabSettings'
-  );
+  // 1. Desktop WASD/FPS toggles are removed from mobile lobby DOM while silent keyboard support remains
+  assert.equal(INDEX_HTML.includes('id="wasdToggleGuest"'), false, 'Guest WASD toggle checkbox must be removed from lobby');
+  assert.equal(INDEX_HTML.includes('id="wasdToggleHost"'), false, 'Host WASD toggle checkbox must be removed from lobby');
   assert.ok(
     INDEX_HTML.includes("const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';"),
     'WASD shortcut preference must use localStorage key f1DrivingWasdShortcutsV11'
@@ -2963,9 +3093,10 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     /if \(!wasdShortcutsEnabled\) clearDrivingInputs\(\);/.test(INDEX_HTML),
     'Disabling WASD shortcuts must call clearDrivingInputs()'
   );
-  assert.ok(
-    /#raceScreen\.wasd-disabled\s+#gasPedal::after\s*\{\s*content:\s*"↑"\s*\/\s*"";\s*\}/.test(styleBlock),
-    'Disabling WASD must update #gasPedal::after key hint to ↑'
+  assert.equal(
+    /#gasPedal::after/.test(styleBlock),
+    false,
+    '#gasPedal::after desktop keyboard hint must be removed'
   );
 
   // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
@@ -3303,8 +3434,8 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
     const t1 = await waitFor(c1.msgs, m => m.type === 'track');
     const t2 = await waitFor(c2.msgs, m => m.type === 'track');
-    assert.equal(t1.center.length, srv.TRACK_N);
-    assert.equal(t2.center.length, srv.TRACK_N);
+    assert.equal(t1.c.length, srv.TRACK_N * 2);
+    assert.equal(t2.c.length, srv.TRACK_N * 2);
 
     // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
     for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
@@ -3605,7 +3736,7 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -4031,6 +4162,46 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   assert.ok(
     /document\.addEventListener\('visibilitychange',[\s\S]*?document\.hidden[\s\S]*?clearDrivingInputs\(\)/.test(INDEX_HTML),
     'document visibilitychange when hidden must call clearDrivingInputs()'
+  );
+
+  // 7. Regression: no getBoundingClientRect() inside updateSteeringFromClientPoint, cachedWheelSize maintained, single pointermove listener
+  assert.ok(
+    INDEX_HTML.includes('let cachedWheelSize = 140;'),
+    'cachedWheelSize must be declared with default 140'
+  );
+  assert.ok(
+    !upBody.includes('getBoundingClientRect'),
+    'updateSteeringFromClientPoint must not call getBoundingClientRect() during pointermove'
+  );
+  assert.ok(
+    upBody.includes('cachedWheelSize'),
+    'updateSteeringFromClientPoint must use cachedWheelSize'
+  );
+  const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFnMatch, 'positionFloatingWheel must exist');
+  assert.ok(
+    posFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'positionFloatingWheel must refresh cachedWheelSize from positive wheelRect.width'
+  );
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeFnMatch, 'handleRaceViewportResize must exist');
+  assert.ok(
+    resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
+  assert.equal(
+    pointerMoveSteeringListeners.length,
+    1,
+    `Expected exactly 1 pointermove listener calling updateSteeringFromClientPoint, found ${pointerMoveSteeringListeners.length}`
+  );
+  assert.ok(
+    /window\.addEventListener\('pointermove',[^\n]*e\.preventDefault\(\)[^\n]*updateSteeringFromClientPoint/.test(INDEX_HTML),
+    'Single window pointermove listener must call e.preventDefault() and updateSteeringFromClientPoint'
+  );
+  assert.ok(
+    !/steeringZone\.addEventListener\('pointermove'/.test(INDEX_HTML),
+    'steeringZone must not attach a duplicate pointermove listener'
   );
 });
 
@@ -4743,14 +4914,8 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
-  assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
-  );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
 });
 
 // PROP-27 (security): readJsonBody rejects non-object JSON with 400 and handleApi/createSupabaseClient.rest sanitize upstream & runtime errors
@@ -5896,8 +6061,8 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
   // 3. Informal Czech copy with zero formal or English leaks
   assert.ok(INDEX_HTML.includes('Tvé jméno (max. 20 znaků):'), 'Join label must use informal Czech "Tvé jméno"');
   assert.ok(!INDEX_HTML.includes('Vaše jméno'), 'Formal "Vaše jméno" must not appear');
-  assert.ok(INDEX_HTML.includes('3 biomy, závětří, F1 okruhy'), 'Lobby subtitle must use "závětří"');
-  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby subtitle');
+  assert.ok(INDEX_HTML.includes('ZÁVĚTŘÍ +7%'), 'Slipstream HUD badge must use Czech "ZÁVĚTŘÍ"');
+  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby');
   assert.ok(INDEX_HTML.includes("p.id === myId ? ' (ty)' : ''"), 'Lobby player list must use "(ty)"');
   assert.ok(INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''"), 'Race leaderboard must use "(ty)"');
   assert.ok(!INDEX_HTML.includes('(vy)'), 'Formal "(vy)" must not appear');
@@ -6195,6 +6360,506 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
+test('PROP-28 [perf]: Particles cull off-screen spawns/draws, expire off-screen bursts, and batch Canvas 2D draws by color and quantized alpha', () => {
+  const vm = require('node:vm');
+
+  const partMaxMatch = INDEX_HTML.match(/\bPARTICLE_MAX\s*=\s*(\d+)/);
+  assert.ok(partMaxMatch, 'PARTICLE_MAX must be defined in index.html');
+  const PARTICLE_MAX = Number(partMaxMatch[1]);
+
+  const poolDeclMatch = INDEX_HTML.match(/const PARTICLE_ALPHA_BUCKETS = \d+;[\s\S]*?let particleCount = 0;/);
+  assert.ok(poolDeclMatch, 'Particle batch bucket structures and particlePool must be declared in index.html');
+
+  const spawnMatch = INDEX_HTML.match(/function spawnParticle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const burstMatch = INDEX_HTML.match(/function spawnExplosionBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const sparkMatch = INDEX_HTML.match(/function spawnSparkBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const updateMatch = INDEX_HTML.match(/function updateAndRenderTireParticles\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spawnMatch && burstMatch && sparkMatch && updateMatch, 'Particle functions must exist in index.html');
+  assert.ok(!updateMatch[0].includes('rgba('), 'updateAndRenderTireParticles must not format per-particle rgba(...) strings');
+
+  const sandbox = {
+    TAU: Math.PI * 2,
+    PARTICLE_MAX,
+    Float32Array,
+    Int16Array,
+    Map,
+    Math,
+    prefersReducedMotion: false,
+    renderCars: new Map()
+  };
+  vm.runInNewContext(
+    `${poolDeclMatch[0]}
+     ${spawnMatch[0]}
+     ${burstMatch[0]}
+     ${sparkMatch[0]}
+     ${updateMatch[0]}
+     this.spawnParticle = spawnParticle;
+     this.spawnExplosionBurst = spawnExplosionBurst;
+     this.spawnSparkBurst = spawnSparkBurst;
+     this.updateAndRenderTireParticles = updateAndRenderTireParticles;
+     this.getParticleCount = () => particleCount;
+     this.setParticleCount = (n) => { particleCount = n; };
+     this.getParticlePool = () => particlePool;
+     this.PARTICLE_ALPHA_BUCKETS = PARTICLE_ALPHA_BUCKETS;`,
+    sandbox
+  );
+
+  const makeMockCtx = () => {
+    const fills = [];
+    const fillStyleHistory = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    let _fillStyle = '';
+    const ctx = {
+      globalAlpha: 1,
+      get fillStyle() { return _fillStyle; },
+      set fillStyle(v) { _fillStyle = v; fillStyleHistory.push(v); },
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() {
+        fills.push({
+          fillStyle: _fillStyle,
+          globalAlpha: ctx.globalAlpha,
+          arcs: currentArcs.slice(),
+          moves: currentMoves.slice()
+        });
+      }
+    };
+    return { ctx, fills, fillStyleHistory };
+  };
+
+  // 1. Off-screen cars do not spawn rain/dirt/smoke particles; on-screen cars do
+  sandbox.renderCars.set(1, { id: 1, x: 500, y: 500, heading: 0, speedKmh: 160, off: false, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(2, { id: 2, x: 2500, y: 2500, heading: 0, speedKmh: 180, off: true, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(3, { id: 3, x: -1200, y: 500, heading: 0, speedKmh: 0, off: false, exploded: true, eliminated: false, finished: false });
+
+  const m1 = makeMockCtx();
+  for (let f = 0; f < 10; f++) {
+    sandbox.updateAndRenderTireParticles(m1.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  }
+  assert.equal(sandbox.getParticleCount(), 20, 'Only the on-screen car (2 particles/frame * 10 frames) should spawn particles');
+  assert.equal(m1.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after particle rendering');
+
+  // Last frame drew 20 visible rain particles in far fewer than 20 fill calls using solid rgb(...) styles
+  const mBatch = makeMockCtx();
+  sandbox.renderCars.clear();
+  sandbox.updateAndRenderTireParticles(mBatch.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  const totalDrawn = mBatch.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(totalDrawn, 20, 'All 20 on-screen particles must be drawn');
+  assert.ok(mBatch.fills.length <= sandbox.PARTICLE_ALPHA_BUCKETS, `Expected <= ${sandbox.PARTICLE_ALPHA_BUCKETS} batched fill calls for single color, got ${mBatch.fills.length}`);
+  assert.ok(mBatch.fills.length < totalDrawn, 'Batched fill() calls must be strictly fewer than particle count');
+  for (const batch of mBatch.fills) {
+    assert.match(batch.fillStyle, /^rgb\(\d+,\d+,\d+\)$/, `Batch fillStyle must be cached solid rgb(...), got ${batch.fillStyle}`);
+    assert.ok(batch.globalAlpha > 0 && batch.globalAlpha <= 1, `Batch globalAlpha must be in (0, 1], got ${batch.globalAlpha}`);
+    assert.equal(batch.moves.length, batch.arcs.length, 'Every batched arc must have a preceding moveTo to avoid connecting lines');
+    for (let j = 0; j < batch.arcs.length; j++) {
+      assert.ok(Math.abs(batch.moves[j].x - (batch.arcs[j].x + batch.arcs[j].r)) < 1e-4);
+      assert.ok(Math.abs(batch.moves[j].y - batch.arcs[j].y) < 1e-4);
+    }
+  }
+  assert.equal(mBatch.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after batched pass');
+
+  // 2. Boundary culling (hw + p.r / hh + p.r) and off-screen burst expiry
+  sandbox.setParticleCount(0);
+  // Just inside X boundary: |608 - 500| = 108 <= hw(100) + r(10) = 110 -> visible
+  sandbox.spawnParticle(608, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Just outside X boundary: |615 - 500| = 115 > hw(100) + r(10) = 110 -> culled
+  sandbox.spawnParticle(615, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Off-screen explosion & spark bursts -> must not draw, must still expire cleanly
+  sandbox.spawnExplosionBurst(3000, 3000);
+  sandbox.spawnSparkBurst(3000, 3000);
+  assert.equal(sandbox.getParticleCount(), 2 + 36 + 10);
+
+  const mBoundary = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mBoundary.ctx, 0.05, 'sunny', { x: 500, y: 500 }, 100, 100);
+  const boundaryDrawn = mBoundary.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(boundaryDrawn, 1, 'Only the single particle within hw + p.r should be drawn');
+
+  // Full-world overview fallback (camC === null) draws ALL live particles across multiple colors
+  const mOverview = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mOverview.ctx, 0.05, 'sunny', null, 1e9, 1e9);
+  const overviewDrawn = mOverview.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(overviewDrawn, sandbox.getParticleCount(), 'camC === null must draw all live particles without culling');
+  assert.ok(mOverview.fills.length < overviewDrawn, 'Multi-color bursts must still be batched into fewer fill() calls than particles');
+
+  // Advance time past max burst life (0.9s + 1.0s) -> all particles expire cleanly even while off-screen
+  const mExpire = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mExpire.ctx, 1.5, 'sunny', { x: 500, y: 500 }, 100, 100);
+  assert.equal(sandbox.getParticleCount(), 0, 'All off-screen and on-screen particles must expire cleanly');
+  assert.equal(mExpire.fills.length, 0, 'Zero live particles must emit zero fill calls');
+  assert.equal(mExpire.ctx.globalAlpha, 1);
+
+  // 3. prefersReducedMotion clears pool and emits zero draws
+  sandbox.spawnParticle(500, 500, 0, 0, 5, 0.5, '200,225,255', 1.0, 0);
+  sandbox.prefersReducedMotion = true;
+  const mReduced = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mReduced.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 200);
+  assert.equal(sandbox.getParticleCount(), 0);
+  assert.equal(mReduced.fills.length, 0);
+});
+
+// PROP-29 [perf]: Flat cached centerline track frames & client-side edge derivation
+test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<5KB) and client derives left/right within 0.5px', () => {
+  const eng = srv.createGameEngine();
+  const makeRawCaptureSocket = (engine) => {
+    const handlers = {};
+    const rawInbox = [];
+    const inbox = [];
+    const ws = {
+      readyState: WebSocket.OPEN,
+      on(ev, fn) { handlers[ev] = fn; },
+      send(data) {
+        const str = typeof data === 'string' ? data : data.toString();
+        rawInbox.push(str);
+        inbox.push(JSON.parse(str));
+      },
+      close() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); },
+      clientSend(obj) { handlers.message(JSON.stringify(obj)); },
+      rawInbox,
+      inbox
+    };
+    engine.handleConnection(ws);
+    return ws;
+  };
+
+  try {
+    const host = makeRawCaptureSocket(eng);
+    host.clientSend({ type: 'join', name: 'TrackHost' });
+    const hostWelcome = host.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.sessionToken);
+
+    const sampleRaw = makeParametricTrack(makeRng(2929));
+    host.clientSend({ type: 'draw', raw: sampleRaw });
+
+    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    assert.ok(drawIdx >= 0, 'draw must emit a track frame');
+    const drawRaw = host.rawInbox[drawIdx];
+    const drawMsg = host.inbox[drawIdx];
+    const serverTrack = eng.getState().trackData;
+
+    assert.equal(Array.isArray(drawMsg.c), true, 'track frame must carry flat array c');
+    assert.equal(drawMsg.c.length, srv.TRACK_N * 2, 'c must contain 720 numbers (360 x,y pairs)');
+    assert.ok(drawMsg.c.every(v => typeof v === 'number' && Number.isFinite(v)), 'every entry in c must be a finite number');
+    assert.equal(drawMsg.length, serverTrack.length);
+    assert.equal('center' in drawMsg, false, 'track frame must not include center');
+    assert.equal('left' in drawMsg, false, 'track frame must not include left');
+    assert.equal('right' in drawMsg, false, 'track frame must not include right');
+    assert.ok(Buffer.byteLength(drawRaw, 'utf8') < 5000, `draw track frame must be < 5000 bytes, got ${Buffer.byteLength(drawRaw, 'utf8')}`);
+    assert.equal(serverTrack._trackMsgJson, drawRaw, '_trackMsgJson must cache exact serialized draw frame');
+
+    // Verify join reuses cached _trackMsgJson without re-serializing track payload
+    const origStringify = JSON.stringify;
+    let trackStringifyCount = 0;
+    JSON.stringify = function patchedStringify(val, ...rest) {
+      if (val && typeof val === 'object' && val.type === 'track') trackStringifyCount++;
+      return origStringify.call(this, val, ...rest);
+    };
+    let guestRaw, reconRaw, reconMsg;
+    try {
+      const guest = makeRawCaptureSocket(eng);
+      guest.clientSend({ type: 'join', name: 'TrackGuest' });
+      const guestIdx = guest.inbox.findIndex(m => m.type === 'track');
+      assert.ok(guestIdx >= 0, 'join must emit a track frame when trackData exists');
+      guestRaw = guest.rawInbox[guestIdx];
+      assert.equal(guestRaw, drawRaw, 'join must emit byte-identical cached track frame');
+
+      // Disconnect host and reconnect to verify cached reconnect track frame
+      host.close();
+      const hostRe = makeRawCaptureSocket(eng);
+      hostRe.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx = hostRe.inbox.findIndex(m => m.type === 'track');
+      assert.ok(reconIdx >= 0, 'reconnect must emit a track frame');
+      reconRaw = hostRe.rawInbox[reconIdx];
+      reconMsg = hostRe.inbox[reconIdx];
+      assert.equal(reconMsg.reconnected, true, 'reconnect track frame must preserve reconnected: true');
+      assert.deepEqual(reconMsg.c, drawMsg.c, 'reconnect track frame must carry identical c array');
+      assert.equal(reconMsg.length, drawMsg.length, 'reconnect track frame must carry identical length');
+      assert.equal('left' in reconMsg, false);
+      assert.equal('right' in reconMsg, false);
+      assert.ok(Buffer.byteLength(reconRaw, 'utf8') < 5000, `reconnect track frame must be < 5000 bytes, got ${Buffer.byteLength(reconRaw, 'utf8')}`);
+      assert.equal(serverTrack._trackReconnectMsgJson, reconRaw, '_trackReconnectMsgJson must cache serialized reconnect frame');
+
+      // Second reconnect reuses _trackReconnectMsgJson too
+      hostRe.close();
+      const hostRe2 = makeRawCaptureSocket(eng);
+      hostRe2.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx2 = hostRe2.inbox.findIndex(m => m.type === 'track');
+      assert.equal(hostRe2.rawInbox[reconIdx2], reconRaw, 'subsequent reconnect must emit byte-identical cached frame');
+      assert.equal(trackStringifyCount, 0, 'join and reconnect must reuse cached _trackMsgJson without calling JSON.stringify');
+    } finally {
+      JSON.stringify = origStringify;
+    }
+
+    // Client decodeTrackPayload reconstructs center, left, right matching server edges within 0.5 px
+    const fnMatch = INDEX_HTML.match(/function decodeTrackPayload\(msg\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(fnMatch, 'index.html must define decodeTrackPayload(msg)');
+    const vm = require('vm');
+    const sandbox = { ROAD_HALF: srv.ROAD_HALF };
+    vm.createContext(sandbox);
+    vm.runInContext(fnMatch[0], sandbox);
+
+    const decoded = sandbox.decodeTrackPayload(drawMsg);
+    assert.equal(decoded.type, 'track');
+    assert.equal(decoded.length, serverTrack.length);
+    assert.equal(decoded.center.length, srv.TRACK_N);
+    assert.equal(decoded.left.length, srv.TRACK_N);
+    assert.equal(decoded.right.length, srv.TRACK_N);
+
+    let maxDiff = 0;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      assert.equal(decoded.center[i].x, serverTrack.center[i].x);
+      assert.equal(decoded.center[i].y, serverTrack.center[i].y);
+      maxDiff = Math.max(
+        maxDiff,
+        Math.abs(decoded.left[i].x - serverTrack.left[i].x),
+        Math.abs(decoded.left[i].y - serverTrack.left[i].y),
+        Math.abs(decoded.right[i].x - serverTrack.right[i].x),
+        Math.abs(decoded.right[i].y - serverTrack.right[i].y)
+      );
+    }
+    assert.ok(maxDiff <= 0.5, `Client-derived left/right edges must match server within 0.5 px, got maxDiff=${maxDiff}`);
+
+    // Legacy fallback: payloads carrying center/left/right still decode cleanly
+    const legacy = sandbox.decodeTrackPayload({
+      type: 'track',
+      center: serverTrack.center,
+      left: serverTrack.left,
+      right: serverTrack.right,
+      length: serverTrack.length
+    });
+    assert.equal(legacy.center, serverTrack.center);
+    assert.equal(legacy.left, serverTrack.left);
+    assert.equal(legacy.right, serverTrack.right);
+
+    // Lazy cache on setConfig injection & automatic clear on mapSize change
+    const eng2 = srv.createGameEngine();
+    const built2 = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3030)), 1600, 900);
+    assert.equal(built2.ok, true);
+    assert.equal(built2.track._trackMsgJson, undefined, 'Freshly built track has no cached JSON until sent');
+    eng2.setConfig({ trackData: built2.track });
+    const s2 = makeRawCaptureSocket(eng2);
+    s2.clientSend({ type: 'join', name: 'InjectedHost' });
+    const s2Idx = s2.inbox.findIndex(m => m.type === 'track');
+    assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
+    assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
+    s2.clientSend({ type: 'mapSize', mapSize: 'large' });
+    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    eng2.clearAllReconnectTimers();
+    eng2.clearAllUnjoinedTimers();
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+  }
+});
+
+// PROP-28 (perf): Pooled and in-place diffed leaderboard DOM rows with zero steady-state churn
+test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears fontWeight on rank swaps, handles count changes, and resets on transitions', () => {
+  const vm = require('vm');
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(lbBlockMatch, 'Pooled leaderboard block (leaderboardRowPool + resetLeaderboard + updateLeaderboard) must exist in index.html');
+
+  // Verify transition wiring in showScreen and handleServerMessage
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch && showScreenMatch[0].includes('resetLeaderboard()'), 'showScreen must call resetLeaderboard() when leaving race');
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(
+    handleMsgMatch[0],
+    /if \(msg\.phase === 'lobby'\) \{[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage lobby transition must call resetLeaderboard()'
+  );
+  assert.match(
+    handleMsgMatch[0],
+    /msg\.phase === 'countdown' && prevPhase !== 'countdown'[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage countdown/qualifying/lobby state transition must call resetLeaderboard()'
+  );
+
+  // Build instrumented lightweight DOM stub
+  const stats = {
+    createdElements: 0,
+    appendChildCalls: 0,
+    removeCalls: 0,
+    replaceChildrenCalls: 0,
+    textWrites: 0,
+    colorWrites: 0,
+    fontWeightWrites: 0
+  };
+
+  function makeNode(tag) {
+    let _text = '';
+    let _bg = '';
+    let _fw = '';
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      parentNode: null,
+      childNodes: [],
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { stats.colorWrites++; _bg = v; },
+        get fontWeight() { return _fw; },
+        set fontWeight(v) { stats.fontWeightWrites++; _fw = v; }
+      },
+      get textContent() { return _text; },
+      set textContent(v) { stats.textWrites++; _text = String(v); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...children) {
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      appendChild(c) {
+        stats.appendChildCalls++;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        return c;
+      },
+      remove() {
+        stats.removeCalls++;
+        if (node.parentNode) {
+          const idx = node.parentNode.childNodes.indexOf(node);
+          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
+          node.parentNode = null;
+        }
+      },
+      replaceChildren(...children) {
+        stats.replaceChildrenCalls++;
+        for (const old of node.childNodes) old.parentNode = null;
+        node.childNodes = [];
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      querySelector(sel) {
+        if (sel === 'ol.lb-list') {
+          return node.childNodes.find(c => c.tagName === 'OL' && c.className === 'lb-list') || null;
+        }
+        return null;
+      }
+    };
+    return node;
+  }
+
+  const lbListInitial = makeNode('ol');
+  lbListInitial.className = 'lb-list';
+  lbListInitial.setAttribute('role', 'list');
+  const leaderboardEl = makeNode('div');
+  leaderboardEl.append(lbListInitial);
+
+  const mkEl = (tag, cls, txt) => {
+    stats.createdElements++;
+    const e = makeNode(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const mkColorDot = (cls, color) => {
+    const dot = mkEl('span', cls);
+    dot.setAttribute('aria-hidden', 'true');
+    if (color) dot.style.backgroundColor = color;
+    return dot;
+  };
+
+  const sandbox = {
+    leaderboardEl,
+    mkEl,
+    mkColorDot,
+    myId: 1,
+    serverState: null
+  };
+
+  vm.runInNewContext(`
+    ${lbBlockMatch[0]}
+    this.updateLeaderboard = updateLeaderboard;
+    this.resetLeaderboard = resetLeaderboard;
+    this.getPoolLen = () => leaderboardRowPool.length;
+    this.getActiveCount = () => leaderboardActiveCount;
+  `, sandbox);
+
+  const makeCars = (n) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    rank: i + 1,
+    name: `Driver${i + 1}`,
+    color: `#11223${i}`,
+    lap: 1,
+    finished: false,
+    eliminated: false,
+    exploded: false
+  }));
+
+  // 1. Initial 8-car render allocates exactly 24 elements (8 * 3)
+  sandbox.serverState = { cars: makeCars(8) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, 24, 'Initial 8-car build must allocate exactly 24 elements');
+  assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
+  assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
+  assert.equal(lbListInitial.childNodes.length, 8);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty) · K1');
+
+  // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
+  const snapBefore = { ...stats };
+  for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
+  assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
+
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
+  const swapped = makeCars(8);
+  swapped[0].rank = 2; // Driver1 (myId) drops to P2
+  swapped[1].rank = 1; // Driver2 rises to P1
+  sandbox.serverState = { cars: swapped };
+  const beforeSwap = { ...stats };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, beforeSwap.createdElements, 'Rank swap must allocate 0 elements');
+  assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
+  assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
+  assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap must update text on only 2 rows');
+  assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
+  assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2 · K1');
+  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty) · K1');
+
+  // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
+  sandbox.serverState = { cars: makeCars(5) };
+  sandbox.updateLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 5, 'Shrinking to 5 cars must leave exactly 5 DOM rows');
+  assert.equal(sandbox.getActiveCount(), 5);
+  assert.equal(sandbox.getPoolLen(), 8, 'Pool retains detached rows for reuse');
+
+  const allocBeforeRegrow = stats.createdElements;
+  sandbox.serverState = { cars: makeCars(7) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeRegrow, 'Regrowing within pool capacity must allocate 0 elements');
+  assert.equal(lbListInitial.childNodes.length, 7);
+
+  // 5. Mid-race reconnect (myId changes) updates highlight in place with 0 allocations
+  const allocBeforeReconnect = stats.createdElements;
+  sandbox.myId = 3;
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeReconnect);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty) · K1');
+
+  // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
+  sandbox.resetLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 0);
+  assert.equal(sandbox.getActiveCount(), 0);
+  assert.equal(sandbox.getPoolLen(), 0);
 });
 
 // PROP-29: Replay cached finish/qualFinish payloads on reconnect & visibility-gated join status refresh
@@ -6804,6 +7469,245 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   assert.equal(sb.gasPointerIds.size, 0, 'Phase exit clears pointer holds');
 });
 
+// PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity
+test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity', async () => {
+  const OWNER_UUID = '11111111-1111-4111-8111-111111111111';
+  const OTHER_UUID = '22222222-2222-4222-8222-222222222222';
+  const OPAQUE_TOKEN = 'opaque-session-token-a';
+  const INVALID_OPAQUE_TOKEN = 'opaque-session-token-invalid';
+  const SIM_RTT_MS = 60;
+
+  const makeJwt = (payload, sig = 'valid-signature') => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.${Buffer.from(sig).toString('base64url')}`;
+  };
+
+  const VALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'good-sig');
+
+  const EXPIRED_OR_INVALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) - 60
+  }, 'bad-sig');
+
+  let nonUuidSubJwt = '';
+
+  const myTrackRow = {
+    id: '00000000-0000-4000-8000-000000000001',
+    owner_id: OWNER_UUID,
+    owner_name: 'OwnerA',
+    name: 'Private Monza',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 1420,
+    is_public: false,
+    created_at: '2026-01-02T00:00:00.000Z'
+  };
+  const publicTrackRow = {
+    id: '00000000-0000-4000-8000-000000000002',
+    owner_id: OTHER_UUID,
+    owner_name: 'OwnerB',
+    name: 'Public Monaco',
+    map_size: 'large',
+    biome: 'monaco',
+    length: 2100,
+    is_public: true,
+    created_at: '2026-01-03T00:00:00.000Z'
+  };
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let authCalls = 0;
+  let restCalls = [];
+  let returnNonArray = false;
+
+  const resetMetrics = () => {
+    inFlight = 0;
+    maxInFlight = 0;
+    authCalls = 0;
+    restCalls = [];
+  };
+
+  const mockSb = http.createServer((req, res) => {
+    inFlight += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    const apikey = req.headers.apikey || '';
+
+    setTimeout(() => {
+      inFlight -= 1;
+
+      if (u.pathname === '/auth/v1/user') {
+        authCalls += 1;
+        if (bearer === OPAQUE_TOKEN || bearer === nonUuidSubJwt) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: OWNER_UUID, email: 'racer@example.com', user_metadata: { name: 'OwnerA' } }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Invalid token' }));
+        return;
+      }
+
+      if (u.pathname === '/rest/v1/tracks') {
+        restCalls.push({
+          search: u.search,
+          select: u.searchParams.get('select'),
+          order: u.searchParams.get('order'),
+          limit: u.searchParams.get('limit'),
+          isPublic: u.searchParams.get('is_public'),
+          ownerId: u.searchParams.get('owner_id'),
+          bearer,
+          apikey
+        });
+
+        if (bearer === EXPIRED_OR_INVALID_JWT) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'JWT expired' }));
+          return;
+        }
+
+        if (returnNonArray) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ unexpected: true }));
+          return;
+        }
+
+        if (u.searchParams.get('is_public') === 'eq.true') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([publicTrackRow]));
+          return;
+        }
+        if (u.searchParams.get('owner_id') === `eq.${OWNER_UUID}`) {
+          if (bearer !== VALID_JWT && bearer !== OPAQUE_TOKEN && bearer !== nonUuidSubJwt) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: 'Unauthorized' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([myTrackRow]));
+          return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    }, SIM_RTT_MS);
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  nonUuidSubJwt = makeJwt({
+    sub: 'not-a-valid-uuid',
+    email: 'racer@example.com',
+    iss: `http://127.0.0.1:${sbPort}/auth/v1`,
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'non-uuid-sig');
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  try {
+    // Warm up Node fetch/undici client before timing measurements
+    const warmRes = await fetch(`${base}/api/config`);
+    assert.equal(warmRes.status, 200);
+
+    // 1. Authenticated Supabase JWT: 0 auth calls, 2 parallel PostgREST calls, 1-RTT latency
+    resetMetrics();
+    const t0Jwt = performance.now();
+    const jwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    const jwtMs = performance.now() - t0Jwt;
+    assert.equal(jwtRes.status, 200);
+    const jwtJson = await jwtRes.json();
+    assert.equal(authCalls, 0, 'Valid UUID-sub JWT must skip /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Authenticated JWT GET /api/tracks must issue 2 PostgREST queries');
+    assert.equal(maxInFlight, 2, 'publicTracks and myTracks must run concurrently for JWT');
+    assert.ok(jwtMs < SIM_RTT_MS * 1.85, `Expected 1-RTT parallel latency (< ${SIM_RTT_MS * 1.85}ms), got ${jwtMs.toFixed(1)}ms`);
+    for (const c of restCalls) {
+      assert.equal(c.apikey, 'anon-key');
+      assert.equal(c.bearer, VALID_JWT, 'PostgREST queries must forward bearer JWT for verification and RLS');
+      assert.equal(c.order, 'created_at.desc');
+      assert.equal(c.limit, '50');
+      assert.ok(!c.select.split(',').includes('points'));
+    }
+    assert.deepEqual(jwtJson, { myTracks: [myTrackRow], publicTracks: [publicTrackRow] });
+
+    // 2. Opaque token fallback: verifyUser then parallel publicTracks + myTracks -> 2-RTT latency and identical JSON parity
+    resetMetrics();
+    const t0Opaque = performance.now();
+    const opaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${OPAQUE_TOKEN}` } });
+    const opaqueMs = performance.now() - t0Opaque;
+    assert.equal(opaqueRes.status, 200);
+    const opaqueJson = await opaqueRes.json();
+    assert.equal(authCalls, 1, 'Opaque token must fall back to /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Opaque token must query both publicTracks and myTracks');
+    assert.equal(maxInFlight, 2, 'Opaque token fallback must run publicTracks and myTracks concurrently');
+    assert.ok(
+      opaqueMs >= SIM_RTT_MS * 1.7 && opaqueMs < SIM_RTT_MS * 2.85,
+      `Expected 2-RTT fallback latency (${SIM_RTT_MS * 1.7}..${SIM_RTT_MS * 2.85}ms), got ${opaqueMs.toFixed(1)}ms`
+    );
+    assert.deepEqual(opaqueJson, jwtJson, 'JWT and opaque token responses must be identical');
+
+    // 3. JWT with non-UUID sub falls back to verifyUser then parallel PostgREST queries
+    resetMetrics();
+    const nonUuidRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${nonUuidSubJwt}` } });
+    assert.equal(nonUuidRes.status, 200);
+    const nonUuidJson = await nonUuidRes.json();
+    assert.equal(authCalls, 1, 'Non-UUID JWT sub must fall back to verifyUser');
+    assert.equal(maxInFlight, 2, 'Non-UUID JWT sub fallback must run publicTracks and myTracks concurrently');
+    assert.deepEqual(nonUuidJson, jwtJson);
+
+    // 4. Invalid or expired JWT fails PostgREST verification with HTTP 401
+    resetMetrics();
+    const invalidJwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${EXPIRED_OR_INVALID_JWT}` } });
+    assert.equal(invalidJwtRes.status, 401, 'Expired/invalid JWT must propagate HTTP 401 from PostgREST');
+    assert.equal(authCalls, 0);
+
+    // 5. Invalid opaque token still returns 200 with publicTracks and empty myTracks
+    resetMetrics();
+    const invalidOpaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${INVALID_OPAQUE_TOKEN}` } });
+    assert.equal(invalidOpaqueRes.status, 200);
+    assert.deepEqual(await invalidOpaqueRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    // 6. Unauthenticated request runs only publicTracks and non-array responses normalize to []
+    resetMetrics();
+    const unauthRes = await fetch(`${base}/api/tracks`);
+    assert.equal(unauthRes.status, 200);
+    assert.equal(authCalls, 0);
+    assert.equal(restCalls.length, 1);
+    assert.equal(restCalls[0].isPublic, 'eq.true');
+    assert.equal(restCalls[0].bearer, 'anon-key');
+    assert.deepEqual(await unauthRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    returnNonArray = true;
+    const nonArrayRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    assert.equal(nonArrayRes.status, 200);
+    assert.deepEqual(await nonArrayRes.json(), { myTracks: [], publicTracks: [] });
+  } finally {
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
@@ -6836,13 +7740,97 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
-  assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
-  );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
 });
 
+// PROP-29 (mobile UX): Strip desktop controls, changelog banner, pixel dimensions, j. units, and Supabase setup jargon
+test('PROP-29 [mobile ux]: Lobby, draw editor, and race HUD strip desktop controls and engineering jargon', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  const bodyMatch = INDEX_HTML.match(/<body[\s\S]*?<script>/i);
+  assert.ok(bodyMatch, 'HTML body markup must exist');
+  const bodyMarkup = bodyMatch[0];
+
+  // 1. Removed desktop/developer DOM controls and changelog banner
+  for (const removedId of ['versionSubtitle', 'fpsToggleInput', 'wasdToggleHost', 'wasdToggleGuest']) {
+    assert.equal(INDEX_HTML.includes(`id="${removedId}"`), false, `#${removedId} must be removed from index.html`);
+  }
+
+  // 2. #hudDebug is gated by ?debug=1 and has no default FPS/stavů/s placeholder text
+  assert.ok(INDEX_HTML.includes("new URLSearchParams(window.location.search).get('debug') === '1'"), 'showFpsDebug must be gated on ?debug=1');
+  assert.equal(bodyMarkup.includes('FPS'), false, 'Default HTML markup must not contain FPS text');
+  assert.equal(bodyMarkup.includes('stavů/s'), false, 'Default HTML markup must not contain stavů/s text');
+
+  // 3. #gasPedal::after is removed
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after must be removed');
+
+  // 4. Map size buttons and #drawDimsLabel use friendly labels without pixel dimensions
+  assert.match(INDEX_HTML, /data-map-size="standard">Standardní<\/button>/);
+  assert.match(INDEX_HTML, /data-map-size="large">Velká<\/button>/);
+  assert.match(INDEX_HTML, /id="drawDimsLabel"[^>]*>Mapa: Standardní<\/div>/);
+  assert.equal(INDEX_HTML.includes('1600 × 900'), false, 'index.html must not expose 1600 × 900 pixel dimensions');
+  assert.equal(INDEX_HTML.includes('2400 × 1350'), false, 'index.html must not expose 2400 × 1350 pixel dimensions');
+
+  // 5. No abstract j. unit strings or raw Supabase env var instructions in index.html
+  assert.equal(/\bj\./.test(INDEX_HTML), false, 'index.html must not contain abstract j. unit strings');
+  assert.equal(INDEX_HTML.includes('SUPABASE_URL'), false, 'index.html must not expose SUPABASE_URL');
+  assert.equal(INDEX_HTML.includes('SUPABASE_ANON_KEY'), false, 'index.html must not expose SUPABASE_ANON_KEY');
+
+  // 6. #tabBtnTracks and #tabTracks default to hidden and auto-switch to #tabRace when authEnabled is false
+  assert.match(INDEX_HTML, /id="tabBtnTracks"[^>]*\bhidden\b/);
+  assert.match(INDEX_HTML, /id="tabTracks"[^>]*\bhidden\b/);
+  assert.ok(
+    INDEX_HTML.includes("if (target === 'tracks' && !appConfig.authEnabled) target = 'race';"),
+    'activateLobbyTab must redirect tracks tab to race when authEnabled is false'
+  );
+  assert.ok(
+    INDEX_HTML.includes("activateLobbyTab('race')"),
+    'updateAuthUI must switch away from #tabTracks to #tabRace when authEnabled resolves to false'
+  );
+});
+
+
+// PROP-29 (mobile ergonomics): Mirror steering and throttle controls with local persistence, safe-area insets, and mid-race pointer reset
+test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingHandLayoutV1 persistence, lobby/HUD sync, and floating wheel reset", () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. :root and landscape media query declare --wheel-right and --gas-left with vmin + safe-area insets
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), ":root must declare --wheel-right with vmin and safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(rootRule), ":root must declare --gas-left with vmin and safe-area-inset-left");
+
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --wheel-right with safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --gas-left with safe-area-inset-left");
+
+  // 2. #raceScreen.controls-swapped mirrors only lower touch controls
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringZone\s*\{[^}]*left:\s*auto;\s*right:\s*0;/.test(styleBlock), "Swapped mode must anchor #steeringZone to right: 0");
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringWheel\s*\{[^}]*left:\s*auto;\s*right:\s*var\(--wheel-right\);/.test(styleBlock), "Swapped mode must anchor #steeringWheel to right: var(--wheel-right)");
+  assert.ok(/#raceScreen\.controls-swapped\s+#gasPedal\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\);/.test(styleBlock), "Swapped mode must anchor #gasPedal to left: var(--gas-left)");
+  assert.ok(!/#raceScreen\.controls-swapped\s+(?:#minimapCanvas|#leaderboard|\.hud-top)/.test(styleBlock), "Swapped mode must not move top-screen HUD elements");
+
+  // 3. Host, guest, and HUD markup + focus-visible
+  assert.ok(INDEX_HTML.includes('id="guestHandLayoutTitle"') && INDEX_HTML.includes('id="hostHandLayoutTitle"'), "Both guest and host lobby sections must include handedness controls");
+  const handBtns = INDEX_HTML.match(/class="seg-btn hand-layout-btn"[^>]*data-hand-layout="(?:left|right)"/g) || [];
+  assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
+  assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
+  assert.ok(
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant: L<\/button>/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant: L"
+  );
+  assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
+
+  // 4. LocalStorage key, data-hand/controls-swapped sync, floating wheel right cleanup, and mid-race reset
+  assert.ok(INDEX_HTML.includes("const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';"), "Storage key must be f1DrivingHandLayoutV1");
+  const applyFn = INDEX_HTML.match(/function applyHandLayoutPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(applyFn, "applyHandLayoutPref must exist");
+  assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
+  assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
+  assert.ok(applyFn[0].includes("'Volant: P'") && applyFn[0].includes("'Volant: L'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
+
+  const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
+  const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+});

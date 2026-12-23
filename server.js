@@ -699,8 +699,32 @@ function createGameEngine(options) {
     if (openWsList.length > 0) broadcastRaw(JSON.stringify(msgObj));
   }
 
+  function sendRaw(ws, jsonStr) {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(jsonStr);
+  }
+
   function sendTo(ws, msgObj) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msgObj));
+  }
+
+  function getTrackMsgJson(track, reconnected = false) {
+    if (!track._trackMsgJson) {
+      const center = track.center;
+      const n = center.length;
+      const c = new Array(n * 2);
+      for (let i = 0; i < n; i++) {
+        c[i * 2] = center[i].x;
+        c[i * 2 + 1] = center[i].y;
+      }
+      track._trackMsgJson = JSON.stringify({ type: 'track', c, length: track.length });
+    }
+    if (reconnected) {
+      if (!track._trackReconnectMsgJson) {
+        track._trackReconnectMsgJson = `${track._trackMsgJson.slice(0, -1)},"reconnected":true}`;
+      }
+      return track._trackReconnectMsgJson;
+    }
+    return track._trackMsgJson;
   }
 
   function buildRaceMetaPayload() {
@@ -1384,7 +1408,7 @@ function createGameEngine(options) {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length, reconnected: true });
+        if (trackData) sendRaw(ws, getTrackMsgJson(trackData, true));
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
           sendTo(ws, buildRaceMetaPayload());
@@ -1423,7 +1447,7 @@ function createGameEngine(options) {
           type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color,
           carModel: joinedPlayer.carModel, name: joinedPlayer.name, sessionToken
         });
-        if (trackData) sendTo(ws, { type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
         broadcastLobby();
         return;
       }
@@ -1446,6 +1470,10 @@ function createGameEngine(options) {
         joinedPlayer = null;
         departing.ws = null;
         removeDisconnectedPlayer(departing);
+        clearUnjoinedTimer();
+        if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          ws.close(1000, 'Left');
+        }
         return;
       }
       if (!joinedPlayer.isHost) return;
@@ -1489,7 +1517,8 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
           return;
         }
-        broadcast({ type: 'track', center: trackData.center, left: trackData.left, right: trackData.right, length: trackData.length });
+        refreshOpenWs();
+        if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
       } else if (msg.type === 'start') {
         syncBots();
@@ -1571,6 +1600,8 @@ function normalizeSupabaseUser(id, email, userMetadata) {
   return { id, email: rawEmail, name };
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function decodeBase64UrlJson(segment) {
   try {
     const text = Buffer.from(segment, 'base64url').toString('utf8');
@@ -1580,6 +1611,18 @@ function decodeBase64UrlJson(segment) {
   } catch {
     return null;
   }
+}
+
+function decodeJwtSub(bearerToken) {
+  if (typeof bearerToken !== 'string' || !bearerToken || bearerToken.length > 16384) return null;
+  const parts = bearerToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+  if (!BASE64URL_RE.test(headerB64) || !BASE64URL_RE.test(payloadB64) || !BASE64URL_RE.test(sigB64)) return null;
+  const payload = decodeBase64UrlJson(payloadB64);
+  if (!payload || typeof payload.sub !== 'string') return null;
+  return UUID_RE.test(payload.sub) ? payload.sub : null;
 }
 
 function parseJwkKeyEntry(jwk) {
@@ -2289,12 +2332,28 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
 
       if (urlPath === '/api/tracks' && method === 'GET') {
-        const user = token ? await sb.verifyUser(token) : null;
-        const publicTracks = await sb.rest(`tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token: user ? token : undefined });
-        let myTracks = [];
-        if (user) {
-          myTracks = await sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token });
+        const publicTracksQuery = `tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`;
+        if (!token) {
+          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
+          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
         }
+        const jwtSub = decodeJwtSub(token);
+        if (jwtSub) {
+          const [publicTracks, myTracks] = await Promise.all([
+            sb.rest(publicTracksQuery, { token }),
+            sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
+          ]);
+          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        }
+        const user = await sb.verifyUser(token);
+        if (!user) {
+          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
+          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        }
+        const [publicTracks, myTracks] = await Promise.all([
+          sb.rest(publicTracksQuery, { token }),
+          sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
+        ]);
         return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
       }
 
@@ -2309,7 +2368,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
         if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
         const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
-        const inserted = await sb.rest('tracks', {
+        const inserted = await sb.rest(`tracks?select=${TRACK_META_SELECT}`, {
           method: 'POST',
           token,
           prefer: 'return=representation',
@@ -2350,7 +2409,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
-          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
+          const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
