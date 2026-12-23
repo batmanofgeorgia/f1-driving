@@ -12,8 +12,8 @@
     html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: #0b0f19; color: #f9fafb; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     main { width: 100%; height: 100%; height: 100dvh; position: relative; }
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .draw-zoom-btn, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .draw-zoom-btn { touch-action: manipulation; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .race-menu-pill, .draw-zoom-btn, .draw-pan-btn, #drawCanvas, #raceCanvas, #steeringZone, #gasPedal { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+    .btn, .tab-btn, .seg-btn, .car-card, .hud-sound-btn, .hud-exit-btn, .race-menu-pill, .draw-zoom-btn, .draw-pan-btn { touch-action: manipulation; }
     :root {
       --wheel-size: clamp(96px, 32vmin, 148px);
       --wheel-left: calc(clamp(10px, 3.5vmin, 44px) + env(safe-area-inset-left, 0px));
@@ -40,7 +40,8 @@
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
     #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
-    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+    .portrait-bottom-action { margin-top: 10px; }
+    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(210px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen > .card { margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
@@ -63,7 +64,7 @@
     .btn-google { background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); color: #0f172a; border-color: #cbd5e1; margin-bottom: 8px; }
     .btn-sm { min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 12px; font-size: 13px; width: auto; }
     .auth-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 8px 11px; margin-bottom: 10px; font-size: 13px; }
-    .lobby-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin: 10px 0; background: #090d16; padding: 4px; border-radius: 10px; border: 1px solid #334155; }
+    .lobby-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; margin: 0; background: #090d16; padding: 4px; border-radius: 10px; border: 1px solid #334155; }
     .tab-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); padding: 10px 8px 7px; font-size: 13.5px; font-weight: 500; border-radius: 7px; border: none; border-bottom: 3px solid transparent; background: transparent; color: #94a3b8; cursor: pointer; }
     .tab-btn.active { background: linear-gradient(180deg, #334155, #1e293b); color: #f5c518; font-weight: 800; border-bottom: 3px solid #f5c518; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); }
     .tab-pane { display: none; flex-direction: column; gap: 10px; }
@@ -93,12 +94,21 @@
     .seg-btn.bot-count-btn.selected { padding: 6.5px 0.5px; }
     .seg-btn.bot-count-btn.selected::before { content: "✓"; content: "✓" / ""; }
     .seg-btn:disabled { opacity: 0.55; cursor: default; }
+    .solo-settings-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; background: rgba(245, 197, 24, 0.11); border: 1px solid rgba(245, 197, 24, 0.52); border-radius: 10px; padding: 8px 10px; }
+    .solo-settings-text { font-size: 11.5px; line-height: 1.35; color: #fef3c7; font-weight: 500; }
+    .solo-add-bot-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-height: var(--touch-min); min-width: var(--touch-min); padding: 0 12px; border-radius: 999px; border: 1.5px solid #f5c518; background: rgba(245, 197, 24, 0.14); color: #fde047; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: background-color 0.15s; }
+    .solo-add-bot-btn:hover { background: rgba(245, 197, 24, 0.24); }
+    .mode-rule-caption { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #cbd5e1; }
+    .qual-solo-note { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #fbbf24; }
     .track-preview-box { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
-    .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 7px; }
-    .invite-status { margin-top: 6px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
-    .invite-status:empty { margin-top: 0; }
+    .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 0; }
+    .invite-status { margin-top: 2px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
+    .invite-status:empty { display: none; margin-top: 0; }
+    .lobby-bottom-dock { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 12px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
+    #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
+    .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
     .track-list { list-style: none; margin: 0; padding: 0; }
     .track-row { display: flex; align-items: center; gap: 6px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
     .track-row-info { flex: 1; min-width: 0; }
@@ -122,7 +132,8 @@
     .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 8px; }
     .draw-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
     .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
-    .preset-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .draw-bottom-toolbar { display: flex; align-items: stretch; gap: 6px; }
+    .preset-row { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
     .preset-track-btn { min-height: 44px; }
     .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(71, 85, 105, 0.85); border-radius: 10px; padding: 4px 4px 4px 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
     .orientation-hint-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -132,7 +143,7 @@
     .orientation-hint-close:hover { color: #ffffff; }
     .draw-canvas-wrap { position: relative; flex: 1; min-height: 220px; display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
     .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: flex-start; justify-content: flex-start; gap: 6px; pointer-events: none; }
-    .draw-status-pill { pointer-events: auto; display: inline-flex; align-items: flex-start; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 32px; padding: 8px 11px; border-radius: 14px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: normal; overflow-wrap: anywhere; }
+    .draw-status-pill { pointer-events: none; display: inline-flex; align-items: flex-start; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; min-height: 32px; padding: 8px 11px; border-radius: 14px; font-size: 11.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); white-space: normal; overflow-wrap: anywhere; }
     .draw-status-pill .status-dot { width: 7px; height: 7px; margin-top: 3.5px; border-radius: 50%; flex-shrink: 0; }
     #drawStatusText { min-width: 0; overflow-wrap: anywhere; }
     .draw-status-pill.is-valid { background: rgba(6, 78, 59, 0.92); border: 1px solid rgba(52, 211, 153, 0.6); color: #6ee7b7; }
@@ -149,6 +160,15 @@
     .draw-zoom-btn:disabled { background: #273142; border-color: #354156; color: rgba(148, 163, 184, 0.65); box-shadow: none; cursor: not-allowed; opacity: 0.72; }
     .draw-mode-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.8); color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.15); }
     .draw-mode-btn[aria-pressed="true"]:hover:not(:disabled) { background: rgba(16, 185, 129, 0.24); border-color: #34d399; }
+    .draw-pan-pad { position: absolute; right: 10px; bottom: 10px; z-index: 10; display: grid; grid-template-columns: repeat(3, var(--touch-min)); grid-template-rows: repeat(3, var(--touch-min)); gap: 4px; pointer-events: none; }
+    .draw-pan-pad[hidden] { display: none; }
+    .draw-pan-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border-radius: 12px; background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.5); color: #f8fafc; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; }
+    .draw-pan-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.96); border-color: #cbd5e1; }
+    .draw-pan-btn:disabled { opacity: 0.5; cursor: default; }
+    #panUpBtn { grid-column: 2; grid-row: 1; }
+    #panLeftBtn { grid-column: 1; grid-row: 2; }
+    #panRightBtn { grid-column: 3; grid-row: 2; }
+    #panDownBtn { grid-column: 2; grid-row: 3; }
     #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
     #drawCanvas.is-pan-mode { cursor: grab; }
     #drawCanvas.is-pan-mode.is-panning { cursor: grabbing; }
@@ -161,7 +181,7 @@
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
     .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(168px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
-    .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
+    .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
@@ -173,6 +193,14 @@
     .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: var(--radius-hud-sm); font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
+    .race-quick-menu { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
+    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); backdrop-filter: blur(4px); white-space: nowrap; }
+    .race-menu-pill:hover { background: rgba(30, 41, 59, 0.94); border-color: #f5c518; }
+    .race-menu-pill[aria-expanded="true"] { background: #1e293b; border-color: #f5c518; color: #facc15; }
+    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); backdrop-filter: blur(6px); pointer-events: auto; }
+    .race-menu-popover[hidden] { display: none; }
+    .race-menu-popover .hud-sound-btn,
+    .race-menu-popover .hud-exit-btn { width: 100%; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -181,6 +209,8 @@
     .tab-btn:focus-visible,
     .car-card:focus-visible,
     .seg-btn:focus-visible,
+    .solo-add-bot-btn:focus-visible,
+    #addOneBotBtn:focus-visible,
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
@@ -189,12 +219,14 @@
     #resetZoomBtn:focus-visible,
     #zoomInBtn:focus-visible,
     #drawPanModeBtn:focus-visible,
+    .draw-pan-btn:focus-visible,
     #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
     #hapticsToggleBtn:focus-visible,
     #handLayoutBtn:focus-visible,
     .hud-exit-btn:focus-visible,
     #hudExitBtn:focus-visible,
+    #raceMenuBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -270,6 +302,14 @@
     .result-laps { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.14); font-size: 11.5px; color: #94a3b8; }
     .result-lap-chip { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 6px; background: #141b2b; border: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .result-lap-chip.is-best { color: #f8fafc; border-color: rgba(255, 185, 95, 0.45); }
+    @media (max-width: 600px) and (orientation: portrait) {
+      #joinScreen.active, #finishScreen.active { padding-bottom: 0; }
+      #joinScreen > .card, #finishScreen > .card { margin: 0; min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
+      #lobbyScreen > .card { min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
+      #lobbyScreen > .card > .lobby-bottom-dock { margin-top: auto; }
+      .portrait-bottom-action { margin-top: auto; position: sticky; bottom: 0; background: #0f172a; margin-left: -18px; margin-right: -18px; margin-bottom: -18px; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; z-index: 5; }
+      .race-menu-popover { bottom: calc(var(--gas-h) + 10px); }
+    }
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
@@ -302,8 +342,13 @@
         --gas-right: calc(clamp(10px, 2.5vmin, 18px) + env(safe-area-inset-right, 0px));
         --gas-bottom: calc(clamp(8px, 2.5vmin, 14px) + env(safe-area-inset-bottom, 0px));
       }
-      .hud-top { top: calc(6px + env(safe-area-inset-top, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); gap: 3px; }
+      .lobby-bottom-dock { position: static; }
+      .hud-top { top: calc(6px + env(safe-area-inset-top, 0px)); right: calc(154px + env(safe-area-inset-right, 0px)); gap: 3px; }
       .hud-bar { padding: 4px 8px; font-size: 11.5px; gap: 6px; }
+      .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .race-menu-popover { flex-direction: row; min-width: 0; }
+      .race-menu-popover .hud-sound-btn,
+      .race-menu-popover .hud-exit-btn { width: auto; white-space: nowrap; }
       #minimapCanvas { top: calc(6px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 112px; height: 63px; }
       #leaderboard { top: calc(74px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 138px; padding: 4px 6px; font-size: 10px; line-height: 1.2; }
       #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
@@ -347,6 +392,7 @@
       input[type="text"]:focus-visible,
       .btn:focus-visible,
       .draw-zoom-btn:focus-visible,
+      .draw-pan-btn:focus-visible,
       #inviteBtn:focus-visible,
       #qrBtn:focus-visible,
       #qrModal button:focus-visible,
@@ -354,14 +400,22 @@
       .tab-btn:focus-visible,
       .car-card:focus-visible,
       .seg-btn:focus-visible,
+      .solo-add-bot-btn:focus-visible,
+      #addOneBotBtn:focus-visible,
       .checkbox-row input:focus-visible,
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
+      #resetZoomBtn:focus-visible,
+      #dismissHintBtn:focus-visible,
       #autoGasBtn:focus-visible,
+      #raceMenuBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
+      .race-menu-pill { background: ButtonFace; color: ButtonText; border: 2px solid ButtonText; }
+      .race-menu-pill[aria-expanded="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
+      .race-menu-popover { background: Canvas; border: 2px solid CanvasText; }
     }
   </style>
 </head>
@@ -386,7 +440,9 @@
       <button id="googleLoginBtn" type="button" class="btn btn-google" style="display:none;">Přihlásit se přes Google (ukládání tratí)</button>
       <label for="playerNameInput">Tvé jméno (max. 20 znaků):</label>
       <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="off">
-      <button id="joinBtn" class="btn">Připojit se do lobby</button>
+      <div class="portrait-bottom-action">
+        <button id="joinBtn" class="btn">Připojit se do lobby</button>
+      </div>
     </div>
   </section>
 
@@ -395,24 +451,12 @@
       <h1>F1 Driving</h1>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
-
-      <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
-        <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
-        <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
-        <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
-      </div>
-
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
         <div>
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
           <ul id="playersList" class="players-list" role="list"></ul>
-          <div class="invite-row">
-            <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
-            <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
-          </div>
-          <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
@@ -455,6 +499,10 @@
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
       <div id="tabSettings" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnSettings">
+        <div id="soloSettingsBanner" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Sólo režim: bez botů jedeš jen Časovku. Vyřazování, Výbuch a Kvalifikace vyžadují alespoň 2 auta.</p>
+          <button id="addOneBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        </div>
         <div>
           <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
           <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
@@ -484,6 +532,7 @@
             <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="elimination">Vyřazování</button>
             <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="explosion">Výbuch</button>
           </div>
+          <p id="modeRuleCaption" class="mode-rule-caption">Časovka: 3 kola na nejlepší celkový čas.</p>
         </div>
         <div>
           <h2 class="section-title" id="speedTitle">Rychlost formulí</h2>
@@ -522,6 +571,7 @@
             <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="false">Rovnou závod</button>
             <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="true">Kvalifikace (1 kolo)</button>
           </div>
+          <p id="qualSoloNote" class="qual-solo-note" style="display:none;">Dostupné při 2 a více autech na roštu.</p>
         </div>
         <div>
           <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
@@ -570,10 +620,22 @@
         </div>
       </div>
 
-      <footer id="hostLobbyControls" class="sticky-footer">
-        <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>
-        <button id="startRaceBtn" class="btn btn-green" disabled>Start závodu</button>
-      </footer>
+      <div class="lobby-bottom-dock">
+        <div class="invite-row">
+          <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
+          <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
+        </div>
+        <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
+        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
+          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
+          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
+          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
+        </div>
+        <footer id="hostLobbyControls" class="sticky-footer">
+          <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>
+          <button id="startRaceBtn" class="btn btn-green" disabled>Start závodu</button>
+        </footer>
+      </div>
     </div>
   </section>
 
@@ -584,12 +646,6 @@
         <div id="drawDimsLabel" style="font-size:12px; color:#94a3b8;">Mapa: Standardní</div>
       </header>
       <div id="drawError" class="error-banner"></div>
-      <div class="preset-row">
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
-        <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
-      </div>
       <div id="orientationHint" class="orientation-hint" role="note">
         <div class="orientation-hint-main">
           <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
@@ -609,6 +665,12 @@
             <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
           </div>
         </div>
+        <div id="drawPanPad" class="draw-pan-pad" role="group" aria-label="Posun plochy" hidden>
+          <button id="panUpBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu nahoru" disabled>↑</button>
+          <button id="panLeftBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vlevo" disabled>←</button>
+          <button id="panRightBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vpravo" disabled>→</button>
+          <button id="panDownBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu dolů" disabled>↓</button>
+        </div>
         <canvas id="drawCanvas" width="1600" height="900"></canvas>
       </div>
       <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
@@ -616,6 +678,14 @@
         <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
         <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
         <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
+      </div>
+      <div class="draw-bottom-toolbar">
+        <div class="preset-row">
+          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" style="width:100%;">Monza</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" style="width:100%;">Monako</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
+        </div>
       </div>
       <div class="draw-controls">
         <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
@@ -641,17 +711,12 @@
           <span id="hudSpeed">0 km/h</span>
           <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
         </span>
-        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
-        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Haptika: ZAP</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Přepnout stranu volantu">Volant: L</button>
-        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <div class="hud-alerts">
         <div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"></div>
         <div id="hudWrongWay" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">ŠPATNÝ SMĚR</div>
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
-        <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať: 0.0 s</div>
+        <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
         <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
         <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
         <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
@@ -694,6 +759,16 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
+    <div id="raceQuickMenu" class="race-quick-menu">
+      <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
+        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
+        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Haptika: ZAP</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
+        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
+      </div>
+      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
+    </div>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
   </section>
 
@@ -703,8 +778,10 @@
       <div class="finish-checkered-divider" aria-hidden="true"></div>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
-      <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
-      <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+      <div class="portrait-bottom-action">
+        <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
+        <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+      </div>
     </div>
   </section>
   </main>
@@ -817,6 +894,12 @@
         for (const p of manifest.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
       }
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
+      const MODE_RULE_CAPTIONS = {
+        time: 'Časovka: 3 kola na nejlepší celkový čas.',
+        elimination: 'Vyřazování: po každém kole vypadávají poslední auta, dokud nezůstane vítěz.',
+        explosion: 'Výbuch: při srážce dvou aut vybouchne to, které bylo v aktuálním kole déle mimo trať.'
+      };
+      const SOLO_MODE_RULE_CAPTION = 'Časovka: 3 kola na nejlepší celkový čas (Vyřazování a Výbuch odemkneš přidáním botů).';
       const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
       const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
       const BIOME_NAMES = { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' };
@@ -858,6 +941,7 @@
           closeQrModal(false);
         }
         if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
+        if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name === 'join' || name === 'lobby' || name === 'finish') {
           serverState = null;
         }
@@ -1112,6 +1196,8 @@
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
+      const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
+      let raceMenuOpen = false;
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -1129,7 +1215,7 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudWrongWay', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -1521,7 +1607,9 @@
           setPressedState(b, b.dataset.handLayout === handLayout);
         });
         if (handLayoutBtn) {
-          handLayoutBtn.textContent = isRight ? 'Volant: P' : 'Volant: L';
+          const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+          handLayoutBtn.textContent = handLabel;
+          handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
           handLayoutBtn.setAttribute('aria-pressed', String(isRight));
         }
         if (resetSteering && typeof resetSteeringInput === 'function') {
@@ -2364,6 +2452,35 @@
       function updateRainSound(weather, active) {
         if (audioCtx && rainGain) rainGain.gain.setTargetAtTime(soundOn && active && weather === 'rain' ? 0.10 : 0, audioCtx.currentTime, 0.3);
       }
+      function closeRaceMenu(restoreFocus = false) {
+        if (!raceMenuOpen && raceMenuPopover && raceMenuPopover.hidden) return;
+        raceMenuOpen = false;
+        if (raceMenuPopover) raceMenuPopover.hidden = true;
+        if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'false');
+        resetHudExitConfirm();
+        if (restoreFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) raceMenuBtn.focus();
+      }
+      function openRaceMenu() {
+        raceMenuOpen = true;
+        if (raceMenuPopover) raceMenuPopover.hidden = false;
+        if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'true');
+      }
+      if (raceQuickMenu) {
+        raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      if (raceMenuBtn) {
+        raceMenuBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (raceMenuOpen) closeRaceMenu(false);
+          else openRaceMenu();
+          if (e.detail > 0) raceMenuBtn.blur();
+        });
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (!raceMenuOpen) return;
+        if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
+      });
+
       soundToggleBtn.addEventListener('click', () => {
         soundOn = !soundOn;
         const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
@@ -2960,14 +3077,18 @@
         }
 
         const pills = $('summaryPills');
-        pills.replaceChildren(
+        const summaryPillEls = [
           mkEl('span', 'pill', MODE_NAMES[lobbyState.mode] || 'Časovka'),
           mkEl('span', 'pill', SPEED_NAMES[lobbyState.speed] || 'Normální'),
           mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
           mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
           mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
           mkEl('span', 'pill', `${currentBotCount} botů`)
-        );
+        ];
+        if (lobbyState.qualifying && list.length >= 2) {
+          summaryPillEls.push(mkEl('span', 'pill', 'Kvalifikace (1 kolo)'));
+        }
+        pills.replaceChildren(...summaryPillEls);
 
         document.querySelectorAll('.host-only').forEach(el => {
           if (!el.classList.contains('tab-pane')) {
@@ -2998,8 +3119,19 @@
         }
         trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena (${Math.round(trackData.length)} m)` : 'nenakreslena';
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
+        if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const soloSettingsBannerEl = $('soloSettingsBanner');
+        if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const qualSoloNoteEl = $('qualSoloNote');
+        if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const modeRuleCaptionEl = $('modeRuleCaption');
+        if (modeRuleCaptionEl) {
+          modeRuleCaptionEl.textContent = isSingleCar
+            ? SOLO_MODE_RULE_CAPTION
+            : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
+        }
         syncLobbyNoticeAnnouncements();
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
@@ -3017,6 +3149,8 @@
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
       bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
+      const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
@@ -3100,11 +3234,17 @@
 
       const undoTrackBtn = $('undoTrackBtn');
       const clearTrackBtn = $('clearTrackBtn');
+      const cancelDrawBtn = $('cancelDrawBtn');
       const saveTrackBtn = $('saveTrackBtn');
       const zoomOutBtn = $('zoomOutBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const zoomInBtn = $('zoomInBtn');
       const drawPanModeBtn = $('drawPanModeBtn');
+      const drawPanPad = $('drawPanPad');
+      const panUpBtn = $('panUpBtn');
+      const panDownBtn = $('panDownBtn');
+      const panLeftBtn = $('panLeftBtn');
+      const panRightBtn = $('panRightBtn');
       const drawStatusPill = $('drawStatusPill');
       const drawStatusText = $('drawStatusText');
       const orientationHint = $('orientationHint');
@@ -3112,19 +3252,20 @@
 
       if (dismissHintBtn && orientationHint) {
         dismissHintBtn.addEventListener('click', () => {
-          const shouldRestoreFocus = orientationHint.contains(document.activeElement);
+          if (document.activeElement && orientationHint.contains(document.activeElement)) {
+            let nextFocus = [resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn]
+              .find((el) => isElementFocusable(el));
+            if (!nextFocus) {
+              const fallback = SCREEN_FOCUS_TARGETS.draw();
+              if (isElementFocusable(fallback)) nextFocus = fallback;
+            }
+            if (nextFocus) nextFocus.focus();
+          }
           orientationHint.classList.add('dismissed');
+          announceStatus('Nápověda k orientaci zavřena', 'polite', { key: 'orientationHint', repeat: true });
           if (screens.draw.classList.contains('active')) {
             resizeDrawCanvas();
             renderDrawCanvas();
-          }
-          if (shouldRestoreFocus) {
-            const nextFocusTarget = [resetZoomBtn, undoTrackBtn, clearTrackBtn, $('cancelDrawBtn')]
-              .find(el => el && !el.disabled)
-              || screens.draw.querySelector('.preset-track-btn:not(:disabled)');
-            if (nextFocusTarget && typeof nextFocusTarget.focus === 'function') {
-              nextFocusTarget.focus({ preventScroll: true });
-            }
           }
         });
       }
@@ -3197,23 +3338,35 @@
 
       function updateZoomPillUI() {
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
+        const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
           resetZoomBtn.disabled = !zoomed;
           resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
         }
-        if (zoomOutBtn) {
-          zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
-        }
-        if (zoomInBtn) {
-          zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
-        }
+        if (zoomOutBtn) zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+        if (zoomInBtn) zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
           drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
           drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
           drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+        }
+        if (drawPanPad) {
+          const panFocusHeld = !canPan && drawPanPad.contains(document.activeElement);
+          if (panFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
+            zoomInBtn.focus();
+          }
+          drawPanPad.hidden = !canPan;
+        }
+        for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+          if (btn) btn.disabled = !canPan;
+        }
+        if (drawCanvas) {
+          drawCanvas.dataset.zoom = drawZoom.toFixed(2);
+          drawCanvas.dataset.panX = drawPanX.toFixed(1);
+          drawCanvas.dataset.panY = drawPanY.toFixed(1);
         }
       }
 
@@ -3235,7 +3388,17 @@
           if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
         }
         updateZoomPillUI();
-        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+        if (shouldRender && screens.draw && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function panDrawBy(dx, dy) {
+        if (drawZoom <= 1.01) return;
+        const { viewW, viewH } = getDrawViewportMetrics();
+        drawPanX -= dx * viewW * 0.2;
+        drawPanY -= dy * viewH * 0.2;
+        clampDrawPan();
+        updateZoomPillUI();
+        if (screens.draw && screens.draw.classList.contains('active')) renderDrawCanvas();
       }
 
       function resetDrawZoom(shouldRender = true) {
@@ -3581,6 +3744,39 @@
           setDrawInteractionMode('pan', true);
         });
       }
+      if (panUpBtn) {
+        panUpBtn.addEventListener('click', () => panDrawBy(0, -1));
+      }
+      if (panDownBtn) {
+        panDownBtn.addEventListener('click', () => panDrawBy(0, 1));
+      }
+      if (panLeftBtn) {
+        panLeftBtn.addEventListener('click', () => panDrawBy(-1, 0));
+      }
+      if (panRightBtn) {
+        panRightBtn.addEventListener('click', () => panDrawBy(1, 0));
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (!screens.draw || !screens.draw.classList.contains('active')) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          stepDrawZoom(DRAW_ZOOM_STEP, true);
+        } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          stepDrawZoom(-DRAW_ZOOM_STEP, true);
+        } else if (e.key === '0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          resetDrawZoom(true);
+        } else if (drawZoom > 1.01) {
+          if (e.key === 'ArrowUp') { e.preventDefault(); panDrawBy(0, -1); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); panDrawBy(0, 1); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); panDrawBy(-1, 0); }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); panDrawBy(1, 0); }
+        }
+      });
 
       function beginPinchZoom() {
         const pts = Array.from(drawActivePointers.values());
@@ -4493,9 +4689,14 @@
 
       window.addEventListener('keydown', (e) => {
         if (!screens.race.classList.contains('active')) return;
+        if (e.key === 'Escape' && raceMenuOpen) {
+          e.preventDefault();
+          closeRaceMenu(true);
+          return;
+        }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn) && (e.code === 'Space' || e.key === ' ')) return;
+        if ((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn || document.activeElement === raceMenuBtn || document.activeElement === hudExitBtn) && (e.code === 'Space' || e.key === ' ')) return;
         const action = getDrivingAction(e);
         if (!action) return;
         e.preventDefault();
@@ -4506,7 +4707,7 @@
       window.addEventListener('keyup', (e) => {
         const action = getDrivingAction(e);
         if (!action) return;
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn) && (e.code === 'Space' || e.key === ' '))) {
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !((document.activeElement === soundToggleBtn || document.activeElement === autoGasBtn || document.activeElement === hapticsToggleBtn || document.activeElement === handLayoutBtn || document.activeElement === raceMenuBtn || document.activeElement === hudExitBtn) && (e.code === 'Space' || e.key === ' '))) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
@@ -4693,11 +4894,12 @@
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
-        hudPos.textContent = cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`;
+        hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
         const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
         const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+        announceStatus(showWrongWay ? 'ŠPATNÝ SMĚR' : '', 'assertive', { key: 'hudWrongWay' });
         const hudQualEl = $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
         hudQualEl.style.display = showQual ? 'block' : 'none';
@@ -4714,7 +4916,7 @@
 
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
-        if (showOffLap) hudOffLap.textContent = `Mimo trať: ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+        if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 
         const isOffNow = Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff) { triggerTactileFeedback('offTrack', { now: hudNow }); }
