@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
@@ -360,6 +361,7 @@ async function checkFocusInsideContainer(page, stateName, checkName, containerSe
 
 test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
   let app;
+  let mockSb;
   let baseUrl;
   let baseline;
   const report = {
@@ -382,7 +384,19 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
 
   test.beforeAll(async () => {
     baseline = loadBaseline();
-    app = createAppServer();
+    mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
     await new Promise((resolve, reject) => {
       app.server.once('error', reject);
       app.server.listen(0, '127.0.0.1', () => resolve());
@@ -407,6 +421,11 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       }
       await app.close();
       app = null;
+    }
+    if (mockSb) {
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+      mockSb = null;
     }
   });
 
