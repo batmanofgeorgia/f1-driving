@@ -2611,11 +2611,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the visual-only display:none banners/HUD/lobby notice containers carry duplicate live-region roles
+  // 2. None of the 15 visual-only display:none banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
     'hudReconnect', 'startLights', 'countdownBanner',
+    'qualNote', 'finishGuestWait',
     'soloNote', 'guestLobbyNotice'
   ];
   for (const id of visualOnlyIds) {
@@ -2624,6 +2625,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
     assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
   }
+  assert.ok(
+    /<button\s+[^>]*id="backToLobbyBtn"[^>]*type="button"|<button\s+[^>]*type="button"[^>]*id="backToLobbyBtn"/.test(INDEX_HTML),
+    '#backToLobbyBtn must declare explicit type="button"'
+  );
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
       new RegExp(`<div\\s+id="${id}"[^>]*aria-live="off"`).test(INDEX_HTML),
@@ -2711,6 +2716,84 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(statusText, '');
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
+
+  // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
+  assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?finishGuestWait\.style\.display = isHost \? 'none' : 'block';\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'updateLobbyUI must call syncFinishStatusAnnouncement() after toggling #finishGuestWait');
+  const finishExitShowScreen = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(finishExitShowScreen, 'showScreen must exist');
+  assert.match(finishExitShowScreen[0], /if \(name !== 'finish'\)[\s\S]*?announceStatus\('',\s*'polite',\s*\{\s*key:\s*'finishStatus'\s*\}\)/, 'showScreen must clear finishStatus key when leaving finish screen');
+
+  const syncFinishMatch = INDEX_HTML.match(/function syncFinishStatusAnnouncement\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(syncFinishMatch, 'syncFinishStatusAnnouncement helper must exist');
+
+  const qualNoteText = 'Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…';
+  const guestWaitText = 'Čeká se na hostitele pro návrat do lobby…';
+  let finishActiveFlag = false;
+  const finishSandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { finish: { classList: { contains: (cls) => cls === 'active' && finishActiveFlag } } },
+    qualNoteEl: { style: { display: 'none' }, textContent: qualNoteText },
+    finishGuestWait: { style: { display: 'none' }, textContent: guestWaitText },
+    isHost: false
+  };
+  finishSandbox.$ = (id) => (id === 'qualNote' ? finishSandbox.qualNoteEl : null);
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${syncFinishMatch[0]}\nthis.announceStatus = announceStatus; this.syncFinishStatusAnnouncement = syncFinishStatusAnnouncement;`,
+    finishSandbox
+  );
+
+  // Inactive finish screen does not announce even when #finishGuestWait is display:block
+  const writesBeforeFinish = statusWrites.length;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish);
+
+  // Qualifying finish for guest: both #qualNote and #finishGuestWait are visible -> announces #qualNote only without clobbering
+  finishActiveFlag = true;
+  finishSandbox.qualNoteEl.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, qualNoteText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+  // Repeated updateLobbyUI while on qualifying finish deduplicates
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+
+  // Main race finish for guest: #qualNote hidden, #finishGuestWait visible -> announces guest wait politely
+  finishSandbox.qualNoteEl.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, guestWaitText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+  // Repeated lobby updates while guest waits on finish screen do not re-announce
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Host handoff while on finish screen hides #finishGuestWait and clears key without spurious speech
+  finishSandbox.isHost = true;
+  finishSandbox.finishGuestWait.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Leaving finish screen clears finishStatus key; consecutive race with identical notice re-announces via clear + RAF
+  finishSandbox.isHost = false;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
+  const writesBeforeLeave = statusWrites.length;
+  finishActiveFlag = false;
+  assert.equal(finishSandbox.announceStatus('', 'polite', { key: 'finishStatus' }), false);
+  assert.equal(statusWrites.length, writesBeforeLeave);
+  finishActiveFlag = true;
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
 
   // 2c. Lobby notices (#guestLobbyNotice, #soloNote) route through announceStatus and #tabRace syncs tabpanel role with isHost
   assert.match(INDEX_HTML, /function showScreen\([\s\S]*?syncLobbyNoticeAnnouncements\(name === 'lobby'\)/, 'showScreen must sync lobby notice announcements when entering or leaving lobby');
