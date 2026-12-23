@@ -3009,11 +3009,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the 15 visual-only display:none banners/HUD/finish/lobby notice containers carry duplicate live-region roles
+  // 2. None of the 19 visual-only display:none/hidden banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
     'hudReconnect', 'startLights', 'countdownBanner',
+    'hudWrongWay', 'hudLapToast', 'reconnectBanner', 'lobbyStatusPill',
     'qualNote', 'finishGuestWait',
     'soloNote', 'guestLobbyNotice'
   ];
@@ -3022,6 +3023,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     assert.ok(tagMatch, `#${id} container must exist`);
     assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
     assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
+  }
+  // Static guard: no hidden-toggled element (display:none or hidden attr) may declare a local live-region role or active aria-live
+  const bodyMarkup = INDEX_HTML.match(/<body>([\s\S]*?)<script>/i)[1];
+  const hiddenToggledTags = bodyMarkup.match(/<[a-z][^>]*(?:style="[^"]*display\s*:\s*none[^"]*"|\bhidden\b)[^>]*>/gi) || [];
+  for (const tag of hiddenToggledTags) {
+    assert.ok(!/\brole="(alert|status)"/.test(tag), `Hidden-toggled element must not declare local role="alert" or role="status": ${tag}`);
+    assert.ok(!/\baria-live="(polite|assertive)"/.test(tag), `Hidden-toggled element must not declare local aria-live="polite|assertive": ${tag}`);
   }
   assert.ok(
     /<button\s+[^>]*id="backToLobbyBtn"[^>]*type="button"|<button\s+[^>]*type="button"[^>]*id="backToLobbyBtn"/.test(INDEX_HTML),
@@ -3038,12 +3046,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     'updateHUD must update #startLights accessible text on each light step'
   );
 
-  // 2b. All 11 status flows route through announceStatus and transition deduplication works in a vm sandbox
+  // 2b. All status flows route through announceStatus and transition deduplication works in a vm sandbox
   assert.match(INDEX_HTML, /function showBannerError[\s\S]*?announceStatus\(msg,\s*'assertive',\s*\{\s*repeat:\s*true\s*\}\)/, 'showBannerError must announce assertively with repeat: true');
   assert.match(INDEX_HTML, /function showLobbyInfo[\s\S]*?announceStatus\(msg,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLobbyInfo must announce politely with repeat: true');
-  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must announce #hudReconnect assertively');
-  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #hudReconnect assertively');
+  assert.match(INDEX_HTML, /announceStatus\(bannerEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #reconnectBanner assertively outside #raceScreen');
+  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(showWrongWay \? hudWrongWay\.textContent : '',\s*'assertive',\s*\{\s*key:\s*'hudWrongWay'\s*\}\)/, 'updateHUD must announce #hudWrongWay assertively and clear when hidden');
+  assert.match(INDEX_HTML, /function showLapToast[\s\S]*?announceStatus\(text,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLapToast must announce politely with repeat: true');
+  assert.match(INDEX_HTML, /async function loadLobbyStatus[\s\S]*?announceStatus\(formatted\.text,\s*'polite',\s*\{\s*key:\s*'lobbyStatusPill'\s*\}\)/, 'loadLobbyStatus must announce formatted lobby status politely');
   assert.match(INDEX_HTML, /announceStatus\(isOffNow \? 'MIMO TRAŤ' : '',\s*'assertive',\s*\{\s*key:\s*'hudOffWarn'\s*\}\)/, 'updateHUD must throttle #hudOffWarn to MIMO TRAŤ on entry');
+  assert.match(INDEX_HTML, /const HUD_ANNOUNCE_KEYS = \[[^\]]*'hudWrongWay'/, 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 
   const announceBlockMatch = INDEX_HTML.match(
     /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
@@ -3108,8 +3121,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(alertText, 'Neplatná trať.');
   assert.equal(alertWrites.length, prevAlertWrites + 2);
 
-  // resetHudAnnouncements clears HUD keys so next race announces fresh state
+  // resetHudAnnouncements clears HUD keys (including hudWrongWay) so next race announces fresh state
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), false);
   announceSandbox.resetHudAnnouncements();
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  flushRaf();
+  assert.equal(alertText, 'ŠPATNÝ SMĚR');
   assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
   assert.equal(statusText, '');
   flushRaf();
@@ -6367,14 +6385,16 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
       },
       replaceChildren(...nodes) { this.children = nodes; }
     };
+    const announcements = [];
     const sandbox = {
       $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
       mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
-      fetch: fetchImpl
+      fetch: fetchImpl,
+      announceStatus: (msg, politeness, opts) => { announcements.push({ msg, politeness, opts }); return true; }
     };
     vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, sandbox);
     await sandbox.loadLobbyStatus();
-    return { pill: pillMock, classes: Array.from(classes) };
+    return { pill: pillMock, classes: Array.from(classes), announcements };
   }
 
   const okRes = await runLobbyStatusFetch(async () => ({
@@ -6384,9 +6404,14 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
   assert.equal(okRes.pill.hidden, false, 'Successful status fetch must reveal #lobbyStatusPill');
   assert.ok(okRes.pill.children[1].textContent.includes('2/8'), 'Pill text must include player count and capacity');
   assert.ok(okRes.pill.children[1].textContent.includes('Lobby'), 'Pill text must include race phase');
+  assert.equal(okRes.announcements.length, 1, 'Successful status fetch must announce lobby status once');
+  assert.equal(okRes.announcements[0].msg, okRes.pill.children[1].textContent);
+  assert.equal(okRes.announcements[0].politeness, 'polite');
+  assert.equal(okRes.announcements[0].opts.key, 'lobbyStatusPill');
 
   const failRes = await runLobbyStatusFetch(async () => { throw new Error('offline'); });
   assert.equal(failRes.pill.hidden, true, 'Failed status fetch must degrade gracefully and keep pill hidden');
+  assert.equal(failRes.announcements.length, 0, 'Failed status fetch must not announce status');
 });
 
 // PROP-27: Wrong-way telemetry, immediate mid-race leave, solo Časovka rank, and #hudExitBtn confirmation
@@ -6489,7 +6514,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   // 3. Index.html HUD invariants
   assert.ok(INDEX_HTML.includes('<span id="hudPos">P1/1</span>'), '#hudPos must default to P1/1');
   assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in solo races');
-  assert.match(INDEX_HTML, /<div id="hudWrongWay"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*style="display:none;"[^>]*>ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts with role="alert", aria-live="assertive", and ŠPATNÝ SMĚR');
+  assert.match(INDEX_HTML, /<div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts as a visual-only banner with ŠPATNÝ SMĚR');
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
@@ -6718,8 +6743,8 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
   assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
   assert.ok(
-    /<div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"><\/div>/.test(hudAlertsMatch[1]),
-    '#hudLapToast must exist inside .hud-alerts with role="status", aria-live="polite", and aria-atomic="true"'
+    /<div id="hudLapToast" class="hud-chip lap-toast"><\/div>/.test(hudAlertsMatch[1]),
+    '#hudLapToast must exist inside .hud-alerts as a visual-only container without local live-region attributes'
   );
   const lapToastRule = styleBlock.match(/\.hud-chip\.lap-toast\s*\{[^}]*\}/);
   assert.ok(lapToastRule && /pointer-events\s*:\s*none/.test(lapToastRule[0]), '.hud-chip.lap-toast must set pointer-events: none');
@@ -6982,7 +7007,7 @@ test('PROP-29: Inline mode rules, solo settings banner +1 bot, qualifying summar
   assert.ok(INDEX_HTML.includes('Mimo trať (výbuch): 0.0 s'), '#hudOffLap default text must include explosion context');
   assert.ok(INDEX_HTML.includes('`Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`'), 'updateHUD must format #hudOffLap with explosion context');
   assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in 1-car solo races');
-  assert.ok(INDEX_HTML.includes("announceStatus(showWrongWay ? 'ŠPATNÝ SMĚR' : '', 'assertive', { key: 'hudWrongWay' })"), 'updateHUD must announce ŠPATNÝ SMĚR assertively via announceStatus');
+  assert.ok(INDEX_HTML.includes("announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' })"), 'updateHUD must announce ŠPATNÝ SMĚR assertively via announceStatus');
   assert.ok(INDEX_HTML.includes("'hudWrongWay'"), 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 });
 
@@ -7822,7 +7847,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   let renderedResults = null;
   let joinStatusCalls = 0;
   const finishTitleEl = { textContent: '' };
-  const qualNoteEl = { style: { display: '' } };
+  const qualNoteEl = { style: { display: '' }, textContent: '' };
   const finishSandbox = {
     $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
     myId: null,
@@ -7834,6 +7859,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
       join: { classList: { contains: () => true } },
       draw: { classList: { contains: () => false } }
     },
+    announceStatus: () => {},
     updateEngineSound: () => {},
     updateRainSound: () => {},
     playTone: (...args) => toneCalls.push(args),
@@ -7877,6 +7903,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   const dedupSandbox = {
     $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
     mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    announceStatus: () => {},
     fetch: () => {
       fetchCount++;
       return new Promise((resolve) => { resolveFetch = resolve; });

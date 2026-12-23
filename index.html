@@ -423,13 +423,13 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-  <div id="reconnectBanner" class="reconnect-banner" role="status" aria-live="polite" aria-atomic="true" style="display:none;">Obnovování spojení se serverem…</div>
+  <div id="reconnectBanner" class="reconnect-banner" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
       <h1>F1 Driving</h1>
       <p class="subtitle">Online multiplayerové závody pro 1–8 hráčů — sólo proti AI i s kamarády</p>
       <div class="lobby-status-wrap">
-        <div id="lobbyStatusPill" class="lobby-status-pill" role="status" aria-live="polite" hidden></div>
+        <div id="lobbyStatusPill" class="lobby-status-pill" hidden></div>
       </div>
       <img class="hero-img" src="/hero.webp" alt="F1 Driving">
       <div id="joinError" class="error-banner"></div>
@@ -713,8 +713,8 @@
         </span>
       </div>
       <div class="hud-alerts">
-        <div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"></div>
-        <div id="hudWrongWay" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">ŠPATNÝ SMĚR</div>
+        <div id="hudLapToast" class="hud-chip lap-toast"></div>
+        <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
         <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
         <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
@@ -1215,7 +1215,7 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudWrongWay', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -1869,6 +1869,7 @@
           if (formatted.stateClass) pill.classList.add(formatted.stateClass);
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
+          announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
         } catch {} finally {
           lobbyStatusInFlight = false;
         }
@@ -2341,6 +2342,7 @@
         if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
         if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
         hudLapToast.classList.add('visible');
+        announceStatus(text, 'polite', { repeat: true });
         lapToastTimer = setTimeout(() => {
           lapToastTimer = null;
           hudLapToast.classList.remove('visible', 'final', 'record');
@@ -2579,7 +2581,10 @@
             announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
           } else {
             reconnectEl.style.display = 'none';
-            if (bannerEl) bannerEl.style.display = 'block';
+            if (bannerEl) {
+              bannerEl.style.display = 'block';
+              announceStatus(bannerEl.textContent, 'assertive', { key: 'hudReconnect' });
+            }
           }
         } else {
           reconnectEl.style.display = 'none';
@@ -4899,7 +4904,7 @@
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
         const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
-        announceStatus(showWrongWay ? 'ŠPATNÝ SMĚR' : '', 'assertive', { key: 'hudWrongWay' });
+        announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
         const hudQualEl = $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
         hudQualEl.style.display = showQual ? 'block' : 'none';
