@@ -31,6 +31,9 @@
       --input-border: #94a3b8;
       --control-border: #7c8ca3;
       --touch-min: 44px;
+      --radius-hud-sm: 8px;
+      --radius-hud-md: 12px;
+      --radius-hud-lg: 16px;
     }
     .screen { display: none; width: 100%; height: 100%; height: 100dvh; position: absolute; top: 0; left: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: calc(14px + env(safe-area-inset-top, 0px)) calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
@@ -146,15 +149,15 @@
     }
     #raceScreen { padding: 0; overflow: hidden; }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
-    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(152px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 20; }
-    .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 10px; padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
+    .hud-top { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(168px + env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
+    .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
-    .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: 8px; padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
+    .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: var(--radius-hud-sm); padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
-    .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
+    .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: var(--radius-hud-sm); font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     input[type="text"]:focus-visible,
@@ -177,7 +180,7 @@
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
     .hud-alerts { display: flex; flex-wrap: wrap; gap: 5px; }
-    .hud-chip { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(255, 255, 255, 0.22); color: #f8fafc; padding: 4px 8px; border-radius: 7px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+    .hud-chip { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(255, 255, 255, 0.22); color: #f8fafc; padding: 4px 8px; border-radius: var(--radius-hud-sm); font-size: 12px; font-weight: 700; white-space: nowrap; }
     .hud-chip.lap-toast { display: none; pointer-events: none; max-width: calc(100% - 14px); white-space: normal; line-height: 1.25; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 197, 24, 0.72); color: #fef08a; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); letter-spacing: 0.35px; font-weight: 800; opacity: 0; transform: translateY(-4px); transition: opacity 0.22s ease, transform 0.22s ease; }
     .hud-chip.lap-toast.visible { display: inline-flex; align-items: center; opacity: 1; transform: translateY(0); }
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
@@ -187,35 +190,77 @@
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
-    #minimapCanvas { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 136px; height: 77px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
-    #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 152px; background: rgba(9, 13, 22, 0.86); border: 2px solid rgba(255, 255, 255, 0.28); border-radius: 6px; padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
+    #minimapCanvas { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 136px; height: 77px; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
+    #leaderboard { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 152px; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
     #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-    #startLights { position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 14px; background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
+    #startLights { position: fixed; top: 28%; left: 50%; transform: translate(-50%, -50%); display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
     #startLights .light.on { background: #ff4d5a; border: 3px solid #ffffff; box-shadow: 0 0 16px rgba(255, 77, 90, 0.85); }
     #startLightsLabel { font-size: 13px; font-weight: 800; color: #f8fafc; letter-spacing: 0.3px; line-height: 1.2; text-align: center; }
     #countdownBanner { position: fixed; top: 38%; left: 50%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: #f5c518; text-shadow: 0 6px 22px rgba(0, 0, 0, 0.9); pointer-events: none; z-index: 25; display: none; }
     #steeringZone { position: fixed; left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; height: 68vh; height: 68dvh; z-index: 30; touch-action: none; }
+    #raceScreen.auto-gas-active #steeringZone { width: 100vw; max-width: 100vw; }
     #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
     #steeringWheel.held { opacity: 0.95; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
-    #steeringWheel.held #wheelThumbNub { opacity: 1; }
-    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
+    #steeringWheel.held #wheelThumbNub { opacity: 1; filter: drop-shadow(0 0 8px rgba(245, 197, 24, 0.7)); }
+    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
     #gasPedal::after { content: "W / ↑" / ""; font-size: clamp(11px, 2.5vmin, 13px); font-weight: 700; color: #e2e8f0; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9); letter-spacing: 0.5px; }
     #raceScreen.wasd-disabled #gasPedal::after { content: "↑" / ""; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.90); background-image: linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(20, 83, 45, 0.94) 100%); color: #ffffff; border: 6px double #f8fafc; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.pressed::before { content: "▲ AKTIVNÍ"; content: "▲ AKTIVNÍ" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #ffffff; letter-spacing: 0.8px; }
     #gasPedal.pressed::after { color: #f8fafc; }
-    .results-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
-    .result-row { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-    .result-main { display: flex; align-items: center; gap: 8px; font-size: 15.5px; font-weight: 700; }
-    .result-status { margin-left: auto; font-weight: 800; color: #f5c518; }
-    .result-laps { font-size: 12px; color: #94a3b8; }
+    #gasPedal.coast-mode { background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
+    #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #cbd5e1; letter-spacing: 0.9px; }
+    #gasPedal.coast-mode::after,
+    #raceScreen.wasd-disabled #gasPedal.coast-mode::after { content: none; display: none; }
+    #gasPedal.coast-mode.coasting { background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
+    #gasPedal.coast-mode.coasting::before { content: "▼ VOLNOBĚH"; content: "▼ VOLNOBĚH" / ""; color: #fef3c7; }
+    .finish-checkered-divider { width: 112px; height: 6px; margin: 8px auto 12px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
+    .results-list { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
+    .result-row { position: relative; overflow: hidden; background: #070e1d; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .result-row.podium-1, .result-row.podium-2, .result-row.podium-3 { padding-left: 18px; }
+    .result-row.podium-1::before, .result-row.podium-2::before, .result-row.podium-3::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+    .result-row.podium-1::before { background: #ffb95f; }
+    .result-row.podium-2::before { background: #dce2f7; }
+    .result-row.podium-3::before { background: #ee9800; }
+    .result-main { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+    .result-identity { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .result-rank { font-size: 16px; font-weight: 800; color: #94a3b8; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .result-row.podium-1 .result-rank { color: #ffb95f; }
+    .result-row.podium-2 .result-rank { color: #dce2f7; }
+    .result-row.podium-3 .result-rank { color: #ee9800; }
+    .result-driver { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
+    .result-driver-name { font-size: 15.5px; font-weight: 700; color: #f8fafc; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .result-driver-model { font-size: 12px; font-weight: 500; color: #94a3b8; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .result-status { margin-left: auto; font-size: 15.5px; font-weight: 800; color: #ffb95f; font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
+    .result-status.is-exploded { font-size: 13px; color: #ffb3ad; background: rgba(147, 0, 10, 0.42); padding: 2px 8px; border-radius: 6px; }
+    .result-status.is-eliminated { font-size: 13px; color: #fdba74; background: rgba(154, 52, 18, 0.42); padding: 2px 8px; border-radius: 6px; }
+    .result-status.is-unfinished { font-size: 13px; color: #cbd5e1; background: rgba(51, 65, 85, 0.55); padding: 2px 8px; border-radius: 6px; }
+    .result-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.16); }
+    .result-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .result-metric-label { font-size: 11px; font-weight: 500; color: #94a3b8; line-height: 1.3; letter-spacing: 0.02em; }
+    .result-metric-value { font-size: 13.5px; font-weight: 600; color: #dce2f7; font-variant-numeric: tabular-nums; line-height: 1.35; }
+    .result-laps { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(148, 163, 184, 0.14); font-size: 11.5px; color: #94a3b8; }
+    .result-lap-chip { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 6px; background: #141b2b; border: 1px solid rgba(148, 163, 184, 0.22); color: #94a3b8; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .result-lap-chip.is-best { color: #f8fafc; border-color: rgba(255, 185, 95, 0.45); }
     @media (max-width: 440px) {
       .car-grid { grid-template-columns: repeat(2, 1fr); }
       .preset-row { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 600px) and (orientation: portrait) {
+      .hud-top { right: calc(140px + env(safe-area-inset-right, 0px)); gap: 4px; }
+      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-speed-track { display: none; }
+      .hud-sound-btn,
+      .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
+      #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { top: calc(76px + env(safe-area-inset-top, 0px)); width: 124px; padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #startLights { top: max(40%, 215px); }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
@@ -233,8 +278,9 @@
       #leaderboard { top: calc(74px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); width: 138px; padding: 4px 6px; font-size: 10px; line-height: 1.2; }
       #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #startLights { top: 50%; }
       #steeringZone { height: 54vh; height: 54dvh; }
-      #gasPedal { border-radius: 14px; font-size: clamp(15px, 4.5vmin, 20px); }
+      #gasPedal { border-radius: var(--radius-hud-md); font-size: clamp(15px, 4.5vmin, 20px); }
     }
     @media (pointer: coarse) {
       #gasPedal::after,
@@ -266,6 +312,10 @@
       #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
       #gasPedal.pressed::before,
       #gasPedal.pressed::after { color: HighlightText; }
+      #gasPedal.coast-mode { background: ButtonFace; background-image: none; color: ButtonText; border: 3px dashed ButtonText; box-shadow: none; }
+      #gasPedal.coast-mode::before { color: ButtonText; }
+      #gasPedal.coast-mode.coasting { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
+      #gasPedal.coast-mode.coasting::before { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
       input[type="text"]:focus-visible,
@@ -604,6 +654,7 @@
   <section id="finishScreen" class="screen">
     <div class="card">
       <h1 id="finishTitle" tabindex="-1">F1 Driving — Výsledky závodu</h1>
+      <div class="finish-checkered-divider" aria-hidden="true"></div>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
       <button id="backToLobbyBtn" class="btn btn-green" style="display:none;">Zpět do lobby</button>
@@ -784,10 +835,13 @@
           announceStatus('', 'polite', { key: 'qualNote' });
           announceStatus('', 'polite', { key: 'finishGuestWait' });
         }
-        if (name === 'lobby') {
+        if (name === 'join') {
+          if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+        } else if (name === 'lobby') {
           ensureCarSpritesLoaded();
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
+          if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
         } else if (name === 'draw') {
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
@@ -947,7 +1001,7 @@
       }
 
       let lastFrameTime = performance.now(), skidFrameCounter = 0;
-      let renderRafId = null, inputTimerId = null;
+      let renderRafId = null, inputTimerId = null, lobbyStatusTimerId = null;
       let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
@@ -1129,6 +1183,7 @@
         document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => {
           cb.checked = autoGasEnabled;
         });
+        if (screens.race) screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
         if (autoGasBtn) {
           autoGasBtn.textContent = autoGasEnabled ? 'Auto-plyn: ZAP' : 'Auto-plyn: VYP';
           autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
@@ -1359,9 +1414,11 @@
         return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
       }
 
+      let lobbyStatusInFlight = false;
       async function loadLobbyStatus() {
         const pill = $('lobbyStatusPill');
-        if (!pill) return;
+        if (!pill || lobbyStatusInFlight) return;
+        lobbyStatusInFlight = true;
         try {
           const res = await fetch('/api/lobby-status', { cache: 'no-store' });
           if (!res.ok) return;
@@ -1375,7 +1432,9 @@
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
           announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
-        } catch {}
+        } catch {} finally {
+          lobbyStatusInFlight = false;
+        }
       }
 
       $('googleLoginBtn').addEventListener('click', async () => {
@@ -2124,8 +2183,16 @@
         setReconnectStatusVisible(true);
         openSocket(true);
       }
+      function refreshJoinLobbyStatusIfActive() {
+        if (screens.join && screens.join.classList.contains('active') && !document.hidden) {
+          loadLobbyStatus();
+        }
+      }
       window.addEventListener('pageshow', recoverConnectionIfNeeded);
       window.addEventListener('online', recoverConnectionIfNeeded);
+      window.addEventListener('pageshow', refreshJoinLobbyStatusIfActive);
+      window.addEventListener('online', refreshJoinLobbyStatusIfActive);
+      window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
         showBannerError(joinError, '');
         clearTimeout(reconnectTimer);
@@ -2233,6 +2300,7 @@
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
+          if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
         } else if (msg.type === 'raceMeta') {
           raceMeta.mode = msg.mode || lobbyState.mode;
           raceMeta.speed = msg.speed || lobbyState.speed;
@@ -2353,6 +2421,9 @@
           }
           if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
+          if ((prevPhase === 'countdown' || prevPhase === 'race') && msg.phase !== 'countdown' && msg.phase !== 'race') {
+            clearDrivingInputs();
+          }
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
             renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
@@ -2411,6 +2482,7 @@
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           const qualNoteEl = $('qualNote');
           qualNoteEl.style.display = 'block';
+          updateLobbyUI();
           renderResultsList(msg.results || [], true);
           serverState = null;
           showScreen('finish');
@@ -2421,7 +2493,10 @@
           $('qualNote').style.display = 'none';
           announceStatus('', 'polite', { key: 'qualNote' });
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
-          [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+          if (!msg.reconnected) {
+            [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+          }
+          updateLobbyUI();
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
@@ -3683,6 +3758,15 @@
       }
 
       function drawTrackPreview(canvas, td) {
+        const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+        const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+        const cssW = (rect && rect.width > 0) ? rect.width : (canvas.clientWidth > 0 ? canvas.clientWidth : 340);
+        const cssH = (rect && rect.height > 0) ? rect.height : (canvas.clientHeight > 0 ? canvas.clientHeight : Math.round(cssW * 9 / 16));
+        const targetW = Math.max(1, Math.round(cssW * dpr));
+        const targetH = Math.max(1, Math.round(cssH * dpr));
+        if (canvas.width !== targetW) canvas.width = targetW;
+        if (canvas.height !== targetH) canvas.height = targetH;
         const ctx = canvas.getContext('2d');
         ctx.fillStyle = '#14361d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
         if (!td || !td.center) {
@@ -3788,9 +3872,26 @@
         );
       }
       function updateGasVisual() {
-        gasPressed = (autoGasEnabled && isRaceInputActive()) || gasPointerIds.size > 0 || keysDown.up || gasButtonKeyHeld;
-        gasPedal.classList.toggle('pressed', gasPressed);
-        gasPedal.setAttribute('aria-pressed', String(gasPressed));
+        const raceActive = isRaceInputActive();
+        const pedalHeld = gasPointerIds.size > 0 || gasButtonKeyHeld;
+        if (autoGasEnabled) {
+          const coastActive = raceActive && pedalHeld;
+          gasPressed = raceActive && !pedalHeld;
+          gasPedal.classList.toggle('coast-mode', true);
+          gasPedal.classList.toggle('coasting', coastActive);
+          gasPedal.classList.toggle('pressed', false);
+          if (gasPedal.textContent !== 'UBRAT') gasPedal.textContent = 'UBRAT';
+          gasPedal.setAttribute('aria-label', coastActive ? 'Ubrat plyn — volnoběh aktivní' : 'Ubrat plyn (volnoběh při podržení)');
+          gasPedal.setAttribute('aria-pressed', String(coastActive));
+        } else {
+          gasPressed = pedalHeld || keysDown.up;
+          gasPedal.classList.toggle('coast-mode', false);
+          gasPedal.classList.toggle('coasting', false);
+          gasPedal.classList.toggle('pressed', gasPressed);
+          if (gasPedal.textContent !== 'PLYN') gasPedal.textContent = 'PLYN';
+          gasPedal.setAttribute('aria-label', 'Plyn');
+          gasPedal.setAttribute('aria-pressed', String(gasPressed));
+        }
       }
       function clearDrivingInputs() {
         keysDown.left = false;
@@ -3826,6 +3927,14 @@
       const endGas = (e) => { if (gasPointerIds.delete(e.pointerId)) updateGasVisual(); };
       gasPedal.addEventListener('pointerup', endGas);
       gasPedal.addEventListener('pointercancel', endGas);
+      gasPedal.addEventListener('lostpointercapture', (e) => {
+        if (e.pointerId !== undefined) {
+          if (gasPointerIds.delete(e.pointerId)) updateGasVisual();
+        } else if (gasPointerIds.size > 0) {
+          gasPointerIds.clear();
+          updateGasVisual();
+        }
+      });
       window.addEventListener('pointerup', endGas);
       window.addEventListener('pointercancel', endGas);
       gasPedal.addEventListener('keydown', (e) => {
@@ -3883,6 +3992,7 @@
         } else {
           handleAudioLifecycle(false);
           recoverConnectionIfNeeded();
+          refreshJoinLobbyStatusIfActive();
         }
         syncClientLoops();
       });
@@ -3932,6 +4042,19 @@
         }
       }
 
+      const LOBBY_STATUS_POLL_MS = 5000;
+      function startLobbyStatusLoop() {
+        if (lobbyStatusTimerId !== null) return;
+        lobbyStatusTimerId = setInterval(loadLobbyStatus, LOBBY_STATUS_POLL_MS);
+      }
+
+      function stopLobbyStatusLoop() {
+        if (lobbyStatusTimerId !== null) {
+          clearInterval(lobbyStatusTimerId);
+          lobbyStatusTimerId = null;
+        }
+      }
+
       function syncClientLoops() {
         const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
         if (raceActive && !document.hidden) {
@@ -3945,6 +4068,12 @@
           startInputLoop();
         } else {
           stopInputLoop();
+        }
+        const joinActive = Boolean(screens.join && screens.join.classList.contains('active'));
+        if (joinActive && !document.hidden) {
+          if (typeof startLobbyStatusLoop === 'function') startLobbyStatusLoop();
+        } else if (typeof stopLobbyStatusLoop === 'function') {
+          stopLobbyStatusLoop();
         }
       }
 
@@ -4494,9 +4623,18 @@
 
       let minimapBase = null;
       function renderMinimap() {
+        const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+        const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
+        const cssW = (rect && rect.width > 0) ? rect.width : (minimapCanvas.clientWidth > 0 ? minimapCanvas.clientWidth : 136);
+        const cssH = (rect && rect.height > 0) ? rect.height : (minimapCanvas.clientHeight > 0 ? minimapCanvas.clientHeight : 77);
+        const targetW = Math.max(1, Math.round(cssW * dpr));
+        const targetH = Math.max(1, Math.round(cssH * dpr));
+        if (minimapCanvas.width !== targetW) minimapCanvas.width = targetW;
+        if (minimapCanvas.height !== targetH) minimapCanvas.height = targetH;
         const ctx = minimapCanvas.getContext('2d'), w = minimapCanvas.width, h = minimapCanvas.height;
-        if (!trackData || !trackData.center) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
-        if (!minimapBase || minimapBase.track !== trackData) {
+        if (!trackData || !trackData.center || trackData.center.length === 0) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
+        if (!minimapBase || minimapBase.track !== trackData || minimapBase.w !== w || minimapBase.h !== h || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H) {
           const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
           const b = bc.getContext('2d');
           b.fillStyle = '#090d16'; b.fillRect(0, 0, w, h);
@@ -4504,17 +4642,43 @@
           b.strokeStyle = '#64748b'; b.lineWidth = ROAD_HALF * 1.6; b.lineCap = 'round'; b.lineJoin = 'round';
           b.beginPath(); b.moveTo(trackData.center[0].x, trackData.center[0].y);
           for (let i = 1; i < trackData.center.length; i++) b.lineTo(trackData.center[i].x, trackData.center[i].y);
-          b.closePath(); b.stroke(); b.restore();
-          minimapBase = { track: trackData, canvas: bc };
+          b.closePath(); b.stroke();
+          if (trackData.center.length >= 2) {
+            const c0 = trackData.center[0], c1 = trackData.center[1];
+            const startSpan = ROAD_HALF * 2.2;
+            const stripeCount = 5;
+            const stripeH = startSpan / stripeCount;
+            const barW = 28;
+            b.save();
+            b.translate(c0.x, c0.y);
+            b.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+            b.fillStyle = '#090d16';
+            b.fillRect(-barW / 2 - 6, -startSpan / 2 - 6, barW + 12, startSpan + 12);
+            for (let s = 0; s < stripeCount; s++) {
+              b.fillStyle = s % 2 === 0 ? '#ffffff' : '#0f172a';
+              b.fillRect(-barW / 2, -startSpan / 2 + s * stripeH, barW, stripeH);
+            }
+            b.restore();
+          }
+          b.restore();
+          minimapBase = { track: trackData, w, h, worldW: WORLD_W, worldH: WORLD_H, canvas: bc };
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
         const myMapCar = renderCars.get(myId);
         const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
-        for (const car of renderCars.values()) {
-          if (fogMinimap && car.id !== myId) continue;
-          ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
-          ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+        if (!fogMinimap) {
+          for (const car of renderCars.values()) {
+            if (car.id === myId) continue;
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+          }
+        }
+        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
+          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+          ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
+          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();
       }
@@ -4553,8 +4717,9 @@
       }
 
       function handleRaceViewportResize() {
-        if (screens.race.classList.contains('active')) resizeRaceCanvas();
+        if (screens.race.classList.contains('active')) { resizeRaceCanvas(); renderMinimap(); }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
+        if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
       }
       window.addEventListener('resize', handleRaceViewportResize);
       window.addEventListener('orientationchange', handleRaceViewportResize);
@@ -4586,12 +4751,15 @@
 
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
         const isPortrait = ch > cw;
+        const isCompactLandscape = !isPortrait && ch <= 500;
         const minX = Math.min(36, cw / 2);
-        const maxX = Math.max(minX, cw - 36);
-        const minY = Math.min(isPortrait ? 138 : 44, ch / 2);
+        const rightPad = isCompactLandscape ? 176 : 36;
+        const maxX = Math.max(minX, cw - rightPad);
+        const topPad = isPortrait ? 138 : (isCompactLandscape ? 102 : 44);
+        const minY = Math.min(topPad, ch / 2);
         const bottomPad = isPortrait ? Math.max(210, Math.min(235, ch * 0.32)) : 44;
         const maxY = Math.max(minY, ch - bottomPad);
-        const originX = cw / 2;
+        const originX = Math.max(minX, Math.min(maxX, cw / 2));
         const originY = Math.max(minY, Math.min(maxY, anchorY));
         const dx = Math.cos(ang), dy = Math.sin(ang);
         let r = Math.min(160, Math.min(cw, ch) * 0.38);
@@ -4602,11 +4770,12 @@
         if (r < 0) r = 0;
         const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
         const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
-        const flipThreshold = isPortrait ? 178 : 76;
+        const flipThreshold = isPortrait ? 178 : (isCompactLandscape ? minY + 48 : 76);
         const flipped = ay < flipThreshold;
         const halfTextW = Math.ceil(textWidth / 2) + 8;
         const minLabelX = Math.min(halfTextW, cw / 2);
-        const maxLabelX = Math.max(minLabelX, cw - halfTextW);
+        const rightLabelBound = isCompactLandscape ? Math.max(0, cw - 146) : cw;
+        const maxLabelX = Math.max(minLabelX, Math.min(cw - halfTextW, rightLabelBound - halfTextW));
         out.ax = ax;
         out.ay = ay;
         out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
@@ -4817,29 +4986,75 @@
       function renderResultsList(results, isQual) {
         resultsList.replaceChildren();
         for (const r of results) {
-          const row = mkEl('li', 'result-row'), main = mkEl('div', 'result-main');
+          const isRetired = !isQual && (r.status === 'exploded' || r.status === 'eliminated' || r.status === 'unfinished');
+          const podiumCls = (!isRetired && r.position >= 1 && r.position <= 3) ? ` podium-${r.position}` : '';
+          const row = mkEl('li', `result-row${podiumCls}`);
+          const main = mkEl('div', 'result-main');
+          const identity = mkEl('div', 'result-identity');
+          const rankSpan = mkEl('span', 'result-rank', `${r.position}.`);
           const dot = mkColorDot('color-dot', r.color);
+          const mName = (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name;
+          const driverBox = mkEl('div', 'result-driver');
+          driverBox.append(
+            mkEl('div', 'result-driver-name', r.name || 'Jezdec'),
+            mkEl('div', 'result-driver-model', mName)
+          );
+          identity.append(rankSpan, dot, driverBox);
+
           const statusSpan = mkEl('span', 'result-status');
           if (isQual) {
-            statusSpan.style.color = '#f5c518';
-            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : 'nedojel (podle postupu)';
-          } else if (r.status === 'exploded') { statusSpan.textContent = 'vybouchl'; statusSpan.style.color = '#f87171'; }
-          else if (r.status === 'eliminated') { statusSpan.textContent = 'vyřazen'; statusSpan.style.color = '#fb923c'; }
-          else if (r.status === 'unfinished') { statusSpan.textContent = 'nedojel'; statusSpan.style.color = '#94a3b8'; }
-          else { statusSpan.textContent = formatRaceTime(r.totalTime); statusSpan.style.color = '#f5c518'; }
-          const mName = (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name;
-          main.append(mkEl('span', '', `${r.position}.`), dot, mkEl('span', '', `${r.name} (${mName})`), statusSpan);
+            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : 'nedojel';
+            if (!r.totalTime) statusSpan.classList.add('is-unfinished');
+          } else if (r.status === 'exploded') {
+            statusSpan.textContent = 'vybouchl';
+            statusSpan.classList.add('is-exploded');
+          } else if (r.status === 'eliminated') {
+            statusSpan.textContent = 'vyřazen';
+            statusSpan.classList.add('is-eliminated');
+          } else if (r.status === 'unfinished') {
+            statusSpan.textContent = 'nedojel';
+            statusSpan.classList.add('is-unfinished');
+          } else {
+            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : '—';
+          }
+          main.append(identity, statusSpan);
           row.appendChild(main);
 
           if (!isQual) {
-            const lapsTxt = Array.isArray(r.lapTimes) && r.lapTimes.length > 0
-              ? 'Časy kol: ' + r.lapTimes.map((t, i) => `${i + 1}. kolo ${formatRaceTime(t)}`).join(' | ')
-              : 'Časy kol: žádná dokončená kola';
-            const gapTxt = (r.gapToWinner === null || r.gapToWinner === undefined) ? '—' : ('+' + formatRaceTime(r.gapToWinner));
-            row.append(
-              mkEl('div', 'result-laps', lapsTxt),
-              mkEl('div', 'result-laps', `Nejlepší kolo: ${r.bestLap ? formatRaceTime(r.bestLap) : '—'} | Max rychlost: ${r.maxSpeedKmh || 0} km/h | Mimo trať celkem: ${r.offSecondsTotal || 0} s | Mezera k vítězi: ${gapTxt}`)
-            );
+            const metricsGrid = mkEl('div', 'result-metrics');
+            const gapTxt = (r.gapToWinner === null || r.gapToWinner === undefined || !Number.isFinite(r.gapToWinner))
+              ? '—'
+              : ('+' + formatRaceTime(r.gapToWinner));
+            const maxSpeedTxt = `${Number.isFinite(r.maxSpeedKmh) ? Math.round(r.maxSpeedKmh) : (r.maxSpeedKmh || 0)} km/h`;
+            const offTrackTxt = `${r.offSecondsTotal || 0} s`;
+            const bestLapTxt = r.bestLap ? formatRaceTime(r.bestLap) : '—';
+            const metricItems = [
+              ['Nejlepší kolo', bestLapTxt],
+              ['Max rychlost', maxSpeedTxt],
+              ['Mimo trať', offTrackTxt],
+              ['Mezera', gapTxt]
+            ];
+            for (const [label, value] of metricItems) {
+              const cell = mkEl('div', 'result-metric');
+              cell.append(
+                mkEl('div', 'result-metric-label', label),
+                mkEl('div', 'result-metric-value', value)
+              );
+              metricsGrid.appendChild(cell);
+            }
+            row.appendChild(metricsGrid);
+
+            if (Array.isArray(r.lapTimes) && r.lapTimes.length > 0) {
+              const lapsWrap = mkEl('div', 'result-laps');
+              for (let i = 0; i < r.lapTimes.length; i++) {
+                const t = r.lapTimes[i];
+                const isBest = Boolean(r.bestLap) && t === r.bestLap;
+                lapsWrap.appendChild(
+                  mkEl('span', isBest ? 'result-lap-chip is-best' : 'result-lap-chip', `K${i + 1} ${formatRaceTime(t)}`)
+                );
+              }
+              row.appendChild(lapsWrap);
+            }
           }
           resultsList.appendChild(row);
         }
@@ -4847,6 +5062,8 @@
 
       initConfigAndAuth();
       loadLobbyStatus();
+      syncClientLoops();
+      if (sessionToken) openSocket(true);
     })();
   </script>
 </body>
