@@ -117,6 +117,180 @@ def populate_finish_screen(page, count: int):
     )
 
 
+def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
+    for vw, vh in [(375, 667), (1280, 800)]:
+        port = pick_free_port()
+        base_url = f"http://127.0.0.1:{port}/"
+        proc = start_server(port)
+        try:
+            ctx = browser.new_context(viewport={"width": vw, "height": vh})
+            page = ctx.new_page()
+            page.goto(base_url, wait_until="networkidle")
+            page.fill("#playerNameInput", "ZoomTester")
+            page.click("#joinBtn")
+            page.wait_for_selector("#lobbyScreen.active", timeout=5000)
+            page.click("#openDrawBtn")
+            page.wait_for_selector("#drawScreen.active", timeout=5000)
+            page.click('.preset-track-btn[data-preset="monza"]')
+            page.wait_for_timeout(100)
+
+            # 1. Verify initial 1,0x state, >= 44px touch targets, non-overlapping HUD, hidden pan pad
+            init = page.evaluate("""() => {
+                const wrap = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
+                const pill = document.getElementById('drawStatusPill').getBoundingClientRect();
+                const group = document.querySelector('.draw-zoom-group').getBoundingClientRect();
+                const zoomBtns = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn'].map(id => {
+                    const el = document.getElementById(id);
+                    const r = el.getBoundingClientRect();
+                    return { id, w: r.width, h: r.height, disabled: el.disabled, text: el.textContent.trim() };
+                });
+                const panPad = document.getElementById('drawPanPad');
+                const canvas = document.getElementById('drawCanvas');
+                return {
+                    wrap, pill, group, zoomBtns,
+                    panHidden: panPad.hidden,
+                    panDisplay: getComputedStyle(panPad).display,
+                    zoom: parseFloat(canvas.dataset.zoom || '1'),
+                };
+            }""")
+            assert init["panHidden"] and init["panDisplay"] == "none", (
+                f"Expected #drawPanPad hidden at 1,0x on {vw}x{vh}"
+            )
+            assert init["pill"]["right"] <= init["group"]["left"] + 0.5, (
+                f"HUD pills overlap at 1,0x on {vw}x{vh}: pill.right={init['pill']['right']} > group.left={init['group']['left']}"
+            )
+            assert init["group"]["right"] <= init["wrap"]["right"] + 0.5, (
+                f"Zoom group overflows canvas wrap on {vw}x{vh}"
+            )
+            for b in init["zoomBtns"]:
+                assert b["w"] >= 43.5 and b["h"] >= 43.5, (
+                    f"#{b['id']} target size {b['w']}x{b['h']} < 44px on {vw}x{vh}"
+                )
+            assert init["zoomBtns"][0]["disabled"] is True, "#zoomOutBtn should be disabled at 1,0x"
+            assert init["zoomBtns"][1]["disabled"] is True, "#resetZoomBtn should be disabled at 1,0x"
+            assert init["zoomBtns"][2]["disabled"] is False, "#zoomInBtn should be enabled at 1,0x"
+
+            # 2. Single-pointer click zoom-in -> 1,5x, pan pad visible with >= 44px buttons, HUD non-overlapping
+            page.click("#zoomInBtn")
+            zoomed = page.evaluate("""() => {
+                const wrap = document.querySelector('.draw-canvas-wrap').getBoundingClientRect();
+                const hud = document.querySelector('.draw-canvas-hud').getBoundingClientRect();
+                const pill = document.getElementById('drawStatusPill').getBoundingClientRect();
+                const group = document.querySelector('.draw-zoom-group').getBoundingClientRect();
+                const panPad = document.getElementById('drawPanPad');
+                const panRect = panPad.getBoundingClientRect();
+                const panBtns = ['panUpBtn', 'panLeftBtn', 'panRightBtn', 'panDownBtn'].map(id => {
+                    const el = document.getElementById(id);
+                    const r = el.getBoundingClientRect();
+                    return { id, w: r.width, h: r.height, disabled: el.disabled };
+                });
+                const canvas = document.getElementById('drawCanvas');
+                return {
+                    wrap, hud, pill, group, panRect, panBtns,
+                    panHidden: panPad.hidden,
+                    resetText: document.getElementById('resetZoomBtn').textContent.trim(),
+                    zoomOutDisabled: document.getElementById('zoomOutBtn').disabled,
+                    resetDisabled: document.getElementById('resetZoomBtn').disabled,
+                    zoom: parseFloat(canvas.dataset.zoom || '1'),
+                };
+            }""")
+            assert abs(zoomed["zoom"] - 1.5) < 0.05, f"Expected zoom 1.5 after #zoomInBtn, got {zoomed['zoom']}"
+            assert "1,5×" in zoomed["resetText"], f"Expected 1,5× label, got {zoomed['resetText']}"
+            assert not zoomed["zoomOutDisabled"] and not zoomed["resetDisabled"]
+            assert not zoomed["panHidden"], f"Expected #drawPanPad visible when zoomed on {vw}x{vh}"
+            assert zoomed["pill"]["right"] <= zoomed["group"]["left"] + 0.5, (
+                f"HUD pills overlap when zoomed on {vw}x{vh}: pill.right={zoomed['pill']['right']} > group.left={zoomed['group']['left']}"
+            )
+            assert zoomed["group"]["right"] <= zoomed["wrap"]["right"] + 0.5, (
+                f"Zoom group overflows wrap when zoomed on {vw}x{vh}"
+            )
+            assert zoomed["panRect"]["top"] >= zoomed["hud"]["bottom"] - 0.5, (
+                f"Pan pad overlaps top HUD on {vw}x{vh}: pan.top={zoomed['panRect']['top']} < hud.bottom={zoomed['hud']['bottom']}"
+            )
+            for b in zoomed["panBtns"]:
+                assert b["w"] >= 43.5 and b["h"] >= 43.5 and not b["disabled"], (
+                    f"#{b['id']} invalid target/state when zoomed on {vw}x{vh}: {b}"
+                )
+
+            # 3. Single-pointer pan button clicks shift panX and panY
+            page.click("#panRightBtn")
+            page.click("#panDownBtn")
+            panned = page.evaluate("""() => {
+                const c = document.getElementById('drawCanvas');
+                return { panX: parseFloat(c.dataset.panX || '0'), panY: parseFloat(c.dataset.panY || '0') };
+            }""")
+            assert panned["panX"] < -1, f"Expected #panRightBtn to shift panX negative, got {panned['panX']}"
+            assert panned["panY"] < -1, f"Expected #panDownBtn to shift panY negative, got {panned['panY']}"
+
+            if screenshot_dir:
+                page.screenshot(path=os.path.join(screenshot_dir, f"draw-zoom-{vw}x{vh}.png"))
+
+            # 4. Single-pointer zoom-out and reset clicks
+            page.click("#zoomOutBtn")
+            after_out = page.evaluate("""() => ({
+                zoom: parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1'),
+                panHidden: document.getElementById('drawPanPad').hidden,
+            })""")
+            assert abs(after_out["zoom"] - 1.0) < 0.05 and after_out["panHidden"], (
+                f"Expected #zoomOutBtn to return to 1,0x and hide pan pad, got {after_out}"
+            )
+
+            # 5. Keyboard shortcuts (+, =, Arrow keys, -, _, 0) & focus restoration
+            page.keyboard.press("+")
+            page.keyboard.press("=")
+            kb_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
+            assert abs(kb_zoom - 2.0) < 0.05, f"Expected zoom 2.0 after '+' and '=', got {kb_zoom}"
+
+            page.keyboard.press("ArrowLeft")
+            page.keyboard.press("ArrowUp")
+            kb_pan = page.evaluate("""() => {
+                const c = document.getElementById('drawCanvas');
+                return { panX: parseFloat(c.dataset.panX || '0'), panY: parseFloat(c.dataset.panY || '0') };
+            }""")
+            assert kb_pan["panX"] > 5 and kb_pan["panY"] > 5, (
+                f"Expected ArrowLeft/ArrowUp to shift pan positive, got {kb_pan}"
+            )
+
+            # Focus a pan button and press '0' -> pan pad hides and focus moves to #zoomInBtn
+            page.focus("#panUpBtn")
+            page.keyboard.press("0")
+            after_reset = page.evaluate("""() => ({
+                zoom: parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1'),
+                panX: parseFloat(document.getElementById('drawCanvas').dataset.panX || '0'),
+                panY: parseFloat(document.getElementById('drawCanvas').dataset.panY || '0'),
+                panHidden: document.getElementById('drawPanPad').hidden,
+                activeId: document.activeElement ? document.activeElement.id : '',
+            })""")
+            assert abs(after_reset["zoom"] - 1.0) < 0.05 and after_reset["panHidden"], (
+                f"Expected '0' shortcut to reset zoom and hide pan pad, got {after_reset}"
+            )
+            assert after_reset["panX"] == 0 and after_reset["panY"] == 0, (
+                f"Expected '0' shortcut to reset pan to 0, got {after_reset}"
+            )
+            assert after_reset["activeId"] == "zoomInBtn", (
+                f"Expected focus to move to #zoomInBtn when pan pad hides, got #{after_reset['activeId']}"
+            )
+
+            # Test '-' and '_' zoom-out keyboard shortcuts + #resetZoomBtn click
+            page.keyboard.press("+")
+            page.keyboard.press("+")
+            page.keyboard.press("-")
+            mid_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
+            assert abs(mid_zoom - 1.5) < 0.05, f"Expected zoom 1.5 after +, +, -, got {mid_zoom}"
+            page.click("#resetZoomBtn")
+            end_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
+            assert abs(end_zoom - 1.0) < 0.05, f"Expected #resetZoomBtn click to reset to 1.0, got {end_zoom}"
+
+            print(f"PASS drawScreen zoom/pan {vw}x{vh}: targets>=44px, clicks, keyboard & focus OK")
+            ctx.close()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 def rect_overlap(a: dict, b: dict) -> tuple[float, float]:
     ox = min(a["right"], b["right"]) - max(a["left"], b["left"])
     oy = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
@@ -627,6 +801,9 @@ def verify_layout(screenshot_dir: str | None = None):
 
                 # 3. Verify #raceScreen HUD layout across portrait and landscape mobile viewports
                 verify_race_hud(browser, base_url, screenshot_dir)
+
+                # 4. Verify #drawScreen single-pointer & keyboard zoom/pan controls at 375x667 and 1280x800
+                verify_draw_zoom_pan(browser, screenshot_dir)
             finally:
                 browser.close()
     finally:
