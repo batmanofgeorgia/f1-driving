@@ -59,8 +59,8 @@ function makeMockSocket(engine, autoOpen = true) {
   return ws;
 }
 
-// PROP-01 (v2): Flat vs public/ layout & anti-cache HTTP headers + compression parity
-test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store and brotli/gzip parity', async () => {
+// PROP-01 (v2): Flat vs public/ layout & conditional HTML caching (no-cache + encoding-specific ETag/304) + compression parity
+test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-cache, encoding-specific ETag/304, and brotli/gzip parity', async () => {
   const rng = makeRng(101);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-layout-'));
   fs.mkdirSync(path.join(tmpDir, 'public'));
@@ -70,29 +70,59 @@ test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store a
   const appMain = srv.createAppServer();
   const appPublicOnly = srv.createAppServer([path.join(tmpDir, 'index.html'), pubHtml]);
   const appMissing = srv.createAppServer([path.join(tmpDir, 'nope.html')]);
-  const dispatch = (app, url, ae) => new Promise((resolve) => {
+  const dispatch = (app, url, ae, extraHeaders = {}) => new Promise((resolve) => {
     let status = 0, headers = {};
     const fn = app.server.listeners('request')[0];
-    fn({ url, headers: ae ? { 'accept-encoding': ae } : {} }, {
+    fn({ url, headers: { ...(ae ? { 'accept-encoding': ae } : {}), ...extraHeaders } }, {
       writeHead(sc, h) { status = sc; headers = h || {}; },
       end(body) { resolve({ status, headers, body: Buffer.isBuffer(body) ? body : Buffer.from(body || '') }); }
     });
   });
 
   try {
+    const etagsByEncoding = new Map();
     for (let i = 0; i < 120; i++) {
       const q = `?v=${rng.int(1, 999999)}`;
       const route = rng.bool() ? `/${q}` : `/index.html${q}`;
       const ae = rng.pick(['', 'gzip', 'br', 'deflate, br, gzip']);
       const r = await dispatch(appMain, route, ae);
       assert.equal(r.status, 200);
-      assert.match(r.headers['Cache-Control'], /no-store/);
+      assert.equal(r.headers['Cache-Control'], 'no-cache');
+      assert.equal(r.headers.Vary, 'Accept-Encoding');
+      assert.match(r.headers.ETag, /^"[^"]+"$/);
+      const encKey = ae.includes('br') ? 'br' : ae.includes('gzip') ? 'gzip' : 'identity';
+      if (etagsByEncoding.has(encKey)) {
+        assert.equal(r.headers.ETag, etagsByEncoding.get(encKey));
+      } else {
+        etagsByEncoding.set(encKey, r.headers.ETag);
+      }
       const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
         : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
       assert.equal(decoded, INDEX_HTML);
     }
+
+    assert.equal(etagsByEncoding.size, 3);
+    assert.equal(new Set(etagsByEncoding.values()).size, 3, 'br, gzip, and identity ETags must be distinct');
+
+    for (const [encKey, ae] of [['br', 'br'], ['gzip', 'gzip'], ['identity', '']]) {
+      const tag = etagsByEncoding.get(encKey);
+      const r304 = await dispatch(appMain, '/', ae, { 'if-none-match': tag });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.ETag, tag);
+      assert.equal(r304.headers['Cache-Control'], 'no-cache');
+      assert.equal(r304.headers.Vary, 'Accept-Encoding');
+      assert.ok(r304.headers['Content-Security-Policy']);
+
+      const rMissTag = await dispatch(appMain, '/index.html', ae, { 'if-none-match': '"stale-etag"' });
+      assert.equal(rMissTag.status, 200);
+      assert.ok(rMissTag.body.length > 0);
+    }
+
     const rPub = await dispatch(appPublicOnly, '/', 'gzip');
     assert.equal(rPub.status, 200);
+    assert.equal(rPub.headers['Cache-Control'], 'no-cache');
+    assert.notEqual(rPub.headers.ETag, etagsByEncoding.get('gzip'), 'Different index.html content must produce a different ETag');
     assert.equal(zlib.gunzipSync(rPub.body).toString('utf8'), '<!doctype html><title>F1 Public Layout</title>');
 
     const rMiss = await dispatch(appMissing, '/', '');
@@ -434,7 +464,7 @@ test('PROP-11..15 [v8-v9.5]: Off-track arrow/fog anti-cheat, ±PI angle interpol
 
   // PROP-14 (v9.4 + v10): Zero innerHTML anywhere in codebase + IME Enter guard + v10 lobby invite button
   assert.equal(INDEX_HTML.includes('.innerHTML'), false, 'index.html must use replaceChildren(), never innerHTML');
-  assert.match(INDEX_HTML, /id="versionSubtitle"[^>]*>v11/);
+  assert.equal(INDEX_HTML.includes('id="versionSubtitle"'), false, '#versionSubtitle changelog banner must be removed from lobby');
   assert.match(INDEX_HTML, /id="inviteBtn"/);
   assert.equal(fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').includes('.innerHTML'), false);
   const shouldJoinOnKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
@@ -1012,12 +1042,13 @@ test('PROP-21: MAP_SIZES restricts lookups to own properties across WS mapSize, 
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      if (req.url === '/auth/v1/user') {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname === '/auth/v1/user') {
         res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
         res.end(JSON.stringify({ id: 'user-1', email: 'driver@example.com', user_metadata: { name: 'Tester' } }));
         return;
       }
-      if (req.url === '/rest/v1/tracks' && req.method === 'POST') {
+      if (u.pathname === '/rest/v1/tracks' && req.method === 'POST') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         savedTracks.push(body);
         res.writeHead(201, { 'Content-Type': 'application/json', Connection: 'close' });
@@ -1324,8 +1355,49 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     await perIpApp.close();
   }
 
-  // 4. Explicit trustProxy option separates per-IP buckets by X-Forwarded-For
-  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: true });
+  // 4. Explicit trustProxy option separates per-IP buckets by rightmost trusted X-Forwarded-For hop
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, false),
+    '127.0.0.1',
+    'trustProxy=false must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 0),
+    '127.0.0.1',
+    'trustProxy=0 must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5, ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Trailing comma / empty X-Forwarded-For segment must be ignored'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ' , , ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Whitespace-only X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Array X-Forwarded-For must select rightmost hop for trustProxy=true'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '198.51.100.1',
+    'Array X-Forwarded-For must select 2nd-from-right hop for trustProxy=2'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': 12345 }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Non-string X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '127.0.0.1',
+    'X-Forwarded-For with fewer entries than hop count must fall back to socket remoteAddress'
+  );
+
+  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, wsMaxConnections: 4, trustProxy: true });
   await new Promise((resolve) => proxyApp.server.listen(0, '127.0.0.1', resolve));
   const proxyPort = proxyApp.server.address().port;
   const proxySockets = [];
@@ -1336,20 +1408,67 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     ws.on('error', reject);
   });
   try {
-    await openProxyWs('198.51.100.1, 10.0.0.1');
-    await openProxyWs('198.51.100.1');
-    const overProxyWs = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
-    proxySockets.push(overProxyWs);
-    const overProxyClose = await waitForClose(overProxyWs);
-    assert.equal(overProxyClose.code, 1013, `Expected 1013 for 3rd socket from proxied IP, got ${overProxyClose.code}`);
+    // Spoofing leftmost X-Forwarded-For entries must NOT bypass wsMaxConnectionsPerIp or exhaust wsMaxConnections
+    const ws1 = await openProxyWs('198.51.100.1, 203.0.113.5');
+    const ws2 = await openProxyWs('198.51.100.2, 203.0.113.5');
+    assert.equal(ws1.readyState, WebSocket.OPEN);
+    assert.equal(ws2.readyState, WebSocket.OPEN);
 
-    const otherIpWs = await openProxyWs('198.51.100.2');
+    const spoof3 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5' } });
+    proxySockets.push(spoof3);
+    const spoof3Close = await waitForClose(spoof3);
+    assert.equal(spoof3Close.code, 1013, `Expected 1013 for 3rd spoofed socket from same rightmost IP, got ${spoof3Close.code}`);
+    assert.equal(spoof3Close.reason, 'Too many connections from this IP');
+
+    const spoof4 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.4, 203.0.113.5' } });
+    proxySockets.push(spoof4);
+    const spoof4Close = await waitForClose(spoof4);
+    assert.equal(spoof4Close.code, 1013, `Expected 1013 for 4th spoofed socket from same rightmost IP, got ${spoof4Close.code}`);
+    assert.equal(spoof4Close.reason, 'Too many connections from this IP');
+
+    const otherIpWs = await openProxyWs('203.0.113.99');
     assert.equal(otherIpWs.readyState, WebSocket.OPEN, 'Distinct X-Forwarded-For IP must be admitted when trustProxy=true');
   } finally {
     for (const ws of proxySockets) {
       try { ws.terminate(); } catch {}
     }
     await proxyApp.close();
+  }
+
+  // 4b. Multi-hop trustProxy: 2 selects 2nd entry from the right and falls back to remoteAddress if fewer than 2 entries
+  const multiHopApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: 2 });
+  await new Promise((resolve) => multiHopApp.server.listen(0, '127.0.0.1', resolve));
+  const multiHopPort = multiHopApp.server.address().port;
+  const multiHopSockets = [];
+  const openMultiHopWs = (xff) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': xff } });
+    multiHopSockets.push(ws);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+  try {
+    await openMultiHopWs('198.51.100.1, 203.0.113.5, 10.0.0.1');
+    await openMultiHopWs('198.51.100.2, 203.0.113.5, 10.0.0.2');
+    const overMultiHopWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5, 10.0.0.3' } });
+    multiHopSockets.push(overMultiHopWs);
+    const overMultiHopClose = await waitForClose(overMultiHopWs);
+    assert.equal(overMultiHopClose.code, 1013, `Expected 1013 for 3rd socket sharing 2nd-from-right IP, got ${overMultiHopClose.code}`);
+
+    const otherMultiHopWs = await openMultiHopWs('198.51.100.1, 203.0.113.6, 10.0.0.1');
+    assert.equal(otherMultiHopWs.readyState, WebSocket.OPEN, 'Distinct 2nd-from-right IP must be admitted when trustProxy=2');
+
+    // Headers with fewer than 2 entries fall back to socket remoteAddress (127.0.0.1)
+    await openMultiHopWs('203.0.113.7');
+    await openMultiHopWs('203.0.113.8');
+    const shortHeaderOverWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+    multiHopSockets.push(shortHeaderOverWs);
+    const shortHeaderClose = await waitForClose(shortHeaderOverWs);
+    assert.equal(shortHeaderClose.code, 1013, `Expected 1013 when fewer than 2 XFF entries fall back to remoteAddress, got ${shortHeaderClose.code}`);
+  } finally {
+    for (const ws of multiHopSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await multiHopApp.close();
   }
 
   // 5. Unjoined handshake timeout closes idle sockets with 1008, while joined & reconnected sockets remain open
@@ -1370,6 +1489,22 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     const idle = await openTimeoutWs();
     const idleClose = await waitForClose(idle.ws, 1500);
     assert.equal(idleClose.code, 1008, `Expected 1008 for unjoined idle timeout, got ${idleClose.code}`);
+
+    // Joining then sending leave must close the socket and release the wss.clients slot
+    const leaver = await openTimeoutWs();
+    leaver.ws.send(JSON.stringify({ type: 'join', name: 'LeavingPlayer' }));
+    await waitForMsg(leaver.msgs, m => m.type === 'welcome');
+    leaver.ws.send(JSON.stringify({ type: 'leave' }));
+    const leaverClose = await waitForClose(leaver.ws, 1500);
+    assert.ok(
+      leaverClose.code === 1000 || leaverClose.code === 1008,
+      `Expected 1000 or 1008 when leaving, got ${leaverClose.code}`
+    );
+    const deadline = Date.now() + 500;
+    while (timeoutApp.wss.clients.size > 0 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(timeoutApp.wss.clients.size, 0, 'Server must release wss.clients slot after leave');
 
     // Joined socket clears its unjoined timer and stays open past wsUnjoinedTimeoutMs
     const joined = await openTimeoutWs();
@@ -1529,7 +1664,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const created = { id: makeUuid(999), created_at: '2026-01-02T00:00:00.000Z', ...body };
           dbTracks.push(created);
           res.writeHead(201, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify([created]));
+          res.end(JSON.stringify([projectRow(created, select)]));
           return;
         }
         if (req.method === 'PATCH') {
@@ -1538,7 +1673,7 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
           const found = dbTracks.find((t) => t.id === id && t.owner_id === owner);
           if (found) Object.assign(found, body);
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(found ? [found] : []));
+          res.end(JSON.stringify(found ? [projectRow(found, select)] : []));
           return;
         }
         if (req.method === 'DELETE') {
@@ -1633,21 +1768,52 @@ test('PROP-21 [v11 API]: GET /api/tracks omits points (~25 KB at 100 tracks) and
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'PATCH', body: '{"is_public":true}' })).status, 401);
     assert.equal((await fetch(`${base}/api/tracks/${ownPrivId}`, { method: 'DELETE' })).status, 401);
 
+    restCalls.length = 0;
     const postRes = await fetch(`${base}/api/tracks`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: points360, is_public: false })
     });
     assert.equal(postRes.status, 201);
-    const createdId = (await postRes.json()).track.id;
+    const postRaw = await postRes.text();
+    const postData = JSON.parse(postRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'POST /api/tracks must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `POST /api/tracks must not select points, got: ${restCalls[0].select}`);
+    assert.equal('points' in postData.track, false, 'POST /api/tracks response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in postData.track, `POST /api/tracks response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(postRaw, 'utf8') < 1024, `Expected POST /api/tracks payload < 1 KB, got ${Buffer.byteLength(postRaw, 'utf8')} B`);
+    const createdId = postData.track.id;
 
+    // Verify full 360-point geometry was still persisted on POST and is returned by GET /api/tracks/:id
+    const createdFullRes = await fetch(`${base}/api/tracks/${createdId}`, { headers: { Authorization: `Bearer ${TOKEN_A}` } });
+    assert.equal(createdFullRes.status, 200);
+    assert.equal((await createdFullRes.json()).track.points.length, 360);
+
+    restCalls.length = 0;
     const patchRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'PATCH',
       headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_public: true })
     });
     assert.equal(patchRes.status, 200);
-    assert.equal((await patchRes.json()).track.is_public, true);
+    const patchRaw = await patchRes.text();
+    const patchData = JSON.parse(patchRaw);
+    assert.equal(restCalls.length, 1);
+    assert.notEqual(restCalls[0].select, '*', 'PATCH /api/tracks/:id must send an explicit select projection');
+    assert.ok(!restCalls[0].select.split(',').includes('points'), `PATCH /api/tracks/:id must not select points, got: ${restCalls[0].select}`);
+    assert.equal(patchData.track.is_public, true);
+    assert.equal('points' in patchData.track, false, 'PATCH /api/tracks/:id response must omit track.points');
+    for (const k of metaKeys) assert.ok(k in patchData.track, `PATCH /api/tracks/:id response missing metadata field ${k}`);
+    assert.ok(Buffer.byteLength(patchRaw, 'utf8') < 1024, `Expected PATCH /api/tracks/:id payload < 1 KB, got ${Buffer.byteLength(patchRaw, 'utf8')} B`);
+
+    const patchMissingRes = await fetch(`${base}/api/tracks/${makeUuid(888)}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${TOKEN_A}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(patchMissingRes.status, 200);
+    assert.equal((await patchMissingRes.json()).track, undefined);
 
     const delRes = await fetch(`${base}/api/tracks/${createdId}`, {
       method: 'DELETE',
@@ -2110,7 +2276,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, 'All 17 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 19, 'All 19 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -2196,16 +2362,21 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
     const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
     const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
 
-    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+    const htmlEtags = {};
+    let expectedHtmlCsp = '';
+    for (const [route, ae, encKey] of [['/', '', 'identity'], ['/index.html', 'gzip', 'gzip'], ['/', 'br', 'br']]) {
       const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
       assert.equal(r.status, 200);
-      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assertBaseHeaders(r.headers, `${route} (${encKey})`);
       assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
-      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers['cache-control'], 'no-cache');
       assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.match(r.headers.etag, /^"[^"]+"$/, `${route} (${encKey}): strong ETag must be set`);
+      htmlEtags[encKey] = r.headers.etag;
 
       const csp = r.headers['content-security-policy'];
       assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      expectedHtmlCsp = csp;
       assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
       assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
       assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
@@ -2216,12 +2387,56 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
       const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
       assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+
+      // 304 Not Modified revalidation for exact tag, list, weak prefix, and wildcard
+      const matchingHeaders = [
+        r.headers.etag,
+        `"stale-tag", ${r.headers.etag}, "other-tag"`,
+        `W/${r.headers.etag}`,
+        '*'
+      ];
+      for (const inm of matchingHeaders) {
+        const r304 = await httpGet(`${baseUrl}${route}`, {
+          ...(ae ? { 'Accept-Encoding': ae } : {}),
+          'If-None-Match': inm
+        });
+        assert.equal(r304.status, 304, `${route} (${encKey}) If-None-Match=${inm}`);
+        assert.equal(r304.body.length, 0, `${route} (${encKey}) 304 must have empty body`);
+        assertBaseHeaders(r304.headers, `${route} (${encKey}) 304`);
+        assert.equal(r304.headers.etag, r.headers.etag);
+        assert.equal(r304.headers['cache-control'], 'no-cache');
+        assert.equal(r304.headers.vary, 'Accept-Encoding');
+        assert.equal(r304.headers['content-security-policy'], csp);
+      }
+
+      // Stale If-None-Match returns 200 OK with full payload
+      const rStale = await httpGet(`${baseUrl}${route}`, {
+        ...(ae ? { 'Accept-Encoding': ae } : {}),
+        'If-None-Match': '"stale-nonmatching-etag"'
+      });
+      assert.equal(rStale.status, 200);
+      assert.equal(rStale.headers.etag, r.headers.etag);
+      assert.ok(rStale.body.length > 0);
     }
 
-    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    assert.equal(new Set(Object.values(htmlEtags)).size, 3, 'HTML ETags must differ across identity, gzip, and br');
+
+    // Wrong-encoding If-None-Match (sending gzip ETag with Accept-Encoding: br) must return 200 OK
+    const rWrongEnc = await httpGet(`${baseUrl}/`, {
+      'Accept-Encoding': 'br',
+      'If-None-Match': htmlEtags.gzip
+    });
+    assert.equal(rWrongEnc.status, 200);
+    assert.equal(rWrongEnc.headers.etag, htmlEtags.br);
+    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML);
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled and invalidates ETag
     const rSbHtml = await httpGet(`${sbBaseUrl}/`);
     assert.equal(rSbHtml.status, 200);
     assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.equal(rSbHtml.headers['cache-control'], 'no-cache');
+    assert.notEqual(rSbHtml.headers.etag, htmlEtags.identity, 'Changing SUPABASE_URL / CSP must change HTML ETag');
+    assert.notEqual(rSbHtml.headers['content-security-policy'], expectedHtmlCsp);
     assert.ok(
       rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
       'CSP connect-src must include configured Supabase origin'
@@ -2503,7 +2718,7 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   previewSandbox.drawTrackPreview(mockCanvas, { center: [{ x: 0, y: 0 }], length: 2456.4 });
   assert.ok(mockAttrs['aria-label'].includes('připravena'), 'Ready track preview aria-label must describe ready state');
   assert.ok(mockAttrs['aria-label'].includes('Monako'), 'Ready track preview aria-label must include active biome');
-  assert.ok(mockAttrs['aria-label'].includes('2456 j.'), 'Ready track preview aria-label must include rounded track length');
+  assert.ok(mockAttrs['aria-label'].includes('2456 m'), 'Ready track preview aria-label must include rounded track length in meters');
   assert.equal(mockCanvas.textContent, mockAttrs['aria-label'], 'Ready track preview fallback text must match aria-label');
 
   // 4. Clearing trackData on map size switch with !msg.hasTrack refreshes #lobbyTrackCanvas preview
@@ -2545,6 +2760,237 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
 });
 
+// PROP-23b (a11y): Semantic saved track lists (<ul role="list" aria-labelledby>) with <li> items and track-specific Czech button labels
+test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and track-specific Czech button aria-labels', async () => {
+  const vm = require('vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. #tabTracks headings and <ul> containers have id, class="track-list", role="list", and matching aria-labelledby
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?<\/div>\s*\n\s*<footer id="hostLobbyControls"/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="myTracksTitle">Moje uložené tratě<\/h2>\s*\n\s*<ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"><\/ul>/,
+    '#myTracksList must be a <ul class="track-list" role="list" aria-labelledby="myTracksTitle"> under #myTracksTitle'
+  );
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí<\/h2>\s*\n\s*<ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"><\/ul>/,
+    '#publicTracksList must be a <ul class="track-list" role="list" aria-labelledby="publicTracksTitle"> under #publicTracksTitle'
+  );
+  assert.match(
+    styleBlock,
+    /\.track-list\s*\{[^}]*list-style\s*:\s*none\s*;/,
+    '.track-list CSS rule must suppress default list markers with list-style: none'
+  );
+
+  // 2. Execute fetchCloudTracks and renderTrackList in a VM sandbox
+  const fetchMatch = INDEX_HTML.match(/async function fetchCloudTracks\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMatch = INDEX_HTML.match(/function renderTrackList\(container, list, isOwnerList\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fetchMatch, 'fetchCloudTracks must exist');
+  assert.ok(renderMatch, 'renderTrackList must exist');
+
+  function createMockEl(tag, className = '', text = '') {
+    const el = {
+      tag: String(tag).toLowerCase(),
+      className,
+      textContent: text == null ? '' : String(text),
+      type: '',
+      disabled: false,
+      dataset: {},
+      attrs: {},
+      children: [],
+      parent: null,
+      listeners: {},
+      focused: false,
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      appendChild(child) {
+        child.parent = this;
+        this.children.push(child);
+        return child;
+      },
+      append(...nodes) {
+        for (const n of nodes) this.appendChild(n);
+      },
+      replaceChildren(...nodes) {
+        for (const c of this.children) c.parent = null;
+        this.children = [];
+        for (const n of nodes) this.appendChild(n);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parent;
+        }
+        return false;
+      },
+      closest(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : null;
+        let cur = this;
+        while (cur) {
+          if (cls && cur.className.split(/\s+/).includes(cls)) return cur;
+          cur = cur.parent;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (selector === '.track-row' && ch.className.split(/\s+/).includes('track-row')) out.push(ch);
+            else if (selector === 'button[data-track-id]' && ch.tag === 'button' && ch.dataset.trackId !== undefined) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      focus() {
+        this.focused = true;
+        sandbox.document.activeElement = this;
+      }
+    };
+    return el;
+  }
+
+  const myTracksListEl = createMockEl('ul', 'track-list');
+  const publicTracksListEl = createMockEl('ul', 'track-list');
+  const saveFavBtn = createMockEl('button', 'btn');
+  const favTrackNameEl = createMockEl('input');
+  let apiFetchImpl = async () => ({ myTracks: [], publicTracks: [] });
+
+  const sandbox = {
+    appConfig: { authEnabled: false },
+    authUser: null,
+    isHost: true,
+    lobbyState: { biome: 'europe', mapSize: 'standard' },
+    lobbyError: createMockEl('div'),
+    MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    trackPointsCache: new Map(),
+    myTracksListEl,
+    publicTracksListEl,
+    saveFavBtn,
+    favTrackNameEl,
+    document: { activeElement: null },
+    mkEl: (tag, cls, txt) => createMockEl(tag, cls || '', txt),
+    apiFetch: (...args) => apiFetchImpl(...args),
+    showBannerError: () => {},
+    sendMsg: () => {},
+    activateLobbyTab: () => {},
+    isElementFocusable: (el) => Boolean(el)
+  };
+
+  vm.runInNewContext(
+    `${fetchMatch[0]}\n${renderMatch[0]}\nthis.fetchCloudTracks = fetchCloudTracks;\nthis.renderTrackList = renderTrackList;`,
+    sandbox
+  );
+
+  // 3. fetchCloudTracks clears lists when auth is disabled and renders <li> on fetch error
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 0, 'Auth-disabled state must clear #myTracksList without exposing setup jargon');
+  assert.equal(publicTracksListEl.children.length, 0);
+
+  sandbox.appConfig.authEnabled = true;
+  apiFetchImpl = async () => { throw new Error('Síťová chyba'); };
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Fetch error message must be an <li>');
+  assert.equal(myTracksListEl.children[0].className, 'track-row-sub');
+  assert.equal(myTracksListEl.children[0].textContent, 'Síťová chyba');
+
+  // 4. renderTrackList unauthenticated & empty states render <li> children
+  sandbox.authUser = null;
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Unauthenticated owner prompt must be an <li>');
+
+  sandbox.authUser = { id: 'u1' };
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Empty owner list state must be an <li>');
+
+  sandbox.renderTrackList(publicTracksListEl, [], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li', 'Empty public list state must be an <li>');
+
+  // 5. Populated owner list renders li.track-row items and WCAG 2.5.3 track-specific Czech aria-labels
+  const ownerTracks = [
+    { id: 1, name: '  Moje Monza  ', map_size: 'standard', biome: 'europe', length: 1200, is_public: true },
+    { id: 2, name: 'Spa & <Monako>', map_size: 'large', biome: 'monaco', length: 2400, is_public: false },
+    { id: 3, name: '   ', map_size: 'standard', biome: 'desert', length: 900, is_public: false },
+    { id: 4, name: undefined, map_size: 'standard', biome: 'europe', length: 850, is_public: true }
+  ];
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(myTracksListEl.children.length, 4);
+  for (const row of myTracksListEl.children) {
+    assert.equal(row.tag, 'li', 'Each track row must be an <li>');
+    assert.equal(row.className, 'track-row');
+  }
+
+  const row1Btns = myTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Moje Monza'],
+      ['Skrýt', 'Skrýt trať Moje Monza'],
+      ['Smazat', 'Smazat trať Moje Monza']
+    ]
+  );
+
+  const row2Btns = myTracksListEl.children[1].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
+      ['Smazat', 'Smazat trať Spa & <Monako>']
+    ]
+  );
+
+  // Blank and missing track names fall back cleanly without trailing whitespace or "undefined"
+  const row3Btns = myTracksListEl.children[2].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Zveřejnit', 'Zveřejnit trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  const row4Btns = myTracksListEl.children[3].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Skrýt', 'Skrýt trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  // Focus restoration continues to work with li.track-row items
+  row2Btns[1].focus();
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
+  assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
+
+  // 6. Public list renders li.track-row items with only a labeled Load button
+  sandbox.renderTrackList(publicTracksListEl, [
+    { id: 10, name: 'Silverstone', map_size: 'large', biome: 'europe', length: 2100, owner_name: 'Karel' }
+  ], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li');
+  const pubBtns = publicTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    pubBtns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [['Načíst', 'Načíst trať Silverstone']]
+  );
+});
+
 // PROP-24 (a11y): Centralized persistent SR announcers, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
 test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
   const vm = require('vm');
@@ -2563,11 +3009,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the 11 visual-only display:none banners/HUD containers carry duplicate live-region roles
+  // 2. None of the 15 visual-only display:none banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
-    'hudReconnect', 'startLights', 'countdownBanner'
+    'hudReconnect', 'startLights', 'countdownBanner',
+    'qualNote', 'finishGuestWait',
+    'soloNote', 'guestLobbyNotice'
   ];
   for (const id of visualOnlyIds) {
     const tagMatch = INDEX_HTML.match(new RegExp(`<div\\s+id="${id}"[^>]*>`));
@@ -2575,6 +3023,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
     assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
   }
+  assert.ok(
+    /<button\s+[^>]*id="backToLobbyBtn"[^>]*type="button"|<button\s+[^>]*type="button"[^>]*id="backToLobbyBtn"/.test(INDEX_HTML),
+    '#backToLobbyBtn must declare explicit type="button"'
+  );
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
       new RegExp(`<div\\s+id="${id}"[^>]*aria-live="off"`).test(INDEX_HTML),
@@ -2663,6 +3115,171 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
 
+  // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
+  assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?finishGuestWait\.style\.display = isHost \? 'none' : 'block';\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'updateLobbyUI must call syncFinishStatusAnnouncement() after toggling #finishGuestWait');
+  const finishExitShowScreen = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(finishExitShowScreen, 'showScreen must exist');
+  assert.match(finishExitShowScreen[0], /if \(name !== 'finish'\)[\s\S]*?announceStatus\('',\s*'polite',\s*\{\s*key:\s*'finishStatus'\s*\}\)/, 'showScreen must clear finishStatus key when leaving finish screen');
+
+  const syncFinishMatch = INDEX_HTML.match(/function syncFinishStatusAnnouncement\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(syncFinishMatch, 'syncFinishStatusAnnouncement helper must exist');
+
+  const qualNoteText = 'Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…';
+  const guestWaitText = 'Čeká se na hostitele pro návrat do lobby…';
+  let finishActiveFlag = false;
+  const finishSandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { finish: { classList: { contains: (cls) => cls === 'active' && finishActiveFlag } } },
+    qualNoteEl: { style: { display: 'none' }, textContent: qualNoteText },
+    finishGuestWait: { style: { display: 'none' }, textContent: guestWaitText },
+    isHost: false
+  };
+  finishSandbox.$ = (id) => (id === 'qualNote' ? finishSandbox.qualNoteEl : null);
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${syncFinishMatch[0]}\nthis.announceStatus = announceStatus; this.syncFinishStatusAnnouncement = syncFinishStatusAnnouncement;`,
+    finishSandbox
+  );
+
+  // Inactive finish screen does not announce even when #finishGuestWait is display:block
+  const writesBeforeFinish = statusWrites.length;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish);
+
+  // Qualifying finish for guest: both #qualNote and #finishGuestWait are visible -> announces #qualNote only without clobbering
+  finishActiveFlag = true;
+  finishSandbox.qualNoteEl.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, qualNoteText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+  // Repeated updateLobbyUI while on qualifying finish deduplicates
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+
+  // Main race finish for guest: #qualNote hidden, #finishGuestWait visible -> announces guest wait politely
+  finishSandbox.qualNoteEl.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, guestWaitText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+  // Repeated lobby updates while guest waits on finish screen do not re-announce
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Host handoff while on finish screen hides #finishGuestWait and clears key without spurious speech
+  finishSandbox.isHost = true;
+  finishSandbox.finishGuestWait.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Leaving finish screen clears finishStatus key; consecutive race with identical notice re-announces via clear + RAF
+  finishSandbox.isHost = false;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
+  const writesBeforeLeave = statusWrites.length;
+  finishActiveFlag = false;
+  assert.equal(finishSandbox.announceStatus('', 'polite', { key: 'finishStatus' }), false);
+  assert.equal(statusWrites.length, writesBeforeLeave);
+  finishActiveFlag = true;
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
+
+  // 2c. Lobby notices (#guestLobbyNotice, #soloNote) route through announceStatus and #tabRace syncs tabpanel role with isHost
+  assert.match(INDEX_HTML, /function showScreen\([\s\S]*?syncLobbyNoticeAnnouncements\(name === 'lobby'\)/, 'showScreen must sync lobby notice announcements when entering or leaving lobby');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyTabSemantics\(isHost\)/, 'updateLobbyUI must sync #tabRace tabpanel semantics with isHost');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?syncLobbyNoticeAnnouncements\(\)/, 'updateLobbyUI must sync lobby notice announcements');
+
+  const lobbyNoticeHelperMatch = INDEX_HTML.match(
+    /function syncLobbyNoticeAnnouncements\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyNoticeHelperMatch, 'syncLobbyNoticeAnnouncements helper must exist');
+  const lobbyTabHelperMatch = INDEX_HTML.match(
+    /function syncLobbyTabSemantics\([\s\S]*?\n      \}/
+  );
+  assert.ok(lobbyTabHelperMatch, 'syncLobbyTabSemantics helper must exist');
+
+  const lobbyActiveClasses = new Set();
+  const guestNoticeNode = { style: { display: 'none' }, textContent: 'Čeká se na hostitele, až nastaví trať a odstartuje závod…' };
+  const soloNoteNode = { style: { display: 'none' }, textContent: 'Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!' };
+  const tabRaceAttrs = new Map([['role', 'tabpanel'], ['aria-labelledby', 'tabBtnRace']]);
+  const tabRaceNode = {
+    getAttribute(k) { return tabRaceAttrs.has(k) ? tabRaceAttrs.get(k) : null; },
+    setAttribute(k, v) { tabRaceAttrs.set(k, String(v)); },
+    removeAttribute(k) { tabRaceAttrs.delete(k); }
+  };
+  const lobbySandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { lobby: { classList: { contains: (c) => lobbyActiveClasses.has(c) } } },
+    guestLobbyNotice: guestNoticeNode,
+    lobbyTabPanes: { race: tabRaceNode },
+    isHost: true,
+    $(id) {
+      if (id === 'guestLobbyNotice') return guestNoticeNode;
+      if (id === 'soloNote') return soloNoteNode;
+      if (id === 'tabRace') return tabRaceNode;
+      return null;
+    }
+  };
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${lobbyNoticeHelperMatch[0]}\n${lobbyTabHelperMatch[0]}\nthis.syncLobbyNoticeAnnouncements = syncLobbyNoticeAnnouncements; this.syncLobbyTabSemantics = syncLobbyTabSemantics;`,
+    lobbySandbox
+  );
+
+  // Guest mode strips role and aria-labelledby from #tabRace; host handoff restores them
+  lobbySandbox.syncLobbyTabSemantics(false);
+  assert.equal(tabRaceNode.getAttribute('role'), null, 'Guest mode must remove role="tabpanel" from #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), null, 'Guest mode must remove aria-labelledby from #tabRace');
+  lobbySandbox.syncLobbyTabSemantics(true);
+  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Host mode must restore role="tabpanel" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Host mode must restore aria-labelledby="tabBtnRace" on #tabRace');
+
+  // Background lobby updates while lobby screen is inactive must not announce
+  const writesBeforeLobby = statusWrites.length;
+  guestNoticeNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesBeforeLobby, 'Hidden lobby screen must not announce guestLobbyNotice');
+
+  // Entering lobby announces guest notice once and deduplicates repeated updateLobbyUI calls
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, guestNoticeNode.textContent);
+  const writesAfterGuest = statusWrites.length;
+  assert.ok(writesAfterGuest > writesBeforeLobby, 'Entering lobby as guest must announce #guestLobbyNotice');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterGuest, 'Repeated updateLobbyUI calls must deduplicate #guestLobbyNotice');
+
+  // Host handoff hides guest notice and announces solo note once
+  guestNoticeNode.style.display = 'none';
+  soloNoteNode.style.display = 'block';
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusText, soloNoteNode.textContent);
+  const writesAfterSolo = statusWrites.length;
+  assert.ok(writesAfterSolo > writesAfterGuest, 'Showing #soloNote must announce it via #srStatusAnnouncer');
+  lobbySandbox.syncLobbyNoticeAnnouncements();
+  assert.equal(statusWrites.length, writesAfterSolo, 'Repeated updateLobbyUI calls must deduplicate #soloNote');
+
+  // Leaving lobby resets keys so re-entering re-announces the visible notice
+  lobbyActiveClasses.delete('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(false);
+  assert.equal(statusWrites.length, writesAfterSolo, 'Leaving lobby must reset notice keys without spurious writes');
+  lobbyActiveClasses.add('active');
+  lobbySandbox.syncLobbyNoticeAnnouncements(true);
+  assert.equal(statusText, '', 'Re-announcing identical notice text must clear announcer before RAF write');
+  flushRaf();
+  assert.equal(statusText, soloNoteNode.textContent, 'Re-entering lobby must re-announce #soloNote');
+
   // 3. Canvases, leaderboard, and decorative elements
   for (const id of ['lobbyTrackCanvas', 'raceCanvas', 'minimapCanvas']) {
     assert.ok(
@@ -2743,13 +3360,26 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     `.hud-chip.warn text contrast must be >= 4.5:1 (got ${warnContrast.toFixed(2)}:1 for ${warnFgMatch[1]} on ${warnBgMatch[1]})`
   );
 
-  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, blur on click, Space guards, and host/guest lobby controls
+  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, focus retention (no .blur()), Space guards, HUD/leaderboard clearance, and host/guest lobby controls
+  assert.ok(
+    /<button\s+id="soundToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Zvuk<span\s+class="hud-toggle-state"\s+aria-hidden="true">: ZAP<\/span><\/button>/.test(INDEX_HTML),
+    '#soundToggleBtn must keep fixed accessible name "Zvuk" with an aria-hidden visual state span and aria-pressed="true"'
+  );
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
-  assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+  assert.ok(
+    soundClickMatch &&
+    !soundClickMatch[0].includes('soundToggleBtn.blur()') &&
+    !soundClickMatch[0].includes('soundToggleBtn.textContent') &&
+    soundClickMatch[0].includes("soundToggleBtn.querySelector('.hud-toggle-state')") &&
+    soundClickMatch[0].includes("': ZAP'") &&
+    soundClickMatch[0].includes("': VYP'") &&
+    soundClickMatch[0].includes("soundToggleBtn.setAttribute('aria-pressed', String(soundOn))"),
+    '#soundToggleBtn click handler must preserve focus (no blur()), update only .hud-toggle-state text, and sync aria-pressed'
+  );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: VYP<\/span><\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must keep fixed accessible name "Auto-plyn" with an aria-hidden visual state span and aria-pressed="false"'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -2757,20 +3387,54 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)'
   );
   assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
-  assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
-  assert.ok(INDEX_HTML.includes("'Auto-plyn: ZAP'") && INDEX_HTML.includes("'Auto-plyn: VYP'"), '#autoGasBtn must toggle between Auto-plyn: ZAP and Auto-plyn: VYP');
+  const applyAutoGasMatch = INDEX_HTML.match(/function applyAutoGasPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(
+    applyAutoGasMatch &&
+    !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
+    applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
+    applyAutoGasMatch[0].includes("': ZAP'") &&
+    applyAutoGasMatch[0].includes("': VYP'") &&
+    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"),
+    'applyAutoGasPref must update only .hud-toggle-state text and sync #autoGasBtn aria-pressed'
+  );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
     autoGasClickMatch &&
     autoGasClickMatch[0].includes('ensureAudio()') &&
     autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
-    autoGasClickMatch[0].includes('autoGasBtn.blur()'),
-    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and blur()'
+    !autoGasClickMatch[0].includes('autoGasBtn.blur()'),
+    '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
     /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
     'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
   );
+
+  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
+  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
+  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
+  assert.ok(
+    baseHudRight >= baseLbRight + baseLbWidth + 8,
+    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
+  );
+  const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
+  const portraitBlock = portraitMediaMatch[1];
+  assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
+  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
+  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
+  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
+  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
+  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
+  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
+  assert.ok(
+    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
+    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
+  );
+  assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
     'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
@@ -2813,15 +3477,24 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   gasSandbox.serverState = { phase: 'race' };
   gasSandbox.updateGasVisual();
   assert.equal(gasSandbox.gasPressed, true, 'Auto-throttle must engage gasPressed during active race');
-  assert.equal(pedalAttrs['aria-pressed'], 'true');
-  assert.equal(pedalClasses.has('pressed'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'false', 'Coast pedal is not pressed at rest while auto-throttle is engaged');
+  assert.equal(pedalClasses.has('coast-mode'), true, 'Auto-throttle must place #gasPedal in coast-mode');
+  assert.equal(pedalClasses.has('coasting'), false, 'Coast pedal must not be coasting at rest');
+  assert.equal(pedalClasses.has('pressed'), false, 'Manual .pressed class must stay off in coast-mode');
 
   gasSandbox.keysDown.left = true;
   gasSandbox.gasPointerIds.add(1);
+  gasSandbox.updateGasVisual();
+  assert.equal(gasSandbox.gasPressed, false, 'Holding #gasPedal during auto-throttle must cut throttle (coast)');
+  assert.equal(pedalClasses.has('coasting'), true, 'Holding #gasPedal during auto-throttle must set .coasting');
+  assert.equal(pedalAttrs['aria-pressed'], 'true', 'Holding coast pedal must set aria-pressed="true"');
   gasSandbox.clearDrivingInputs();
   assert.equal(gasSandbox.autoGasEnabled, true, 'clearDrivingInputs must preserve autoGasEnabled preference');
   assert.equal(gasSandbox.keysDown.left, false, 'clearDrivingInputs must clear transient key holds');
   assert.equal(gasSandbox.gasPointerIds.size, 0, 'clearDrivingInputs must clear transient pointer holds');
+  assert.equal(gasSandbox.gasPressed, true, 'Clearing coast hold during active race must resume auto-throttle');
+  assert.equal(pedalClasses.has('coasting'), false, 'Clearing coast hold must remove .coasting');
+  assert.equal(pedalAttrs['aria-pressed'], 'false', 'Clearing coast hold must reset aria-pressed="false"');
 
   gasSandbox.screens.race.classList.active = false;
   gasSandbox.clearDrivingInputs();
@@ -2850,15 +3523,9 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Synced WASD checkbox toggles exist in both #tabSettings (host) and #tabRace .guest-only (guest)
-  assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="wasdToggleGuest" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest WASD toggle checkbox must exist inside .guest-only in #tabRace'
-  );
-  assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="wasdToggleHost" class="wasd-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host WASD toggle checkbox must exist in #tabSettings'
-  );
+  // 1. Desktop WASD/FPS toggles are removed from mobile lobby DOM while silent keyboard support remains
+  assert.equal(INDEX_HTML.includes('id="wasdToggleGuest"'), false, 'Guest WASD toggle checkbox must be removed from lobby');
+  assert.equal(INDEX_HTML.includes('id="wasdToggleHost"'), false, 'Host WASD toggle checkbox must be removed from lobby');
   assert.ok(
     INDEX_HTML.includes("const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';"),
     'WASD shortcut preference must use localStorage key f1DrivingWasdShortcutsV11'
@@ -2871,9 +3538,10 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     /if \(!wasdShortcutsEnabled\) clearDrivingInputs\(\);/.test(INDEX_HTML),
     'Disabling WASD shortcuts must call clearDrivingInputs()'
   );
-  assert.ok(
-    /#raceScreen\.wasd-disabled\s+#gasPedal::after\s*\{\s*content:\s*"↑"\s*\/\s*"";\s*\}/.test(styleBlock),
-    'Disabling WASD must update #gasPedal::after key hint to ↑'
+  assert.equal(
+    /#gasPedal::after/.test(styleBlock),
+    false,
+    '#gasPedal::after desktop keyboard hint must be removed'
   );
 
   // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
@@ -2970,7 +3638,7 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
     assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
   }
-  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible']) {
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible', '#resetZoomBtn:focus-visible', '#dismissHintBtn:focus-visible']) {
     assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
   }
 });
@@ -3211,8 +3879,8 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: validTrack }));
     const t1 = await waitFor(c1.msgs, m => m.type === 'track');
     const t2 = await waitFor(c2.msgs, m => m.type === 'track');
-    assert.equal(t1.center.length, srv.TRACK_N);
-    assert.equal(t2.center.length, srv.TRACK_N);
+    assert.equal(t1.c.length, srv.TRACK_N * 2);
+    assert.equal(t2.c.length, srv.TRACK_N * 2);
 
     // Rapid repeated draw messages hitting drawLimiter must return rate-limit trackError cleanly
     for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 2; i++) {
@@ -3513,7 +4181,7 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -3940,6 +4608,46 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     /document\.addEventListener\('visibilitychange',[\s\S]*?document\.hidden[\s\S]*?clearDrivingInputs\(\)/.test(INDEX_HTML),
     'document visibilitychange when hidden must call clearDrivingInputs()'
   );
+
+  // 7. Regression: no getBoundingClientRect() inside updateSteeringFromClientPoint, cachedWheelSize maintained, single pointermove listener
+  assert.ok(
+    INDEX_HTML.includes('let cachedWheelSize = 140;'),
+    'cachedWheelSize must be declared with default 140'
+  );
+  assert.ok(
+    !upBody.includes('getBoundingClientRect'),
+    'updateSteeringFromClientPoint must not call getBoundingClientRect() during pointermove'
+  );
+  assert.ok(
+    upBody.includes('cachedWheelSize'),
+    'updateSteeringFromClientPoint must use cachedWheelSize'
+  );
+  const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFnMatch, 'positionFloatingWheel must exist');
+  assert.ok(
+    posFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'positionFloatingWheel must refresh cachedWheelSize from positive wheelRect.width'
+  );
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeFnMatch, 'handleRaceViewportResize must exist');
+  assert.ok(
+    resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
+  assert.equal(
+    pointerMoveSteeringListeners.length,
+    1,
+    `Expected exactly 1 pointermove listener calling updateSteeringFromClientPoint, found ${pointerMoveSteeringListeners.length}`
+  );
+  assert.ok(
+    /window\.addEventListener\('pointermove',[^\n]*e\.preventDefault\(\)[^\n]*updateSteeringFromClientPoint/.test(INDEX_HTML),
+    'Single window pointermove listener must call e.preventDefault() and updateSteeringFromClientPoint'
+  );
+  assert.ok(
+    !/steeringZone\.addEventListener\('pointermove'/.test(INDEX_HTML),
+    'steeringZone must not attach a duplicate pointermove listener'
+  );
 });
 
 // PROP-26: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
@@ -4007,17 +4715,25 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(bias360 > 0, '360x640 must apply upward portrait bias');
   assert.ok(anchorY360 > 120 && anchorY360 < 463.6 - 150, `360x640 anchorY=${anchorY360} should sit well between top HUD and #gasPedal`);
 
-  // 5. Clamped off-track arrow polygon (26px tip + stroke) & distance label stay inside canvas across all 360 degrees
+  // 5. Clamped off-track arrow polygon (26px tip + stroke) & distance label stay inside canvas and clear landscape HUD/leaderboard across all 360 degrees
   const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
   const sampleTextW = 104; // "Trať 1234 j." at bold 16px sans-serif
   const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
-  for (const [cw, ch] of [[360, 640], [390, 844], [667, 375], [844, 390], [1280, 720]]) {
+  for (const [cw, ch] of [[360, 640], [390, 844], [568, 320], [640, 360], [667, 375], [844, 390], [1280, 720]]) {
     const anchorY = ch / 2 - helpers.computePortraitBiasPx(cw, ch);
+    const isCompactLandscape = cw >= ch && ch <= 500;
+    const hudTopBottom = 72; // .hud-top spans y=6..72px in compact landscape
+    const leaderboardLeft = cw - 146; // #leaderboard is 138px wide at right: 8px (top: 74px)
+    const minimapLeft = cw - 120; // #minimapCanvas is 112px wide at right: 8px (y=6..69px)
     let sawFlipped = false;
     for (let deg = 0; deg < 360; deg += 3) {
       const ang = (deg * Math.PI) / 180;
       const res = helpers.computeClampedOffTrackArrow(cw, ch, anchorY, ang, sampleTextW, out);
       assert.equal(res, out, 'computeClampedOffTrackArrow must reuse output object (allocation-free)');
+      assert.ok(
+        Number.isFinite(res.ax) && Number.isFinite(res.ay) && Number.isFinite(res.labelX) && Number.isFinite(res.labelY),
+        `Arrow coordinates must be finite at ${cw}x${ch} deg=${deg}`
+      );
       if (res.flipped) sawFlipped = true;
       const c = Math.cos(ang), s = Math.sin(ang);
       for (const [vx, vy] of arrowVerts) {
@@ -4025,12 +4741,36 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
         const py = res.ay + vx * s + vy * c;
         assert.ok(px >= 2 && px <= cw - 2, `Arrow vertex X=${px.toFixed(1)} out of [0,${cw}] at ${cw}x${ch} deg=${deg}`);
         assert.ok(py >= 2 && py <= ch - 2, `Arrow vertex Y=${py.toFixed(1)} out of [0,${ch}] at ${cw}x${ch} deg=${deg}`);
+        if (isCompactLandscape) {
+          assert.ok(py > hudTopBottom, `Arrow vertex Y=${py.toFixed(1)} overlaps .hud-top (y<=72) at ${cw}x${ch} deg=${deg}`);
+          assert.ok(px < leaderboardLeft, `Arrow vertex X=${px.toFixed(1)} overlaps #leaderboard (x>=${leaderboardLeft}) at ${cw}x${ch} deg=${deg}`);
+          assert.ok(px < minimapLeft || py > 69, `Arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) overlaps #minimapCanvas at ${cw}x${ch} deg=${deg}`);
+        }
       }
       // Label horizontal and vertical bounds (16px bold text)
-      assert.ok(res.labelX - sampleTextW / 2 >= 2 && res.labelX + sampleTextW / 2 <= cw - 2, `Label X clipped at ${cw}x${ch} deg=${deg}`);
-      assert.ok(res.labelY - 16 >= 2 && res.labelY + 4 <= ch - 2, `Label Y clipped at ${cw}x${ch} deg=${deg} (labelY=${res.labelY})`);
+      const labelLeft = res.labelX - sampleTextW / 2;
+      const labelRight = res.labelX + sampleTextW / 2;
+      const labelTop = res.labelY - 16;
+      const labelBottom = res.labelY + 4;
+      assert.ok(labelLeft >= 2 && labelRight <= cw - 2, `Label X clipped at ${cw}x${ch} deg=${deg}`);
+      assert.ok(labelTop >= 2 && labelBottom <= ch - 2, `Label Y clipped at ${cw}x${ch} deg=${deg} (labelY=${res.labelY})`);
+      if (isCompactLandscape) {
+        assert.ok(labelTop > hudTopBottom, `Label top Y=${labelTop.toFixed(1)} overlaps .hud-top (y<=72) at ${cw}x${ch} deg=${deg}`);
+        assert.ok(labelRight < leaderboardLeft, `Label right X=${labelRight.toFixed(1)} overlaps #leaderboard (x>=${leaderboardLeft}) at ${cw}x${ch} deg=${deg}`);
+      }
     }
     if (ch <= 390) assert.ok(sawFlipped, `Short landscape ${cw}x${ch} must flip distance label below arrow near top edge`);
+  }
+
+  // 5b. Degenerate narrow/short viewport edge cases stay finite and inside canvas edges
+  for (const [cw, ch] of [[200, 150], [160, 120]]) {
+    for (let deg = 0; deg < 360; deg += 45) {
+      const res = helpers.computeClampedOffTrackArrow(cw, ch, ch / 2, (deg * Math.PI) / 180, sampleTextW, out);
+      assert.ok(Number.isFinite(res.ax) && res.ax >= 0 && res.ax <= cw, `Degenerate ax out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.ay) && res.ay >= 0 && res.ay <= ch, `Degenerate ay out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelX) && res.labelX >= 0 && res.labelX <= cw, `Degenerate labelX out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelY) && res.labelY >= 0 && res.labelY <= ch, `Degenerate labelY out of bounds at ${cw}x${ch}`);
+    }
   }
 
   // 6. renderLoop integration checks: countdown/reduced-motion zeroing, exponential damping, offset culling, fogHalfSq on focusCar
@@ -4038,6 +4778,173 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+});
+
+// PROP-26b: Minimap start/finish line, cache invalidation, player highlight drawn last, fog & spectator edge cases
+test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights myId last, and respects fog/spectator rules', () => {
+  const fnMatch = INDEX_HTML.match(/function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'Expected renderMinimap to exist in index.html');
+
+  function makeStubCtx() {
+    const ops = [];
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 0,
+      lineCap: '',
+      lineJoin: '',
+      ops,
+      save() { ops.push({ op: 'save' }); },
+      restore() { ops.push({ op: 'restore' }); },
+      scale(x, y) { ops.push({ op: 'scale', x, y }); },
+      translate(x, y) { ops.push({ op: 'translate', x, y }); },
+      rotate(a) { ops.push({ op: 'rotate', a }); },
+      beginPath() { ops.push({ op: 'beginPath' }); },
+      closePath() { ops.push({ op: 'closePath' }); },
+      moveTo(x, y) { ops.push({ op: 'moveTo', x, y }); },
+      lineTo(x, y) { ops.push({ op: 'lineTo', x, y }); },
+      fillRect(x, y, w, h) { ops.push({ op: 'fillRect', x, y, w, h, fillStyle: ctx.fillStyle }); },
+      arc(x, y, r, s, e) { ops.push({ op: 'arc', x, y, r, s, e }); },
+      fill() { ops.push({ op: 'fill', fillStyle: ctx.fillStyle }); },
+      stroke() { ops.push({ op: 'stroke', strokeStyle: ctx.strokeStyle, lineWidth: ctx.lineWidth }); },
+      drawImage(img, x, y) { ops.push({ op: 'drawImage', img, x, y }); },
+    };
+    return ctx;
+  }
+
+  let createdBaseCanvases = [];
+  const mainCtx = makeStubCtx();
+  const minimapCanvas = { width: 160, height: 90, clientWidth: 160, clientHeight: 90, getContext: () => mainCtx };
+  const documentStub = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      const bCtx = makeStubCtx();
+      const canvas = { width: 0, height: 0, getContext: () => bCtx, _ctx: bCtx };
+      createdBaseCanvases.push(canvas);
+      return canvas;
+    },
+  };
+
+  const harness = new Function('document', 'minimapCanvas', `
+    const TAU = Math.PI * 2;
+    const ROAD_HALF = 58;
+    let WORLD_W = 1600, WORLD_H = 900;
+    let trackData = null;
+    let renderCars = new Map();
+    let myId = 'p1';
+    let raceMeta = { weather: 'sunny' };
+    let lobbyState = { weather: 'sunny' };
+    let minimapBase = null;
+    ${fnMatch[0]}
+    return {
+      renderMinimap,
+      setState(s) {
+        if ('WORLD_W' in s) WORLD_W = s.WORLD_W;
+        if ('WORLD_H' in s) WORLD_H = s.WORLD_H;
+        if ('trackData' in s) trackData = s.trackData;
+        if ('renderCars' in s) renderCars = s.renderCars;
+        if ('myId' in s) myId = s.myId;
+        if ('raceMeta' in s) raceMeta = s.raceMeta;
+        if ('lobbyState' in s) lobbyState = s.lobbyState;
+        if ('minimapBase' in s) minimapBase = s.minimapBase;
+      },
+      getBase: () => minimapBase,
+    };
+  `)(documentStub, minimapCanvas);
+
+  const trackA = { center: [{ x: 300, y: 400 }, { x: 400, y: 400 }, { x: 400, y: 600 }, { x: 300, y: 600 }] };
+  // Insert myId BEFORE rival2 to prove Map insertion order does not paint over myId
+  const cars = new Map([
+    ['r1', { id: 'r1', x: 320, y: 400, color: '#3b82f6' }],
+    ['p1', { id: 'p1', x: 350, y: 400, color: '#e11d2e' }],
+    ['r2', { id: 'r2', x: 350, y: 400, color: '#22c55e' }],
+  ]);
+
+  // 1. Start line rendered in minimapBase at center[0] rotated toward center[1] spanning ROAD_HALF * 2.2
+  harness.setState({ trackData: trackA, renderCars: cars, myId: 'p1', raceMeta: { weather: 'sunny' } });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 1, 'Should build minimapBase once on first render');
+  const baseOps = createdBaseCanvases[0]._ctx.ops;
+  const translateOp = baseOps.find((o) => o.op === 'translate');
+  const rotateOp = baseOps.find((o) => o.op === 'rotate');
+  assert.ok(translateOp && translateOp.x === 300 && translateOp.y === 400, 'Start line must translate to trackData.center[0]');
+  assert.ok(rotateOp && Math.abs(rotateOp.a - 0) < 1e-9, 'Start line must rotate to tangent toward trackData.center[1]');
+  const startRects = baseOps.filter((o) => o.op === 'fillRect' && o.x < 0);
+  assert.ok(startRects.some((r) => r.fillStyle === '#ffffff'), 'Start line must include high-contrast white stripes');
+  assert.ok(startRects.some((r) => r.fillStyle === '#0f172a' || r.fillStyle === '#090d16'), 'Start line must include dark stripes');
+  const stripeRects = startRects.filter((r) => r.fillStyle === '#ffffff' || r.fillStyle === '#0f172a');
+  const totalStripeSpan = stripeRects.reduce((acc, r) => acc + r.h, 0);
+  assert.ok(Math.abs(totalStripeSpan - 58 * 2.2) < 1e-6, `Start line stripes must span ROAD_HALF * 2.2, got ${totalStripeSpan}`);
+
+  // 2. myId is drawn LAST with larger radius (46..50) and dark + gold halo rings
+  const arcOps = mainCtx.ops.filter((o) => o.op === 'arc');
+  const fillOps = mainCtx.ops.filter((o) => o.op === 'fill');
+  const strokeOps = mainCtx.ops.filter((o) => o.op === 'stroke');
+  // Rivals r1 and r2 drawn first at r=34
+  assert.equal(fillOps[0].fillStyle, '#3b82f6', 'First rival r1 should draw before myId');
+  assert.equal(fillOps[1].fillStyle, '#22c55e', 'Second rival r2 (inserted after myId) should still draw before myId');
+  assert.equal(fillOps[fillOps.length - 1].fillStyle, '#e11d2e', 'Player myId must be drawn last');
+  const playerFillArc = arcOps[arcOps.length - 1];
+  assert.ok(playerFillArc.r >= 46 && playerFillArc.r <= 50, `Player radius ${playerFillArc.r} should be in [46, 50]`);
+  const rivalArcs = arcOps.slice(0, 2);
+  assert.ok(rivalArcs.every((a) => a.r === 34), 'Rival dots should remain radius 34');
+  const lastTwoStrokes = strokeOps.slice(-2);
+  assert.ok(lastTwoStrokes.some((s) => s.strokeStyle === '#090d16'), 'Player highlight must include a dark outer ring');
+  assert.ok(lastTwoStrokes.some((s) => s.strokeStyle === '#f5c518'), 'Player highlight must include a gold ring');
+
+  // 3. Cache reuse & invalidation on trackData, canvas dimensions, WORLD_W, WORLD_H
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 1, 'minimapBase must be reused when inputs are unchanged');
+
+  minimapCanvas.width = 200;
+  minimapCanvas.clientWidth = 200;
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 2, 'minimapBase must invalidate when canvas width changes');
+
+  harness.setState({ WORLD_W: 2400 });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 3, 'minimapBase must invalidate when WORLD_W changes');
+
+  harness.setState({ WORLD_H: 1350 });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 4, 'minimapBase must invalidate when WORLD_H changes');
+
+  harness.setState({ trackData: { center: [{ x: 100, y: 100 }] } });
+  harness.renderMinimap();
+  assert.equal(createdBaseCanvases.length, 5, 'minimapBase must invalidate when trackData changes');
+  assert.equal(
+    createdBaseCanvases[4]._ctx.ops.filter((o) => o.op === 'rotate').length,
+    0,
+    'Start line marker must be skipped when trackData.center.length < 2'
+  );
+
+  // 4. Foggy weather hides rivals while still drawing myMapCar
+  mainCtx.ops.length = 0;
+  harness.setState({ trackData: trackA, raceMeta: { weather: 'foggy' } });
+  harness.renderMinimap();
+  const fogFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(fogFills.length, 1, 'Foggy minimap must only draw myMapCar');
+  assert.equal(fogFills[0].fillStyle, '#e11d2e', 'Foggy minimap must still render myMapCar');
+
+  // 5. Absent or eliminated myMapCar skips player overlay without throwing
+  mainCtx.ops.length = 0;
+  harness.setState({ raceMeta: { weather: 'sunny' }, myId: 'missing-spectator' });
+  assert.doesNotThrow(() => harness.renderMinimap(), 'Missing myMapCar must not throw');
+  const specFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(specFills.length, 3, 'Spectator with missing myId should draw all cars as rivals without player overlay');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'No gold player halo when myMapCar is absent');
+
+  mainCtx.ops.length = 0;
+  const elimCars = new Map([
+    ['p1', { id: 'p1', x: 350, y: 400, color: '#e11d2e', eliminated: true }],
+    ['r1', { id: 'r1', x: 320, y: 400, color: '#3b82f6' }],
+  ]);
+  harness.setState({ renderCars: elimCars, myId: 'p1', raceMeta: { weather: 'foggy' } });
+  assert.doesNotThrow(() => harness.renderMinimap(), 'Eliminated myMapCar must not throw');
+  const elimFills = mainCtx.ops.filter((o) => o.op === 'fill');
+  assert.equal(elimFills.length, 1, 'Eliminated player in spectator mode sees rival on minimap');
+  assert.equal(elimFills[0].fillStyle, '#3b82f6');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay');
 });
 
 // PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility
@@ -4221,6 +5128,104 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
   assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
+
+  // 1b. Portrait orientation hint dismissal must move focus before hiding #orientationHint and announce politely
+  const hintBlockStart = INDEX_HTML.indexOf('if (dismissHintBtn && orientationHint) {');
+  const hintBlockEnd = INDEX_HTML.indexOf('function cloneDrawPoints(', hintBlockStart);
+  assert.ok(hintBlockStart !== -1 && hintBlockEnd > hintBlockStart, 'Could not locate dismissHintBtn handler block');
+  const hintBlock = INDEX_HTML.slice(hintBlockStart, hintBlockEnd);
+
+  function runDismissHintScenario({ focusableIds, activeElementId }) {
+    const events = [];
+    const announced = [];
+    let resized = 0;
+    let rendered = 0;
+    const makeBtn = (id) => ({
+      id,
+      disabled: !focusableIds.includes(id),
+      isConnected: true,
+      focus() {
+        events.push(`focus:${id}`);
+        doc.activeElement = this;
+      }
+    });
+    const resetZoomBtn = makeBtn('resetZoomBtn');
+    const undoTrackBtn = makeBtn('undoTrackBtn');
+    const clearTrackBtn = makeBtn('clearTrackBtn');
+    const cancelDrawBtn = makeBtn('cancelDrawBtn');
+    const saveTrackBtn = makeBtn('saveTrackBtn');
+    const presetBtn = makeBtn('presetMonza');
+    const dismissHintBtn = {
+      id: 'dismissHintBtn',
+      listeners: {},
+      addEventListener(ev, fn) { this.listeners[ev] = fn; }
+    };
+    const orientationHint = {
+      id: 'orientationHint',
+      dismissed: false,
+      classList: {
+        add(cls) {
+          if (cls === 'dismissed') {
+            orientationHint.dismissed = true;
+            events.push('hide:orientationHint');
+          }
+        }
+      },
+      contains(el) { return el === dismissHintBtn || el === orientationHint; }
+    };
+    const byId = { resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn, presetMonza: presetBtn, dismissHintBtn, orientationHint };
+    const doc = { activeElement: byId[activeElementId] || null };
+    const hintSandbox = {
+      document: doc,
+      dismissHintBtn,
+      orientationHint,
+      resetZoomBtn,
+      undoTrackBtn,
+      clearTrackBtn,
+      cancelDrawBtn,
+      saveTrackBtn,
+      screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+      isElementFocusable: (el) => Boolean(el && !el.disabled && el.isConnected),
+      SCREEN_FOCUS_TARGETS: { draw: () => presetBtn },
+      announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); },
+      resizeDrawCanvas: () => { resized++; },
+      renderDrawCanvas: () => { rendered++; }
+    };
+    vm.createContext(hintSandbox);
+    vm.runInContext(hintBlock, hintSandbox);
+    assert.equal(typeof dismissHintBtn.listeners.click, 'function', 'dismissHintBtn must register a click listener');
+    dismissHintBtn.listeners.click();
+    return { events, announced, activeId: doc.activeElement ? doc.activeElement.id : null, dismissed: orientationHint.dismissed, resized, rendered };
+  }
+
+  // Empty editor: only #cancelDrawBtn is enabled; focus moves to #cancelDrawBtn BEFORE hiding #orientationHint
+  const emptyRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(emptyRes.events, ['focus:cancelDrawBtn', 'hide:orientationHint'], 'Focus must move to #cancelDrawBtn before hiding #orientationHint on an empty editor');
+  assert.equal(emptyRes.activeId, 'cancelDrawBtn');
+  assert.equal(emptyRes.dismissed, true);
+  assert.equal(emptyRes.resized, 1);
+  assert.equal(emptyRes.rendered, 1);
+  assert.equal(emptyRes.announced.length, 1);
+  assert.equal(emptyRes.announced[0].politeness, 'polite');
+  assert.equal(emptyRes.announced[0].opts.repeat, true);
+  assert.ok(typeof emptyRes.announced[0].opts.key === 'string' && emptyRes.announced[0].opts.key.length > 0);
+
+  // Zoomed editor: #resetZoomBtn is enabled and receives focus first
+  const zoomedRes = runDismissHintScenario({ focusableIds: ['resetZoomBtn', 'undoTrackBtn', 'cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(zoomedRes.events, ['focus:resetZoomBtn', 'hide:orientationHint'], 'Zoomed editor must focus #resetZoomBtn before hiding #orientationHint');
+
+  // Drawn/preset editor (not zoomed): #undoTrackBtn receives focus
+  const drawnRes = runDismissHintScenario({ focusableIds: ['undoTrackBtn', 'clearTrackBtn', 'cancelDrawBtn', 'saveTrackBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(drawnRes.events, ['focus:undoTrackBtn', 'hide:orientationHint'], 'Editor with track points must focus #undoTrackBtn before hiding #orientationHint');
+
+  // Fallback: when no trailing control is focusable, fall back to SCREEN_FOCUS_TARGETS.draw()
+  const fallbackRes = runDismissHintScenario({ focusableIds: ['presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(fallbackRes.events, ['focus:presetMonza', 'hide:orientationHint'], 'Must fall back to SCREEN_FOCUS_TARGETS.draw() when no trailing control is focusable');
+
+  // Touch/pointer dismissal when focus is elsewhere: must not steal focus
+  const outsideFocusRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'presetMonza' });
+  assert.deepEqual(outsideFocusRes.events, ['hide:orientationHint'], 'Must not move focus when activeElement is outside #orientationHint');
+  assert.equal(outsideFocusRes.activeId, 'presetMonza');
 
   // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
   const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
@@ -4452,14 +5457,8 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
-  assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
-  );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
 });
 
 // PROP-27 (security): readJsonBody rejects non-object JSON with 400 and handleApi/createSupabaseClient.rest sanitize upstream & runtime errors
@@ -5605,8 +6604,8 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
   // 3. Informal Czech copy with zero formal or English leaks
   assert.ok(INDEX_HTML.includes('Tvé jméno (max. 20 znaků):'), 'Join label must use informal Czech "Tvé jméno"');
   assert.ok(!INDEX_HTML.includes('Vaše jméno'), 'Formal "Vaše jméno" must not appear');
-  assert.ok(INDEX_HTML.includes('3 biomy, závětří, F1 okruhy'), 'Lobby subtitle must use "závětří"');
-  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby subtitle');
+  assert.ok(INDEX_HTML.includes('ZÁVĚTŘÍ +7%'), 'Slipstream HUD badge must use Czech "ZÁVĚTŘÍ"');
+  assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby');
   assert.ok(INDEX_HTML.includes("p.id === myId ? ' (ty)' : ''"), 'Lobby player list must use "(ty)"');
   assert.ok(INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''"), 'Race leaderboard must use "(ty)"');
   assert.ok(!INDEX_HTML.includes('(vy)'), 'Formal "(vy)" must not appear');
@@ -5906,6 +6905,1567 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-28 (tactile): Unified tactile feedback dispatcher, iOS/reduced-motion visual fallbacks, micro-audio, kerb detection, and Czech haptics toggle
+test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 events with iOS/reduced-motion fallbacks, micro-audio, and persisted Czech toggle', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. HUD & lobby Czech haptics toggle controls, ARIA, localStorage try/catch, focus-visible, Space guard
+  assert.ok(
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Haptika: ZAP<\/button>/.test(INDEX_HTML),
+    '#hapticsToggleBtn must exist in .hud-bar with semantic button markup and Czech default label'
+  );
+  assert.ok(INDEX_HTML.includes("'Haptika: ZAP'") && INDEX_HTML.includes("'Haptika: VYP'"), '#hapticsToggleBtn must toggle between Haptika: ZAP and Haptika: VYP');
+  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'applyHapticsPref must sync #hapticsToggleBtn aria-pressed');
+  assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
+  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
+    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+  );
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host haptics checkbox must exist in #tabSettings'
+  );
+  assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
+
+  // 2. Direct race event sites route through triggerTactileFeedback
+  assert.ok(/triggerTactileFeedback\('explosion'\)/.test(INDEX_HTML), 'Explosion must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('collision'\)/.test(INDEX_HTML), 'Collision must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('offTrack'/.test(INDEX_HTML), 'Off-track must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('kerb'/.test(INDEX_HTML), 'Kerb contact must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('slipstream'/.test(INDEX_HTML), 'Slipstream must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights and GO must route through triggerTactileFeedback');
+  assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\('lap'/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
+
+  // 3. Behavioral VM tests for triggerTactileFeedback, renderTactileRimOverlay, getTactileRimCanvas, and detectCornerKerbContact
+  const dispatcherBlockMatch = INDEX_HTML.match(/function vibrate\(pattern\)[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
+  assert.ok(dispatcherBlockMatch, 'Tactile feedback dispatcher block must exist');
+  const rimBlockMatch = INDEX_HTML.match(/function getTactileRimCanvas\(rimKey, rimRgb, cw, ch\)[\s\S]*?function renderTactileRimOverlay\(ctx, cw, ch, nowMs\)[\s\S]*?\n      \}/);
+  assert.ok(rimBlockMatch, 'Tactile rim canvas & overlay helpers must exist');
+
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      set,
+      add(...cls) { for (const c of cls) set.add(c); },
+      remove(...cls) { for (const c of cls) set.delete(c); },
+      contains(c) { return set.has(c); }
+    };
+  };
+
+  const timers = new Map();
+  let nextTimer = 1;
+  const tones = [];
+  const noises = [];
+  const vibrations = [];
+  let createdRimCanvases = 0;
+
+  const sandbox = {
+    ROAD_HALF: 58,
+    hapticsEnabled: true,
+    soundOn: false,
+    prefersReducedMotion: false,
+    audioCtx: null,
+    wasMyCarOff: false,
+    wasMyCarSlip: false,
+    wasMyCarKerb: false,
+    lastOffHapticAt: 0,
+    navigator: {}, // iOS Safari: no navigator.vibrate
+    steeringWheel: { classList: makeClassList() },
+    startLightsEl: { classList: makeClassList() },
+    countdownBanner: { classList: makeClassList() },
+    playTone: (freq, dur, type, vol, delay) => tones.push({ freq, dur, type, vol, delay }),
+    playNoiseBurst: (dur, vol, filterFreq) => noises.push({ dur, vol, filterFreq }),
+    setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    document: {
+      createElement: () => {
+        createdRimCanvases++;
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save() {},
+            translate() {},
+            scale() {},
+            restore() {},
+            createRadialGradient: () => ({ addColorStop() {} }),
+            fillRect() {}
+          })
+        };
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    `${dispatcherBlockMatch[0]}\n${rimBlockMatch[0]}\n` +
+    `this.triggerTactileFeedback = triggerTactileFeedback;\n` +
+    `this.resetTactileFeedbackState = resetTactileFeedbackState;\n` +
+    `this.clearTactileVisuals = clearTactileVisuals;\n` +
+    `this.getTactileRimCanvas = getTactileRimCanvas;\n` +
+    `this.renderTactileRimOverlay = renderTactileRimOverlay;\n` +
+    `this.detectCornerKerbContact = detectCornerKerbContact;\n` +
+    `this.tactileRimState = tactileRimState;`,
+    sandbox
+  );
+
+  // 3a. All 7 events fire visual fallbacks on iOS Safari (no vibrate, muted audio, audioCtx=null) without error
+  const allEvents = ['collision', 'explosion', 'offTrack', 'kerb', 'slipstream', 'startLight', 'lap'];
+  let t = 1000;
+  for (const ev of allEvents) {
+    const res = sandbox.triggerTactileFeedback(ev, { now: t });
+    assert.equal(res.fired, true, `${ev} must fire on iOS Safari fallback`);
+    assert.equal(res.vibrated, false, `${ev} must not vibrate when navigator.vibrate is absent`);
+    assert.equal(res.visual, true, `${ev} must emit visual fallback when navigator.vibrate is absent`);
+    assert.equal(res.audio, false, `${ev} must stay silent when soundOn is false`);
+    assert.ok(sandbox.tactileRimState.rimKey, `${ev} must populate tactileRimState`);
+    t += 1200;
+  }
+
+  // Verify DOM class hooks for kerb, slipstream, startLight (light & go), and lap
+  sandbox.resetTactileFeedbackState();
+  sandbox.triggerTactileFeedback('kerb', { now: 2000 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-kerb'), 'kerb must apply tactile-kerb class to #steeringWheel');
+  sandbox.triggerTactileFeedback('slipstream', { now: 2100 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-slipstream'), 'slipstream must apply tactile-slipstream class to #steeringWheel');
+  sandbox.triggerTactileFeedback('startLight', { kind: 'light', lightsOn: 5, now: 2200 });
+  assert.ok(sandbox.startLightsEl.classList.contains('tactile-pulse'), 'startLight step must apply tactile-pulse to #startLights');
+  const goRes = sandbox.triggerTactileFeedback('startLight', { kind: 'go', now: 2300 });
+  assert.equal(goRes.fired, true, 'startLight go step must not be blocked by light-step cooldown');
+  assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
+  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
+
+  // 3b. Per-event cooldown throttling
+  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
+  assert.equal(dupKerb.fired, false, 'Rapid kerb within cooldown must be throttled');
+  assert.equal(dupKerb.reason, 'throttled');
+  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 2400 });
+  assert.equal(afterCooldownKerb.fired, true, 'Kerb after cooldown window must fire');
+
+  // 3c. Canvas rim overlay: cached offscreen gradient normally, static strokeRect under prefersReducedMotion
+  const drawCalls = [];
+  const mockCtx = {
+    globalAlpha: 1,
+    strokeStyle: '',
+    lineWidth: 0,
+    save() {},
+    restore() {},
+    drawImage(img, x, y) { drawCalls.push({ kind: 'drawImage', img, x, y, alpha: this.globalAlpha }); },
+    strokeRect(x, y, w, h) { drawCalls.push({ kind: 'strokeRect', x, y, w, h, alpha: this.globalAlpha, strokeStyle: this.strokeStyle }); }
+  };
+  sandbox.prefersReducedMotion = false;
+  sandbox.triggerTactileFeedback('collision', { now: 5000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5100);
+  assert.equal(drawCalls.filter(c => c.kind === 'drawImage').length, 2, 'Normal mode must draw cached rim canvas');
+  assert.equal(createdRimCanvases, 1, 'getTactileRimCanvas must cache offscreen canvas per rimKey+size');
+
+  drawCalls.length = 0;
+  sandbox.prefersReducedMotion = true;
+  sandbox.triggerTactileFeedback('explosion', { now: 7000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7250);
+  const strokeCalls = drawCalls.filter(c => c.kind === 'strokeRect');
+  assert.equal(strokeCalls.length, 2, 'prefersReducedMotion must render static strokeRect border');
+  assert.equal(strokeCalls[0].alpha, strokeCalls[1].alpha, 'prefersReducedMotion rim border alpha must stay fixed (no oscillation)');
+
+  // 3d. Subtle micro-audio for kerb & slipstream only when soundOn=true and audioCtx is active
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  tones.length = 0;
+  noises.length = 0;
+  const kerbAudioRes = sandbox.triggerTactileFeedback('kerb', { now: 9000 });
+  const slipAudioRes = sandbox.triggerTactileFeedback('slipstream', { now: 9100 });
+  assert.equal(kerbAudioRes.audio, true);
+  assert.equal(slipAudioRes.audio, true);
+  assert.ok(tones.length >= 2 && noises.length >= 2, 'kerb and slipstream must synthesize subtle tone/noise cues');
+  assert.ok(tones.every(x => x.vol <= 0.08) && noises.every(x => x.vol <= 0.1), 'Micro-audio volume must stay subtle to avoid clipping engine audio');
+
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.audioCtx = { state: 'suspended' };
+  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 10000 });
+  assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
+  assert.equal(tones.length + noises.length, 0);
+
+  // 3e. Native vibration fires when navigator.vibrate exists and hapticsEnabled=true; suppressed when hapticsEnabled=false
+  sandbox.navigator = { vibrate: (p) => { vibrations.push(p); return true; } };
+  sandbox.prefersReducedMotion = false;
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  const vibRes = sandbox.triggerTactileFeedback('collision', { now: 11000 });
+  assert.equal(vibRes.vibrated, true);
+  assert.deepEqual(vibrations[vibrations.length - 1], 25);
+
+  vibrations.length = 0;
+  sandbox.hapticsEnabled = false;
+  const disabledRes = sandbox.triggerTactileFeedback('explosion', { now: 13000 });
+  assert.equal(disabledRes.fired, false, 'Disabling haptics must suppress all tactile output');
+  assert.equal(disabledRes.reason, 'disabled');
+  assert.equal(vibrations.length, 0);
+
+  // 3f. detectCornerKerbContact detects corner kerbs near ROAD_HALF and ignores straights / off-track / slow cars
+  const td = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }] };
+  const curv = new Float32Array([0.02, 0.22, 0.01]);
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: false }, td, curv), true, 'Car riding corner kerb must be detected');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 10, speedKmh: 120, off: false }, td, curv), false, 'Car in middle of corner lane must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 0, y: 54, speedKmh: 120, off: false }, td, curv), false, 'Car near straight edge (|curv| < 0.11) must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 10, off: false }, td, curv), false, 'Stopped/very slow car must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: true }, td, curv), false, 'Off-track car must not trigger kerb');
+});
+
+// PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
+test('PROP-28 [perf]: Particles cull off-screen spawns/draws, expire off-screen bursts, and batch Canvas 2D draws by color and quantized alpha', () => {
+  const vm = require('node:vm');
+
+  const partMaxMatch = INDEX_HTML.match(/\bPARTICLE_MAX\s*=\s*(\d+)/);
+  assert.ok(partMaxMatch, 'PARTICLE_MAX must be defined in index.html');
+  const PARTICLE_MAX = Number(partMaxMatch[1]);
+
+  const poolDeclMatch = INDEX_HTML.match(/const PARTICLE_ALPHA_BUCKETS = \d+;[\s\S]*?let particleCount = 0;/);
+  assert.ok(poolDeclMatch, 'Particle batch bucket structures and particlePool must be declared in index.html');
+
+  const spawnMatch = INDEX_HTML.match(/function spawnParticle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const burstMatch = INDEX_HTML.match(/function spawnExplosionBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const sparkMatch = INDEX_HTML.match(/function spawnSparkBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const updateMatch = INDEX_HTML.match(/function updateAndRenderTireParticles\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spawnMatch && burstMatch && sparkMatch && updateMatch, 'Particle functions must exist in index.html');
+  assert.ok(!updateMatch[0].includes('rgba('), 'updateAndRenderTireParticles must not format per-particle rgba(...) strings');
+
+  const sandbox = {
+    TAU: Math.PI * 2,
+    PARTICLE_MAX,
+    Float32Array,
+    Int16Array,
+    Map,
+    Math,
+    prefersReducedMotion: false,
+    renderCars: new Map()
+  };
+  vm.runInNewContext(
+    `${poolDeclMatch[0]}
+     ${spawnMatch[0]}
+     ${burstMatch[0]}
+     ${sparkMatch[0]}
+     ${updateMatch[0]}
+     this.spawnParticle = spawnParticle;
+     this.spawnExplosionBurst = spawnExplosionBurst;
+     this.spawnSparkBurst = spawnSparkBurst;
+     this.updateAndRenderTireParticles = updateAndRenderTireParticles;
+     this.getParticleCount = () => particleCount;
+     this.setParticleCount = (n) => { particleCount = n; };
+     this.getParticlePool = () => particlePool;
+     this.PARTICLE_ALPHA_BUCKETS = PARTICLE_ALPHA_BUCKETS;`,
+    sandbox
+  );
+
+  const makeMockCtx = () => {
+    const fills = [];
+    const fillStyleHistory = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    let _fillStyle = '';
+    const ctx = {
+      globalAlpha: 1,
+      get fillStyle() { return _fillStyle; },
+      set fillStyle(v) { _fillStyle = v; fillStyleHistory.push(v); },
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() {
+        fills.push({
+          fillStyle: _fillStyle,
+          globalAlpha: ctx.globalAlpha,
+          arcs: currentArcs.slice(),
+          moves: currentMoves.slice()
+        });
+      }
+    };
+    return { ctx, fills, fillStyleHistory };
+  };
+
+  // 1. Off-screen cars do not spawn rain/dirt/smoke particles; on-screen cars do
+  sandbox.renderCars.set(1, { id: 1, x: 500, y: 500, heading: 0, speedKmh: 160, off: false, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(2, { id: 2, x: 2500, y: 2500, heading: 0, speedKmh: 180, off: true, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(3, { id: 3, x: -1200, y: 500, heading: 0, speedKmh: 0, off: false, exploded: true, eliminated: false, finished: false });
+
+  const m1 = makeMockCtx();
+  for (let f = 0; f < 10; f++) {
+    sandbox.updateAndRenderTireParticles(m1.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  }
+  assert.equal(sandbox.getParticleCount(), 20, 'Only the on-screen car (2 particles/frame * 10 frames) should spawn particles');
+  assert.equal(m1.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after particle rendering');
+
+  // Last frame drew 20 visible rain particles in far fewer than 20 fill calls using solid rgb(...) styles
+  const mBatch = makeMockCtx();
+  sandbox.renderCars.clear();
+  sandbox.updateAndRenderTireParticles(mBatch.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  const totalDrawn = mBatch.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(totalDrawn, 20, 'All 20 on-screen particles must be drawn');
+  assert.ok(mBatch.fills.length <= sandbox.PARTICLE_ALPHA_BUCKETS, `Expected <= ${sandbox.PARTICLE_ALPHA_BUCKETS} batched fill calls for single color, got ${mBatch.fills.length}`);
+  assert.ok(mBatch.fills.length < totalDrawn, 'Batched fill() calls must be strictly fewer than particle count');
+  for (const batch of mBatch.fills) {
+    assert.match(batch.fillStyle, /^rgb\(\d+,\d+,\d+\)$/, `Batch fillStyle must be cached solid rgb(...), got ${batch.fillStyle}`);
+    assert.ok(batch.globalAlpha > 0 && batch.globalAlpha <= 1, `Batch globalAlpha must be in (0, 1], got ${batch.globalAlpha}`);
+    assert.equal(batch.moves.length, batch.arcs.length, 'Every batched arc must have a preceding moveTo to avoid connecting lines');
+    for (let j = 0; j < batch.arcs.length; j++) {
+      assert.ok(Math.abs(batch.moves[j].x - (batch.arcs[j].x + batch.arcs[j].r)) < 1e-4);
+      assert.ok(Math.abs(batch.moves[j].y - batch.arcs[j].y) < 1e-4);
+    }
+  }
+  assert.equal(mBatch.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after batched pass');
+
+  // 2. Boundary culling (hw + p.r / hh + p.r) and off-screen burst expiry
+  sandbox.setParticleCount(0);
+  // Just inside X boundary: |608 - 500| = 108 <= hw(100) + r(10) = 110 -> visible
+  sandbox.spawnParticle(608, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Just outside X boundary: |615 - 500| = 115 > hw(100) + r(10) = 110 -> culled
+  sandbox.spawnParticle(615, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Off-screen explosion & spark bursts -> must not draw, must still expire cleanly
+  sandbox.spawnExplosionBurst(3000, 3000);
+  sandbox.spawnSparkBurst(3000, 3000);
+  assert.equal(sandbox.getParticleCount(), 2 + 36 + 10);
+
+  const mBoundary = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mBoundary.ctx, 0.05, 'sunny', { x: 500, y: 500 }, 100, 100);
+  const boundaryDrawn = mBoundary.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(boundaryDrawn, 1, 'Only the single particle within hw + p.r should be drawn');
+
+  // Full-world overview fallback (camC === null) draws ALL live particles across multiple colors
+  const mOverview = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mOverview.ctx, 0.05, 'sunny', null, 1e9, 1e9);
+  const overviewDrawn = mOverview.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(overviewDrawn, sandbox.getParticleCount(), 'camC === null must draw all live particles without culling');
+  assert.ok(mOverview.fills.length < overviewDrawn, 'Multi-color bursts must still be batched into fewer fill() calls than particles');
+
+  // Advance time past max burst life (0.9s + 1.0s) -> all particles expire cleanly even while off-screen
+  const mExpire = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mExpire.ctx, 1.5, 'sunny', { x: 500, y: 500 }, 100, 100);
+  assert.equal(sandbox.getParticleCount(), 0, 'All off-screen and on-screen particles must expire cleanly');
+  assert.equal(mExpire.fills.length, 0, 'Zero live particles must emit zero fill calls');
+  assert.equal(mExpire.ctx.globalAlpha, 1);
+
+  // 3. prefersReducedMotion clears pool and emits zero draws
+  sandbox.spawnParticle(500, 500, 0, 0, 5, 0.5, '200,225,255', 1.0, 0);
+  sandbox.prefersReducedMotion = true;
+  const mReduced = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mReduced.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 200);
+  assert.equal(sandbox.getParticleCount(), 0);
+  assert.equal(mReduced.fills.length, 0);
+});
+
+// PROP-29 [perf]: Flat cached centerline track frames & client-side edge derivation
+test('PROP-29 [perf]: draw, join, and reconnect emit cached flat track frames (<5KB) and client derives left/right within 0.5px', () => {
+  const eng = srv.createGameEngine();
+  const makeRawCaptureSocket = (engine) => {
+    const handlers = {};
+    const rawInbox = [];
+    const inbox = [];
+    const ws = {
+      readyState: WebSocket.OPEN,
+      on(ev, fn) { handlers[ev] = fn; },
+      send(data) {
+        const str = typeof data === 'string' ? data : data.toString();
+        rawInbox.push(str);
+        inbox.push(JSON.parse(str));
+      },
+      close() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); },
+      clientSend(obj) { handlers.message(JSON.stringify(obj)); },
+      rawInbox,
+      inbox
+    };
+    engine.handleConnection(ws);
+    return ws;
+  };
+
+  try {
+    const host = makeRawCaptureSocket(eng);
+    host.clientSend({ type: 'join', name: 'TrackHost' });
+    const hostWelcome = host.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.sessionToken);
+
+    const sampleRaw = makeParametricTrack(makeRng(2929));
+    host.clientSend({ type: 'draw', raw: sampleRaw });
+
+    const drawIdx = host.inbox.findIndex(m => m.type === 'track');
+    assert.ok(drawIdx >= 0, 'draw must emit a track frame');
+    const drawRaw = host.rawInbox[drawIdx];
+    const drawMsg = host.inbox[drawIdx];
+    const serverTrack = eng.getState().trackData;
+
+    assert.equal(Array.isArray(drawMsg.c), true, 'track frame must carry flat array c');
+    assert.equal(drawMsg.c.length, srv.TRACK_N * 2, 'c must contain 720 numbers (360 x,y pairs)');
+    assert.ok(drawMsg.c.every(v => typeof v === 'number' && Number.isFinite(v)), 'every entry in c must be a finite number');
+    assert.equal(drawMsg.length, serverTrack.length);
+    assert.equal('center' in drawMsg, false, 'track frame must not include center');
+    assert.equal('left' in drawMsg, false, 'track frame must not include left');
+    assert.equal('right' in drawMsg, false, 'track frame must not include right');
+    assert.ok(Buffer.byteLength(drawRaw, 'utf8') < 5000, `draw track frame must be < 5000 bytes, got ${Buffer.byteLength(drawRaw, 'utf8')}`);
+    assert.equal(serverTrack._trackMsgJson, drawRaw, '_trackMsgJson must cache exact serialized draw frame');
+
+    // Verify join reuses cached _trackMsgJson without re-serializing track payload
+    const origStringify = JSON.stringify;
+    let trackStringifyCount = 0;
+    JSON.stringify = function patchedStringify(val, ...rest) {
+      if (val && typeof val === 'object' && val.type === 'track') trackStringifyCount++;
+      return origStringify.call(this, val, ...rest);
+    };
+    let guestRaw, reconRaw, reconMsg;
+    try {
+      const guest = makeRawCaptureSocket(eng);
+      guest.clientSend({ type: 'join', name: 'TrackGuest' });
+      const guestIdx = guest.inbox.findIndex(m => m.type === 'track');
+      assert.ok(guestIdx >= 0, 'join must emit a track frame when trackData exists');
+      guestRaw = guest.rawInbox[guestIdx];
+      assert.equal(guestRaw, drawRaw, 'join must emit byte-identical cached track frame');
+
+      // Disconnect host and reconnect to verify cached reconnect track frame
+      host.close();
+      const hostRe = makeRawCaptureSocket(eng);
+      hostRe.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx = hostRe.inbox.findIndex(m => m.type === 'track');
+      assert.ok(reconIdx >= 0, 'reconnect must emit a track frame');
+      reconRaw = hostRe.rawInbox[reconIdx];
+      reconMsg = hostRe.inbox[reconIdx];
+      assert.equal(reconMsg.reconnected, true, 'reconnect track frame must preserve reconnected: true');
+      assert.deepEqual(reconMsg.c, drawMsg.c, 'reconnect track frame must carry identical c array');
+      assert.equal(reconMsg.length, drawMsg.length, 'reconnect track frame must carry identical length');
+      assert.equal('left' in reconMsg, false);
+      assert.equal('right' in reconMsg, false);
+      assert.ok(Buffer.byteLength(reconRaw, 'utf8') < 5000, `reconnect track frame must be < 5000 bytes, got ${Buffer.byteLength(reconRaw, 'utf8')}`);
+      assert.equal(serverTrack._trackReconnectMsgJson, reconRaw, '_trackReconnectMsgJson must cache serialized reconnect frame');
+
+      // Second reconnect reuses _trackReconnectMsgJson too
+      hostRe.close();
+      const hostRe2 = makeRawCaptureSocket(eng);
+      hostRe2.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+      const reconIdx2 = hostRe2.inbox.findIndex(m => m.type === 'track');
+      assert.equal(hostRe2.rawInbox[reconIdx2], reconRaw, 'subsequent reconnect must emit byte-identical cached frame');
+      assert.equal(trackStringifyCount, 0, 'join and reconnect must reuse cached _trackMsgJson without calling JSON.stringify');
+    } finally {
+      JSON.stringify = origStringify;
+    }
+
+    // Client decodeTrackPayload reconstructs center, left, right matching server edges within 0.5 px
+    const fnMatch = INDEX_HTML.match(/function decodeTrackPayload\(msg\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(fnMatch, 'index.html must define decodeTrackPayload(msg)');
+    const vm = require('vm');
+    const sandbox = { ROAD_HALF: srv.ROAD_HALF };
+    vm.createContext(sandbox);
+    vm.runInContext(fnMatch[0], sandbox);
+
+    const decoded = sandbox.decodeTrackPayload(drawMsg);
+    assert.equal(decoded.type, 'track');
+    assert.equal(decoded.length, serverTrack.length);
+    assert.equal(decoded.center.length, srv.TRACK_N);
+    assert.equal(decoded.left.length, srv.TRACK_N);
+    assert.equal(decoded.right.length, srv.TRACK_N);
+
+    let maxDiff = 0;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      assert.equal(decoded.center[i].x, serverTrack.center[i].x);
+      assert.equal(decoded.center[i].y, serverTrack.center[i].y);
+      maxDiff = Math.max(
+        maxDiff,
+        Math.abs(decoded.left[i].x - serverTrack.left[i].x),
+        Math.abs(decoded.left[i].y - serverTrack.left[i].y),
+        Math.abs(decoded.right[i].x - serverTrack.right[i].x),
+        Math.abs(decoded.right[i].y - serverTrack.right[i].y)
+      );
+    }
+    assert.ok(maxDiff <= 0.5, `Client-derived left/right edges must match server within 0.5 px, got maxDiff=${maxDiff}`);
+
+    // Legacy fallback: payloads carrying center/left/right still decode cleanly
+    const legacy = sandbox.decodeTrackPayload({
+      type: 'track',
+      center: serverTrack.center,
+      left: serverTrack.left,
+      right: serverTrack.right,
+      length: serverTrack.length
+    });
+    assert.equal(legacy.center, serverTrack.center);
+    assert.equal(legacy.left, serverTrack.left);
+    assert.equal(legacy.right, serverTrack.right);
+
+    // Lazy cache on setConfig injection & automatic clear on mapSize change
+    const eng2 = srv.createGameEngine();
+    const built2 = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3030)), 1600, 900);
+    assert.equal(built2.ok, true);
+    assert.equal(built2.track._trackMsgJson, undefined, 'Freshly built track has no cached JSON until sent');
+    eng2.setConfig({ trackData: built2.track });
+    const s2 = makeRawCaptureSocket(eng2);
+    s2.clientSend({ type: 'join', name: 'InjectedHost' });
+    const s2Idx = s2.inbox.findIndex(m => m.type === 'track');
+    assert.ok(s2Idx >= 0 && typeof built2.track._trackMsgJson === 'string', 'setConfig trackData must lazily build _trackMsgJson on first send');
+    assert.equal(s2.rawInbox[s2Idx], built2.track._trackMsgJson);
+    s2.clientSend({ type: 'mapSize', mapSize: 'large' });
+    assert.equal(eng2.getState().trackData, null, 'mapSize change must clear trackData and its cache');
+    eng2.clearAllReconnectTimers();
+    eng2.clearAllUnjoinedTimers();
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+  }
+});
+
+// PROP-28 (perf): Pooled and in-place diffed leaderboard DOM rows with zero steady-state churn
+test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears fontWeight on rank swaps, handles count changes, and resets on transitions', () => {
+  const vm = require('vm');
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(lbBlockMatch, 'Pooled leaderboard block (leaderboardRowPool + resetLeaderboard + updateLeaderboard) must exist in index.html');
+
+  // Verify transition wiring in showScreen and handleServerMessage
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch && showScreenMatch[0].includes('resetLeaderboard()'), 'showScreen must call resetLeaderboard() when leaving race');
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(
+    handleMsgMatch[0],
+    /if \(msg\.phase === 'lobby'\) \{[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage lobby transition must call resetLeaderboard()'
+  );
+  assert.match(
+    handleMsgMatch[0],
+    /msg\.phase === 'countdown' && prevPhase !== 'countdown'[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage countdown/qualifying/lobby state transition must call resetLeaderboard()'
+  );
+
+  // Build instrumented lightweight DOM stub
+  const stats = {
+    createdElements: 0,
+    appendChildCalls: 0,
+    removeCalls: 0,
+    replaceChildrenCalls: 0,
+    textWrites: 0,
+    colorWrites: 0,
+    fontWeightWrites: 0
+  };
+
+  function makeNode(tag) {
+    let _text = '';
+    let _bg = '';
+    let _fw = '';
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      parentNode: null,
+      childNodes: [],
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { stats.colorWrites++; _bg = v; },
+        get fontWeight() { return _fw; },
+        set fontWeight(v) { stats.fontWeightWrites++; _fw = v; }
+      },
+      get textContent() { return _text; },
+      set textContent(v) { stats.textWrites++; _text = String(v); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...children) {
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      appendChild(c) {
+        stats.appendChildCalls++;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        return c;
+      },
+      remove() {
+        stats.removeCalls++;
+        if (node.parentNode) {
+          const idx = node.parentNode.childNodes.indexOf(node);
+          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
+          node.parentNode = null;
+        }
+      },
+      replaceChildren(...children) {
+        stats.replaceChildrenCalls++;
+        for (const old of node.childNodes) old.parentNode = null;
+        node.childNodes = [];
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      querySelector(sel) {
+        if (sel === 'ol.lb-list') {
+          return node.childNodes.find(c => c.tagName === 'OL' && c.className === 'lb-list') || null;
+        }
+        return null;
+      }
+    };
+    return node;
+  }
+
+  const lbListInitial = makeNode('ol');
+  lbListInitial.className = 'lb-list';
+  lbListInitial.setAttribute('role', 'list');
+  const leaderboardEl = makeNode('div');
+  leaderboardEl.append(lbListInitial);
+
+  const mkEl = (tag, cls, txt) => {
+    stats.createdElements++;
+    const e = makeNode(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const mkColorDot = (cls, color) => {
+    const dot = mkEl('span', cls);
+    dot.setAttribute('aria-hidden', 'true');
+    if (color) dot.style.backgroundColor = color;
+    return dot;
+  };
+
+  const sandbox = {
+    leaderboardEl,
+    mkEl,
+    mkColorDot,
+    myId: 1,
+    serverState: null
+  };
+
+  vm.runInNewContext(`
+    ${lbBlockMatch[0]}
+    this.updateLeaderboard = updateLeaderboard;
+    this.resetLeaderboard = resetLeaderboard;
+    this.getPoolLen = () => leaderboardRowPool.length;
+    this.getActiveCount = () => leaderboardActiveCount;
+  `, sandbox);
+
+  const makeCars = (n) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    rank: i + 1,
+    name: `Driver${i + 1}`,
+    color: `#11223${i}`,
+    lap: 1,
+    finished: false,
+    eliminated: false,
+    exploded: false
+  }));
+
+  // 1. Initial 8-car render allocates exactly 24 elements (8 * 3)
+  sandbox.serverState = { cars: makeCars(8) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, 24, 'Initial 8-car build must allocate exactly 24 elements');
+  assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
+  assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
+  assert.equal(lbListInitial.childNodes.length, 8);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty) · K1');
+
+  // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
+  const snapBefore = { ...stats };
+  for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
+  assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
+
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
+  const swapped = makeCars(8);
+  swapped[0].rank = 2; // Driver1 (myId) drops to P2
+  swapped[1].rank = 1; // Driver2 rises to P1
+  sandbox.serverState = { cars: swapped };
+  const beforeSwap = { ...stats };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, beforeSwap.createdElements, 'Rank swap must allocate 0 elements');
+  assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
+  assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
+  assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap must update text on only 2 rows');
+  assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
+  assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2 · K1');
+  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty) · K1');
+
+  // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
+  sandbox.serverState = { cars: makeCars(5) };
+  sandbox.updateLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 5, 'Shrinking to 5 cars must leave exactly 5 DOM rows');
+  assert.equal(sandbox.getActiveCount(), 5);
+  assert.equal(sandbox.getPoolLen(), 8, 'Pool retains detached rows for reuse');
+
+  const allocBeforeRegrow = stats.createdElements;
+  sandbox.serverState = { cars: makeCars(7) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeRegrow, 'Regrowing within pool capacity must allocate 0 elements');
+  assert.equal(lbListInitial.childNodes.length, 7);
+
+  // 5. Mid-race reconnect (myId changes) updates highlight in place with 0 allocations
+  const allocBeforeReconnect = stats.createdElements;
+  sandbox.myId = 3;
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeReconnect);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty) · K1');
+
+  // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
+  sandbox.resetLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 0);
+  assert.equal(sandbox.getActiveCount(), 0);
+  assert.equal(sandbox.getPoolLen(), 0);
+});
+
+// PROP-29: Replay cached finish/qualFinish payloads on reconnect & visibility-gated join status refresh
+test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on reconnect, and refreshes #lobbyStatusPill on join screen', async () => {
+  const vm = require('vm');
+
+  // 1. Server: finishQualifying caches lastQualResults, reconnect during qualPause replays qualFinish,
+  //    6s timer transitions to countdown and clears lastQualResults, and toLobby/finishRace clear lastQualResults
+  const origSetTimeout = global.setTimeout;
+  const qualTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === 6000) qualTimers.push({ fn: () => fn(...args), handle });
+    return handle;
+  };
+
+  try {
+    const eng = srv.createGameEngine();
+    const host = makeMockSocket(eng);
+    const guest = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'QualHost', carModel: 'f1' });
+    const wh = host.inbox.find(m => m.type === 'welcome');
+    guest.clientSend({ type: 'join', name: 'QualGuest', carModel: 'ferrari' });
+    const wg = guest.inbox.find(m => m.type === 'welcome');
+
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    host.clientSend({ type: 'draw', raw: makeParametricTrack(makeRng(2901)) });
+    host.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+
+    // Finish qualifying
+    const stBeforeQual = eng.getState();
+    stBeforeQual.players[0].car.finished = true;
+    stBeforeQual.players[0].car.elapsed = 12.34;
+    stBeforeQual.players[1].car.finished = true;
+    stBeforeQual.players[1].car.elapsed = 14.56;
+    eng.finishQualifying();
+
+    assert.equal(eng.getPhase(), 'qualPause');
+    const cachedQual = eng.getState().lastQualResults;
+    assert.equal(cachedQual.length, 2, 'finishQualifying must cache lastQualResults');
+    assert.equal(cachedQual[0].name, 'QualHost');
+    assert.equal(cachedQual[1].name, 'QualGuest');
+
+    // Guest disconnects and reconnects during qualPause -> receives qualFinish with reconnected: true
+    guest.disconnect();
+    const guestRe = makeMockSocket(eng);
+    guestRe.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const replayedQual = guestRe.inbox.find(m => m.type === 'qualFinish');
+    assert.ok(replayedQual, 'Reconnect during qualPause must replay qualFinish');
+    assert.equal(replayedQual.reconnected, true, 'Replayed qualFinish must carry reconnected: true');
+    assert.deepEqual(replayedQual.results, cachedQual, 'Replayed qualFinish results must match cached lastQualResults');
+
+    // Firing the 6s qualTimer enters countdown, calls setupRaceStart, and clears lastQualResults
+    assert.equal(qualTimers.length, 1);
+    guestRe.inbox.length = 0;
+    clearTimeout(qualTimers[0].handle);
+    qualTimers[0].fn();
+    assert.equal(eng.getPhase(), 'countdown', '6s qualTimer must transition qualPause to countdown');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'setupRaceStart must clear lastQualResults');
+    assert.ok(guestRe.inbox.some(m => m.type === 'state' && m.phase === 'countdown'), 'Reconnected player must receive countdown state after qualPause');
+
+    // Finish main race -> caches lastResults, clears lastQualResults, and replays finish on host & guest reconnect
+    eng.setConfig({ gamePhase: 'race' });
+    const stMain = eng.getState();
+    stMain.players[0].car.finished = true;
+    stMain.players[0].car.elapsed = 35.12;
+    stMain.players[1].car.finished = true;
+    stMain.players[1].car.elapsed = 37.89;
+    eng.finishRace();
+
+    assert.equal(eng.getPhase(), 'finish');
+    const cachedFinish = eng.getState().lastResults;
+    assert.equal(cachedFinish.length, 2);
+    assert.deepEqual(eng.getState().lastQualResults, [], 'finishRace must keep lastQualResults cleared');
+
+    host.disconnect();
+    const hostRe = makeMockSocket(eng);
+    hostRe.clientSend({ type: 'reconnect', sessionToken: wh.sessionToken });
+    const hostReFinish = hostRe.inbox.find(m => m.type === 'finish');
+    assert.ok(hostReFinish, 'Host reconnect during finish must replay finish payload');
+    assert.equal(hostReFinish.reconnected, true, 'Replayed finish must carry reconnected: true');
+    assert.equal(hostReFinish.mode, eng.getState().gameMode);
+    assert.deepEqual(hostReFinish.results, cachedFinish);
+
+    guestRe.disconnect();
+    const guestRe2 = makeMockSocket(eng);
+    guestRe2.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
+    const guestReFinish = guestRe2.inbox.find(m => m.type === 'finish');
+    assert.ok(guestReFinish && guestReFinish.reconnected === true, 'Guest reconnect during finish must replay finish payload');
+    assert.deepEqual(guestReFinish.results, cachedFinish);
+
+    // Verify toLobby clears lastQualResults when returning from qualPause
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    hostRe.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race' });
+    eng.finishQualifying();
+    assert.equal(eng.getState().lastQualResults.length, 2);
+    hostRe.clientSend({ type: 'toLobby' });
+    assert.equal(eng.getPhase(), 'lobby');
+    assert.deepEqual(eng.getState().lastQualResults, [], 'toLobby must clear lastQualResults');
+
+    eng.clearQualTimer();
+    eng.clearAllReconnectTimers();
+  } finally {
+    for (const t of qualTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
+  }
+
+  // 2. Client: finish with reconnected: true skips fanfare, updates host controls, and opens #finishScreen
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?if\s*\(\s*!msg\.reconnected\s*\)[\s\S]*?playTone\(/, 'finish branch must skip victory fanfare when msg.reconnected is true');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?updateLobbyUI\(\);[\s\S]*?renderResultsList\(/, 'finish branch must update host controls via updateLobbyUI()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'error'[\s\S]*?loadLobbyStatus\(\);/, 'error branch must refresh lobby status after join error');
+
+  const toneCalls = [];
+  const shownScreens = [];
+  let lobbyUiUpdates = 0;
+  let renderedResults = null;
+  let joinStatusCalls = 0;
+  const finishTitleEl = { textContent: '' };
+  const qualNoteEl = { style: { display: '' } };
+  const finishSandbox = {
+    $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
+    myId: null,
+    serverState: { phase: 'race' },
+    joinError: { id: 'joinError' },
+    drawError: { id: 'drawError' },
+    lobbyError: { id: 'lobbyError' },
+    screens: {
+      join: { classList: { contains: () => true } },
+      draw: { classList: { contains: () => false } }
+    },
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    playTone: (...args) => toneCalls.push(args),
+    updateLobbyUI: () => { lobbyUiUpdates++; },
+    renderResultsList: (res, isQual) => { renderedResults = { res, isQual }; },
+    showScreen: (name) => shownScreens.push(name),
+    syncClientLoops: () => {},
+    showBannerError: () => {},
+    resetSessionToJoin: () => {},
+    loadLobbyStatus: () => { joinStatusCalls++; }
+  };
+  vm.runInNewContext(`${handleMsgMatch[0]}; this.handleServerMessage = handleServerMessage;`, finishSandbox);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(toneCalls.length, 0, 'Reconnected finish must not play victory fanfare');
+  assert.equal(lobbyUiUpdates, 1, 'Reconnected finish must update host controls');
+  assert.deepEqual(shownScreens, ['finish'], 'Reconnected finish must open #finishScreen');
+  assert.equal(qualNoteEl.style.display, 'none');
+  assert.equal(renderedResults.isQual, false);
+
+  finishSandbox.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, name: 'A' }] });
+  assert.equal(toneCalls.length, 4, 'Live finish without reconnected must play victory fanfare');
+
+  finishSandbox.handleServerMessage({ type: 'qualFinish', results: [{ position: 1, name: 'A' }], reconnected: true });
+  assert.equal(qualNoteEl.style.display, 'block', 'Reconnected qualFinish must show #qualNote');
+  assert.equal(renderedResults.isQual, true);
+
+  finishSandbox.handleServerMessage({ type: 'error', message: 'Závod právě probíhá.' });
+  assert.equal(joinStatusCalls, 1, 'Join error must trigger loadLobbyStatus()');
+
+  // 3. Client: loadLobbyStatus coalesces concurrent in-flight calls and recovers after completion/failure
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus block must exist');
+  let fetchCount = 0;
+  let resolveFetch = null;
+  const pillMock = {
+    hidden: true,
+    classList: { add() {}, remove() {} },
+    replaceChildren() {}
+  };
+  const dedupSandbox = {
+    $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
+    mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    fetch: () => {
+      fetchCount++;
+      return new Promise((resolve) => { resolveFetch = resolve; });
+    }
+  };
+  vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, dedupSandbox);
+  const p1 = dedupSandbox.loadLobbyStatus();
+  const p2 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 1, 'Concurrent loadLobbyStatus() calls must coalesce to a single in-flight fetch');
+  resolveFetch({ ok: true, json: async () => ({ phase: 'lobby', humanCount: 1, totalPlayers: 1, maxPlayers: 8, hasTrack: false, canJoin: true }) });
+  await Promise.all([p1, p2]);
+  const p3 = dedupSandbox.loadLobbyStatus();
+  assert.equal(fetchCount, 2, 'Subsequent loadLobbyStatus() call after completion must start a new fetch');
+  resolveFetch({ ok: false });
+  await p3;
+
+  // 4. Client: visibility-gated 5-second join polling in syncClientLoops & wake/screen listeners
+  assert.match(INDEX_HTML, /if\s*\(\s*name === 'join'\s*\)\s*\{[\s\S]*?loadLobbyStatus\(\);/, 'showScreen("join") must call loadLobbyStatus()');
+  assert.match(INDEX_HTML, /window\.addEventListener\('pageshow',\s*refreshJoinLobbyStatusIfActive\)/, 'pageshow must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
+  assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
+  assert.ok(INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);'), 'Startup must sync client loops and auto-reconnect when sessionToken exists');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+  const intervals = new Map();
+  let nextIv = 1;
+  let joinActive = true;
+  const pollSandbox = {
+    WebSocket: { OPEN: 1 },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: () => false } },
+      join: { classList: { contains: (c) => c === 'active' && joinActive } }
+    },
+    ws: null,
+    serverState: null,
+    renderRafId: null,
+    inputTimerId: null,
+    lobbyStatusTimerId: null,
+    LOBBY_STATUS_POLL_MS: 5000,
+    loadLobbyStatus: () => {},
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    startInputLoop: () => {},
+    stopInputLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextIv++; intervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { intervals.delete(id); }
+  };
+  vm.runInNewContext(`
+    ${extractFn('startLobbyStatusLoop')}
+    ${extractFn('stopLobbyStatusLoop')}
+    ${extractFn('syncClientLoops')}
+    this.syncClientLoops = syncClientLoops;
+  `, pollSandbox);
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Visible #joinScreen must start 1 lobby status interval');
+  assert.equal(Array.from(intervals.values())[0].ms, 5000, 'Join status poll interval must be 5000 ms');
+
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Repeated syncClientLoops must not leak duplicate join status intervals');
+
+  pollSandbox.document.hidden = true;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Hidden tab must stop join status polling');
+
+  pollSandbox.document.hidden = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 1, 'Restoring visible tab on #joinScreen must restart join status polling');
+
+  joinActive = false;
+  pollSandbox.syncClientLoops();
+  assert.equal(intervals.size, 0, 'Leaving #joinScreen must stop join status polling');
+});
+
+// PROP-29: HiDPI minimap/lobbyTrack canvases, redesigned #finishScreen podium & metric cards, and unified HUD radius/border tokens
+test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/metric cards, and unified HUD radius tokens', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. Unified HUD radius tokens in :root and applied across #raceScreen HUD chrome
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.match(rootRule, /--radius-hud-sm:\s*8px;/, ':root must define --radius-hud-sm: 8px');
+  assert.match(rootRule, /--radius-hud-md:\s*12px;/, ':root must define --radius-hud-md: 12px');
+  assert.match(rootRule, /--radius-hud-lg:\s*16px;/, ':root must define --radius-hud-lg: 16px');
+
+  for (const sel of ['.hud-chip', '.hud-sound-btn', '.hud-exit-btn']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-sm\)/, `${sel} must use var(--radius-hud-sm)`);
+  }
+  for (const sel of ['.hud-bar', '#minimapCanvas', '#leaderboard', '#startLights']) {
+    const m = styleBlock.match(new RegExp(`\\n\\s*${sel.replace('.', '\\.')}\\s*\\{[^}]*\\}`));
+    assert.ok(m, `${sel} CSS rule must exist`);
+    assert.match(m[0], /border-radius:\s*var\(--radius-hud-md\)/, `${sel} must use var(--radius-hud-md)`);
+  }
+  const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  assert.match(gasRule, /border-radius:\s*var\(--radius-hud-lg\)/, '#gasPedal must use var(--radius-hud-lg)');
+
+  // #minimapCanvas and #leaderboard normalized to 1px borders
+  const minimapRule = styleBlock.match(/\n\s*#minimapCanvas\s*\{[^}]*\}/)[0];
+  const leaderboardRule = styleBlock.match(/\n\s*#leaderboard\s*\{[^}]*\}/)[0];
+  assert.match(minimapRule, /border:\s*1px solid/, '#minimapCanvas must use 1px border');
+  assert.match(leaderboardRule, /border:\s*1px solid/, '#leaderboard must use 1px border');
+
+  // 2. Finish card CSS rules: non-wrapping tabular .result-status, podium accents, 2x2 metric grid, ellipsis truncation
+  const resultStatusRule = styleBlock.match(/\n\s*\.result-status\s*\{[^}]*\}/)[0];
+  assert.match(resultStatusRule, /white-space:\s*nowrap/, '.result-status must declare white-space: nowrap');
+  assert.match(resultStatusRule, /font-variant-numeric:\s*tabular-nums/, '.result-status must use tabular-nums');
+  for (const podium of ['podium-1', 'podium-2', 'podium-3']) {
+    assert.ok(styleBlock.includes(`.result-row.${podium}::before`), `Stylesheet must define .result-row.${podium}::before accent bar`);
+  }
+  const resultMetricsRule = styleBlock.match(/\n\s*\.result-metrics\s*\{[^}]*\}/)[0];
+  assert.match(resultMetricsRule, /grid-template-columns:\s*repeat\(2,/, '.result-metrics must use a 2-column grid');
+  const driverNameRule = styleBlock.match(/\n\s*\.result-driver-name\s*\{[^}]*\}/)[0];
+  assert.match(driverNameRule, /text-overflow:\s*ellipsis/, '.result-driver-name must truncate with ellipsis');
+
+  // 3. drawTrackPreview scales #lobbyTrackCanvas backing buffer by Math.min(dpr, 2)
+  const drawPreviewMatch = INDEX_HTML.match(/function drawTrackPreview\(canvas, td\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(drawPreviewMatch, 'drawTrackPreview must exist');
+  const previewCanvas = {
+    width: 340,
+    height: 191,
+    clientWidth: 320,
+    clientHeight: 180,
+    textContent: '',
+    getBoundingClientRect: () => ({ width: 320, height: 180 }),
+    getContext: () => ({ fillStyle: '', fillRect: () => {}, drawImage: () => {} }),
+    setAttribute: () => {}
+  };
+  const previewSb = {
+    window: { devicePixelRatio: 3 },
+    BIOME_NAMES: { europe: 'Evropa' },
+    lobbyState: { weather: 'sunny', biome: 'europe' },
+    bakedWorldCanvas: { stub: true },
+    bakeRealistic3DTrack: () => {}
+  };
+  vm.runInNewContext(`${drawPreviewMatch[0]}; this.drawTrackPreview = drawTrackPreview;`, previewSb);
+  previewSb.drawTrackPreview(previewCanvas, { center: [{ x: 0, y: 0 }], length: 1200 });
+  assert.equal(previewCanvas.width, 640, '#lobbyTrackCanvas width must scale by capped 2x DPR (320 * 2)');
+  assert.equal(previewCanvas.height, 360, '#lobbyTrackCanvas height must scale by capped 2x DPR (180 * 2)');
+  previewSb.window.devicePixelRatio = undefined;
+  previewSb.drawTrackPreview(previewCanvas, null);
+  assert.equal(previewCanvas.width, 320, '#lobbyTrackCanvas must fall back to 1x when DPR is missing');
+  assert.equal(previewCanvas.height, 180);
+
+  // 4. renderMinimap scales #minimapCanvas by Math.min(dpr, 2) and rebuilds minimapBase when backing size changes
+  const renderMinimapMatch = INDEX_HTML.match(/let minimapBase = null;\s*\n\s*function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMinimapMatch, 'renderMinimap must exist');
+  let baseBuildCount = 0;
+  let minimapCssW = 136, minimapCssH = 77;
+  const noopCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {}, moveTo: () => {}, lineTo: () => {},
+    closePath: () => {}, stroke: () => {}, arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 160,
+    height: 90,
+    getBoundingClientRect: () => ({ width: minimapCssW, height: minimapCssH }),
+    getContext: () => noopCtx
+  };
+  const minimapSb = {
+    window: { devicePixelRatio: 3 },
+    minimapCanvas: mockMinimap,
+    trackData: { center: [{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }] },
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars: new Map([[1, { id: 1, x: 200, y: 200, color: '#22c55e' }]]),
+    myId: 1,
+    raceMeta: { weather: 'sunny' },
+    lobbyState: { weather: 'sunny' },
+    document: {
+      createElement: () => {
+        baseBuildCount++;
+        return { width: 0, height: 0, getContext: () => noopCtx };
+      }
+    }
+  };
+  vm.runInNewContext(`${renderMinimapMatch[0]}; this.renderMinimap = renderMinimap;`, minimapSb);
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 272, '#minimapCanvas width must scale by capped 2x DPR (136 * 2)');
+  assert.equal(mockMinimap.height, 154, '#minimapCanvas height must scale by capped 2x DPR (77 * 2)');
+  assert.equal(baseBuildCount, 1, 'minimapBase must be built once for initial backing size');
+  minimapSb.renderMinimap();
+  assert.equal(baseBuildCount, 1, 'minimapBase must be reused when track and backing size are unchanged');
+  minimapCssW = 112; minimapCssH = 63;
+  minimapSb.renderMinimap();
+  assert.equal(mockMinimap.width, 224, '#minimapCanvas must update backing width on layout resize');
+  assert.equal(mockMinimap.height, 126);
+  assert.equal(baseBuildCount, 2, 'minimapBase must rebuild when backing buffer size changes');
+
+  // 5. renderResultsList renders podium accents, two-line driver identity, 2x2 metric grid, lap chips, and compact qualifying rows
+  const renderResultsMatch = INDEX_HTML.match(/function renderResultsList\(results, isQual\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderResultsMatch, 'renderResultsList must exist');
+  function makeMockEl(tag, cls, txt) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: txt !== undefined ? String(txt) : '',
+      style: {},
+      children: [],
+      classList: {
+        add: (...names) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const n of names) set.add(n);
+          el.className = Array.from(set).join(' ');
+        },
+        contains: (name) => el.className.split(/\s+/).includes(name)
+      },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { for (const n of nodes) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      queryAll(clsName) {
+        const out = [];
+        const walk = (node) => {
+          if (node.classList && node.classList.contains(clsName)) out.push(node);
+          for (const c of (node.children || [])) walk(c);
+        };
+        walk(el);
+        return out;
+      }
+    };
+    return el;
+  }
+  const resultsListEl = makeMockEl('ol', 'results-list');
+  const resultsSb = {
+    resultsList: resultsListEl,
+    mkEl: makeMockEl,
+    mkColorDot: (cls, color) => { const d = makeMockEl('span', cls); d.style.background = color; return d; },
+    CAR_MODELS: [{ id: 'hyper', name: 'Hyper Wing' }, { id: 'retro', name: 'Retro Cigar' }],
+    CAR_MODEL_BY_ID: { hyper: { id: 'hyper', name: 'Hyper Wing' }, retro: { id: 'retro', name: 'Retro Cigar' } },
+    formatRaceTime: (ms) => {
+      const s = Math.floor(ms / 1000);
+      const mins = String(Math.floor(s / 60)).padStart(2, '0');
+      const secs = String(s % 60).padStart(2, '0');
+      const cs = String(Math.floor((ms % 1000) / 10)).padStart(2, '0');
+      return `${mins}:${secs}.${cs}`;
+    }
+  };
+  vm.runInNewContext(`${renderResultsMatch[0]}; this.renderResultsList = renderResultsList;`, resultsSb);
+
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 72450, bestLap: 35800, maxSpeedKmh: 318.4, offSecondsTotal: 0.4, gapToWinner: null, lapTimes: [36650, 35800] },
+    { position: 2, name: '[BOT] Verstappen', color: '#f59e0b', carModel: 'hyper', totalTime: 73910, bestLap: 36810, maxSpeedKmh: 312, offSecondsTotal: 2.4, gapToWinner: 1460, lapTimes: [37100, 36810] },
+    { position: 3, name: '[BOT] Hamilton', color: '#ef4444', carModel: 'unknown', totalTime: 75220, bestLap: null, maxSpeedKmh: 0, offSecondsTotal: 0, gapToWinner: 2770, lapTimes: [] },
+    { position: 4, name: '[BOT] Leclerc', color: '#dc2626', carModel: 'retro', status: 'exploded', totalTime: null, bestLap: 39400, maxSpeedKmh: 301, offSecondsTotal: 5.1, gapToWinner: undefined }
+  ], false);
+
+  assert.equal(resultsListEl.children.length, 4);
+  assert.ok(resultsListEl.children[0].classList.contains('podium-1'), 'P1 card must have podium-1 class');
+  assert.ok(resultsListEl.children[1].classList.contains('podium-2'), 'P2 card must have podium-2 class');
+  assert.ok(resultsListEl.children[2].classList.contains('podium-3'), 'P3 card must have podium-3 class');
+  assert.ok(!/podium-/.test(resultsListEl.children[3].className), 'P4 retired card must not have a podium class');
+
+  const p1 = resultsListEl.children[0];
+  assert.equal(p1.queryAll('result-driver-name')[0].textContent, 'Hráč');
+  assert.equal(p1.queryAll('result-driver-model')[0].textContent, 'Hyper Wing');
+  assert.equal(p1.queryAll('result-status')[0].textContent, '01:12.45');
+  assert.equal(p1.queryAll('result-metric').length, 4, 'Race card must render 4 metric cells in 2x2 grid');
+  assert.equal(p1.queryAll('result-lap-chip').length, 2, 'P1 card must render 2 lap chips');
+  assert.ok(p1.queryAll('result-lap-chip')[1].classList.contains('is-best'), 'Best lap chip must be highlighted');
+
+  const p4 = resultsListEl.children[3];
+  assert.equal(p4.queryAll('result-status')[0].textContent, 'vybouchl');
+  assert.ok(p4.queryAll('result-status')[0].classList.contains('is-exploded'));
+  assert.equal(p4.queryAll('result-laps').length, 0, 'Driver with no lapTimes must omit empty lap chip bar');
+
+  // Qualifying mode stays compact without metric grid or lap chips
+  resultsSb.renderResultsList([
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 35800 },
+    { position: 2, name: '[BOT] Norris', color: '#38bdf8', carModel: 'retro', totalTime: null }
+  ], true);
+  assert.equal(resultsListEl.children.length, 2);
+  assert.equal(resultsListEl.children[0].queryAll('result-metrics').length, 0, 'Qualifying mode must stay compact without metric grid');
+  assert.equal(resultsListEl.children[0].queryAll('result-laps').length, 0, 'Qualifying mode must stay compact without lap chips');
+  assert.equal(resultsListEl.children[1].queryAll('result-status')[0].textContent, 'nedojel');
+});
+
+// PROP-28 (auto-gas UX): Coast hold on #gasPedal, full-width #steeringZone when Auto-plyn is active, stacking order & forced-colors support
+test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to 100vw, stacking order & cleanup hold', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. CSS: #raceScreen.auto-gas-active #steeringZone expands to 100vw while manual #steeringZone retains cap & stacking order z-index 32 > 30
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock),
+    '#raceScreen.auto-gas-active #steeringZone must set width: 100vw and max-width: 100vw'
+  );
+  const steeringZoneRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
+  const gasPedalRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  const szZ = Number(steeringZoneRule.match(/z-index:\s*(\d+)/)[1]);
+  const gpZ = Number(gasPedalRule.match(/z-index:\s*(\d+)/)[1]);
+  assert.equal(szZ, 30, '#steeringZone must keep z-index: 30');
+  assert.equal(gpZ, 32, '#gasPedal must keep z-index: 32 above #steeringZone');
+
+  // 2. CSS: coast-mode & coasting styles + forced-colors support
+  assert.ok(/#gasPedal\.coast-mode\s*\{[^}]*\}/.test(styleBlock), '#gasPedal.coast-mode CSS rule must exist');
+  assert.ok(/#gasPedal\.coast-mode::before\s*\{[^}]*content:\s*"VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode::before must render VOLNOBĚH caption');
+  assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must use a double border non-color cue');
+  assert.ok(/#gasPedal\.coast-mode\.coasting::before\s*\{[^}]*content:\s*"▼ VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode.coasting::before must render ▼ VOLNOBĚH cue');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
+  assert.ok(forcedMatch[0].includes('#gasPedal.coast-mode') && forcedMatch[0].includes('#gasPedal.coast-mode.coasting'), 'forced-colors must style coast-mode and coasting states');
+
+  // 3. JS: applyAutoGasPref toggles .auto-gas-active on #raceScreen; lostpointercapture clears gasPointerIds
+  assert.ok(
+    /function applyAutoGasPref[\s\S]*?screens\.race\.classList\.toggle\('auto-gas-active',\s*autoGasEnabled\)/.test(INDEX_HTML),
+    'applyAutoGasPref must toggle auto-gas-active class on screens.race'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete\(e\.pointerId\)/.test(INDEX_HTML),
+    'gasPedal must handle lostpointercapture to prevent stuck coast holds'
+  );
+
+  // 4. Behavioral VM test: auto-gas coast hold (pointer + keyboard), release, manual toggle, and phase exit
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
+
+  const raceClasses = new Set(['active']);
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+  const autoGasBtnAttrs = {};
+  const sb = {
+    document: { querySelectorAll: () => [] },
+    localStorage: { setItem: () => {} },
+    AUTO_GAS_KEY: 'k',
+    screens: {
+      race: {
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); }
+        }
+      }
+    },
+    autoGasBtn: { textContent: '', stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { autoGasBtnAttrs[k] = v; } },
+    serverState: { phase: 'race' },
+    autoGasEnabled: true,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: 'PLYN',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {}
+  };
+  vm.runInNewContext(
+    `${gasHelpersMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    sb
+  );
+
+  // Auto-plyn ON at rest
+  sb.applyAutoGasPref(false);
+  assert.equal(raceClasses.has('auto-gas-active'), true, 'auto-gas-active class set on #raceScreen');
+  assert.equal(sb.gasPressed, true, 'Throttle engaged by default during active race');
+  assert.equal(sb.gasPedal.textContent, 'UBRAT', 'Pedal relabeled to UBRAT');
+  assert.equal(pedalClasses.has('coast-mode'), true);
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+  assert.ok(pedalAttrs['aria-label'].includes('volnoběh'), 'aria-label describes coast action');
+
+  // Pointer hold on #gasPedal -> coasting (gasPressed = false)
+  sb.gasPointerIds.add(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Pointer hold on #gasPedal cuts throttle');
+  assert.equal(pedalClasses.has('coasting'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+
+  // Pointer release -> immediately resumes auto-throttle
+  sb.gasPointerIds.delete(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Releasing #gasPedal immediately resumes throttle');
+  assert.equal(pedalClasses.has('coasting'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  // Keyboard hold on focused #gasPedal -> coasting
+  sb.gasButtonKeyHeld = true;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Button key hold on #gasPedal cuts throttle');
+  assert.equal(pedalClasses.has('coasting'), true);
+  sb.gasButtonKeyHeld = false;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Releasing button key resumes throttle');
+
+  // Toggle Auto-plyn OFF mid-race -> restores manual PLYN mode & removes auto-gas-active
+  sb.autoGasEnabled = false;
+  sb.applyAutoGasPref(false);
+  assert.equal(raceClasses.has('auto-gas-active'), false, 'auto-gas-active class removed when Auto-plyn disabled');
+  assert.equal(sb.gasPressed, false, 'Manual mode requires holding pedal to accelerate');
+  assert.equal(sb.gasPedal.textContent, 'PLYN', 'Pedal relabeled back to PLYN');
+  assert.equal(pedalClasses.has('coast-mode'), false);
+  assert.equal(pedalClasses.has('pressed'), false);
+  assert.equal(pedalAttrs['aria-pressed'], 'false');
+
+  // Manual press-to-accelerate works identically
+  sb.gasPointerIds.add(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Manual press engages throttle');
+  assert.equal(pedalClasses.has('pressed'), true);
+  assert.equal(pedalAttrs['aria-pressed'], 'true');
+  sb.gasPointerIds.delete(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Manual release cuts throttle');
+  assert.equal(pedalClasses.has('pressed'), false);
+
+  // Race phase exit clears coast hold cleanly
+  sb.autoGasEnabled = true;
+  sb.applyAutoGasPref(false);
+  sb.gasPointerIds.add(11);
+  sb.updateGasVisual();
+  assert.equal(pedalClasses.has('coasting'), true);
+  sb.serverState = { phase: 'finish' };
+  sb.clearDrivingInputs();
+  assert.equal(sb.gasPressed, false, 'Phase exit disengages throttle');
+  assert.equal(pedalClasses.has('coasting'), false, 'Phase exit clears coasting state');
+  assert.equal(sb.gasPointerIds.size, 0, 'Phase exit clears pointer holds');
+});
+
+// PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity
+test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity', async () => {
+  const OWNER_UUID = '11111111-1111-4111-8111-111111111111';
+  const OTHER_UUID = '22222222-2222-4222-8222-222222222222';
+  const OPAQUE_TOKEN = 'opaque-session-token-a';
+  const INVALID_OPAQUE_TOKEN = 'opaque-session-token-invalid';
+  const SIM_RTT_MS = 60;
+
+  const makeJwt = (payload, sig = 'valid-signature') => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.${Buffer.from(sig).toString('base64url')}`;
+  };
+
+  const VALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'good-sig');
+
+  const EXPIRED_OR_INVALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'racer@example.com',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) - 60
+  }, 'bad-sig');
+
+  let nonUuidSubJwt = '';
+
+  const myTrackRow = {
+    id: '00000000-0000-4000-8000-000000000001',
+    owner_id: OWNER_UUID,
+    owner_name: 'OwnerA',
+    name: 'Private Monza',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 1420,
+    is_public: false,
+    created_at: '2026-01-02T00:00:00.000Z'
+  };
+  const publicTrackRow = {
+    id: '00000000-0000-4000-8000-000000000002',
+    owner_id: OTHER_UUID,
+    owner_name: 'OwnerB',
+    name: 'Public Monaco',
+    map_size: 'large',
+    biome: 'monaco',
+    length: 2100,
+    is_public: true,
+    created_at: '2026-01-03T00:00:00.000Z'
+  };
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let authCalls = 0;
+  let restCalls = [];
+  let returnNonArray = false;
+
+  const resetMetrics = () => {
+    inFlight = 0;
+    maxInFlight = 0;
+    authCalls = 0;
+    restCalls = [];
+  };
+
+  const mockSb = http.createServer((req, res) => {
+    inFlight += 1;
+    if (inFlight > maxInFlight) maxInFlight = inFlight;
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+    const apikey = req.headers.apikey || '';
+
+    setTimeout(() => {
+      inFlight -= 1;
+
+      if (u.pathname === '/auth/v1/user') {
+        authCalls += 1;
+        if (bearer === OPAQUE_TOKEN || bearer === nonUuidSubJwt) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: OWNER_UUID, email: 'racer@example.com', user_metadata: { name: 'OwnerA' } }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Invalid token' }));
+        return;
+      }
+
+      if (u.pathname === '/rest/v1/tracks') {
+        restCalls.push({
+          search: u.search,
+          select: u.searchParams.get('select'),
+          order: u.searchParams.get('order'),
+          limit: u.searchParams.get('limit'),
+          isPublic: u.searchParams.get('is_public'),
+          ownerId: u.searchParams.get('owner_id'),
+          bearer,
+          apikey
+        });
+
+        if (bearer === EXPIRED_OR_INVALID_JWT) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'JWT expired' }));
+          return;
+        }
+
+        if (returnNonArray) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ unexpected: true }));
+          return;
+        }
+
+        if (u.searchParams.get('is_public') === 'eq.true') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([publicTrackRow]));
+          return;
+        }
+        if (u.searchParams.get('owner_id') === `eq.${OWNER_UUID}`) {
+          if (bearer !== VALID_JWT && bearer !== OPAQUE_TOKEN && bearer !== nonUuidSubJwt) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ message: 'Unauthorized' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([myTrackRow]));
+          return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    }, SIM_RTT_MS);
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  nonUuidSubJwt = makeJwt({
+    sub: 'not-a-valid-uuid',
+    email: 'racer@example.com',
+    iss: `http://127.0.0.1:${sbPort}/auth/v1`,
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600
+  }, 'non-uuid-sig');
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  try {
+    // Warm up Node fetch/undici client before timing measurements
+    const warmRes = await fetch(`${base}/api/config`);
+    assert.equal(warmRes.status, 200);
+
+    // 1. Authenticated Supabase JWT: 0 auth calls, 2 parallel PostgREST calls, 1-RTT latency
+    resetMetrics();
+    const t0Jwt = performance.now();
+    const jwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    const jwtMs = performance.now() - t0Jwt;
+    assert.equal(jwtRes.status, 200);
+    const jwtJson = await jwtRes.json();
+    assert.equal(authCalls, 0, 'Valid UUID-sub JWT must skip /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Authenticated JWT GET /api/tracks must issue 2 PostgREST queries');
+    assert.equal(maxInFlight, 2, 'publicTracks and myTracks must run concurrently for JWT');
+    assert.ok(jwtMs < SIM_RTT_MS * 1.85, `Expected 1-RTT parallel latency (< ${SIM_RTT_MS * 1.85}ms), got ${jwtMs.toFixed(1)}ms`);
+    for (const c of restCalls) {
+      assert.equal(c.apikey, 'anon-key');
+      assert.equal(c.bearer, VALID_JWT, 'PostgREST queries must forward bearer JWT for verification and RLS');
+      assert.equal(c.order, 'created_at.desc');
+      assert.equal(c.limit, '50');
+      assert.ok(!c.select.split(',').includes('points'));
+    }
+    assert.deepEqual(jwtJson, { myTracks: [myTrackRow], publicTracks: [publicTrackRow] });
+
+    // 2. Opaque token fallback: verifyUser then parallel publicTracks + myTracks -> 2-RTT latency and identical JSON parity
+    resetMetrics();
+    const t0Opaque = performance.now();
+    const opaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${OPAQUE_TOKEN}` } });
+    const opaqueMs = performance.now() - t0Opaque;
+    assert.equal(opaqueRes.status, 200);
+    const opaqueJson = await opaqueRes.json();
+    assert.equal(authCalls, 1, 'Opaque token must fall back to /auth/v1/user');
+    assert.equal(restCalls.length, 2, 'Opaque token must query both publicTracks and myTracks');
+    assert.equal(maxInFlight, 2, 'Opaque token fallback must run publicTracks and myTracks concurrently');
+    assert.ok(
+      opaqueMs >= SIM_RTT_MS * 1.7 && opaqueMs < SIM_RTT_MS * 2.85,
+      `Expected 2-RTT fallback latency (${SIM_RTT_MS * 1.7}..${SIM_RTT_MS * 2.85}ms), got ${opaqueMs.toFixed(1)}ms`
+    );
+    assert.deepEqual(opaqueJson, jwtJson, 'JWT and opaque token responses must be identical');
+
+    // 3. JWT with non-UUID sub falls back to verifyUser then parallel PostgREST queries
+    resetMetrics();
+    const nonUuidRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${nonUuidSubJwt}` } });
+    assert.equal(nonUuidRes.status, 200);
+    const nonUuidJson = await nonUuidRes.json();
+    assert.equal(authCalls, 1, 'Non-UUID JWT sub must fall back to verifyUser');
+    assert.equal(maxInFlight, 2, 'Non-UUID JWT sub fallback must run publicTracks and myTracks concurrently');
+    assert.deepEqual(nonUuidJson, jwtJson);
+
+    // 4. Invalid or expired JWT fails PostgREST verification with HTTP 401
+    resetMetrics();
+    const invalidJwtRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${EXPIRED_OR_INVALID_JWT}` } });
+    assert.equal(invalidJwtRes.status, 401, 'Expired/invalid JWT must propagate HTTP 401 from PostgREST');
+    assert.equal(authCalls, 0);
+
+    // 5. Invalid opaque token still returns 200 with publicTracks and empty myTracks
+    resetMetrics();
+    const invalidOpaqueRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${INVALID_OPAQUE_TOKEN}` } });
+    assert.equal(invalidOpaqueRes.status, 200);
+    assert.deepEqual(await invalidOpaqueRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    // 6. Unauthenticated request runs only publicTracks and non-array responses normalize to []
+    resetMetrics();
+    const unauthRes = await fetch(`${base}/api/tracks`);
+    assert.equal(unauthRes.status, 200);
+    assert.equal(authCalls, 0);
+    assert.equal(restCalls.length, 1);
+    assert.equal(restCalls[0].isPublic, 'eq.true');
+    assert.equal(restCalls[0].bearer, 'anon-key');
+    assert.deepEqual(await unauthRes.json(), { myTracks: [], publicTracks: [publicTrackRow] });
+
+    returnNonArray = true;
+    const nonArrayRes = await fetch(`${base}/api/tracks`, { headers: { Authorization: `Bearer ${VALID_JWT}` } });
+    assert.equal(nonArrayRes.status, 200);
+    assert.deepEqual(await nonArrayRes.json(), { myTracks: [], publicTracks: [] });
+  } finally {
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
 test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, translucent #gasPedal, and coarse-pointer hint hiding', () => {
   const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
@@ -5938,13 +8498,97 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const pressedAlpha = pressedRule.match(/background-color:\s*rgba\(\s*20,\s*83,\s*45,\s*([0-9.]+)\s*\)/);
   assert.ok(pressedAlpha && parseFloat(pressedAlpha[1]) >= 0.85, '#gasPedal.pressed must raise background opacity (>= 0.85)');
 
-  // 4. Coarse-pointer media query hides #gasPedal::after while preserving fine-pointer W / ↑ hint
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
-  assert.ok(
-    /#gasPedal::after/.test(coarseMatch[0]) && /content:\s*none/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must hide #gasPedal::after'
-  );
-  assert.ok(/#gasPedal::after\s*\{[^}]*content:\s*"W \/ ↑"\s*\/\s*""/.test(styleBlock), 'Desktop fine-pointer #gasPedal::after must keep W / ↑ hint');
+  // 4. #gasPedal::after keyboard hints are removed so the touch gas pedal displays only PLYN
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after desktop keyboard hint must be removed');
 });
 
+// PROP-29 (mobile UX): Strip desktop controls, changelog banner, pixel dimensions, j. units, and Supabase setup jargon
+test('PROP-29 [mobile ux]: Lobby, draw editor, and race HUD strip desktop controls and engineering jargon', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  const bodyMatch = INDEX_HTML.match(/<body[\s\S]*?<script>/i);
+  assert.ok(bodyMatch, 'HTML body markup must exist');
+  const bodyMarkup = bodyMatch[0];
+
+  // 1. Removed desktop/developer DOM controls and changelog banner
+  for (const removedId of ['versionSubtitle', 'fpsToggleInput', 'wasdToggleHost', 'wasdToggleGuest']) {
+    assert.equal(INDEX_HTML.includes(`id="${removedId}"`), false, `#${removedId} must be removed from index.html`);
+  }
+
+  // 2. #hudDebug is gated by ?debug=1 and has no default FPS/stavů/s placeholder text
+  assert.ok(INDEX_HTML.includes("new URLSearchParams(window.location.search).get('debug') === '1'"), 'showFpsDebug must be gated on ?debug=1');
+  assert.equal(bodyMarkup.includes('FPS'), false, 'Default HTML markup must not contain FPS text');
+  assert.equal(bodyMarkup.includes('stavů/s'), false, 'Default HTML markup must not contain stavů/s text');
+
+  // 3. #gasPedal::after is removed
+  assert.equal(/#gasPedal::after/.test(styleBlock), false, '#gasPedal::after must be removed');
+
+  // 4. Map size buttons and #drawDimsLabel use friendly labels without pixel dimensions
+  assert.match(INDEX_HTML, /data-map-size="standard">Standardní<\/button>/);
+  assert.match(INDEX_HTML, /data-map-size="large">Velká<\/button>/);
+  assert.match(INDEX_HTML, /id="drawDimsLabel"[^>]*>Mapa: Standardní<\/div>/);
+  assert.equal(INDEX_HTML.includes('1600 × 900'), false, 'index.html must not expose 1600 × 900 pixel dimensions');
+  assert.equal(INDEX_HTML.includes('2400 × 1350'), false, 'index.html must not expose 2400 × 1350 pixel dimensions');
+
+  // 5. No abstract j. unit strings or raw Supabase env var instructions in index.html
+  assert.equal(/\bj\./.test(INDEX_HTML), false, 'index.html must not contain abstract j. unit strings');
+  assert.equal(INDEX_HTML.includes('SUPABASE_URL'), false, 'index.html must not expose SUPABASE_URL');
+  assert.equal(INDEX_HTML.includes('SUPABASE_ANON_KEY'), false, 'index.html must not expose SUPABASE_ANON_KEY');
+
+  // 6. #tabBtnTracks and #tabTracks default to hidden and auto-switch to #tabRace when authEnabled is false
+  assert.match(INDEX_HTML, /id="tabBtnTracks"[^>]*\bhidden\b/);
+  assert.match(INDEX_HTML, /id="tabTracks"[^>]*\bhidden\b/);
+  assert.ok(
+    INDEX_HTML.includes("if (target === 'tracks' && !appConfig.authEnabled) target = 'race';"),
+    'activateLobbyTab must redirect tracks tab to race when authEnabled is false'
+  );
+  assert.ok(
+    INDEX_HTML.includes("activateLobbyTab('race')"),
+    'updateAuthUI must switch away from #tabTracks to #tabRace when authEnabled resolves to false'
+  );
+});
+
+
+// PROP-29 (mobile ergonomics): Mirror steering and throttle controls with local persistence, safe-area insets, and mid-race pointer reset
+test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingHandLayoutV1 persistence, lobby/HUD sync, and floating wheel reset", () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. :root and landscape media query declare --wheel-right and --gas-left with vmin + safe-area insets
+  const rootRule = styleBlock.match(/:root\s*\{[^}]*\}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), ":root must declare --wheel-right with vmin and safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(rootRule), ":root must declare --gas-left with vmin and safe-area-inset-left");
+
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/--wheel-right\s*:[^;]*vmin[^;]*env\(safe-area-inset-right,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --wheel-right with safe-area-inset-right");
+  assert.ok(/--gas-left\s*:[^;]*vmin[^;]*env\(safe-area-inset-left,\s*0px\)/.test(landscapeBlock), "Landscape query must declare --gas-left with safe-area-inset-left");
+
+  // 2. #raceScreen.controls-swapped mirrors only lower touch controls
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringZone\s*\{[^}]*left:\s*auto;\s*right:\s*0;/.test(styleBlock), "Swapped mode must anchor #steeringZone to right: 0");
+  assert.ok(/#raceScreen\.controls-swapped\s+#steeringWheel\s*\{[^}]*left:\s*auto;\s*right:\s*var\(--wheel-right\);/.test(styleBlock), "Swapped mode must anchor #steeringWheel to right: var(--wheel-right)");
+  assert.ok(/#raceScreen\.controls-swapped\s+#gasPedal\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\);/.test(styleBlock), "Swapped mode must anchor #gasPedal to left: var(--gas-left)");
+  assert.ok(!/#raceScreen\.controls-swapped\s+(?:#minimapCanvas|#leaderboard|\.hud-top)/.test(styleBlock), "Swapped mode must not move top-screen HUD elements");
+
+  // 3. Host, guest, and HUD markup + focus-visible
+  assert.ok(INDEX_HTML.includes('id="guestHandLayoutTitle"') && INDEX_HTML.includes('id="hostHandLayoutTitle"'), "Both guest and host lobby sections must include handedness controls");
+  const handBtns = INDEX_HTML.match(/class="seg-btn hand-layout-btn"[^>]*data-hand-layout="(?:left|right)"/g) || [];
+  assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
+  assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
+  assert.ok(
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant: L<\/button>/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant: L"
+  );
+  assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
+
+  // 4. LocalStorage key, data-hand/controls-swapped sync, floating wheel right cleanup, and mid-race reset
+  assert.ok(INDEX_HTML.includes("const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';"), "Storage key must be f1DrivingHandLayoutV1");
+  const applyFn = INDEX_HTML.match(/function applyHandLayoutPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(applyFn, "applyHandLayoutPref must exist");
+  assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
+  assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
+  assert.ok(applyFn[0].includes("'Volant: P'") && applyFn[0].includes("'Volant: L'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
+
+  const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
+  const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+});
