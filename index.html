@@ -831,7 +831,9 @@
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
         }
-        if (name === 'lobby') {
+        if (name === 'join') {
+          if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+        } else if (name === 'lobby') {
           ensureCarSpritesLoaded();
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
@@ -989,7 +991,7 @@
       }
 
       let lastFrameTime = performance.now(), skidFrameCounter = 0;
-      let renderRafId = null, inputTimerId = null;
+      let renderRafId = null, inputTimerId = null, lobbyStatusTimerId = null;
       let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
@@ -1403,9 +1405,11 @@
         return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
       }
 
+      let lobbyStatusInFlight = false;
       async function loadLobbyStatus() {
         const pill = $('lobbyStatusPill');
-        if (!pill) return;
+        if (!pill || lobbyStatusInFlight) return;
+        lobbyStatusInFlight = true;
         try {
           const res = await fetch('/api/lobby-status', { cache: 'no-store' });
           if (!res.ok) return;
@@ -1418,7 +1422,9 @@
           if (formatted.stateClass) pill.classList.add(formatted.stateClass);
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
-        } catch {}
+        } catch {} finally {
+          lobbyStatusInFlight = false;
+        }
       }
 
       $('googleLoginBtn').addEventListener('click', async () => {
@@ -2163,8 +2169,16 @@
         setReconnectStatusVisible(true);
         openSocket(true);
       }
+      function refreshJoinLobbyStatusIfActive() {
+        if (screens.join && screens.join.classList.contains('active') && !document.hidden) {
+          loadLobbyStatus();
+        }
+      }
       window.addEventListener('pageshow', recoverConnectionIfNeeded);
       window.addEventListener('online', recoverConnectionIfNeeded);
+      window.addEventListener('pageshow', refreshJoinLobbyStatusIfActive);
+      window.addEventListener('online', refreshJoinLobbyStatusIfActive);
+      window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
         showBannerError(joinError, '');
         clearTimeout(reconnectTimer);
@@ -2272,6 +2286,7 @@
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
+          if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
         } else if (msg.type === 'raceMeta') {
           raceMeta.mode = msg.mode || lobbyState.mode;
           raceMeta.speed = msg.speed || lobbyState.speed;
@@ -2452,6 +2467,7 @@
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           $('qualNote').style.display = 'block';
+          updateLobbyUI();
           renderResultsList(msg.results || [], true);
           serverState = null;
           showScreen('finish');
@@ -2460,7 +2476,10 @@
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
-          [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+          if (!msg.reconnected) {
+            [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+          }
+          updateLobbyUI();
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
@@ -3953,6 +3972,7 @@
         } else {
           handleAudioLifecycle(false);
           recoverConnectionIfNeeded();
+          refreshJoinLobbyStatusIfActive();
         }
         syncClientLoops();
       });
@@ -4002,6 +4022,19 @@
         }
       }
 
+      const LOBBY_STATUS_POLL_MS = 5000;
+      function startLobbyStatusLoop() {
+        if (lobbyStatusTimerId !== null) return;
+        lobbyStatusTimerId = setInterval(loadLobbyStatus, LOBBY_STATUS_POLL_MS);
+      }
+
+      function stopLobbyStatusLoop() {
+        if (lobbyStatusTimerId !== null) {
+          clearInterval(lobbyStatusTimerId);
+          lobbyStatusTimerId = null;
+        }
+      }
+
       function syncClientLoops() {
         const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
         if (raceActive && !document.hidden) {
@@ -4015,6 +4048,12 @@
           startInputLoop();
         } else {
           stopInputLoop();
+        }
+        const joinActive = Boolean(screens.join && screens.join.classList.contains('active'));
+        if (joinActive && !document.hidden) {
+          if (typeof startLobbyStatusLoop === 'function') startLobbyStatusLoop();
+        } else if (typeof stopLobbyStatusLoop === 'function') {
+          stopLobbyStatusLoop();
         }
       }
 
@@ -5007,6 +5046,8 @@
 
       initConfigAndAuth();
       loadLobbyStatus();
+      syncClientLoops();
+      if (sessionToken) openSocket(true);
     })();
   </script>
 </body>
