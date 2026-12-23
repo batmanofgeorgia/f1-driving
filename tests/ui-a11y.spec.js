@@ -563,9 +563,13 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     await expect(page.locator('#raceScreen.active')).toBeVisible();
     await expect(page.locator('#gasPedal')).toBeVisible();
     await expect(page.locator('#hudPos')).toBeVisible();
+    await expect(page.locator('#raceMenuBtn')).toBeVisible();
+    const raceScreenInitialFocus = await checkFocusInsideContainer(page, 'race_hud', 'screen-transition-focus', '#raceScreen');
+    await page.click('#raceMenuBtn');
     await expect(page.locator('#soundToggleBtn')).toBeVisible();
     await auditState('race_hud', '#raceScreen.active', [
-      () => checkFocusInsideContainer(page, 'race_hud', 'screen-transition-focus', '#raceScreen'),
+      () => raceScreenInitialFocus,
+      () => checkFocusVisible(page, 'race_hud', '#raceMenuBtn'),
       () => checkFocusVisible(page, 'race_hud', '#soundToggleBtn'),
       () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
     ]);
