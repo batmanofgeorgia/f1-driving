@@ -9617,3 +9617,50 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     await app.close();
   }
 });
+
+// PROP-30 (mobile lobby): Unpinned invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
+test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. .invite-row and #inviteStatus live inline inside #tabRace directly below #playersList, not inside .lobby-bottom-dock
+  const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
+  assert.ok(tabRaceMatch, '#tabRace must exist');
+  assert.ok(
+    /<ul id="playersList" class="players-list" role="list"><\/ul>\s*<\/div>\s*<div class="invite-row">[\s\S]*?<div id="inviteStatus"/.test(tabRaceMatch[0]),
+    '.invite-row and #inviteStatus must sit inline inside #tabRace directly below #playersList'
+  );
+  const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
+  assert.ok(dockMatch, '.lobby-bottom-dock must exist');
+  assert.ok(!dockMatch[1].includes('invite-row') && !dockMatch[1].includes('inviteStatus'), '.lobby-bottom-dock must not contain .invite-row or #inviteStatus');
+  assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
+
+  // 2. Guest .lobby-bottom-dock is hidden and guest scroll-padding-bottom is reduced
+  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden with display: none');
+  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
+
+  // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
+  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
+  assert.ok(/lobby:\s*\(\)\s*=>\s*screens\.lobby\.querySelector\('h1'\)/.test(INDEX_HTML), 'SCREEN_FOCUS_TARGETS.lobby must target #lobbyScreen h1');
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('screens.lobby.scrollTop = 0;'), 'showScreen must reset screens.lobby.scrollTop = 0 on lobby entry');
+  assert.ok(showScreenMatch[0].includes('target.focus({ preventScroll: true })'), 'showScreen must call target.focus({ preventScroll: true })');
+
+  // 4. Guest personal preferences are collapsed inside <details class="settings-details guest-only"> and synced by updatePersonalPrefsSummary
+  const guestDetailsMatch = tabRaceMatch[0].match(/<details\s+id="guestPersonalPrefsDetails"\s+class="settings-details guest-only">[\s\S]*?<\/details>/);
+  assert.ok(guestDetailsMatch, '#tabRace must wrap guest personal preferences inside <details id="guestPersonalPrefsDetails" class="settings-details guest-only">');
+  assert.ok(!/<details\s+id="guestPersonalPrefsDetails"[^>]*\bopen\b/.test(guestDetailsMatch[0]), 'Guest personal preferences <details> must start collapsed');
+  for (const id of ['guestPersonalPrefsSummary', 'guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
+    assert.ok(guestDetailsMatch[0].includes(`id="${id}"`), `Guest <details> must include #${id}`);
+  }
+  const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
+
+  // 5. Narrow viewport (<400px) switches .players-list to 1 column
+  assert.ok(/@media\s*\(max-width:\s*399px\)\s*\{[^}]*\.players-list\s*\{[^}]*grid-template-columns:\s*1fr/.test(styleBlock), '@media (max-width: 399px) must switch .players-list to 1fr');
+
+  // 6. Track section heading avoids nested parentheses
+  assert.ok(INDEX_HTML.includes('<h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>'), 'Track heading must use middle dot separator instead of outer parentheses');
+  assert.ok(INDEX_HTML.includes('`připravena, ${Math.round(trackData.length)} m`'), 'trackStatusLabel must format track length without nested parentheses');
+});
+
