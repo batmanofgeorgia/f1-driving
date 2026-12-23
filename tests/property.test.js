@@ -6186,6 +6186,212 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
 });
 
+// PROP-28 (perf): Pooled and in-place diffed leaderboard DOM rows with zero steady-state churn
+test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears fontWeight on rank swaps, handles count changes, and resets on transitions', () => {
+  const vm = require('vm');
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(lbBlockMatch, 'Pooled leaderboard block (leaderboardRowPool + resetLeaderboard + updateLeaderboard) must exist in index.html');
+
+  // Verify transition wiring in showScreen and handleServerMessage
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch && showScreenMatch[0].includes('resetLeaderboard()'), 'showScreen must call resetLeaderboard() when leaving race');
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+  assert.match(
+    handleMsgMatch[0],
+    /if \(msg\.phase === 'lobby'\) \{[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage lobby transition must call resetLeaderboard()'
+  );
+  assert.match(
+    handleMsgMatch[0],
+    /msg\.phase === 'countdown' && prevPhase !== 'countdown'[\s\S]*?resetLeaderboard\(\)/,
+    'handleServerMessage countdown/qualifying/lobby state transition must call resetLeaderboard()'
+  );
+
+  // Build instrumented lightweight DOM stub
+  const stats = {
+    createdElements: 0,
+    appendChildCalls: 0,
+    removeCalls: 0,
+    replaceChildrenCalls: 0,
+    textWrites: 0,
+    colorWrites: 0,
+    fontWeightWrites: 0
+  };
+
+  function makeNode(tag) {
+    let _text = '';
+    let _bg = '';
+    let _fw = '';
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      parentNode: null,
+      childNodes: [],
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { stats.colorWrites++; _bg = v; },
+        get fontWeight() { return _fw; },
+        set fontWeight(v) { stats.fontWeightWrites++; _fw = v; }
+      },
+      get textContent() { return _text; },
+      set textContent(v) { stats.textWrites++; _text = String(v); },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...children) {
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      appendChild(c) {
+        stats.appendChildCalls++;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        return c;
+      },
+      remove() {
+        stats.removeCalls++;
+        if (node.parentNode) {
+          const idx = node.parentNode.childNodes.indexOf(node);
+          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
+          node.parentNode = null;
+        }
+      },
+      replaceChildren(...children) {
+        stats.replaceChildrenCalls++;
+        for (const old of node.childNodes) old.parentNode = null;
+        node.childNodes = [];
+        for (const c of children) {
+          c.parentNode = node;
+          node.childNodes.push(c);
+        }
+      },
+      querySelector(sel) {
+        if (sel === 'ol.lb-list') {
+          return node.childNodes.find(c => c.tagName === 'OL' && c.className === 'lb-list') || null;
+        }
+        return null;
+      }
+    };
+    return node;
+  }
+
+  const lbListInitial = makeNode('ol');
+  lbListInitial.className = 'lb-list';
+  lbListInitial.setAttribute('role', 'list');
+  const leaderboardEl = makeNode('div');
+  leaderboardEl.append(lbListInitial);
+
+  const mkEl = (tag, cls, txt) => {
+    stats.createdElements++;
+    const e = makeNode(tag);
+    if (cls) e.className = cls;
+    if (txt !== undefined) e.textContent = txt;
+    return e;
+  };
+  const mkColorDot = (cls, color) => {
+    const dot = mkEl('span', cls);
+    dot.setAttribute('aria-hidden', 'true');
+    if (color) dot.style.backgroundColor = color;
+    return dot;
+  };
+
+  const sandbox = {
+    leaderboardEl,
+    mkEl,
+    mkColorDot,
+    myId: 1,
+    serverState: null
+  };
+
+  vm.runInNewContext(`
+    ${lbBlockMatch[0]}
+    this.updateLeaderboard = updateLeaderboard;
+    this.resetLeaderboard = resetLeaderboard;
+    this.getPoolLen = () => leaderboardRowPool.length;
+    this.getActiveCount = () => leaderboardActiveCount;
+  `, sandbox);
+
+  const makeCars = (n) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1,
+    rank: i + 1,
+    name: `Driver${i + 1}`,
+    color: `#11223${i}`,
+    lap: 1,
+    finished: false,
+    eliminated: false,
+    exploded: false
+  }));
+
+  // 1. Initial 8-car render allocates exactly 24 elements (8 * 3)
+  sandbox.serverState = { cars: makeCars(8) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, 24, 'Initial 8-car build must allocate exactly 24 elements');
+  assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
+  assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
+  assert.equal(lbListInitial.childNodes.length, 8);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty) · K1');
+
+  // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
+  const snapBefore = { ...stats };
+  for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
+  assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
+
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
+  const swapped = makeCars(8);
+  swapped[0].rank = 2; // Driver1 (myId) drops to P2
+  swapped[1].rank = 1; // Driver2 rises to P1
+  sandbox.serverState = { cars: swapped };
+  const beforeSwap = { ...stats };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, beforeSwap.createdElements, 'Rank swap must allocate 0 elements');
+  assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
+  assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
+  assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap must update text on only 2 rows');
+  assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
+  assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
+  assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2 · K1');
+  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty) · K1');
+
+  // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
+  sandbox.serverState = { cars: makeCars(5) };
+  sandbox.updateLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 5, 'Shrinking to 5 cars must leave exactly 5 DOM rows');
+  assert.equal(sandbox.getActiveCount(), 5);
+  assert.equal(sandbox.getPoolLen(), 8, 'Pool retains detached rows for reuse');
+
+  const allocBeforeRegrow = stats.createdElements;
+  sandbox.serverState = { cars: makeCars(7) };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeRegrow, 'Regrowing within pool capacity must allocate 0 elements');
+  assert.equal(lbListInitial.childNodes.length, 7);
+
+  // 5. Mid-race reconnect (myId changes) updates highlight in place with 0 allocations
+  const allocBeforeReconnect = stats.createdElements;
+  sandbox.myId = 3;
+  sandbox.updateLeaderboard();
+  assert.equal(stats.createdElements, allocBeforeReconnect);
+  assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
+  assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty) · K1');
+
+  // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
+  sandbox.resetLeaderboard();
+  assert.equal(lbListInitial.childNodes.length, 0);
+  assert.equal(sandbox.getActiveCount(), 0);
+  assert.equal(sandbox.getPoolLen(), 0);
+});
+
 // PROP-29: Replay cached finish/qualFinish payloads on reconnect & visibility-gated join status refresh
 test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on reconnect, and refreshes #lobbyStatusPill on join screen', async () => {
   const vm = require('vm');

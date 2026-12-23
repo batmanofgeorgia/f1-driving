@@ -820,6 +820,7 @@
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
+          if (typeof resetLeaderboard === 'function') resetLeaderboard();
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
           if (hudWrongWay) hudWrongWay.style.display = 'none';
@@ -2329,6 +2330,7 @@
           updateLobbyUI();
           if (msg.phase === 'lobby') {
             serverState = null;
+            if (typeof resetLeaderboard === 'function') resetLeaderboard();
             if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
               updateEngineSound(0, false, false);
               updateRainSound('sunny', false);
@@ -2404,6 +2406,7 @@
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
             clearSkidMarks();
+            if (typeof resetLeaderboard === 'function') resetLeaderboard();
           }
           if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
@@ -4057,31 +4060,82 @@
         }
       }
 
-      let lastLeaderboardSnapshot = null;
+      const leaderboardRowPool = [];
+      let leaderboardActiveCount = 0;
+      const leaderboardSortBuf = [];
+      let leaderboardListEl = null;
+
+      function ensureLeaderboardList() {
+        if (!leaderboardEl) return null;
+        if (!leaderboardListEl || leaderboardListEl.parentNode !== leaderboardEl) {
+          leaderboardListEl = leaderboardEl.querySelector('ol.lb-list');
+          if (!leaderboardListEl) {
+            leaderboardListEl = mkEl('ol', 'lb-list');
+            leaderboardListEl.setAttribute('role', 'list');
+            leaderboardEl.replaceChildren(leaderboardListEl);
+          }
+        }
+        return leaderboardListEl;
+      }
+
+      function resetLeaderboard() {
+        if (leaderboardEl) {
+          const lbList = ensureLeaderboardList();
+          if (lbList && lbList.childNodes.length > 0) lbList.replaceChildren();
+        }
+        leaderboardActiveCount = 0;
+        leaderboardRowPool.length = 0;
+      }
+
       function updateLeaderboard() {
         if (!leaderboardEl || !serverState || !serverState.cars) return;
-        const sorted = serverState.cars.toSorted((a, b) => (a.rank || 99) - (b.rank || 99));
-        const snapshot = sorted.map(car =>
-          `${car.id}|${car.id === myId ? 1 : 0}|${car.rank || ''}|${car.name || ''}|${car.color || ''}|${car.lap || ''}|${car.finished ? 1 : 0}|${car.eliminated ? 1 : 0}|${car.exploded ? 1 : 0}`
-        ).join('\n');
-        if (snapshot === lastLeaderboardSnapshot) return;
-        lastLeaderboardSnapshot = snapshot;
-        let lbList = leaderboardEl.querySelector('ol.lb-list');
-        if (!lbList) {
-          lbList = mkEl('ol', 'lb-list');
-          lbList.setAttribute('role', 'list');
-          leaderboardEl.replaceChildren(lbList);
+        const lbList = ensureLeaderboardList();
+        if (!lbList) return;
+        const cars = serverState.cars;
+        leaderboardSortBuf.length = cars.length;
+        for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
+        leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+
+        const count = leaderboardSortBuf.length;
+        while (leaderboardRowPool.length < count) {
+          const row = mkEl('li', 'lb-row');
+          const dot = mkColorDot('lb-dot', '');
+          const label = mkEl('span', '', '');
+          row.append(dot, label);
+          leaderboardRowPool.push({ row, dot, label, text: '', color: '', isMe: false });
         }
-        const rows = [];
-        for (const car of sorted) {
-          const row = mkEl('li', 'lb-row'), dot = mkColorDot('lb-dot', car.color || '#fff');
+
+        if (count > leaderboardActiveCount) {
+          for (let i = leaderboardActiveCount; i < count; i++) {
+            lbList.appendChild(leaderboardRowPool[i].row);
+          }
+        } else if (count < leaderboardActiveCount) {
+          for (let i = leaderboardActiveCount - 1; i >= count; i--) {
+            leaderboardRowPool[i].row.remove();
+          }
+        }
+        leaderboardActiveCount = count;
+
+        for (let i = 0; i < count; i++) {
+          const car = leaderboardSortBuf[i];
+          const entry = leaderboardRowPool[i];
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
           const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''} · ${status}`;
-          if (car.id === myId) row.style.fontWeight = '900';
-          row.append(dot, mkEl('span', '', lbText));
-          rows.push(row);
+          const color = car.color || '#fff';
+          const isMe = car.id === myId;
+          if (entry.text !== lbText) {
+            entry.label.textContent = lbText;
+            entry.text = lbText;
+          }
+          if (entry.color !== color) {
+            entry.dot.style.backgroundColor = color;
+            entry.color = color;
+          }
+          if (entry.isMe !== isMe) {
+            entry.row.style.fontWeight = isMe ? '900' : '';
+            entry.isMe = isMe;
+          }
         }
-        lbList.replaceChildren(...rows);
       }
 
       let lastHudUpdate = 0, lastStartLightsOn = 0;
