@@ -59,8 +59,8 @@ function makeMockSocket(engine, autoOpen = true) {
   return ws;
 }
 
-// PROP-01 (v2): Flat vs public/ layout & anti-cache HTTP headers + compression parity
-test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store and brotli/gzip parity', async () => {
+// PROP-01 (v2): Flat vs public/ layout & conditional HTML caching (no-cache + encoding-specific ETag/304) + compression parity
+test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-cache, encoding-specific ETag/304, and brotli/gzip parity', async () => {
   const rng = makeRng(101);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'f1-layout-'));
   fs.mkdirSync(path.join(tmpDir, 'public'));
@@ -70,29 +70,59 @@ test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-store a
   const appMain = srv.createAppServer();
   const appPublicOnly = srv.createAppServer([path.join(tmpDir, 'index.html'), pubHtml]);
   const appMissing = srv.createAppServer([path.join(tmpDir, 'nope.html')]);
-  const dispatch = (app, url, ae) => new Promise((resolve) => {
+  const dispatch = (app, url, ae, extraHeaders = {}) => new Promise((resolve) => {
     let status = 0, headers = {};
     const fn = app.server.listeners('request')[0];
-    fn({ url, headers: ae ? { 'accept-encoding': ae } : {} }, {
+    fn({ url, headers: { ...(ae ? { 'accept-encoding': ae } : {}), ...extraHeaders } }, {
       writeHead(sc, h) { status = sc; headers = h || {}; },
       end(body) { resolve({ status, headers, body: Buffer.isBuffer(body) ? body : Buffer.from(body || '') }); }
     });
   });
 
   try {
+    const etagsByEncoding = new Map();
     for (let i = 0; i < 120; i++) {
       const q = `?v=${rng.int(1, 999999)}`;
       const route = rng.bool() ? `/${q}` : `/index.html${q}`;
       const ae = rng.pick(['', 'gzip', 'br', 'deflate, br, gzip']);
       const r = await dispatch(appMain, route, ae);
       assert.equal(r.status, 200);
-      assert.match(r.headers['Cache-Control'], /no-store/);
+      assert.equal(r.headers['Cache-Control'], 'no-cache');
+      assert.equal(r.headers.Vary, 'Accept-Encoding');
+      assert.match(r.headers.ETag, /^"[^"]+"$/);
+      const encKey = ae.includes('br') ? 'br' : ae.includes('gzip') ? 'gzip' : 'identity';
+      if (etagsByEncoding.has(encKey)) {
+        assert.equal(r.headers.ETag, etagsByEncoding.get(encKey));
+      } else {
+        etagsByEncoding.set(encKey, r.headers.ETag);
+      }
       const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
         : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
       assert.equal(decoded, INDEX_HTML);
     }
+
+    assert.equal(etagsByEncoding.size, 3);
+    assert.equal(new Set(etagsByEncoding.values()).size, 3, 'br, gzip, and identity ETags must be distinct');
+
+    for (const [encKey, ae] of [['br', 'br'], ['gzip', 'gzip'], ['identity', '']]) {
+      const tag = etagsByEncoding.get(encKey);
+      const r304 = await dispatch(appMain, '/', ae, { 'if-none-match': tag });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.ETag, tag);
+      assert.equal(r304.headers['Cache-Control'], 'no-cache');
+      assert.equal(r304.headers.Vary, 'Accept-Encoding');
+      assert.ok(r304.headers['Content-Security-Policy']);
+
+      const rMissTag = await dispatch(appMain, '/index.html', ae, { 'if-none-match': '"stale-etag"' });
+      assert.equal(rMissTag.status, 200);
+      assert.ok(rMissTag.body.length > 0);
+    }
+
     const rPub = await dispatch(appPublicOnly, '/', 'gzip');
     assert.equal(rPub.status, 200);
+    assert.equal(rPub.headers['Cache-Control'], 'no-cache');
+    assert.notEqual(rPub.headers.ETag, etagsByEncoding.get('gzip'), 'Different index.html content must produce a different ETag');
     assert.equal(zlib.gunzipSync(rPub.body).toString('utf8'), '<!doctype html><title>F1 Public Layout</title>');
 
     const rMiss = await dispatch(appMissing, '/', '');
@@ -1325,8 +1355,49 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     await perIpApp.close();
   }
 
-  // 4. Explicit trustProxy option separates per-IP buckets by X-Forwarded-For
-  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: true });
+  // 4. Explicit trustProxy option separates per-IP buckets by rightmost trusted X-Forwarded-For hop
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, false),
+    '127.0.0.1',
+    'trustProxy=false must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 0),
+    '127.0.0.1',
+    'trustProxy=0 must ignore X-Forwarded-For'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5, ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Trailing comma / empty X-Forwarded-For segment must be ignored'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ' , , ' }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Whitespace-only X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '203.0.113.5',
+    'Array X-Forwarded-For must select rightmost hop for trustProxy=true'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': ['198.51.100.1', '203.0.113.5'] }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '198.51.100.1',
+    'Array X-Forwarded-For must select 2nd-from-right hop for trustProxy=2'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': 12345 }, socket: { remoteAddress: '127.0.0.1' } }, true),
+    '127.0.0.1',
+    'Non-string X-Forwarded-For must fall back to socket remoteAddress'
+  );
+  assert.equal(
+    srv.getClientIp({ headers: { 'x-forwarded-for': '203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }, 2),
+    '127.0.0.1',
+    'X-Forwarded-For with fewer entries than hop count must fall back to socket remoteAddress'
+  );
+
+  const proxyApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, wsMaxConnections: 4, trustProxy: true });
   await new Promise((resolve) => proxyApp.server.listen(0, '127.0.0.1', resolve));
   const proxyPort = proxyApp.server.address().port;
   const proxySockets = [];
@@ -1337,20 +1408,67 @@ test('PROP-21 [security]: Enforces WS maxPayload (1009), connection cap (1013), 
     ws.on('error', reject);
   });
   try {
-    await openProxyWs('198.51.100.1, 10.0.0.1');
-    await openProxyWs('198.51.100.1');
-    const overProxyWs = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.1' } });
-    proxySockets.push(overProxyWs);
-    const overProxyClose = await waitForClose(overProxyWs);
-    assert.equal(overProxyClose.code, 1013, `Expected 1013 for 3rd socket from proxied IP, got ${overProxyClose.code}`);
+    // Spoofing leftmost X-Forwarded-For entries must NOT bypass wsMaxConnectionsPerIp or exhaust wsMaxConnections
+    const ws1 = await openProxyWs('198.51.100.1, 203.0.113.5');
+    const ws2 = await openProxyWs('198.51.100.2, 203.0.113.5');
+    assert.equal(ws1.readyState, WebSocket.OPEN);
+    assert.equal(ws2.readyState, WebSocket.OPEN);
 
-    const otherIpWs = await openProxyWs('198.51.100.2');
+    const spoof3 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5' } });
+    proxySockets.push(spoof3);
+    const spoof3Close = await waitForClose(spoof3);
+    assert.equal(spoof3Close.code, 1013, `Expected 1013 for 3rd spoofed socket from same rightmost IP, got ${spoof3Close.code}`);
+    assert.equal(spoof3Close.reason, 'Too many connections from this IP');
+
+    const spoof4 = new WebSocket(`ws://127.0.0.1:${proxyPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.4, 203.0.113.5' } });
+    proxySockets.push(spoof4);
+    const spoof4Close = await waitForClose(spoof4);
+    assert.equal(spoof4Close.code, 1013, `Expected 1013 for 4th spoofed socket from same rightmost IP, got ${spoof4Close.code}`);
+    assert.equal(spoof4Close.reason, 'Too many connections from this IP');
+
+    const otherIpWs = await openProxyWs('203.0.113.99');
     assert.equal(otherIpWs.readyState, WebSocket.OPEN, 'Distinct X-Forwarded-For IP must be admitted when trustProxy=true');
   } finally {
     for (const ws of proxySockets) {
       try { ws.terminate(); } catch {}
     }
     await proxyApp.close();
+  }
+
+  // 4b. Multi-hop trustProxy: 2 selects 2nd entry from the right and falls back to remoteAddress if fewer than 2 entries
+  const multiHopApp = srv.createAppServer(undefined, undefined, { wsMaxConnectionsPerIp: 2, trustProxy: 2 });
+  await new Promise((resolve) => multiHopApp.server.listen(0, '127.0.0.1', resolve));
+  const multiHopPort = multiHopApp.server.address().port;
+  const multiHopSockets = [];
+  const openMultiHopWs = (xff) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': xff } });
+    multiHopSockets.push(ws);
+    ws.on('open', () => resolve(ws));
+    ws.on('error', reject);
+  });
+  try {
+    await openMultiHopWs('198.51.100.1, 203.0.113.5, 10.0.0.1');
+    await openMultiHopWs('198.51.100.2, 203.0.113.5, 10.0.0.2');
+    const overMultiHopWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '198.51.100.3, 203.0.113.5, 10.0.0.3' } });
+    multiHopSockets.push(overMultiHopWs);
+    const overMultiHopClose = await waitForClose(overMultiHopWs);
+    assert.equal(overMultiHopClose.code, 1013, `Expected 1013 for 3rd socket sharing 2nd-from-right IP, got ${overMultiHopClose.code}`);
+
+    const otherMultiHopWs = await openMultiHopWs('198.51.100.1, 203.0.113.6, 10.0.0.1');
+    assert.equal(otherMultiHopWs.readyState, WebSocket.OPEN, 'Distinct 2nd-from-right IP must be admitted when trustProxy=2');
+
+    // Headers with fewer than 2 entries fall back to socket remoteAddress (127.0.0.1)
+    await openMultiHopWs('203.0.113.7');
+    await openMultiHopWs('203.0.113.8');
+    const shortHeaderOverWs = new WebSocket(`ws://127.0.0.1:${multiHopPort}/`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+    multiHopSockets.push(shortHeaderOverWs);
+    const shortHeaderClose = await waitForClose(shortHeaderOverWs);
+    assert.equal(shortHeaderClose.code, 1013, `Expected 1013 when fewer than 2 XFF entries fall back to remoteAddress, got ${shortHeaderClose.code}`);
+  } finally {
+    for (const ws of multiHopSockets) {
+      try { ws.terminate(); } catch {}
+    }
+    await multiHopApp.close();
   }
 
   // 5. Unjoined handshake timeout closes idle sockets with 1008, while joined & reconnected sockets remain open
@@ -2244,16 +2362,21 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
     const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
     const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
 
-    for (const [route, ae] of [['/', ''], ['/index.html', 'gzip'], ['/', 'br']]) {
+    const htmlEtags = {};
+    let expectedHtmlCsp = '';
+    for (const [route, ae, encKey] of [['/', '', 'identity'], ['/index.html', 'gzip', 'gzip'], ['/', 'br', 'br']]) {
       const r = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
       assert.equal(r.status, 200);
-      assertBaseHeaders(r.headers, `${route} (${ae || 'raw'})`);
+      assertBaseHeaders(r.headers, `${route} (${encKey})`);
       assert.equal(r.headers['strict-transport-security'], undefined, 'Plain HTTP must not send HSTS');
-      assert.match(r.headers['cache-control'], /no-store/);
+      assert.equal(r.headers['cache-control'], 'no-cache');
       assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.match(r.headers.etag, /^"[^"]+"$/, `${route} (${encKey}): strong ETag must be set`);
+      htmlEtags[encKey] = r.headers.etag;
 
       const csp = r.headers['content-security-policy'];
       assert.ok(csp, `${route}: Content-Security-Policy must be set`);
+      expectedHtmlCsp = csp;
       assert.ok(csp.includes("default-src 'self'"), 'CSP must include default-src self');
       assert.ok(csp.includes("base-uri 'self'"), 'CSP must include base-uri self');
       assert.ok(csp.includes("object-src 'none'"), 'CSP must include object-src none');
@@ -2264,12 +2387,56 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
       const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
       assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+
+      // 304 Not Modified revalidation for exact tag, list, weak prefix, and wildcard
+      const matchingHeaders = [
+        r.headers.etag,
+        `"stale-tag", ${r.headers.etag}, "other-tag"`,
+        `W/${r.headers.etag}`,
+        '*'
+      ];
+      for (const inm of matchingHeaders) {
+        const r304 = await httpGet(`${baseUrl}${route}`, {
+          ...(ae ? { 'Accept-Encoding': ae } : {}),
+          'If-None-Match': inm
+        });
+        assert.equal(r304.status, 304, `${route} (${encKey}) If-None-Match=${inm}`);
+        assert.equal(r304.body.length, 0, `${route} (${encKey}) 304 must have empty body`);
+        assertBaseHeaders(r304.headers, `${route} (${encKey}) 304`);
+        assert.equal(r304.headers.etag, r.headers.etag);
+        assert.equal(r304.headers['cache-control'], 'no-cache');
+        assert.equal(r304.headers.vary, 'Accept-Encoding');
+        assert.equal(r304.headers['content-security-policy'], csp);
+      }
+
+      // Stale If-None-Match returns 200 OK with full payload
+      const rStale = await httpGet(`${baseUrl}${route}`, {
+        ...(ae ? { 'Accept-Encoding': ae } : {}),
+        'If-None-Match': '"stale-nonmatching-etag"'
+      });
+      assert.equal(rStale.status, 200);
+      assert.equal(rStale.headers.etag, r.headers.etag);
+      assert.ok(rStale.body.length > 0);
     }
 
-    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled
+    assert.equal(new Set(Object.values(htmlEtags)).size, 3, 'HTML ETags must differ across identity, gzip, and br');
+
+    // Wrong-encoding If-None-Match (sending gzip ETag with Accept-Encoding: br) must return 200 OK
+    const rWrongEnc = await httpGet(`${baseUrl}/`, {
+      'Accept-Encoding': 'br',
+      'If-None-Match': htmlEtags.gzip
+    });
+    assert.equal(rWrongEnc.status, 200);
+    assert.equal(rWrongEnc.headers.etag, htmlEtags.br);
+    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML);
+
+    // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled and invalidates ETag
     const rSbHtml = await httpGet(`${sbBaseUrl}/`);
     assert.equal(rSbHtml.status, 200);
     assertBaseHeaders(rSbHtml.headers, 'Supabase HTML');
+    assert.equal(rSbHtml.headers['cache-control'], 'no-cache');
+    assert.notEqual(rSbHtml.headers.etag, htmlEtags.identity, 'Changing SUPABASE_URL / CSP must change HTML ETag');
+    assert.notEqual(rSbHtml.headers['content-security-policy'], expectedHtmlCsp);
     assert.ok(
       rSbHtml.headers['content-security-policy'].includes("connect-src 'self' ws: wss: https://demo-project.supabase.co"),
       'CSP connect-src must include configured Supabase origin'
@@ -2593,6 +2760,237 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   assert.equal(qrSvg.children[1].tag, 'path', 'QR <path> must follow <title>');
 });
 
+// PROP-23b (a11y): Semantic saved track lists (<ul role="list" aria-labelledby>) with <li> items and track-specific Czech button labels
+test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and track-specific Czech button aria-labels', async () => {
+  const vm = require('vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. #tabTracks headings and <ul> containers have id, class="track-list", role="list", and matching aria-labelledby
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?<\/div>\s*\n\s*<footer id="hostLobbyControls"/);
+  assert.ok(tabTracksMatch, '#tabTracks section must exist');
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="myTracksTitle">Moje uložené tratě<\/h2>\s*\n\s*<ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"><\/ul>/,
+    '#myTracksList must be a <ul class="track-list" role="list" aria-labelledby="myTracksTitle"> under #myTracksTitle'
+  );
+  assert.match(
+    tabTracksMatch[0],
+    /<h2 class="section-title" id="publicTracksTitle">Veřejná galerie tratí<\/h2>\s*\n\s*<ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"><\/ul>/,
+    '#publicTracksList must be a <ul class="track-list" role="list" aria-labelledby="publicTracksTitle"> under #publicTracksTitle'
+  );
+  assert.match(
+    styleBlock,
+    /\.track-list\s*\{[^}]*list-style\s*:\s*none\s*;/,
+    '.track-list CSS rule must suppress default list markers with list-style: none'
+  );
+
+  // 2. Execute fetchCloudTracks and renderTrackList in a VM sandbox
+  const fetchMatch = INDEX_HTML.match(/async function fetchCloudTracks\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMatch = INDEX_HTML.match(/function renderTrackList\(container, list, isOwnerList\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fetchMatch, 'fetchCloudTracks must exist');
+  assert.ok(renderMatch, 'renderTrackList must exist');
+
+  function createMockEl(tag, className = '', text = '') {
+    const el = {
+      tag: String(tag).toLowerCase(),
+      className,
+      textContent: text == null ? '' : String(text),
+      type: '',
+      disabled: false,
+      dataset: {},
+      attrs: {},
+      children: [],
+      parent: null,
+      listeners: {},
+      focused: false,
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      appendChild(child) {
+        child.parent = this;
+        this.children.push(child);
+        return child;
+      },
+      append(...nodes) {
+        for (const n of nodes) this.appendChild(n);
+      },
+      replaceChildren(...nodes) {
+        for (const c of this.children) c.parent = null;
+        this.children = [];
+        for (const n of nodes) this.appendChild(n);
+      },
+      contains(target) {
+        let cur = target;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parent;
+        }
+        return false;
+      },
+      closest(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : null;
+        let cur = this;
+        while (cur) {
+          if (cls && cur.className.split(/\s+/).includes(cls)) return cur;
+          cur = cur.parent;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (selector === '.track-row' && ch.className.split(/\s+/).includes('track-row')) out.push(ch);
+            else if (selector === 'button[data-track-id]' && ch.tag === 'button' && ch.dataset.trackId !== undefined) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      focus() {
+        this.focused = true;
+        sandbox.document.activeElement = this;
+      }
+    };
+    return el;
+  }
+
+  const myTracksListEl = createMockEl('ul', 'track-list');
+  const publicTracksListEl = createMockEl('ul', 'track-list');
+  const saveFavBtn = createMockEl('button', 'btn');
+  const favTrackNameEl = createMockEl('input');
+  let apiFetchImpl = async () => ({ myTracks: [], publicTracks: [] });
+
+  const sandbox = {
+    appConfig: { authEnabled: false },
+    authUser: null,
+    isHost: true,
+    lobbyState: { biome: 'europe', mapSize: 'standard' },
+    lobbyError: createMockEl('div'),
+    MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    trackPointsCache: new Map(),
+    myTracksListEl,
+    publicTracksListEl,
+    saveFavBtn,
+    favTrackNameEl,
+    document: { activeElement: null },
+    mkEl: (tag, cls, txt) => createMockEl(tag, cls || '', txt),
+    apiFetch: (...args) => apiFetchImpl(...args),
+    showBannerError: () => {},
+    sendMsg: () => {},
+    activateLobbyTab: () => {},
+    isElementFocusable: (el) => Boolean(el)
+  };
+
+  vm.runInNewContext(
+    `${fetchMatch[0]}\n${renderMatch[0]}\nthis.fetchCloudTracks = fetchCloudTracks;\nthis.renderTrackList = renderTrackList;`,
+    sandbox
+  );
+
+  // 3. fetchCloudTracks clears lists when auth is disabled and renders <li> on fetch error
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 0, 'Auth-disabled state must clear #myTracksList without exposing setup jargon');
+  assert.equal(publicTracksListEl.children.length, 0);
+
+  sandbox.appConfig.authEnabled = true;
+  apiFetchImpl = async () => { throw new Error('Síťová chyba'); };
+  await sandbox.fetchCloudTracks();
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Fetch error message must be an <li>');
+  assert.equal(myTracksListEl.children[0].className, 'track-row-sub');
+  assert.equal(myTracksListEl.children[0].textContent, 'Síťová chyba');
+
+  // 4. renderTrackList unauthenticated & empty states render <li> children
+  sandbox.authUser = null;
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Unauthenticated owner prompt must be an <li>');
+
+  sandbox.authUser = { id: 'u1' };
+  sandbox.renderTrackList(myTracksListEl, [], true);
+  assert.equal(myTracksListEl.children.length, 1);
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Empty owner list state must be an <li>');
+
+  sandbox.renderTrackList(publicTracksListEl, [], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li', 'Empty public list state must be an <li>');
+
+  // 5. Populated owner list renders li.track-row items and WCAG 2.5.3 track-specific Czech aria-labels
+  const ownerTracks = [
+    { id: 1, name: '  Moje Monza  ', map_size: 'standard', biome: 'europe', length: 1200, is_public: true },
+    { id: 2, name: 'Spa & <Monako>', map_size: 'large', biome: 'monaco', length: 2400, is_public: false },
+    { id: 3, name: '   ', map_size: 'standard', biome: 'desert', length: 900, is_public: false },
+    { id: 4, name: undefined, map_size: 'standard', biome: 'europe', length: 850, is_public: true }
+  ];
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(myTracksListEl.children.length, 4);
+  for (const row of myTracksListEl.children) {
+    assert.equal(row.tag, 'li', 'Each track row must be an <li>');
+    assert.equal(row.className, 'track-row');
+  }
+
+  const row1Btns = myTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Moje Monza'],
+      ['Skrýt', 'Skrýt trať Moje Monza'],
+      ['Smazat', 'Smazat trať Moje Monza']
+    ]
+  );
+
+  const row2Btns = myTracksListEl.children[1].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
+      ['Smazat', 'Smazat trať Spa & <Monako>']
+    ]
+  );
+
+  // Blank and missing track names fall back cleanly without trailing whitespace or "undefined"
+  const row3Btns = myTracksListEl.children[2].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Zveřejnit', 'Zveřejnit trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  const row4Btns = myTracksListEl.children[3].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [
+      ['Načíst', 'Načíst trať'],
+      ['Skrýt', 'Skrýt trať'],
+      ['Smazat', 'Smazat trať']
+    ]
+  );
+
+  // Focus restoration continues to work with li.track-row items
+  row2Btns[1].focus();
+  sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
+  assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
+  assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
+
+  // 6. Public list renders li.track-row items with only a labeled Load button
+  sandbox.renderTrackList(publicTracksListEl, [
+    { id: 10, name: 'Silverstone', map_size: 'large', biome: 'europe', length: 2100, owner_name: 'Karel' }
+  ], false);
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li');
+  const pubBtns = publicTracksListEl.children[0].querySelectorAll('button[data-track-id]');
+  assert.deepEqual(
+    pubBtns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
+    [['Načíst', 'Načíst trať Silverstone']]
+  );
+});
+
 // PROP-24 (a11y): Centralized persistent SR announcers, labeled canvases/leaderboard, #gasPedal button & contrast, WASD/Space controls, and prefers-reduced-motion safety
 test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/contrast, unified WASD+Space controls, and motion safety', () => {
   const vm = require('vm');
@@ -2611,11 +3009,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
-  // 2. None of the visual-only display:none banners/HUD/lobby notice containers carry duplicate live-region roles
+  // 2. None of the 19 visual-only display:none/hidden banners/HUD/finish/lobby notice containers carry duplicate live-region roles
   const visualOnlyIds = [
     'joinError', 'lobbyError', 'lobbyInfo', 'drawError',
     'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudQual',
     'hudReconnect', 'startLights', 'countdownBanner',
+    'hudWrongWay', 'hudLapToast', 'reconnectBanner', 'lobbyStatusPill',
+    'qualNote', 'finishGuestWait',
     'soloNote', 'guestLobbyNotice'
   ];
   for (const id of visualOnlyIds) {
@@ -2624,6 +3024,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     assert.ok(!/\brole="(alert|status)"/.test(tagMatch[0]), `#${id} must not declare duplicate role="alert" or role="status"`);
     assert.ok(!/\baria-live=/.test(tagMatch[0]), `#${id} must not declare duplicate aria-live`);
   }
+  // Static guard: no hidden-toggled element (display:none or hidden attr) may declare a local live-region role or active aria-live
+  const bodyMarkup = INDEX_HTML.match(/<body>([\s\S]*?)<script>/i)[1];
+  const hiddenToggledTags = bodyMarkup.match(/<[a-z][^>]*(?:style="[^"]*display\s*:\s*none[^"]*"|\bhidden\b)[^>]*>/gi) || [];
+  for (const tag of hiddenToggledTags) {
+    assert.ok(!/\brole="(alert|status)"/.test(tag), `Hidden-toggled element must not declare local role="alert" or role="status": ${tag}`);
+    assert.ok(!/\baria-live="(polite|assertive)"/.test(tag), `Hidden-toggled element must not declare local aria-live="polite|assertive": ${tag}`);
+  }
+  assert.ok(
+    /<button\s+[^>]*id="backToLobbyBtn"[^>]*type="button"|<button\s+[^>]*type="button"[^>]*id="backToLobbyBtn"/.test(INDEX_HTML),
+    '#backToLobbyBtn must declare explicit type="button"'
+  );
   for (const id of ['hudOffLap', 'hudDebug']) {
     assert.ok(
       new RegExp(`<div\\s+id="${id}"[^>]*aria-live="off"`).test(INDEX_HTML),
@@ -2635,12 +3046,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     'updateHUD must update #startLights accessible text on each light step'
   );
 
-  // 2b. All 11 status flows route through announceStatus and transition deduplication works in a vm sandbox
+  // 2b. All status flows route through announceStatus and transition deduplication works in a vm sandbox
   assert.match(INDEX_HTML, /function showBannerError[\s\S]*?announceStatus\(msg,\s*'assertive',\s*\{\s*repeat:\s*true\s*\}\)/, 'showBannerError must announce assertively with repeat: true');
   assert.match(INDEX_HTML, /function showLobbyInfo[\s\S]*?announceStatus\(msg,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLobbyInfo must announce politely with repeat: true');
-  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must announce #hudReconnect assertively');
-  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'openSocket must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(reconnectEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #hudReconnect assertively');
+  assert.match(INDEX_HTML, /announceStatus\(bannerEl\.textContent,\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must announce #reconnectBanner assertively outside #raceScreen');
+  assert.match(INDEX_HTML, /announceStatus\('',\s*'assertive',\s*\{\s*key:\s*'hudReconnect'\s*\}\)/, 'setReconnectStatusVisible must reset hudReconnect key when hidden');
+  assert.match(INDEX_HTML, /announceStatus\(showWrongWay \? hudWrongWay\.textContent : '',\s*'assertive',\s*\{\s*key:\s*'hudWrongWay'\s*\}\)/, 'updateHUD must announce #hudWrongWay assertively and clear when hidden');
+  assert.match(INDEX_HTML, /function showLapToast[\s\S]*?announceStatus\(text,\s*'polite',\s*\{\s*repeat:\s*true\s*\}\)/, 'showLapToast must announce politely with repeat: true');
+  assert.match(INDEX_HTML, /async function loadLobbyStatus[\s\S]*?announceStatus\(formatted\.text,\s*'polite',\s*\{\s*key:\s*'lobbyStatusPill'\s*\}\)/, 'loadLobbyStatus must announce formatted lobby status politely');
   assert.match(INDEX_HTML, /announceStatus\(isOffNow \? 'MIMO TRAŤ' : '',\s*'assertive',\s*\{\s*key:\s*'hudOffWarn'\s*\}\)/, 'updateHUD must throttle #hudOffWarn to MIMO TRAŤ on entry');
+  assert.match(INDEX_HTML, /const HUD_ANNOUNCE_KEYS = \[[^\]]*'hudWrongWay'/, 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
 
   const announceBlockMatch = INDEX_HTML.match(
     /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
@@ -2705,12 +3121,95 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.equal(alertText, 'Neplatná trať.');
   assert.equal(alertWrites.length, prevAlertWrites + 2);
 
-  // resetHudAnnouncements clears HUD keys so next race announces fresh state
+  // resetHudAnnouncements clears HUD keys (including hudWrongWay) so next race announces fresh state
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), false);
   announceSandbox.resetHudAnnouncements();
+  assert.equal(announceSandbox.announceStatus('ŠPATNÝ SMĚR', 'assertive', { key: 'hudWrongWay' }), true);
+  flushRaf();
+  assert.equal(alertText, 'ŠPATNÝ SMĚR');
   assert.equal(announceSandbox.announceStatus('KVALIFIKACE – 1 kolo', 'polite', { key: 'hudQual' }), true);
   assert.equal(statusText, '');
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
+
+  // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
+  assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?finishGuestWait\.style\.display = isHost \? 'none' : 'block';\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'updateLobbyUI must call syncFinishStatusAnnouncement() after toggling #finishGuestWait');
+  const finishExitShowScreen = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(finishExitShowScreen, 'showScreen must exist');
+  assert.match(finishExitShowScreen[0], /if \(name !== 'finish'\)[\s\S]*?announceStatus\('',\s*'polite',\s*\{\s*key:\s*'finishStatus'\s*\}\)/, 'showScreen must clear finishStatus key when leaving finish screen');
+
+  const syncFinishMatch = INDEX_HTML.match(/function syncFinishStatusAnnouncement\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(syncFinishMatch, 'syncFinishStatusAnnouncement helper must exist');
+
+  const qualNoteText = 'Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…';
+  const guestWaitText = 'Čeká se na hostitele pro návrat do lobby…';
+  let finishActiveFlag = false;
+  const finishSandbox = {
+    srAlertAnnouncer: makeAnnouncerNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeAnnouncerNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    screens: { finish: { classList: { contains: (cls) => cls === 'active' && finishActiveFlag } } },
+    qualNoteEl: { style: { display: 'none' }, textContent: qualNoteText },
+    finishGuestWait: { style: { display: 'none' }, textContent: guestWaitText },
+    isHost: false
+  };
+  finishSandbox.$ = (id) => (id === 'qualNote' ? finishSandbox.qualNoteEl : null);
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}\n${syncFinishMatch[0]}\nthis.announceStatus = announceStatus; this.syncFinishStatusAnnouncement = syncFinishStatusAnnouncement;`,
+    finishSandbox
+  );
+
+  // Inactive finish screen does not announce even when #finishGuestWait is display:block
+  const writesBeforeFinish = statusWrites.length;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish);
+
+  // Qualifying finish for guest: both #qualNote and #finishGuestWait are visible -> announces #qualNote only without clobbering
+  finishActiveFlag = true;
+  finishSandbox.qualNoteEl.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, qualNoteText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+  // Repeated updateLobbyUI while on qualifying finish deduplicates
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 1);
+
+  // Main race finish for guest: #qualNote hidden, #finishGuestWait visible -> announces guest wait politely
+  finishSandbox.qualNoteEl.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, guestWaitText);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+  // Repeated lobby updates while guest waits on finish screen do not re-announce
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Host handoff while on finish screen hides #finishGuestWait and clears key without spurious speech
+  finishSandbox.isHost = true;
+  finishSandbox.finishGuestWait.style.display = 'none';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), false);
+  assert.equal(statusWrites.length, writesBeforeFinish + 2);
+
+  // Leaving finish screen clears finishStatus key; consecutive race with identical notice re-announces via clear + RAF
+  finishSandbox.isHost = false;
+  finishSandbox.finishGuestWait.style.display = 'block';
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
+  const writesBeforeLeave = statusWrites.length;
+  finishActiveFlag = false;
+  assert.equal(finishSandbox.announceStatus('', 'polite', { key: 'finishStatus' }), false);
+  assert.equal(statusWrites.length, writesBeforeLeave);
+  finishActiveFlag = true;
+  assert.equal(finishSandbox.syncFinishStatusAnnouncement(), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, guestWaitText);
 
   // 2c. Lobby notices (#guestLobbyNotice, #soloNote) route through announceStatus and #tabRace syncs tabpanel role with isHost
   assert.match(INDEX_HTML, /function showScreen\([\s\S]*?syncLobbyNoticeAnnouncements\(name === 'lobby'\)/, 'showScreen must sync lobby notice announcements when entering or leaving lobby');
@@ -2879,13 +3378,26 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     `.hud-chip.warn text contrast must be >= 4.5:1 (got ${warnContrast.toFixed(2)}:1 for ${warnFgMatch[1]} on ${warnBgMatch[1]})`
   );
 
-  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, blur on click, Space guards, and host/guest lobby controls
+  // 5. #soundToggleBtn and #autoGasBtn semantics, target size, focus-visible, focus retention (no .blur()), Space guards, HUD/leaderboard clearance, and host/guest lobby controls
+  assert.ok(
+    /<button\s+id="soundToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Zvuk<span\s+class="hud-toggle-state"\s+aria-hidden="true">: ZAP<\/span><\/button>/.test(INDEX_HTML),
+    '#soundToggleBtn must keep fixed accessible name "Zvuk" with an aria-hidden visual state span and aria-pressed="true"'
+  );
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
-  assert.ok(soundClickMatch && soundClickMatch[0].includes('soundToggleBtn.blur()'), '#soundToggleBtn click handler must call blur()');
+  assert.ok(
+    soundClickMatch &&
+    !soundClickMatch[0].includes('soundToggleBtn.blur()') &&
+    !soundClickMatch[0].includes('soundToggleBtn.textContent') &&
+    soundClickMatch[0].includes("soundToggleBtn.querySelector('.hud-toggle-state')") &&
+    soundClickMatch[0].includes("': ZAP'") &&
+    soundClickMatch[0].includes("': VYP'") &&
+    soundClickMatch[0].includes("soundToggleBtn.setAttribute('aria-pressed', String(soundOn))"),
+    '#soundToggleBtn click handler must preserve focus (no blur()), update only .hud-toggle-state text, and sync aria-pressed'
+  );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must be a semantic <button type="button" class="hud-sound-btn" aria-pressed="false"> with pointer-events:auto and Czech default label'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: VYP<\/span><\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must keep fixed accessible name "Auto-plyn" with an aria-hidden visual state span and aria-pressed="false"'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -2893,20 +3405,54 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)'
   );
   assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
-  assert.ok(INDEX_HTML.includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"), 'applyAutoGasPref must sync #autoGasBtn aria-pressed');
-  assert.ok(INDEX_HTML.includes("'Auto-plyn: ZAP'") && INDEX_HTML.includes("'Auto-plyn: VYP'"), '#autoGasBtn must toggle between Auto-plyn: ZAP and Auto-plyn: VYP');
+  const applyAutoGasMatch = INDEX_HTML.match(/function applyAutoGasPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(
+    applyAutoGasMatch &&
+    !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
+    applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
+    applyAutoGasMatch[0].includes("': ZAP'") &&
+    applyAutoGasMatch[0].includes("': VYP'") &&
+    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"),
+    'applyAutoGasPref must update only .hud-toggle-state text and sync #autoGasBtn aria-pressed'
+  );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
     autoGasClickMatch &&
     autoGasClickMatch[0].includes('ensureAudio()') &&
     autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
-    autoGasClickMatch[0].includes('autoGasBtn.blur()'),
-    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and blur()'
+    !autoGasClickMatch[0].includes('autoGasBtn.blur()'),
+    '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
     /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
     'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
   );
+
+  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
+  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
+  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
+  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
+  assert.ok(
+    baseHudRight >= baseLbRight + baseLbWidth + 8,
+    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
+  );
+  const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
+  const portraitBlock = portraitMediaMatch[1];
+  assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
+  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
+  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
+  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
+  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
+  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
+  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
+  assert.ok(
+    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
+    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
+  );
+  assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
     'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
@@ -3110,7 +3656,7 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
     assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
   }
-  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible']) {
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible', '#resetZoomBtn:focus-visible', '#dismissHintBtn:focus-visible']) {
     assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
   }
 });
@@ -4601,6 +5147,104 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
   assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearConfirmPending'), 'Missing guarded drawing state variables');
 
+  // 1b. Portrait orientation hint dismissal must move focus before hiding #orientationHint and announce politely
+  const hintBlockStart = INDEX_HTML.indexOf('if (dismissHintBtn && orientationHint) {');
+  const hintBlockEnd = INDEX_HTML.indexOf('function cloneDrawPoints(', hintBlockStart);
+  assert.ok(hintBlockStart !== -1 && hintBlockEnd > hintBlockStart, 'Could not locate dismissHintBtn handler block');
+  const hintBlock = INDEX_HTML.slice(hintBlockStart, hintBlockEnd);
+
+  function runDismissHintScenario({ focusableIds, activeElementId }) {
+    const events = [];
+    const announced = [];
+    let resized = 0;
+    let rendered = 0;
+    const makeBtn = (id) => ({
+      id,
+      disabled: !focusableIds.includes(id),
+      isConnected: true,
+      focus() {
+        events.push(`focus:${id}`);
+        doc.activeElement = this;
+      }
+    });
+    const resetZoomBtn = makeBtn('resetZoomBtn');
+    const undoTrackBtn = makeBtn('undoTrackBtn');
+    const clearTrackBtn = makeBtn('clearTrackBtn');
+    const cancelDrawBtn = makeBtn('cancelDrawBtn');
+    const saveTrackBtn = makeBtn('saveTrackBtn');
+    const presetBtn = makeBtn('presetMonza');
+    const dismissHintBtn = {
+      id: 'dismissHintBtn',
+      listeners: {},
+      addEventListener(ev, fn) { this.listeners[ev] = fn; }
+    };
+    const orientationHint = {
+      id: 'orientationHint',
+      dismissed: false,
+      classList: {
+        add(cls) {
+          if (cls === 'dismissed') {
+            orientationHint.dismissed = true;
+            events.push('hide:orientationHint');
+          }
+        }
+      },
+      contains(el) { return el === dismissHintBtn || el === orientationHint; }
+    };
+    const byId = { resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn, presetMonza: presetBtn, dismissHintBtn, orientationHint };
+    const doc = { activeElement: byId[activeElementId] || null };
+    const hintSandbox = {
+      document: doc,
+      dismissHintBtn,
+      orientationHint,
+      resetZoomBtn,
+      undoTrackBtn,
+      clearTrackBtn,
+      cancelDrawBtn,
+      saveTrackBtn,
+      screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+      isElementFocusable: (el) => Boolean(el && !el.disabled && el.isConnected),
+      SCREEN_FOCUS_TARGETS: { draw: () => presetBtn },
+      announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); },
+      resizeDrawCanvas: () => { resized++; },
+      renderDrawCanvas: () => { rendered++; }
+    };
+    vm.createContext(hintSandbox);
+    vm.runInContext(hintBlock, hintSandbox);
+    assert.equal(typeof dismissHintBtn.listeners.click, 'function', 'dismissHintBtn must register a click listener');
+    dismissHintBtn.listeners.click();
+    return { events, announced, activeId: doc.activeElement ? doc.activeElement.id : null, dismissed: orientationHint.dismissed, resized, rendered };
+  }
+
+  // Empty editor: only #cancelDrawBtn is enabled; focus moves to #cancelDrawBtn BEFORE hiding #orientationHint
+  const emptyRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(emptyRes.events, ['focus:cancelDrawBtn', 'hide:orientationHint'], 'Focus must move to #cancelDrawBtn before hiding #orientationHint on an empty editor');
+  assert.equal(emptyRes.activeId, 'cancelDrawBtn');
+  assert.equal(emptyRes.dismissed, true);
+  assert.equal(emptyRes.resized, 1);
+  assert.equal(emptyRes.rendered, 1);
+  assert.equal(emptyRes.announced.length, 1);
+  assert.equal(emptyRes.announced[0].politeness, 'polite');
+  assert.equal(emptyRes.announced[0].opts.repeat, true);
+  assert.ok(typeof emptyRes.announced[0].opts.key === 'string' && emptyRes.announced[0].opts.key.length > 0);
+
+  // Zoomed editor: #resetZoomBtn is enabled and receives focus first
+  const zoomedRes = runDismissHintScenario({ focusableIds: ['resetZoomBtn', 'undoTrackBtn', 'cancelDrawBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(zoomedRes.events, ['focus:resetZoomBtn', 'hide:orientationHint'], 'Zoomed editor must focus #resetZoomBtn before hiding #orientationHint');
+
+  // Drawn/preset editor (not zoomed): #undoTrackBtn receives focus
+  const drawnRes = runDismissHintScenario({ focusableIds: ['undoTrackBtn', 'clearTrackBtn', 'cancelDrawBtn', 'saveTrackBtn', 'presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(drawnRes.events, ['focus:undoTrackBtn', 'hide:orientationHint'], 'Editor with track points must focus #undoTrackBtn before hiding #orientationHint');
+
+  // Fallback: when no trailing control is focusable, fall back to SCREEN_FOCUS_TARGETS.draw()
+  const fallbackRes = runDismissHintScenario({ focusableIds: ['presetMonza'], activeElementId: 'dismissHintBtn' });
+  assert.deepEqual(fallbackRes.events, ['focus:presetMonza', 'hide:orientationHint'], 'Must fall back to SCREEN_FOCUS_TARGETS.draw() when no trailing control is focusable');
+
+  // Touch/pointer dismissal when focus is elsewhere: must not steal focus
+  const outsideFocusRes = runDismissHintScenario({ focusableIds: ['cancelDrawBtn', 'presetMonza'], activeElementId: 'presetMonza' });
+  assert.deepEqual(outsideFocusRes.events, ['hide:orientationHint'], 'Must not move focus when activeElement is outside #orientationHint');
+  assert.equal(outsideFocusRes.activeId, 'presetMonza');
+
   // 2. Extract client validateDrawTrack + buildPresetPoints and check 1:1 parity with server.js
   const presetStart = INDEX_HTML.indexOf('const PRESET_CIRCUITS = {');
   const presetEnd = INDEX_HTML.indexOf('const undoTrackBtn =');
@@ -5741,14 +6385,16 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
       },
       replaceChildren(...nodes) { this.children = nodes; }
     };
+    const announcements = [];
     const sandbox = {
       $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
       mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } }),
-      fetch: fetchImpl
+      fetch: fetchImpl,
+      announceStatus: (msg, politeness, opts) => { announcements.push({ msg, politeness, opts }); return true; }
     };
     vm.runInNewContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, sandbox);
     await sandbox.loadLobbyStatus();
-    return { pill: pillMock, classes: Array.from(classes) };
+    return { pill: pillMock, classes: Array.from(classes), announcements };
   }
 
   const okRes = await runLobbyStatusFetch(async () => ({
@@ -5758,9 +6404,14 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
   assert.equal(okRes.pill.hidden, false, 'Successful status fetch must reveal #lobbyStatusPill');
   assert.ok(okRes.pill.children[1].textContent.includes('2/8'), 'Pill text must include player count and capacity');
   assert.ok(okRes.pill.children[1].textContent.includes('Lobby'), 'Pill text must include race phase');
+  assert.equal(okRes.announcements.length, 1, 'Successful status fetch must announce lobby status once');
+  assert.equal(okRes.announcements[0].msg, okRes.pill.children[1].textContent);
+  assert.equal(okRes.announcements[0].politeness, 'polite');
+  assert.equal(okRes.announcements[0].opts.key, 'lobbyStatusPill');
 
   const failRes = await runLobbyStatusFetch(async () => { throw new Error('offline'); });
   assert.equal(failRes.pill.hidden, true, 'Failed status fetch must degrade gracefully and keep pill hidden');
+  assert.equal(failRes.announcements.length, 0, 'Failed status fetch must not announce status');
 });
 
 // PROP-27: Wrong-way telemetry, immediate mid-race leave, solo Časovka rank, and #hudExitBtn confirmation
@@ -5862,8 +6513,8 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
 
   // 3. Index.html HUD invariants
   assert.ok(INDEX_HTML.includes('<span id="hudPos">P1/1</span>'), '#hudPos must default to P1/1');
-  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Časovka in solo races');
-  assert.match(INDEX_HTML, /<div id="hudWrongWay"[^>]*role="alert"[^>]*aria-live="assertive"[^>]*style="display:none;"[^>]*>ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts with role="alert", aria-live="assertive", and ŠPATNÝ SMĚR');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in solo races');
+  assert.match(INDEX_HTML, /<div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts as a visual-only banner with ŠPATNÝ SMĚR');
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
@@ -6092,8 +6743,8 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
   assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
   assert.ok(
-    /<div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"><\/div>/.test(hudAlertsMatch[1]),
-    '#hudLapToast must exist inside .hud-alerts with role="status", aria-live="polite", and aria-atomic="true"'
+    /<div id="hudLapToast" class="hud-chip lap-toast"><\/div>/.test(hudAlertsMatch[1]),
+    '#hudLapToast must exist inside .hud-alerts as a visual-only container without local live-region attributes'
   );
   const lapToastRule = styleBlock.match(/\.hud-chip\.lap-toast\s*\{[^}]*\}/);
   assert.ok(lapToastRule && /pointer-events\s*:\s*none/.test(lapToastRule[0]), '.hud-chip.lap-toast must set pointer-events: none');
@@ -6277,6 +6928,302 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-29: Inline mode rules, contextual solo notices, qualifying summary pill, explosion HUD label, and tangent-based wrong-way hysteresis
+test('PROP-29: Inline mode rules, solo settings banner +1 bot, qualifying summary pill, explosion off-track label, and tangent-based wrong-way hysteresis', () => {
+  const rng = makeRng(2929);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  // 1. Tangent-based wrong-way hysteresis: brief spin / low speed must NOT trigger wrongWay; sustained >=0.4s reverse MUST trigger bit 32
+  const hostWs = makeMockSocket(eng);
+  hostWs.clientSend({ type: 'join', name: 'TangentHost' });
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal' });
+  hostWs.clientSend({ type: 'start' });
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const p0 = eng.getState().players[0];
+
+  // Brief backward blip (15 ticks = 0.25s < 0.4s) must not trigger wrongWay
+  for (let i = 0; i < 15; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.car.heading = Math.atan2(-tang.ty, -tang.tx);
+    p0.car.cosH = Math.cos(p0.car.heading);
+    p0.car.sinH = Math.sin(p0.car.heading);
+    p0.inputHeading = p0.car.heading;
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, false, 'Brief backward motion (< 0.4s) must not trigger wrongWay');
+
+  // Continue reversing to reach sustained >= 0.4s (30 more ticks = 45 total)
+  for (let i = 0; i < 30; i++) {
+    const tang = track.tangents[p0.car.trackIdx];
+    p0.inputHeading = Math.atan2(-tang.ty, -tang.tx);
+    p0.inputGas = true;
+    eng.stepPhysics();
+  }
+  assert.equal(p0.car.wrongWay, true, 'Sustained backward motion (>= 0.4s) against track tangent must set wrongWay');
+  hostWs.inbox.length = 0;
+  eng.broadcastState();
+  const revState = hostWs.inbox.find(m => m.type === 'state');
+  assert.ok(revState && (revState.cars[0][7] & 32) === 32, 'serializeCarTuple must set bit 32 when wrongWay is true');
+
+  // Low-speed crawl backwards (< 25 u/s) must not raise wrongWay from scratch
+  p0.car.wrongWay = false;
+  p0.car.wrongWayTicks = 0;
+  p0.car.vx = -5 * track.tangents[p0.car.trackIdx].tx;
+  p0.car.vy = -5 * track.tangents[p0.car.trackIdx].ty;
+  p0.car.speed = 5;
+  p0.inputGas = false;
+  for (let i = 0; i < 40; i++) eng.stepPhysics();
+  assert.equal(p0.car.wrongWay, false, 'Low-speed backward jitter must not trigger wrongWay');
+
+  // 2. Contextual solo lockout banner & +1 bot action inside #tabSettings
+  const tabSettingsBlock = INDEX_HTML.match(/<div id="tabSettings"[\s\S]*?<!-- TAB 3: TRATĚ/);
+  assert.ok(tabSettingsBlock, '#tabSettings block must exist');
+  assert.ok(tabSettingsBlock[0].includes('id="soloSettingsBanner"'), '#soloSettingsBanner must live inside #tabSettings');
+  assert.ok(tabSettingsBlock[0].includes('id="addOneBotBtn"'), '#addOneBotBtn must live inside #soloSettingsBanner');
+  assert.ok(tabSettingsBlock[0].includes('+1 bot'), '#addOneBotBtn must display +1 bot');
+  assert.ok(tabSettingsBlock[0].includes('id="modeRuleCaption"'), '#modeRuleCaption must live inside #tabSettings below Herní režim');
+  assert.ok(tabSettingsBlock[0].includes('id="qualSoloNote"'), '#qualSoloNote must live inside #tabSettings below Kvalifikace před závodem');
+  assert.ok(INDEX_HTML.includes("addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"), '#addOneBotBtn must send bots: 1 when host clicks');
+
+  // 3. Dynamic mode rule captions for all three modes + solo mode
+  assert.ok(INDEX_HTML.includes('MODE_RULE_CAPTIONS'), 'MODE_RULE_CAPTIONS must be defined');
+  assert.ok(INDEX_HTML.includes('SOLO_MODE_RULE_CAPTION'), 'SOLO_MODE_RULE_CAPTION must be defined');
+  assert.ok(INDEX_HTML.includes("time: 'Časovka: 3 kola na nejlepší celkový čas.'"), 'Časovka rule caption must explain 3-lap time race');
+  assert.ok(INDEX_HTML.includes('Vyřazování: po každém kole vypadávají'), 'Vyřazování rule caption must explain lap elimination');
+  assert.ok(INDEX_HTML.includes('Výbuch: při srážce dvou aut vybouchne'), 'Výbuch rule caption must explain off-track collision explosion');
+
+  // 4. Qualifying summary pill in #summaryPills when qualifying && >= 2 cars
+  assert.ok(
+    INDEX_HTML.includes("if (lobbyState.qualifying && list.length >= 2)") &&
+    INDEX_HTML.includes("mkEl('span', 'pill', 'Kvalifikace (1 kolo)')"),
+    'updateLobbyUI must append Kvalifikace (1 kolo) pill when qualifying is enabled with >= 2 cars'
+  );
+
+  // 5. Explosion off-track HUD label, solo rank, and assertive wrong-way announcement
+  assert.ok(INDEX_HTML.includes('Mimo trať (výbuch): 0.0 s'), '#hudOffLap default text must include explosion context');
+  assert.ok(INDEX_HTML.includes('`Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`'), 'updateHUD must format #hudOffLap with explosion context');
+  assert.ok(INDEX_HTML.includes("cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`"), 'updateHUD must show Sólo in 1-car solo races');
+  assert.ok(INDEX_HTML.includes("announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' })"), 'updateHUD must announce ŠPATNÝ SMĚR assertively via announceStatus');
+  assert.ok(INDEX_HTML.includes("'hudWrongWay'"), 'HUD_ANNOUNCE_KEYS must include hudWrongWay');
+});
+
+// PROP-28 (tactile): Unified tactile feedback dispatcher, iOS/reduced-motion visual fallbacks, micro-audio, kerb detection, and Czech haptics toggle
+test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 events with iOS/reduced-motion fallbacks, micro-audio, and persisted Czech toggle', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. HUD & lobby Czech haptics toggle controls, ARIA, localStorage try/catch, focus-visible, Space guard
+  assert.ok(
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Haptika: ZAP<\/button>/.test(INDEX_HTML),
+    '#hapticsToggleBtn must exist in .hud-bar with semantic button markup and Czech default label'
+  );
+  assert.ok(INDEX_HTML.includes("'Haptika: ZAP'") && INDEX_HTML.includes("'Haptika: VYP'"), '#hapticsToggleBtn must toggle between Haptika: ZAP and Haptika: VYP');
+  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'applyHapticsPref must sync #hapticsToggleBtn aria-pressed');
+  assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
+  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
+    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+  );
+  assert.ok(
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+  );
+  assert.ok(
+    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host haptics checkbox must exist in #tabSettings'
+  );
+  assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
+
+  // 2. Direct race event sites route through triggerTactileFeedback
+  assert.ok(/triggerTactileFeedback\('explosion'\)/.test(INDEX_HTML), 'Explosion must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('collision'\)/.test(INDEX_HTML), 'Collision must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('offTrack'/.test(INDEX_HTML), 'Off-track must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('kerb'/.test(INDEX_HTML), 'Kerb contact must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('slipstream'/.test(INDEX_HTML), 'Slipstream must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights and GO must route through triggerTactileFeedback');
+  assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\('lap'/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
+
+  // 3. Behavioral VM tests for triggerTactileFeedback, renderTactileRimOverlay, getTactileRimCanvas, and detectCornerKerbContact
+  const dispatcherBlockMatch = INDEX_HTML.match(/function vibrate\(pattern\)[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
+  assert.ok(dispatcherBlockMatch, 'Tactile feedback dispatcher block must exist');
+  const rimBlockMatch = INDEX_HTML.match(/function getTactileRimCanvas\(rimKey, rimRgb, cw, ch\)[\s\S]*?function renderTactileRimOverlay\(ctx, cw, ch, nowMs\)[\s\S]*?\n      \}/);
+  assert.ok(rimBlockMatch, 'Tactile rim canvas & overlay helpers must exist');
+
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      set,
+      add(...cls) { for (const c of cls) set.add(c); },
+      remove(...cls) { for (const c of cls) set.delete(c); },
+      contains(c) { return set.has(c); }
+    };
+  };
+
+  const timers = new Map();
+  let nextTimer = 1;
+  const tones = [];
+  const noises = [];
+  const vibrations = [];
+  let createdRimCanvases = 0;
+
+  const sandbox = {
+    ROAD_HALF: 58,
+    hapticsEnabled: true,
+    soundOn: false,
+    prefersReducedMotion: false,
+    audioCtx: null,
+    wasMyCarOff: false,
+    wasMyCarSlip: false,
+    wasMyCarKerb: false,
+    lastOffHapticAt: 0,
+    navigator: {}, // iOS Safari: no navigator.vibrate
+    steeringWheel: { classList: makeClassList() },
+    startLightsEl: { classList: makeClassList() },
+    countdownBanner: { classList: makeClassList() },
+    playTone: (freq, dur, type, vol, delay) => tones.push({ freq, dur, type, vol, delay }),
+    playNoiseBurst: (dur, vol, filterFreq) => noises.push({ dur, vol, filterFreq }),
+    setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    document: {
+      createElement: () => {
+        createdRimCanvases++;
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            save() {},
+            translate() {},
+            scale() {},
+            restore() {},
+            createRadialGradient: () => ({ addColorStop() {} }),
+            fillRect() {}
+          })
+        };
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    `${dispatcherBlockMatch[0]}\n${rimBlockMatch[0]}\n` +
+    `this.triggerTactileFeedback = triggerTactileFeedback;\n` +
+    `this.resetTactileFeedbackState = resetTactileFeedbackState;\n` +
+    `this.clearTactileVisuals = clearTactileVisuals;\n` +
+    `this.getTactileRimCanvas = getTactileRimCanvas;\n` +
+    `this.renderTactileRimOverlay = renderTactileRimOverlay;\n` +
+    `this.detectCornerKerbContact = detectCornerKerbContact;\n` +
+    `this.tactileRimState = tactileRimState;`,
+    sandbox
+  );
+
+  // 3a. All 7 events fire visual fallbacks on iOS Safari (no vibrate, muted audio, audioCtx=null) without error
+  const allEvents = ['collision', 'explosion', 'offTrack', 'kerb', 'slipstream', 'startLight', 'lap'];
+  let t = 1000;
+  for (const ev of allEvents) {
+    const res = sandbox.triggerTactileFeedback(ev, { now: t });
+    assert.equal(res.fired, true, `${ev} must fire on iOS Safari fallback`);
+    assert.equal(res.vibrated, false, `${ev} must not vibrate when navigator.vibrate is absent`);
+    assert.equal(res.visual, true, `${ev} must emit visual fallback when navigator.vibrate is absent`);
+    assert.equal(res.audio, false, `${ev} must stay silent when soundOn is false`);
+    assert.ok(sandbox.tactileRimState.rimKey, `${ev} must populate tactileRimState`);
+    t += 1200;
+  }
+
+  // Verify DOM class hooks for kerb, slipstream, startLight (light & go), and lap
+  sandbox.resetTactileFeedbackState();
+  sandbox.triggerTactileFeedback('kerb', { now: 2000 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-kerb'), 'kerb must apply tactile-kerb class to #steeringWheel');
+  sandbox.triggerTactileFeedback('slipstream', { now: 2100 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-slipstream'), 'slipstream must apply tactile-slipstream class to #steeringWheel');
+  sandbox.triggerTactileFeedback('startLight', { kind: 'light', lightsOn: 5, now: 2200 });
+  assert.ok(sandbox.startLightsEl.classList.contains('tactile-pulse'), 'startLight step must apply tactile-pulse to #startLights');
+  const goRes = sandbox.triggerTactileFeedback('startLight', { kind: 'go', now: 2300 });
+  assert.equal(goRes.fired, true, 'startLight go step must not be blocked by light-step cooldown');
+  assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
+  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
+
+  // 3b. Per-event cooldown throttling
+  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
+  assert.equal(dupKerb.fired, false, 'Rapid kerb within cooldown must be throttled');
+  assert.equal(dupKerb.reason, 'throttled');
+  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 2400 });
+  assert.equal(afterCooldownKerb.fired, true, 'Kerb after cooldown window must fire');
+
+  // 3c. Canvas rim overlay: cached offscreen gradient normally, static strokeRect under prefersReducedMotion
+  const drawCalls = [];
+  const mockCtx = {
+    globalAlpha: 1,
+    strokeStyle: '',
+    lineWidth: 0,
+    save() {},
+    restore() {},
+    drawImage(img, x, y) { drawCalls.push({ kind: 'drawImage', img, x, y, alpha: this.globalAlpha }); },
+    strokeRect(x, y, w, h) { drawCalls.push({ kind: 'strokeRect', x, y, w, h, alpha: this.globalAlpha, strokeStyle: this.strokeStyle }); }
+  };
+  sandbox.prefersReducedMotion = false;
+  sandbox.triggerTactileFeedback('collision', { now: 5000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5100);
+  assert.equal(drawCalls.filter(c => c.kind === 'drawImage').length, 2, 'Normal mode must draw cached rim canvas');
+  assert.equal(createdRimCanvases, 1, 'getTactileRimCanvas must cache offscreen canvas per rimKey+size');
+
+  drawCalls.length = 0;
+  sandbox.prefersReducedMotion = true;
+  sandbox.triggerTactileFeedback('explosion', { now: 7000 });
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7050);
+  sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7250);
+  const strokeCalls = drawCalls.filter(c => c.kind === 'strokeRect');
+  assert.equal(strokeCalls.length, 2, 'prefersReducedMotion must render static strokeRect border');
+  assert.equal(strokeCalls[0].alpha, strokeCalls[1].alpha, 'prefersReducedMotion rim border alpha must stay fixed (no oscillation)');
+
+  // 3d. Subtle micro-audio for kerb & slipstream only when soundOn=true and audioCtx is active
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  tones.length = 0;
+  noises.length = 0;
+  const kerbAudioRes = sandbox.triggerTactileFeedback('kerb', { now: 9000 });
+  const slipAudioRes = sandbox.triggerTactileFeedback('slipstream', { now: 9100 });
+  assert.equal(kerbAudioRes.audio, true);
+  assert.equal(slipAudioRes.audio, true);
+  assert.ok(tones.length >= 2 && noises.length >= 2, 'kerb and slipstream must synthesize subtle tone/noise cues');
+  assert.ok(tones.every(x => x.vol <= 0.08) && noises.every(x => x.vol <= 0.1), 'Micro-audio volume must stay subtle to avoid clipping engine audio');
+
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.audioCtx = { state: 'suspended' };
+  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 10000 });
+  assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
+  assert.equal(tones.length + noises.length, 0);
+
+  // 3e. Native vibration fires when navigator.vibrate exists and hapticsEnabled=true; suppressed when hapticsEnabled=false
+  sandbox.navigator = { vibrate: (p) => { vibrations.push(p); return true; } };
+  sandbox.prefersReducedMotion = false;
+  sandbox.soundOn = true;
+  sandbox.audioCtx = { state: 'running' };
+  const vibRes = sandbox.triggerTactileFeedback('collision', { now: 11000 });
+  assert.equal(vibRes.vibrated, true);
+  assert.deepEqual(vibrations[vibrations.length - 1], 25);
+
+  vibrations.length = 0;
+  sandbox.hapticsEnabled = false;
+  const disabledRes = sandbox.triggerTactileFeedback('explosion', { now: 13000 });
+  assert.equal(disabledRes.fired, false, 'Disabling haptics must suppress all tactile output');
+  assert.equal(disabledRes.reason, 'disabled');
+  assert.equal(vibrations.length, 0);
+
+  // 3f. detectCornerKerbContact detects corner kerbs near ROAD_HALF and ignores straights / off-track / slow cars
+  const td = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }] };
+  const curv = new Float32Array([0.02, 0.22, 0.01]);
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: false }, td, curv), true, 'Car riding corner kerb must be detected');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 10, speedKmh: 120, off: false }, td, curv), false, 'Car in middle of corner lane must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 0, y: 54, speedKmh: 120, off: false }, td, curv), false, 'Car near straight edge (|curv| < 0.11) must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 10, off: false }, td, curv), false, 'Stopped/very slow car must not trigger kerb');
+  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: true }, td, curv), false, 'Off-track car must not trigger kerb');
 });
 
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
@@ -6900,7 +7847,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   let renderedResults = null;
   let joinStatusCalls = 0;
   const finishTitleEl = { textContent: '' };
-  const qualNoteEl = { style: { display: '' } };
+  const qualNoteEl = { style: { display: '' }, textContent: '' };
   const finishSandbox = {
     $: (id) => (id === 'finishTitle' ? finishTitleEl : (id === 'qualNote' ? qualNoteEl : null)),
     myId: null,
@@ -6912,6 +7859,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
       join: { classList: { contains: () => true } },
       draw: { classList: { contains: () => false } }
     },
+    announceStatus: () => {},
     updateEngineSound: () => {},
     updateRainSound: () => {},
     playTone: (...args) => toneCalls.push(args),
@@ -6955,6 +7903,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   const dedupSandbox = {
     $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
     mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    announceStatus: () => {},
     fetch: () => {
       fetchCount++;
       return new Promise((resolve) => { resolveFetch = resolve; });
@@ -7300,7 +8249,7 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
         }
       }
     },
-    autoGasBtn: { textContent: '', setAttribute(k, v) { autoGasBtnAttrs[k] = v; } },
+    autoGasBtn: { textContent: '', stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { autoGasBtnAttrs[k] = v; } },
     serverState: { phase: 'race' },
     autoGasEnabled: true,
     gasPressed: false,
@@ -7750,4 +8699,260 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
   const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+});
+
+// PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold and resyncs with a single full non-delta snapshot
+test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold, resyncs with full snapshot, and exempts critical messages', async () => {
+  assert.ok(
+    Number.isInteger(srv.WS_STATE_BACKPRESSURE_BYTES) && srv.WS_STATE_BACKPRESSURE_BYTES > 0,
+    'WS_STATE_BACKPRESSURE_BYTES must be exported as a positive integer'
+  );
+
+  // 1. Unit engine checks: healthy fast path, backpressure drops, shared single-build recovery snapshot, frozen-car recovery, and critical message exemption
+  const threshold = 1024;
+  const eng = srv.createGameEngine({ wsStateBackpressureBytes: threshold });
+  const track = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(2929)), 1600, 900).track;
+
+  const makeMockWs = () => ({
+    readyState: WebSocket.OPEN,
+    bufferedAmount: 0,
+    needsFullState: false,
+    sent: [],
+    send(raw) { this.sent.push(raw); }
+  });
+  const healthyWs = makeMockWs();
+  const stalledWsA = makeMockWs();
+  const stalledWsB = makeMockWs();
+
+  const players = Array.from({ length: 8 }, (_, idx) => ({
+    id: idx + 1,
+    name: idx < 3 ? `Human${idx + 1}` : `[BOT] Bot${idx}`,
+    color: srv.PLAYER_COLORS[idx],
+    carModel: srv.CAR_MODELS[idx].id,
+    isHost: idx === 0,
+    isBot: idx >= 3,
+    botSlotIdx: Math.max(0, idx - 3),
+    botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+    botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+    ws: idx === 0 ? healthyWs : (idx === 1 ? stalledWsA : (idx === 2 ? stalledWsB : null)),
+    car: null,
+    inputHeading: 0,
+    inputGas: true
+  }));
+
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+  eng.setupRaceStart(null);
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  // Initial phase-transition full snapshot is exempt from backpressure drops and clears needsFullState
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  eng.broadcastState();
+  assert.equal(healthyWs.sent.length, 1);
+  assert.equal(stalledWsA.sent.length, 1, 'Initial race full snapshot must bypass backpressure drop');
+  assert.equal(stalledWsA.needsFullState, false, 'Full snapshot must clear needsFullState');
+  const initSnap = JSON.parse(stalledWsA.sent[0]);
+  assert.equal(initSnap.delta, undefined);
+  assert.equal(initSnap.cars.length, 8);
+
+  // Clear logs and stall both stalledWsA and stalledWsB while healthyWs stays at 0 bufferedAmount
+  healthyWs.sent.length = 0;
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+  stalledWsA.bufferedAmount = threshold + 1;
+  stalledWsB.bufferedAmount = threshold + 2048;
+
+  // Transition 3 cars to finished, eliminated, and exploded while stalledWsA & stalledWsB are backed up
+  players[3].car.finished = true; players[3].car.speed = 0; players[3].car.speedKmh = 0;
+  players[4].car.eliminated = true; players[4].car.speed = 0; players[4].car.speedKmh = 0;
+  players[5].car.exploded = true; players[5].car.speed = 0; players[5].car.speedKmh = 0;
+
+  for (let tick = 0; tick < 10; tick++) {
+    eng.stepPhysics();
+    eng.broadcastState();
+  }
+  assert.equal(healthyWs.sent.length, 10, 'Healthy socket must receive all 10 ephemeral race ticks');
+  assert.equal(stalledWsA.sent.length, 0, 'Backed-up socket A must drop ephemeral race frames');
+  assert.equal(stalledWsB.sent.length, 0, 'Backed-up socket B must drop ephemeral race frames');
+  assert.equal(stalledWsA.needsFullState, true, 'Backed-up socket A must set needsFullState');
+  assert.equal(stalledWsB.needsFullState, true, 'Backed-up socket B must set needsFullState');
+
+  // Verify healthy client is receiving delta:true frames omitting the 3 frozen cars
+  const healthyLast = JSON.parse(healthyWs.sent[healthyWs.sent.length - 1]);
+  assert.equal(healthyLast.delta, true, 'Healthy client must receive delta:true frames');
+  assert.equal(healthyLast.cars.length, 5, 'Healthy client delta frame must omit 3 frozen cars');
+
+  // Critical messages (lobby, finish) still deliver to backed-up sockets without being dropped
+  eng.broadcastLobby();
+  assert.equal(stalledWsA.sent.length, 1, 'Critical lobby message must not be dropped under backpressure');
+  assert.equal(JSON.parse(stalledWsA.sent[0]).type, 'lobby');
+  stalledWsA.sent.length = 0;
+  stalledWsB.sent.length = 0;
+
+  // Recover both stalled sockets on the exact same tick (bufferedAmount drops to threshold)
+  stalledWsA.bufferedAmount = threshold;
+  stalledWsB.bufferedAmount = 0;
+  healthyWs.sent.length = 0;
+
+  eng.stepPhysics();
+  eng.broadcastState(); // recovery tick
+  eng.stepPhysics();
+  eng.broadcastState(); // subsequent normal delta tick
+
+  assert.equal(healthyWs.sent.length, 2);
+  assert.equal(JSON.parse(healthyWs.sent[0]).delta, true, 'Healthy client must stay on delta fast path during other sockets recovery');
+  assert.equal(JSON.parse(healthyWs.sent[1]).delta, true);
+
+  assert.equal(stalledWsA.sent.length, 2);
+  assert.equal(stalledWsB.sent.length, 2);
+  assert.equal(stalledWsA.sent[0], stalledWsB.sent[0], 'Sockets recovering on the same tick must share the exact same full-state JSON');
+  assert.equal(stalledWsA.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+  assert.equal(stalledWsB.needsFullState, false, 'Recovery snapshot must clear needsFullState');
+
+  const recSnap = JSON.parse(stalledWsA.sent[0]);
+  const recNext = JSON.parse(stalledWsA.sent[1]);
+  assert.equal(recSnap.delta, undefined, 'First frame after recovery must be a full non-delta snapshot');
+  assert.equal(recSnap.cars.length, 8, 'Recovery snapshot must include all 8 cars');
+  assert.equal(recNext.delta, true, 'Tick immediately after recovery must resume delta frames');
+  assert.equal(recNext.cars.length, 5, 'Delta frame after recovery must omit already-frozen cars');
+
+  // Verify client knownCars merge logic from index.html reconstructs exact finished/eliminated/exploded statuses
+  const vm = require('vm');
+  const decodeFnMatch = INDEX_HTML.match(/function decodeCarTuple\(entry\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(decodeFnMatch, 'decodeCarTuple not found in index.html');
+  const knownCars = new Map();
+  const decodeSandbox = {
+    raceMeta: {
+      mode: 'time',
+      players: new Map(players.map(p => [p.id, { id: p.id, name: p.name, color: p.color, carModel: p.carModel }]))
+    }
+  };
+  vm.createContext(decodeSandbox);
+  vm.runInContext(decodeFnMatch[0], decodeSandbox);
+  const applyStateMsg = (msg) => {
+    if (!msg.delta) {
+      knownCars.clear();
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    } else {
+      for (const entry of msg.cars) {
+        const car = decodeSandbox.decodeCarTuple(entry);
+        knownCars.set(car.id, car);
+      }
+    }
+  };
+  applyStateMsg(initSnap);
+  assert.equal(knownCars.get(4).finished, false);
+  assert.equal(knownCars.get(5).eliminated, false);
+  assert.equal(knownCars.get(6).exploded, false);
+  applyStateMsg(recSnap);
+  applyStateMsg(recNext);
+  assert.equal(knownCars.size, 8);
+  assert.equal(knownCars.get(4).finished, true, 'Recovered knownCars must show finished car');
+  assert.equal(knownCars.get(5).eliminated, true, 'Recovered knownCars must show eliminated car');
+  assert.equal(knownCars.get(6).exploded, true, 'Recovered knownCars must show exploded car');
+
+  // Critical finish + qualFinish transitions still deliver to backed-up sockets
+  stalledWsA.bufferedAmount = threshold + 5000;
+  stalledWsA.needsFullState = true;
+  stalledWsA.sent.length = 0;
+  eng.finishRace();
+  const finishTypes = stalledWsA.sent.map(s => JSON.parse(s).type);
+  assert.ok(finishTypes.includes('state'), 'Finish full state snapshot must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('finish'), 'Critical finish control message must deliver to backed-up socket');
+  assert.ok(finishTypes.includes('lobby'), 'Critical lobby control message must deliver to backed-up socket');
+  assert.equal(stalledWsA.needsFullState, false, 'Finish full snapshot must clear needsFullState');
+
+  // 2. Live createAppServer TCP stall test: bounded bufferedAmount over 5s/10s/20s simulated ticks across 8 clients + clean recovery
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+  const openSockets = [];
+  const connectWs = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+    ws.on('open', () => { openSockets.push(ws); resolve({ ws, msgs }); });
+    ws.on('error', reject);
+  });
+  const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const found = msgs.find(pred);
+      if (found) return found;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('Timed out waiting for WS message');
+  };
+
+  try {
+    const clients = [];
+    for (let i = 0; i < 8; i++) {
+      const c = await connectWs();
+      c.ws.send(JSON.stringify({ type: 'join', name: `StallP${i + 1}` }));
+      await waitFor(c.msgs, m => m.type === 'welcome');
+      clients.push(c);
+    }
+    clients[0].ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2930)) }));
+    await waitFor(clients[0].msgs, m => m.type === 'track');
+    clients[0].ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'countdown');
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(clients[0].msgs, m => m.type === 'state' && m.phase === 'race');
+
+    const livePlayers = app.engine.getState().players;
+    // Cork all 8 server-side TCP sockets to simulate saturated send buffers across 5s, 10s, and 20s (600 ticks at 30 Hz)
+    for (const p of livePlayers) p.ws._socket.cork();
+
+    const maxAllowedPerSocket = srv.WS_STATE_BACKPRESSURE_BYTES + 1024; // threshold + generous 1-frame margin
+    for (let tick = 1; tick <= 600; tick++) {
+      app.engine.stepPhysics();
+      app.engine.stepPhysics();
+      app.engine.broadcastState();
+      if (tick === 150 || tick === 300 || tick === 600) {
+        for (const p of livePlayers) {
+          assert.ok(
+            p.ws.bufferedAmount <= maxAllowedPerSocket,
+            `Tick ${tick}: bufferedAmount ${p.ws.bufferedAmount} exceeded bound ${maxAllowedPerSocket}`
+          );
+          assert.equal(p.ws.needsFullState, true, `Tick ${tick}: stalled socket must have needsFullState=true`);
+        }
+      }
+    }
+    const total8Buffered = livePlayers.reduce((s, p) => s + p.ws.bufferedAmount, 0);
+    assert.ok(
+      total8Buffered <= maxAllowedPerSocket * 8,
+      `Total 8-client bufferedAmount ${total8Buffered} must stay bounded <= ${maxAllowedPerSocket * 8}`
+    );
+
+    // Freeze car 2 (finished) and car 3 (exploded) while all sockets are stalled
+    livePlayers[1].car.finished = true; livePlayers[1].car.speed = 0; livePlayers[1].car.speedKmh = 0;
+    livePlayers[2].car.exploded = true; livePlayers[2].car.speed = 0; livePlayers[2].car.speedKmh = 0;
+    app.engine.broadcastState();
+    app.engine.broadcastState();
+
+    // Uncork client 0 and verify clean recovery with full non-delta snapshot containing frozen car statuses
+    clients[0].msgs.length = 0;
+    livePlayers[0].ws._socket.uncork();
+    await new Promise((r) => setTimeout(r, 120));
+    const recoveredFull = clients[0].msgs.find(m =>
+      m.type === 'state' && m.phase === 'race' && !m.delta && Array.isArray(m.cars) && m.cars.length === 8 &&
+      m.cars.some(t => t[0] === livePlayers[1].id && (t[7] & 1) !== 0) &&
+      m.cars.some(t => t[0] === livePlayers[2].id && (t[7] & 4) !== 0)
+    );
+    assert.ok(recoveredFull, 'Uncorked client must receive a full non-delta snapshot with updated finished & exploded statuses');
+    assert.equal(livePlayers[0].ws.needsFullState, false, 'Recovered live socket must clear needsFullState');
+    assert.ok(
+      clients[0].msgs.length < 60,
+      `Recovered client should not receive an unbounded stale burst (got ${clients[0].msgs.length} msgs)`
+    );
+    // Uncork remaining sockets cleanly before close
+    for (let i = 1; i < livePlayers.length; i++) livePlayers[i].ws._socket.uncork();
+  } finally {
+    for (const ws of openSockets) { try { ws.terminate(); } catch {} }
+    app.server.closeAllConnections();
+    await app.close();
+  }
 });
