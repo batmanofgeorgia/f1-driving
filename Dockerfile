@@ -1,6 +1,7 @@
 FROM node:20-slim
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY . .
+COPY --chown=node:node . .
+USER node
 CMD ["node", "server.js"]
