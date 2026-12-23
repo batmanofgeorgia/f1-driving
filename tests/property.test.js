@@ -4677,13 +4677,13 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records origin and repositions wheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record steeringOriginY');
-  assert.ok(pdBody.includes('positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel');
+  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
+  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4741,6 +4741,32 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   assert.ok(
     resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
     'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  assert.ok(
+    INDEX_HTML.includes('function getActiveViewportSize()') && INDEX_HTML.includes('window.visualViewport'),
+    'Floating wheel clamping must prefer window.visualViewport with innerWidth/innerHeight fallback'
+  );
+  assert.ok(
+    posFnMatch[0].includes('getActiveViewportSize()') && posFnMatch[0].includes('return { x:'),
+    'positionFloatingWheel must clamp against active viewport size and return clamped center coordinates'
+  );
+  assert.ok(
+    clearFnMatch[0].includes('gasPedal.releasePointerCapture') &&
+      clearFnMatch[0].indexOf('gasPedal.releasePointerCapture') < clearFnMatch[0].indexOf('gasPointerIds.clear()'),
+    'clearDrivingInputs must release active #gasPedal pointer captures before clearing gasPointerIds'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete[\s\S]*?gasPointerIds\.clear[\s\S]*?updateGasVisual\(\)/.test(INDEX_HTML),
+    '#gasPedal lostpointercapture must clean up gasPointerIds and call updateGasVisual()'
+  );
+  assert.ok(
+    resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
+      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
+    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
