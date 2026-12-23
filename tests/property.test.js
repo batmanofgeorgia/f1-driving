@@ -3554,7 +3554,7 @@ test('PROP-26 [perf]: Skid marks use a viewport-culled ring buffer without mutat
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -6184,6 +6184,146 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
   assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+});
+
+// PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
+test('PROP-28 [perf]: Particles cull off-screen spawns/draws, expire off-screen bursts, and batch Canvas 2D draws by color and quantized alpha', () => {
+  const vm = require('node:vm');
+
+  const partMaxMatch = INDEX_HTML.match(/\bPARTICLE_MAX\s*=\s*(\d+)/);
+  assert.ok(partMaxMatch, 'PARTICLE_MAX must be defined in index.html');
+  const PARTICLE_MAX = Number(partMaxMatch[1]);
+
+  const poolDeclMatch = INDEX_HTML.match(/const PARTICLE_ALPHA_BUCKETS = \d+;[\s\S]*?let particleCount = 0;/);
+  assert.ok(poolDeclMatch, 'Particle batch bucket structures and particlePool must be declared in index.html');
+
+  const spawnMatch = INDEX_HTML.match(/function spawnParticle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const burstMatch = INDEX_HTML.match(/function spawnExplosionBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const sparkMatch = INDEX_HTML.match(/function spawnSparkBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const updateMatch = INDEX_HTML.match(/function updateAndRenderTireParticles\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spawnMatch && burstMatch && sparkMatch && updateMatch, 'Particle functions must exist in index.html');
+  assert.ok(!updateMatch[0].includes('rgba('), 'updateAndRenderTireParticles must not format per-particle rgba(...) strings');
+
+  const sandbox = {
+    TAU: Math.PI * 2,
+    PARTICLE_MAX,
+    Float32Array,
+    Int16Array,
+    Map,
+    Math,
+    prefersReducedMotion: false,
+    renderCars: new Map()
+  };
+  vm.runInNewContext(
+    `${poolDeclMatch[0]}
+     ${spawnMatch[0]}
+     ${burstMatch[0]}
+     ${sparkMatch[0]}
+     ${updateMatch[0]}
+     this.spawnParticle = spawnParticle;
+     this.spawnExplosionBurst = spawnExplosionBurst;
+     this.spawnSparkBurst = spawnSparkBurst;
+     this.updateAndRenderTireParticles = updateAndRenderTireParticles;
+     this.getParticleCount = () => particleCount;
+     this.setParticleCount = (n) => { particleCount = n; };
+     this.getParticlePool = () => particlePool;
+     this.PARTICLE_ALPHA_BUCKETS = PARTICLE_ALPHA_BUCKETS;`,
+    sandbox
+  );
+
+  const makeMockCtx = () => {
+    const fills = [];
+    const fillStyleHistory = [];
+    let currentArcs = [];
+    let currentMoves = [];
+    let _fillStyle = '';
+    const ctx = {
+      globalAlpha: 1,
+      get fillStyle() { return _fillStyle; },
+      set fillStyle(v) { _fillStyle = v; fillStyleHistory.push(v); },
+      beginPath() { currentArcs = []; currentMoves = []; },
+      moveTo(x, y) { currentMoves.push({ x, y }); },
+      arc(x, y, r, s, e) { currentArcs.push({ x, y, r, s, e }); },
+      fill() {
+        fills.push({
+          fillStyle: _fillStyle,
+          globalAlpha: ctx.globalAlpha,
+          arcs: currentArcs.slice(),
+          moves: currentMoves.slice()
+        });
+      }
+    };
+    return { ctx, fills, fillStyleHistory };
+  };
+
+  // 1. Off-screen cars do not spawn rain/dirt/smoke particles; on-screen cars do
+  sandbox.renderCars.set(1, { id: 1, x: 500, y: 500, heading: 0, speedKmh: 160, off: false, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(2, { id: 2, x: 2500, y: 2500, heading: 0, speedKmh: 180, off: true, exploded: false, eliminated: false, finished: false });
+  sandbox.renderCars.set(3, { id: 3, x: -1200, y: 500, heading: 0, speedKmh: 0, off: false, exploded: true, eliminated: false, finished: false });
+
+  const m1 = makeMockCtx();
+  for (let f = 0; f < 10; f++) {
+    sandbox.updateAndRenderTireParticles(m1.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  }
+  assert.equal(sandbox.getParticleCount(), 20, 'Only the on-screen car (2 particles/frame * 10 frames) should spawn particles');
+  assert.equal(m1.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after particle rendering');
+
+  // Last frame drew 20 visible rain particles in far fewer than 20 fill calls using solid rgb(...) styles
+  const mBatch = makeMockCtx();
+  sandbox.renderCars.clear();
+  sandbox.updateAndRenderTireParticles(mBatch.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 150);
+  const totalDrawn = mBatch.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(totalDrawn, 20, 'All 20 on-screen particles must be drawn');
+  assert.ok(mBatch.fills.length <= sandbox.PARTICLE_ALPHA_BUCKETS, `Expected <= ${sandbox.PARTICLE_ALPHA_BUCKETS} batched fill calls for single color, got ${mBatch.fills.length}`);
+  assert.ok(mBatch.fills.length < totalDrawn, 'Batched fill() calls must be strictly fewer than particle count');
+  for (const batch of mBatch.fills) {
+    assert.match(batch.fillStyle, /^rgb\(\d+,\d+,\d+\)$/, `Batch fillStyle must be cached solid rgb(...), got ${batch.fillStyle}`);
+    assert.ok(batch.globalAlpha > 0 && batch.globalAlpha <= 1, `Batch globalAlpha must be in (0, 1], got ${batch.globalAlpha}`);
+    assert.equal(batch.moves.length, batch.arcs.length, 'Every batched arc must have a preceding moveTo to avoid connecting lines');
+    for (let j = 0; j < batch.arcs.length; j++) {
+      assert.ok(Math.abs(batch.moves[j].x - (batch.arcs[j].x + batch.arcs[j].r)) < 1e-4);
+      assert.ok(Math.abs(batch.moves[j].y - batch.arcs[j].y) < 1e-4);
+    }
+  }
+  assert.equal(mBatch.ctx.globalAlpha, 1, 'globalAlpha must be restored to 1 after batched pass');
+
+  // 2. Boundary culling (hw + p.r / hh + p.r) and off-screen burst expiry
+  sandbox.setParticleCount(0);
+  // Just inside X boundary: |608 - 500| = 108 <= hw(100) + r(10) = 110 -> visible
+  sandbox.spawnParticle(608, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Just outside X boundary: |615 - 500| = 115 > hw(100) + r(10) = 110 -> culled
+  sandbox.spawnParticle(615, 500, 0, 0, 10, 0.8, '200,225,255', 1.0, 0);
+  // Off-screen explosion & spark bursts -> must not draw, must still expire cleanly
+  sandbox.spawnExplosionBurst(3000, 3000);
+  sandbox.spawnSparkBurst(3000, 3000);
+  assert.equal(sandbox.getParticleCount(), 2 + 36 + 10);
+
+  const mBoundary = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mBoundary.ctx, 0.05, 'sunny', { x: 500, y: 500 }, 100, 100);
+  const boundaryDrawn = mBoundary.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(boundaryDrawn, 1, 'Only the single particle within hw + p.r should be drawn');
+
+  // Full-world overview fallback (camC === null) draws ALL live particles across multiple colors
+  const mOverview = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mOverview.ctx, 0.05, 'sunny', null, 1e9, 1e9);
+  const overviewDrawn = mOverview.fills.reduce((sum, f) => sum + f.arcs.length, 0);
+  assert.equal(overviewDrawn, sandbox.getParticleCount(), 'camC === null must draw all live particles without culling');
+  assert.ok(mOverview.fills.length < overviewDrawn, 'Multi-color bursts must still be batched into fewer fill() calls than particles');
+
+  // Advance time past max burst life (0.9s + 1.0s) -> all particles expire cleanly even while off-screen
+  const mExpire = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mExpire.ctx, 1.5, 'sunny', { x: 500, y: 500 }, 100, 100);
+  assert.equal(sandbox.getParticleCount(), 0, 'All off-screen and on-screen particles must expire cleanly');
+  assert.equal(mExpire.fills.length, 0, 'Zero live particles must emit zero fill calls');
+  assert.equal(mExpire.ctx.globalAlpha, 1);
+
+  // 3. prefersReducedMotion clears pool and emits zero draws
+  sandbox.spawnParticle(500, 500, 0, 0, 5, 0.5, '200,225,255', 1.0, 0);
+  sandbox.prefersReducedMotion = true;
+  const mReduced = makeMockCtx();
+  sandbox.updateAndRenderTireParticles(mReduced.ctx, 1 / 60, 'rain', { x: 500, y: 500 }, 200, 200);
+  assert.equal(sandbox.getParticleCount(), 0);
+  assert.equal(mReduced.fills.length, 0);
 });
 
 // PROP-29 [perf]: Flat cached centerline track frames & client-side edge derivation
