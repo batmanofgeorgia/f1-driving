@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844), (844, 390)]
+RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (844, 390)]
 
 SAMPLE_RACERS = [
     ("MaxV (Formula 1)", "#ef4444", "01:12.45", "#f5c518",
@@ -290,6 +291,170 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
                 proc.kill()
 
 
+def rect_overlap(a: dict, b: dict) -> tuple[float, float]:
+    ox = min(a["right"], b["right"]) - max(a["left"], b["left"])
+    oy = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
+    return (max(0.0, ox), max(0.0, oy))
+
+
+def setup_race_hud(page, show_off_warn: bool, exit_confirming: bool):
+    page.evaluate(
+        """({ showOffWarn, exitConfirming }) => {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            const race = document.getElementById('raceScreen');
+            race.classList.add('active');
+
+            document.getElementById('hudPos').textContent = 'P2/8';
+            document.getElementById('hudLap').textContent = 'Kolo 2/3';
+            document.getElementById('hudLapTime').textContent = '1:24.8';
+            document.getElementById('hudSpeed').textContent = '286 km/h';
+
+            const offWarn = document.getElementById('hudOffWarn');
+            offWarn.style.display = showOffWarn ? 'inline-flex' : 'none';
+
+            const exitBtn = document.getElementById('hudExitBtn');
+            exitBtn.textContent = exitConfirming ? 'Potvrdit?' : 'Lobby';
+            exitBtn.classList.toggle('confirming', exitConfirming);
+
+            const startLights = document.getElementById('startLights');
+            startLights.style.display = 'flex';
+            startLights.querySelectorAll('.light').forEach((el, idx) => {
+                el.classList.toggle('on', idx < 3);
+            });
+            document.getElementById('startLightsLabel').textContent = 'Startovní světla 3 z 5';
+
+            const lbList = document.querySelector('#leaderboard .lb-list');
+            lbList.replaceChildren();
+            const entries = [
+                ['1. MaxV', '#ef4444'],
+                ['2. Verstappen', '#3b82f6'],
+                ['3. Hamilton', '#22c55e'],
+                ['4. Leclerc', '#eab308'],
+            ];
+            for (const [label, color] of entries) {
+                const li = document.createElement('li');
+                li.className = 'lb-row';
+                const dot = document.createElement('span');
+                dot.className = 'lb-dot';
+                dot.style.backgroundColor = color;
+                const txt = document.createElement('span');
+                txt.textContent = label;
+                li.append(dot, txt);
+                lbList.appendChild(li);
+            }
+        }""",
+        {"showOffWarn": show_off_warn, "exitConfirming": exit_confirming},
+    )
+
+
+def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
+    states = [
+        ("default", False, False),
+        ("off_warn", True, False),
+        ("exit_confirm", True, True),
+    ]
+    hud_buttons = ("soundToggleBtn", "autoGasBtn", "hudExitBtn")
+
+    for vw, vh in RACE_HUD_VIEWPORTS:
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        page.goto(base_url, wait_until="networkidle")
+
+        for state_name, show_off_warn, exit_confirming in states:
+            setup_race_hud(page, show_off_warn, exit_confirming)
+            metrics = page.evaluate("""() => {
+                const rectOf = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return {
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                        width: r.width,
+                        height: r.height,
+                    };
+                };
+                const hudTop = document.querySelector('.hud-top');
+                const hudBar = document.querySelector('.hud-bar');
+                const steeringZone = document.getElementById('steeringZone');
+                return {
+                    vw: window.innerWidth,
+                    vh: window.innerHeight,
+                    hudTopZ: parseInt(getComputedStyle(hudTop).zIndex, 10),
+                    hudTopPointerEvents: getComputedStyle(hudTop).pointerEvents,
+                    steeringZoneZ: parseInt(getComputedStyle(steeringZone).zIndex, 10),
+                    rects: {
+                        hudTop: rectOf(hudTop),
+                        hudBar: rectOf(hudBar),
+                        leaderboard: rectOf(document.getElementById('leaderboard')),
+                        minimapCanvas: rectOf(document.getElementById('minimapCanvas')),
+                        startLights: rectOf(document.getElementById('startLights')),
+                        steeringZone: rectOf(steeringZone),
+                        soundToggleBtn: rectOf(document.getElementById('soundToggleBtn')),
+                        autoGasBtn: rectOf(document.getElementById('autoGasBtn')),
+                        hudExitBtn: rectOf(document.getElementById('hudExitBtn')),
+                    },
+                };
+            }""")
+
+            assert metrics["hudTopZ"] > metrics["steeringZoneZ"], (
+                f".hud-top z-index ({metrics['hudTopZ']}) must exceed #steeringZone ({metrics['steeringZoneZ']}) "
+                f"at {vw}x{vh} [{state_name}]"
+            )
+            assert metrics["hudTopPointerEvents"] == "none", (
+                f".hud-top pointer-events must be 'none', got {metrics['hudTopPointerEvents']!r}"
+            )
+
+            rects = metrics["rects"]
+            pairs = [
+                ("hudTop", "leaderboard"),
+                ("hudTop", "minimapCanvas"),
+                ("hudTop", "startLights"),
+                ("hudTop", "steeringZone"),
+                ("hudBar", "leaderboard"),
+                ("hudBar", "minimapCanvas"),
+                ("hudBar", "startLights"),
+                ("hudBar", "steeringZone"),
+                ("minimapCanvas", "leaderboard"),
+            ]
+            for a_name, b_name in pairs:
+                ox, oy = rect_overlap(rects[a_name], rects[b_name])
+                assert ox == 0.0 or oy == 0.0, (
+                    f"Overlap between {a_name} and {b_name} ({ox:.1f}x{oy:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]: {rects[a_name]} vs {rects[b_name]}"
+                )
+
+            for btn_name in hud_buttons:
+                btn = rects[btn_name]
+                assert btn["width"] >= 44.0 and btn["height"] >= 44.0, (
+                    f"#{btn_name} touch target too small ({btn['width']:.1f}x{btn['height']:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]"
+                )
+                assert btn["left"] >= 0 and btn["top"] >= 0 and btn["right"] <= metrics["vw"] and btn["bottom"] <= metrics["vh"], (
+                    f"#{btn_name} out of viewport at {vw}x{vh} [{state_name}]: {btn}"
+                )
+
+            for i, a_name in enumerate(hud_buttons):
+                for b_name in hud_buttons[i + 1:]:
+                    ox, oy = rect_overlap(rects[a_name], rects[b_name])
+                    assert ox == 0.0 or oy == 0.0, (
+                        f"Overlap between #{a_name} and #{b_name} ({ox:.1f}x{oy:.1f}px) "
+                        f"at {vw}x{vh} [{state_name}]"
+                    )
+
+            if screenshot_dir and state_name == "exit_confirm" and (vw, vh) in ((360, 640), (390, 844), (640, 360), (844, 390)):
+                page.screenshot(path=os.path.join(screenshot_dir, f"race-hud-{vw}x{vh}.png"))
+
+            print(
+                f"PASS raceScreen HUD {vw}x{vh} [{state_name}]: "
+                f"hudTop.bottom={rects['hudTop']['bottom']:.1f}, "
+                f"startLights.top={rects['startLights']['top']:.1f}, "
+                f"steeringZone.top={rects['steeringZone']['top']:.1f}"
+            )
+
+        ctx.close()
+
+
 def verify_layout(screenshot_dir: str | None = None):
     port = pick_free_port()
     base_url = f"http://127.0.0.1:{port}/"
@@ -495,7 +660,10 @@ def verify_layout(screenshot_dir: str | None = None):
                 guest_ctx.close()
                 host_ctx.close()
 
-                # 3. Verify #drawScreen single-pointer & keyboard zoom/pan controls at 375x667 and 1280x800
+                # 3. Verify #raceScreen HUD layout across portrait and landscape mobile viewports
+                verify_race_hud(browser, base_url, screenshot_dir)
+
+                # 4. Verify #drawScreen single-pointer & keyboard zoom/pan controls at 375x667 and 1280x800
                 verify_draw_zoom_pan(browser, screenshot_dir)
             finally:
                 browser.close()
