@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844), (844, 390)]
+RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (844, 390)]
 
 SAMPLE_RACERS = [
     ("MaxV (Formula 1)", "#ef4444", "01:12.45", "#f5c518",
@@ -114,6 +115,170 @@ def populate_finish_screen(page, count: int):
         }""",
         racers,
     )
+
+
+def rect_overlap(a: dict, b: dict) -> tuple[float, float]:
+    ox = min(a["right"], b["right"]) - max(a["left"], b["left"])
+    oy = min(a["bottom"], b["bottom"]) - max(a["top"], b["top"])
+    return (max(0.0, ox), max(0.0, oy))
+
+
+def setup_race_hud(page, show_off_warn: bool, exit_confirming: bool):
+    page.evaluate(
+        """({ showOffWarn, exitConfirming }) => {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+            const race = document.getElementById('raceScreen');
+            race.classList.add('active');
+
+            document.getElementById('hudPos').textContent = 'P2/8';
+            document.getElementById('hudLap').textContent = 'Kolo 2/3';
+            document.getElementById('hudLapTime').textContent = '1:24.8';
+            document.getElementById('hudSpeed').textContent = '286 km/h';
+
+            const offWarn = document.getElementById('hudOffWarn');
+            offWarn.style.display = showOffWarn ? 'inline-flex' : 'none';
+
+            const exitBtn = document.getElementById('hudExitBtn');
+            exitBtn.textContent = exitConfirming ? 'Potvrdit?' : 'Lobby';
+            exitBtn.classList.toggle('confirming', exitConfirming);
+
+            const startLights = document.getElementById('startLights');
+            startLights.style.display = 'flex';
+            startLights.querySelectorAll('.light').forEach((el, idx) => {
+                el.classList.toggle('on', idx < 3);
+            });
+            document.getElementById('startLightsLabel').textContent = 'Startovní světla 3 z 5';
+
+            const lbList = document.querySelector('#leaderboard .lb-list');
+            lbList.replaceChildren();
+            const entries = [
+                ['1. MaxV', '#ef4444'],
+                ['2. Verstappen', '#3b82f6'],
+                ['3. Hamilton', '#22c55e'],
+                ['4. Leclerc', '#eab308'],
+            ];
+            for (const [label, color] of entries) {
+                const li = document.createElement('li');
+                li.className = 'lb-row';
+                const dot = document.createElement('span');
+                dot.className = 'lb-dot';
+                dot.style.backgroundColor = color;
+                const txt = document.createElement('span');
+                txt.textContent = label;
+                li.append(dot, txt);
+                lbList.appendChild(li);
+            }
+        }""",
+        {"showOffWarn": show_off_warn, "exitConfirming": exit_confirming},
+    )
+
+
+def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
+    states = [
+        ("default", False, False),
+        ("off_warn", True, False),
+        ("exit_confirm", True, True),
+    ]
+    hud_buttons = ("soundToggleBtn", "autoGasBtn", "hudExitBtn")
+
+    for vw, vh in RACE_HUD_VIEWPORTS:
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        page.goto(base_url, wait_until="networkidle")
+
+        for state_name, show_off_warn, exit_confirming in states:
+            setup_race_hud(page, show_off_warn, exit_confirming)
+            metrics = page.evaluate("""() => {
+                const rectOf = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return {
+                        left: r.left,
+                        top: r.top,
+                        right: r.right,
+                        bottom: r.bottom,
+                        width: r.width,
+                        height: r.height,
+                    };
+                };
+                const hudTop = document.querySelector('.hud-top');
+                const hudBar = document.querySelector('.hud-bar');
+                const steeringZone = document.getElementById('steeringZone');
+                return {
+                    vw: window.innerWidth,
+                    vh: window.innerHeight,
+                    hudTopZ: parseInt(getComputedStyle(hudTop).zIndex, 10),
+                    hudTopPointerEvents: getComputedStyle(hudTop).pointerEvents,
+                    steeringZoneZ: parseInt(getComputedStyle(steeringZone).zIndex, 10),
+                    rects: {
+                        hudTop: rectOf(hudTop),
+                        hudBar: rectOf(hudBar),
+                        leaderboard: rectOf(document.getElementById('leaderboard')),
+                        minimapCanvas: rectOf(document.getElementById('minimapCanvas')),
+                        startLights: rectOf(document.getElementById('startLights')),
+                        steeringZone: rectOf(steeringZone),
+                        soundToggleBtn: rectOf(document.getElementById('soundToggleBtn')),
+                        autoGasBtn: rectOf(document.getElementById('autoGasBtn')),
+                        hudExitBtn: rectOf(document.getElementById('hudExitBtn')),
+                    },
+                };
+            }""")
+
+            assert metrics["hudTopZ"] > metrics["steeringZoneZ"], (
+                f".hud-top z-index ({metrics['hudTopZ']}) must exceed #steeringZone ({metrics['steeringZoneZ']}) "
+                f"at {vw}x{vh} [{state_name}]"
+            )
+            assert metrics["hudTopPointerEvents"] == "none", (
+                f".hud-top pointer-events must be 'none', got {metrics['hudTopPointerEvents']!r}"
+            )
+
+            rects = metrics["rects"]
+            pairs = [
+                ("hudTop", "leaderboard"),
+                ("hudTop", "minimapCanvas"),
+                ("hudTop", "startLights"),
+                ("hudTop", "steeringZone"),
+                ("hudBar", "leaderboard"),
+                ("hudBar", "minimapCanvas"),
+                ("hudBar", "startLights"),
+                ("hudBar", "steeringZone"),
+                ("minimapCanvas", "leaderboard"),
+            ]
+            for a_name, b_name in pairs:
+                ox, oy = rect_overlap(rects[a_name], rects[b_name])
+                assert ox == 0.0 or oy == 0.0, (
+                    f"Overlap between {a_name} and {b_name} ({ox:.1f}x{oy:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]: {rects[a_name]} vs {rects[b_name]}"
+                )
+
+            for btn_name in hud_buttons:
+                btn = rects[btn_name]
+                assert btn["width"] >= 44.0 and btn["height"] >= 44.0, (
+                    f"#{btn_name} touch target too small ({btn['width']:.1f}x{btn['height']:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]"
+                )
+                assert btn["left"] >= 0 and btn["top"] >= 0 and btn["right"] <= metrics["vw"] and btn["bottom"] <= metrics["vh"], (
+                    f"#{btn_name} out of viewport at {vw}x{vh} [{state_name}]: {btn}"
+                )
+
+            for i, a_name in enumerate(hud_buttons):
+                for b_name in hud_buttons[i + 1:]:
+                    ox, oy = rect_overlap(rects[a_name], rects[b_name])
+                    assert ox == 0.0 or oy == 0.0, (
+                        f"Overlap between #{a_name} and #{b_name} ({ox:.1f}x{oy:.1f}px) "
+                        f"at {vw}x{vh} [{state_name}]"
+                    )
+
+            if screenshot_dir and state_name == "exit_confirm" and (vw, vh) in ((360, 640), (390, 844), (640, 360), (844, 390)):
+                page.screenshot(path=os.path.join(screenshot_dir, f"race-hud-{vw}x{vh}.png"))
+
+            print(
+                f"PASS raceScreen HUD {vw}x{vh} [{state_name}]: "
+                f"hudTop.bottom={rects['hudTop']['bottom']:.1f}, "
+                f"startLights.top={rects['startLights']['top']:.1f}, "
+                f"steeringZone.top={rects['steeringZone']['top']:.1f}"
+            )
+
+        ctx.close()
 
 
 def verify_layout(screenshot_dir: str | None = None):
@@ -515,7 +680,152 @@ def verify_layout(screenshot_dir: str | None = None):
                 assert draw_page.text_content("#drawPanModeBtn").strip() == "Kreslit"
                 print("PASS drawScreen Posun pan, two-finger pinch, 1.0x auto-reset, and reopen reset")
 
+                # 4. Verify #drawScreen portrait reflow and #orientationHint keyboard focus restoration
+                draw_validation_states = [
+                    ("is-neutral", "Nakresli smyčku nebo vyber okruh"),
+                    ("is-neutral", "Pusť pro uzavření smyčky"),
+                    ("is-neutral", "Kreslení · 1 250 m"),
+                    ("is-invalid", "Trať kříží sama sebe"),
+                    ("is-invalid", "Překryv silnice (< 96)"),
+                    ("is-invalid", "Příliš málo bodů (nakresli delší smyčku)"),
+                    ("is-invalid", "Příliš mnoho bodů (max. 5000)"),
+                    ("is-invalid", "Příliš krátká (min. 700 m)"),
+                    ("is-invalid", "Příliš krátká (412 / 700 m)"),
+                    ("is-valid", "Trať OK · 3 450 m"),
+                ]
+
+                for vw, vh in [(320, 568), (375, 667)]:
+                    host_page.set_viewport_size({"width": vw, "height": vh})
+                    host_page.evaluate("""() => {
+                        const hint = document.getElementById('orientationHint');
+                        hint.classList.remove('dismissed');
+                        const zoomBtn = document.getElementById('resetZoomBtn');
+                        zoomBtn.textContent = '1,0×';
+                        zoomBtn.disabled = true;
+                    }""")
+                    host_page.wait_for_selector("#orientationHint", state="visible", timeout=5000)
+
+                    # Check orientation hint text reflow and 44x44 touch target
+                    hint_metrics = host_page.evaluate("""() => {
+                        const span = document.querySelector('.orientation-hint-main span');
+                        const closeBtn = document.getElementById('dismissHintBtn');
+                        const cRect = closeBtn.getBoundingClientRect();
+                        return {
+                            scrollWidth: span.scrollWidth,
+                            clientWidth: span.clientWidth,
+                            closeW: cRect.width,
+                            closeH: cRect.height,
+                        };
+                    }""")
+                    assert hint_metrics["scrollWidth"] <= hint_metrics["clientWidth"] + 1, (
+                        f".orientation-hint-main span overflowed at {vw}x{vh}: "
+                        f"{hint_metrics['scrollWidth']} > {hint_metrics['clientWidth']}"
+                    )
+                    assert hint_metrics["closeW"] >= 44 and hint_metrics["closeH"] >= 44, (
+                        f"#dismissHintBtn touch target too small at {vw}x{vh}: "
+                        f"{hint_metrics['closeW']}x{hint_metrics['closeH']}"
+                    )
+
+                    # Check all Czech validation states under both default (1,0×) and zoomed (2,0×) states
+                    for zoom_label, zoom_disabled in [("1,0×", True), ("2,0×", False)]:
+                        for cls, text in draw_validation_states:
+                            pill_metrics = host_page.evaluate(
+                                """({ cls, text, zoomLabel, zoomDisabled }) => {
+                                    const pill = document.getElementById('drawStatusPill');
+                                    const label = document.getElementById('drawStatusText');
+                                    const zoomBtn = document.getElementById('resetZoomBtn');
+                                    pill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+                                    pill.classList.add(cls);
+                                    label.textContent = text;
+                                    zoomBtn.textContent = zoomLabel;
+                                    zoomBtn.disabled = zoomDisabled;
+                                    const pRect = pill.getBoundingClientRect();
+                                    const zRect = zoomBtn.getBoundingClientRect();
+                                    const overlap = !(
+                                        pRect.right <= zRect.left + 0.5 ||
+                                        zRect.right <= pRect.left + 0.5 ||
+                                        pRect.bottom <= zRect.top + 0.5 ||
+                                        zRect.bottom <= pRect.top + 0.5
+                                    );
+                                    return {
+                                        pillScrollW: pill.scrollWidth,
+                                        pillClientW: pill.clientWidth,
+                                        textScrollW: label.scrollWidth,
+                                        textClientW: label.clientWidth,
+                                        zoomW: zRect.width,
+                                        zoomH: zRect.height,
+                                        overlap,
+                                    };
+                                }""",
+                                {"cls": cls, "text": text, "zoomLabel": zoom_label, "zoomDisabled": zoom_disabled},
+                            )
+                            assert pill_metrics["pillScrollW"] <= pill_metrics["pillClientW"] + 1, (
+                                f"#drawStatusPill overflowed at {vw}x{vh} ({zoom_label}, {text!r}): "
+                                f"{pill_metrics['pillScrollW']} > {pill_metrics['pillClientW']}"
+                            )
+                            assert pill_metrics["textScrollW"] <= pill_metrics["textClientW"] + 1, (
+                                f"#drawStatusText overflowed at {vw}x{vh} ({zoom_label}, {text!r}): "
+                                f"{pill_metrics['textScrollW']} > {pill_metrics['textClientW']}"
+                            )
+                            assert pill_metrics["zoomW"] >= 44 and pill_metrics["zoomH"] >= 44, (
+                                f"#resetZoomBtn touch target too small at {vw}x{vh} ({zoom_label}): "
+                                f"{pill_metrics['zoomW']}x{pill_metrics['zoomH']}"
+                            )
+                            assert not pill_metrics["overlap"], (
+                                f"#drawStatusPill overlapped #resetZoomBtn at {vw}x{vh} ({zoom_label}, {text!r})"
+                            )
+
+                    # Restore default empty state for screenshot and keyboard dismiss checks
+                    host_page.evaluate("""() => {
+                        const pill = document.getElementById('drawStatusPill');
+                        const label = document.getElementById('drawStatusText');
+                        const zoomBtn = document.getElementById('resetZoomBtn');
+                        pill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+                        pill.classList.add('is-neutral');
+                        label.textContent = 'Nakresli smyčku nebo vyber okruh';
+                        zoomBtn.textContent = '1,0×';
+                        zoomBtn.disabled = true;
+                    }""")
+                    if screenshot_dir:
+                        host_page.screenshot(path=os.path.join(screenshot_dir, f"draw-portrait-{vw}x{vh}.png"))
+
+                    # Test keyboard dismissal with both Enter and Space
+                    for key in ("Enter", "Space"):
+                        host_page.evaluate("""() => {
+                            const hint = document.getElementById('orientationHint');
+                            hint.classList.remove('dismissed');
+                            document.getElementById('resetZoomBtn').disabled = true;
+                            document.getElementById('dismissHintBtn').focus();
+                        }""")
+                        host_page.keyboard.press(key)
+                        focus_result = host_page.evaluate("""() => {
+                            const hint = document.getElementById('orientationHint');
+                            const draw = document.getElementById('drawScreen');
+                            const active = document.activeElement;
+                            return {
+                                hintHidden: getComputedStyle(hint).display === 'none',
+                                activeTag: active ? active.tagName : null,
+                                activeId: active ? active.id : null,
+                                activeDisabled: Boolean(active && active.disabled),
+                                insideDraw: Boolean(active && draw.contains(active) && active !== document.body),
+                            };
+                        }""")
+                        assert focus_result["hintHidden"], (
+                            f"#orientationHint stayed visible after pressing {key} at {vw}x{vh}"
+                        )
+                        assert focus_result["insideDraw"] and not focus_result["activeDisabled"], (
+                            f"Focus lost after dismissing #orientationHint via {key} at {vw}x{vh}: {focus_result}"
+                        )
+
+                    print(
+                        f"PASS drawScreen portrait {vw}x{vh}: zero overflow across {len(draw_validation_states)} "
+                        f"states, focus transferred on Enter/Space"
+                    )
+
                 host_ctx.close()
+
+                # 3. Verify #raceScreen HUD layout across portrait and landscape mobile viewports
+                verify_race_hud(browser, base_url, screenshot_dir)
             finally:
                 browser.close()
     finally:
