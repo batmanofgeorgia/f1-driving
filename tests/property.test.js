@@ -7015,10 +7015,202 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   const steeringPdMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(steeringPdMatch && steeringPdMatch[0].includes('ensureAudio()'), 'steeringZone pointerdown must unlock AudioContext via ensureAudio()');
 
-  // 8. Existing vibrate() calls remain intact alongside trauma shake
-  assert.ok(INDEX_HTML.includes('vibrate([120, 40, 180])'), 'Explosion vibrate() must be preserved');
-  assert.ok(INDEX_HTML.includes('vibrate(25)'), 'Collision vibrate() must be preserved');
-  assert.ok(INDEX_HTML.includes('vibrate(15)'), 'Off-track vibrate() must be preserved');
+  // 8. Centralized Haptics.trigger() calls remain wired alongside trauma shake
+  assert.ok(INDEX_HTML.includes("Haptics.trigger('explosion')"), 'Explosion haptic trigger must be wired');
+  assert.ok(INDEX_HTML.includes("Haptics.trigger('collision')"), 'Collision haptic trigger must be wired');
+  assert.ok(INDEX_HTML.includes("Haptics.trigger('offTrack')"), 'Off-track haptic trigger must be wired');
+});
+
+// PROP-28 (haptics): Centralized Haptics manager, Czech presets, reduced-motion gate, priority throttling, kerb detection & 7 race events
+test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-motion gate, priority preemption, kerb detection & iOS fallback', () => {
+  const vm = require('vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+  const extractFn = (name) => {
+    const start = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Function ${name} must exist in index.html`);
+    const bodyOpen = INDEX_HTML.indexOf(') {', start);
+    assert.ok(bodyOpen >= 0, `Function ${name} body must exist in index.html`);
+    let i = bodyOpen + 2;
+    let depth = 0;
+    for (; i < INDEX_HTML.length; i++) {
+      if (INDEX_HTML[i] === '{') depth++;
+      else if (INDEX_HTML[i] === '}') { depth--; if (depth === 0) return INDEX_HTML.slice(start, i + 1); }
+    }
+    throw new Error(`Unterminated function ${name}`);
+  };
+
+  // 1. Raw vibrate(pattern) wrapper is replaced and HUD button markup/ARIA/focus/Space-guards are present
+  assert.ok(!/function\s+vibrate\s*\(/.test(INDEX_HTML), 'Raw vibrate(pattern) wrapper must be replaced by centralized Haptics manager');
+  assert.ok(
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML),
+    '#hapticsToggleBtn must be a semantic button in .hud-bar with Czech default label and aria-pressed'
+  );
+  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
+  assert.ok(
+    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
+    'Space key guard must include hapticsToggleBtn'
+  );
+
+  // 2. All 7 race events and stop hooks are wired in index.html
+  for (const evt of ['startLight', 'startGo', 'kerb', 'offTrack', 'slipstream', 'collision', 'explosion', 'lap', 'lapFinal', 'lapRecord', 'finish']) {
+    assert.ok(INDEX_HTML.includes(`Haptics.trigger('${evt}')`), `Haptics.trigger('${evt}') must be wired in index.html`);
+  }
+  assert.ok(/document\.addEventListener\('visibilitychange'[\s\S]*?Haptics\.stop\(\)/.test(INDEX_HTML), 'visibilitychange must stop haptics');
+  assert.ok(/window\.addEventListener\('pagehide'[\s\S]*?Haptics\.stop\(\)/.test(INDEX_HTML), 'pagehide must stop haptics');
+
+  // 3. Unit-test createHapticsManager in sandbox
+  const sandbox = {
+    ROAD_HALF: 58,
+    HAPTICS_STORAGE_KEY: 'f1DrivingHapticsV1',
+    KERB_CURV_THRESH: 0.11,
+    KERB_INNER_SQ: (58 - 18) * (58 - 18),
+    KERB_OUTER_SQ: (58 + 8) * (58 + 8),
+    KERB_MIN_SPEED_KMH: 30
+  };
+  vm.runInNewContext(
+    `${extractFn('isKerbAtPoint')}\n${extractFn('detectKerbContact')}\n${extractFn('createHapticsManager')}\nthis.isKerbAtPoint = isKerbAtPoint; this.detectKerbContact = detectKerbContact; this.createHapticsManager = createHapticsManager;`,
+    sandbox
+  );
+
+  function makeStore(initial = {}) {
+    const map = new Map(Object.entries(initial));
+    return {
+      getItem: (k) => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => map.set(k, String(v)),
+      _map: map
+    };
+  }
+
+  // 3a. Supported device, mode cycling, localStorage persistence, and ~60% scaling in Jemné
+  let now = 1000;
+  const calls = [];
+  const store = makeStore();
+  const h = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { calls.push(p); return true; } },
+    storageRef: store,
+    getNow: () => now,
+    isReducedMotion: () => false
+  });
+  assert.equal(h.isSupported(), true);
+  assert.equal(h.getMode(), 'full');
+  assert.equal(h.trigger('startLight'), true);
+  assert.deepEqual(Array.from(calls[0]), [18]);
+
+  // Cycle full -> light -> off -> full
+  assert.equal(h.cycleMode(), 'light');
+  assert.equal(store.getItem('f1DrivingHapticsV1'), 'light');
+  now += 500;
+  assert.equal(h.trigger('explosion'), true);
+  assert.deepEqual(Array.from(calls[1]), [72, 24, 108], 'Jemné mode must scale pulse durations to ~60%');
+
+  assert.equal(h.cycleMode(), 'off');
+  assert.equal(store.getItem('f1DrivingHapticsV1'), 'off');
+  assert.equal(calls[2], 0, 'Switching to Vypnuto while active must call navigator.vibrate(0)');
+  now += 500;
+  assert.equal(h.trigger('collision'), false, 'Vypnuto mode must block triggers');
+
+  // Reload from localStorage preserves saved mode
+  const hReload = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: () => true },
+    storageRef: store,
+    getNow: () => now,
+    isReducedMotion: () => false
+  });
+  assert.equal(hReload.getMode(), 'off', 'Reloading must restore saved mode from localStorage');
+
+  // 3b. prefersReducedMotion defaults to off with ZERO navigator.vibrate calls, and mid-session toggle stops active vibration
+  const rmCalls = [];
+  const rmStore = makeStore();
+  const hRm = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { rmCalls.push(p); return true; } },
+    storageRef: rmStore,
+    getNow: () => now,
+    isReducedMotion: () => true
+  });
+  assert.equal(hRm.getMode(), 'off');
+  assert.equal(hRm.trigger('explosion'), false);
+  hRm.stop();
+  assert.equal(rmCalls.length, 0, 'prefers-reduced-motion with no override must emit zero navigator.vibrate calls');
+
+  // Explicit user override works even under reduced motion, and mid-session reduced motion stops active vibration
+  hRm.setMode('full');
+  assert.equal(hRm.trigger('explosion'), true);
+  assert.equal(rmCalls.length, 1);
+  hRm.onReducedMotionChange(true);
+  assert.equal(rmCalls[rmCalls.length - 1], 0, 'Mid-session reduced motion activation must cancel active vibration');
+
+  // 3c. Global spacing (120 ms), per-event cooldowns (>= 180 ms kerb, >= 700 ms offTrack), and numeric priority preemption
+  let t = 5000;
+  const pCalls = [];
+  const hPrio = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { pCalls.push(p); return true; } },
+    storageRef: makeStore(),
+    getNow: () => t,
+    isReducedMotion: () => false
+  });
+  assert.equal(hPrio.trigger('kerb'), true);
+  t += 50;
+  assert.equal(hPrio.trigger('kerb'), false, 'Kerb must respect 180 ms cooldown');
+  assert.equal(hPrio.trigger('collision'), true, 'Higher-priority collision must preempt lower-priority kerb within 120 ms');
+  t += 50;
+  assert.equal(hPrio.trigger('slipstream'), false, 'Lower-priority slipstream must be blocked during global spacing after collision');
+  assert.equal(hPrio.trigger('explosion'), true, 'Highest-priority explosion must preempt collision');
+  t += 150; // Still inside explosion duration (340 ms)
+  assert.equal(hPrio.trigger('kerb'), false, 'Kerb must not interrupt active explosion pattern');
+  t += 250; // Past explosion duration
+  assert.equal(hPrio.trigger('offTrack'), true);
+  t += 500;
+  assert.equal(hPrio.trigger('offTrack'), false, 'offTrack must respect >= 700 ms cooldown');
+  t += 250;
+  assert.equal(hPrio.trigger('offTrack'), true, 'offTrack should fire again after >= 700 ms');
+
+  // Countdown sequence: 5 startLight ticks + 1 startGo burst
+  t = 20000;
+  const cdCalls = [];
+  const hCd = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { cdCalls.push(p); return true; } },
+    storageRef: makeStore(),
+    getNow: () => t,
+    isReducedMotion: () => false
+  });
+  for (let i = 0; i < 5; i++) {
+    assert.equal(hCd.trigger('startLight'), true, `Start light ${i + 1} must trigger`);
+    t += 640;
+  }
+  assert.equal(hCd.trigger('startGo'), true, 'Start GO burst must trigger');
+  assert.equal(cdCalls.length, 6, 'Countdown must emit 5 light ticks + 1 GO burst');
+
+  // 3d. Silent fallback when navigator.vibrate is absent or throws (iOS Safari)
+  const hIos = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: makeStore(),
+    getNow: () => 1000,
+    isReducedMotion: () => false
+  });
+  assert.equal(hIos.isSupported(), false);
+  assert.equal(hIos.trigger('explosion'), false);
+  assert.doesNotThrow(() => hIos.stop());
+
+  const hThrow = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: () => { throw new Error('blocked'); } },
+    storageRef: makeStore(),
+    getNow: () => 1000,
+    isReducedMotion: () => false
+  });
+  assert.equal(hThrow.trigger('collision'), false);
+
+  // 4. Kerb proximity detection: triggers on corner edge (|curv| >= 0.11), silent on straight center line
+  const center = [
+    { x: 100, y: 100 }, // straight
+    { x: 300, y: 100 }  // corner
+  ];
+  const curv = new Float32Array([0.02, 0.18]);
+  assert.equal(sandbox.detectKerbContact(100, 100, 120, false, center, curv), false, 'Straight center line must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(100, 148, 120, false, center, curv), false, 'Straight edge must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 100, 120, false, center, curv), false, 'Corner center line must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 148, 120, false, center, curv), true, 'Corner edge at race speed must trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 148, 10, false, center, curv), false, 'Stationary/slow car on kerb must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 148, 120, true, center, curv), false, 'Off-track car must not trigger kerb');
 });
 
 // PROP-29: Inline mode rules, contextual solo notices, qualifying summary pill, explosion HUD label, and tangent-based wrong-way hysteresis
@@ -7109,11 +7301,11 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
 
   // 1. HUD & lobby Czech haptics toggle controls, ARIA, localStorage try/catch, focus-visible, Space guard
   assert.ok(
-    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"\s+style="pointer-events:auto;">Haptika: ZAP<\/button>/.test(INDEX_HTML),
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML),
     '#hapticsToggleBtn must exist in .hud-bar with semantic button markup and Czech default label'
   );
-  assert.ok(INDEX_HTML.includes("'Haptika: ZAP'") && INDEX_HTML.includes("'Haptika: VYP'"), '#hapticsToggleBtn must toggle between Haptika: ZAP and Haptika: VYP');
-  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'applyHapticsPref must sync #hapticsToggleBtn aria-pressed');
+  assert.ok(INDEX_HTML.includes("Vypnuto") && INDEX_HTML.includes("Jemné") && INDEX_HTML.includes("Plné"), '#hapticsToggleBtn must cycle through Czech presets Plné, Jemné, Vypnuto');
+  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'syncHapticsToggleUI must sync #hapticsToggleBtn aria-pressed');
   assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
@@ -7140,7 +7332,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\('lap'/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
 
   // 3. Behavioral VM tests for triggerTactileFeedback, renderTactileRimOverlay, getTactileRimCanvas, and detectCornerKerbContact
-  const dispatcherBlockMatch = INDEX_HTML.match(/function vibrate\(pattern\)[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
+  const dispatcherBlockMatch = INDEX_HTML.match(/const TACTILE_EVENTS = \{[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
   assert.ok(dispatcherBlockMatch, 'Tactile feedback dispatcher block must exist');
   const rimBlockMatch = INDEX_HTML.match(/function getTactileRimCanvas\(rimKey, rimRgb, cw, ch\)[\s\S]*?function renderTactileRimOverlay\(ctx, cw, ch, nowMs\)[\s\S]*?\n      \}/);
   assert.ok(rimBlockMatch, 'Tactile rim canvas & overlay helpers must exist');
