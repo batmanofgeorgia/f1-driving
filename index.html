@@ -342,6 +342,8 @@
       .checkbox-row input:focus-visible,
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
+      #resetZoomBtn:focus-visible,
+      #dismissHintBtn:focus-visible,
       #autoGasBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
@@ -3076,6 +3078,7 @@
 
       const undoTrackBtn = $('undoTrackBtn');
       const clearTrackBtn = $('clearTrackBtn');
+      const cancelDrawBtn = $('cancelDrawBtn');
       const saveTrackBtn = $('saveTrackBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const drawStatusPill = $('drawStatusPill');
@@ -3085,19 +3088,20 @@
 
       if (dismissHintBtn && orientationHint) {
         dismissHintBtn.addEventListener('click', () => {
-          const shouldRestoreFocus = orientationHint.contains(document.activeElement);
+          if (document.activeElement && orientationHint.contains(document.activeElement)) {
+            let nextFocus = [resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn]
+              .find((el) => isElementFocusable(el));
+            if (!nextFocus) {
+              const fallback = SCREEN_FOCUS_TARGETS.draw();
+              if (isElementFocusable(fallback)) nextFocus = fallback;
+            }
+            if (nextFocus) nextFocus.focus();
+          }
           orientationHint.classList.add('dismissed');
+          announceStatus('Nápověda k orientaci zavřena', 'polite', { key: 'orientationHint', repeat: true });
           if (screens.draw.classList.contains('active')) {
             resizeDrawCanvas();
             renderDrawCanvas();
-          }
-          if (shouldRestoreFocus) {
-            const nextFocusTarget = [resetZoomBtn, undoTrackBtn, clearTrackBtn, $('cancelDrawBtn')]
-              .find(el => el && !el.disabled)
-              || screens.draw.querySelector('.preset-track-btn:not(:disabled)');
-            if (nextFocusTarget && typeof nextFocusTarget.focus === 'function') {
-              nextFocusTarget.focus({ preventScroll: true });
-            }
           }
         });
       }
