@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Tracked baseline ratchet of known pre-existing accessibility findings. New violations outside this file fail CI immediately; remove entries as defects are fixed.",
+  "exemptions": {
+    "axe": [
+      "axe::track_editor::label-content-name-mismatch::#resetZoomBtn"
+    ],
+    "keyboard": [
+      "keyboard::qr_modal::modal-focus-trap"
+    ],
+    "contrast": []
+  }
+}
