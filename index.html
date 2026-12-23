@@ -93,6 +93,12 @@
     .seg-btn.bot-count-btn.selected { padding: 6.5px 0.5px; }
     .seg-btn.bot-count-btn.selected::before { content: "✓"; content: "✓" / ""; }
     .seg-btn:disabled { opacity: 0.55; cursor: default; }
+    .solo-settings-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; background: rgba(245, 197, 24, 0.11); border: 1px solid rgba(245, 197, 24, 0.52); border-radius: 10px; padding: 8px 10px; }
+    .solo-settings-text { font-size: 11.5px; line-height: 1.35; color: #fef3c7; font-weight: 500; }
+    .solo-add-bot-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; min-height: var(--touch-min); min-width: var(--touch-min); padding: 0 12px; border-radius: 999px; border: 1.5px solid #f5c518; background: rgba(245, 197, 24, 0.14); color: #fde047; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: background-color 0.15s; }
+    .solo-add-bot-btn:hover { background: rgba(245, 197, 24, 0.24); }
+    .mode-rule-caption { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #cbd5e1; }
+    .qual-solo-note { margin-top: 5px; font-size: 11.5px; line-height: 1.35; color: #fbbf24; }
     .track-preview-box { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 7px; }
@@ -185,6 +191,8 @@
     .tab-btn:focus-visible,
     .car-card:focus-visible,
     .seg-btn:focus-visible,
+    .solo-add-bot-btn:focus-visible,
+    #addOneBotBtn:focus-visible,
     .checkbox-row input:focus-visible,
     .hud-sound-btn:focus-visible,
     #soundToggleBtn:focus-visible,
@@ -352,6 +360,8 @@
       .tab-btn:focus-visible,
       .car-card:focus-visible,
       .seg-btn:focus-visible,
+      .solo-add-bot-btn:focus-visible,
+      #addOneBotBtn:focus-visible,
       .checkbox-row input:focus-visible,
       .hud-sound-btn:focus-visible,
       #soundToggleBtn:focus-visible,
@@ -455,6 +465,10 @@
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
       <div id="tabSettings" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnSettings">
+        <div id="soloSettingsBanner" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Sólo režim: bez botů jedeš jen Časovku. Vyřazování, Výbuch a Kvalifikace vyžadují alespoň 2 auta.</p>
+          <button id="addOneBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        </div>
         <div>
           <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
           <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
@@ -484,6 +498,7 @@
             <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="elimination">Vyřazování</button>
             <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="explosion">Výbuch</button>
           </div>
+          <p id="modeRuleCaption" class="mode-rule-caption">Časovka: 3 kola na nejlepší celkový čas.</p>
         </div>
         <div>
           <h2 class="section-title" id="speedTitle">Rychlost formulí</h2>
@@ -522,6 +537,7 @@
             <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="false">Rovnou závod</button>
             <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="true">Kvalifikace (1 kolo)</button>
           </div>
+          <p id="qualSoloNote" class="qual-solo-note" style="display:none;">Dostupné při 2 a více autech na roštu.</p>
         </div>
         <div>
           <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
@@ -649,14 +665,14 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
         <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Haptika: ZAP</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Přepnout stranu volantu">Volant: L</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <div class="hud-alerts">
         <div id="hudLapToast" class="hud-chip lap-toast" role="status" aria-live="polite" aria-atomic="true"></div>
         <div id="hudWrongWay" class="hud-chip warn" role="alert" aria-live="assertive" style="display:none;">ŠPATNÝ SMĚR</div>
         <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
-        <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať: 0.0 s</div>
+        <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
         <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
         <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
         <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
@@ -822,6 +838,12 @@
         for (const p of manifest.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
       }
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
+      const MODE_RULE_CAPTIONS = {
+        time: 'Časovka: 3 kola na nejlepší celkový čas.',
+        elimination: 'Vyřazování: po každém kole vypadávají poslední auta, dokud nezůstane vítěz.',
+        explosion: 'Výbuch: při srážce dvou aut vybouchne to, které bylo v aktuálním kole déle mimo trať.'
+      };
+      const SOLO_MODE_RULE_CAPTION = 'Časovka: 3 kola na nejlepší celkový čas (Vyřazování a Výbuch odemkneš přidáním botů).';
       const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
       const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
       const BIOME_NAMES = { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' };
@@ -1131,7 +1153,7 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+      const HUD_ANNOUNCE_KEYS = ['hudQual', 'hudSlipBadge', 'hudWrongWay', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -1523,7 +1545,9 @@
           setPressedState(b, b.dataset.handLayout === handLayout);
         });
         if (handLayoutBtn) {
-          handLayoutBtn.textContent = isRight ? 'Volant: P' : 'Volant: L';
+          const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+          handLayoutBtn.textContent = handLabel;
+          handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
           handLayoutBtn.setAttribute('aria-pressed', String(isRight));
         }
         if (resetSteering && typeof resetSteeringInput === 'function') {
@@ -2962,14 +2986,18 @@
         }
 
         const pills = $('summaryPills');
-        pills.replaceChildren(
+        const summaryPillEls = [
           mkEl('span', 'pill', MODE_NAMES[lobbyState.mode] || 'Časovka'),
           mkEl('span', 'pill', SPEED_NAMES[lobbyState.speed] || 'Normální'),
           mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
           mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
           mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
           mkEl('span', 'pill', `${currentBotCount} botů`)
-        );
+        ];
+        if (lobbyState.qualifying && list.length >= 2) {
+          summaryPillEls.push(mkEl('span', 'pill', 'Kvalifikace (1 kolo)'));
+        }
+        pills.replaceChildren(...summaryPillEls);
 
         document.querySelectorAll('.host-only').forEach(el => {
           if (!el.classList.contains('tab-pane')) {
@@ -3002,6 +3030,16 @@
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const soloSettingsBannerEl = $('soloSettingsBanner');
+        if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const qualSoloNoteEl = $('qualSoloNote');
+        if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const modeRuleCaptionEl = $('modeRuleCaption');
+        if (modeRuleCaptionEl) {
+          modeRuleCaptionEl.textContent = isSingleCar
+            ? SOLO_MODE_RULE_CAPTION
+            : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
+        }
         syncLobbyNoticeAnnouncements();
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
@@ -3019,6 +3057,8 @@
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
       bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
+      const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
@@ -4663,11 +4703,12 @@
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
-        hudPos.textContent = cars.length === 1 ? 'Časovka' : `P${myCar.rank}/${cars.length}`;
+        hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
         const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
         const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+        announceStatus(showWrongWay ? 'ŠPATNÝ SMĚR' : '', 'assertive', { key: 'hudWrongWay' });
         const hudQualEl = $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
         hudQualEl.style.display = showQual ? 'block' : 'none';
@@ -4684,7 +4725,7 @@
 
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
-        if (showOffLap) hudOffLap.textContent = `Mimo trať: ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+        if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 
         const isOffNow = Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff) { triggerTactileFeedback('offTrack', { now: hudNow }); }
