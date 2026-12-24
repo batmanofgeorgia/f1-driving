@@ -4777,7 +4777,7 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
 });
 
 // PROP-26: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
-test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset culling & clamped return arrow', () => {
+test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track zoom, upward bias, offset culling & clamped return arrow', () => {
   const extractFn = (name) => {
     const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
     const m = INDEX_HTML.match(re);
@@ -4795,7 +4795,7 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
 
   const MAX_SPEED = 376;
 
-  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy), even without look-ahead (reduced motion)
+  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy)
   const clearSpan390 = helpers.computeCameraViewSpan(390, 844, 'sunny', false, 0);
   const clearZoom390 = helpers.computeCameraZoom(390, 844, clearSpan390);
   const clearHalfW390 = (390 / 2) / clearZoom390;
@@ -4809,15 +4809,16 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(fogStaticMs390 >= 700, `390x844 foggy static reaction time ${fogStaticMs390.toFixed(1)}ms < 700ms`);
   assert.ok(fogSpan390 < clearSpan390, 'Fog must still narrow sightlines relative to clear weather on portrait');
 
-  // 2. Fog anti-cheat: off-track distance never expands viewSpan in foggy weather
+  // 2. Constant zoom invariant: off-track distance never changes viewSpan in clear or foggy weather
   assert.equal(
     helpers.computeCameraViewSpan(390, 844, 'foggy', false, 900),
     fogSpan390,
     'Fog viewSpan must not expand when off-track'
   );
-  assert.ok(
-    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500) > clearSpan390,
-    'Clear weather viewSpan should still expand when far off-track'
+  assert.equal(
+    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500),
+    clearSpan390,
+    'Clear weather viewSpan must remain constant when off-track (no dynamic zoom-out)'
   );
 
   // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) preserve baseline zoom & zero portrait bias
@@ -4899,9 +4900,10 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
     }
   }
 
-  // 6. renderLoop integration checks: countdown/reduced-motion zeroing, exponential damping, offset culling, fogHalfSq on focusCar
-  assert.ok(INDEX_HTML.includes('inCountdown || prefersReducedMotion'), 'Look-ahead must zero during countdown and prefersReducedMotion');
-  assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
+  // 6. renderLoop integration checks: locked car center without look-ahead sway, offset culling, fogHalfSq on focusCar
+  assert.ok(INDEX_HTML.includes('const camCenterX = focusCar ? focusCar.x : 0;'), 'Camera X must stay locked directly to focusCar.x');
+  assert.ok(INDEX_HTML.includes('const camCenterY = focusCar ? focusCar.y : 0;'), 'Camera Y must stay locked directly to focusCar.y');
+  assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Dynamic look-ahead camera sway must be removed');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });

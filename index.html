@@ -1159,7 +1159,6 @@
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
           if (hudWrongWay) hudWrongWay.style.display = 'none';
-          camLookX = 0; camLookY = 0; camTrackedCarId = null;
         } else if (typeof stopSoundPresetPreview === 'function') {
           stopSoundPresetPreview();
         }
@@ -1317,8 +1316,6 @@
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
-      const CAM_NORMAL_TOP_KMH = 376 * 0.4;
-      let camLookX = 0, camLookY = 0, camTrackedCarId = null;
       const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
@@ -1395,7 +1392,7 @@
       if (reducedMotionQuery) {
         const onReducedMotionChange = (e) => {
           prefersReducedMotion = Boolean(e.matches);
-          if (prefersReducedMotion) { particleCount = 0; camLookX = 0; camLookY = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
+          if (prefersReducedMotion) { particleCount = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
           if (typeof Haptics !== 'undefined') Haptics.onReducedMotionChange(prefersReducedMotion);
         };
         if (typeof reducedMotionQuery.addEventListener === 'function') {
@@ -6666,14 +6663,11 @@
         window.visualViewport.addEventListener('resize', handleRaceViewportResize);
       }
 
-      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist) {
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
         const isPortrait = ch > cw;
         const isNarrowPortrait = isPortrait && cw < 500;
         let viewSpan = Math.min(cw, ch) < 500 ? 760 : 920;
         if (activeWeather === 'foggy' && !isDeadSpectator) viewSpan *= isNarrowPortrait ? 0.65 : 0.5;
-        if (!isDeadSpectator && offTrackDist > 200 && activeWeather !== 'foggy') {
-          viewSpan *= Math.min(2, 1 + (offTrackDist - 200) / 600);
-        }
         return viewSpan;
       }
 
@@ -6807,33 +6801,10 @@
           }
           wasMyCarKerb = isMyCarOnKerb;
 
-          const offTrackDist = offTrackNearest ? offTrackNearest.dist : 0;
-          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, offTrackDist);
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator);
           const zoom = computeCameraZoom(cw, ch, viewSpan);
-          const isPortrait = ch > cw;
           const portraitBiasPx = (!isDeadSpectator && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
           const anchorY = ch / 2 - portraitBiasPx;
-
-          const inCountdown = Boolean(serverState && serverState.phase === 'countdown');
-          if (!focusCar || isDeadSpectator || inCountdown || prefersReducedMotion) {
-            camLookX = 0;
-            camLookY = 0;
-            camTrackedCarId = focusCar ? focusCar.id : null;
-          } else {
-            if (focusCar.id !== camTrackedCarId) {
-              camLookX = 0;
-              camLookY = 0;
-              camTrackedCarId = focusCar.id;
-            }
-            const isStopped = !focusCar.speedKmh || focusCar.finished || focusCar.eliminated || focusCar.exploded;
-            const speedRatio = isStopped ? 0 : Math.min(1.35, focusCar.speedKmh / CAM_NORMAL_TOP_KMH);
-            const lookAheadDist = (Math.min(cw, ch) / zoom) * (isPortrait ? 0.10 : 0.08) * speedRatio;
-            const targetLookX = Math.cos(focusCar.heading) * lookAheadDist;
-            const targetLookY = Math.sin(focusCar.heading) * lookAheadDist;
-            const damp = 1 - Math.exp(-4.5 * dt);
-            camLookX += (targetLookX - camLookX) * damp;
-            camLookY += (targetLookY - camLookY) * damp;
-          }
 
           if (isDeadSpectator) {
             let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, actFound = false;
@@ -6851,8 +6822,8 @@
             }
           }
 
-          const camCenterX = focusCar ? focusCar.x + camLookX : 0;
-          const camCenterY = focusCar ? focusCar.y + camLookY : 0;
+          const camCenterX = focusCar ? focusCar.x : 0;
+          const camCenterY = focusCar ? focusCar.y : 0;
 
           if (prefersReducedMotion) {
             camTrauma = 0;
