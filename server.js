@@ -2308,6 +2308,25 @@ function matchesIfNoneMatch(ifNoneMatchHeader, currentEtag) {
   return false;
 }
 
+const BROTLI_TEXT_PARAMS = {
+  [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+  [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+};
+
+function computeCompressedEtags(raw, gzip, br, extraSalt = '') {
+  const hashFor = (encoding, buf) => {
+    const h = crypto.createHash('sha256').update(encoding).update('\0');
+    if (extraSalt) h.update(extraSalt).update('\0');
+    const digest = h.update(buf).digest('hex').slice(0, 24);
+    return `"${digest}-${encoding}"`;
+  };
+  return {
+    br: hashFor('br', br),
+    gzip: hashFor('gzip', gzip),
+    identity: hashFor('identity', raw)
+  };
+}
+
 function loadStaticHtmlCache(paths = indexHtmlPaths, sb = null) {
   for (const p of paths) {
     try {
@@ -2316,7 +2335,7 @@ function loadStaticHtmlCache(paths = indexHtmlPaths, sb = null) {
       const cache = {
         raw,
         gzip: zlib.gzipSync(raw, { level: 9 }),
-        br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } }),
+        br: zlib.brotliCompressSync(raw, { params: BROTLI_TEXT_PARAMS }),
         scriptHashes: computeInlineBlockHashes(htmlText, 'script'),
         styleHashes: computeInlineBlockHashes(htmlText, 'style')
       };
@@ -2332,7 +2351,19 @@ function loadStaticAsset(relPath, contentType, cacheControl, extraHeaders) {
   try {
     const raw = fs.readFileSync(path.join(__dirname, relPath));
     const etag = `"${crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16)}"`;
-    return { raw, contentType, cacheControl, etag, extraHeaders: extraHeaders || null };
+    return { raw, contentType, cacheControl, etag, extraHeaders: extraHeaders || null, compressible: false };
+  } catch {
+    return null;
+  }
+}
+
+function loadCompressedStaticAsset(relPath, contentType, cacheControl, extraHeaders) {
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, relPath));
+    const gzip = zlib.gzipSync(raw, { level: 9 });
+    const br = zlib.brotliCompressSync(raw, { params: BROTLI_TEXT_PARAMS });
+    const etags = computeCompressedEtags(raw, gzip, br);
+    return { raw, gzip, br, etags, contentType, cacheControl, extraHeaders: extraHeaders || null, compressible: true };
   } catch {
     return null;
   }
@@ -2510,6 +2541,16 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   for (const prop of ['tree1', 'tree2', 'palm', 'yacht', 'building']) {
     staticAssets[`/assets/props/${prop}.webp`] = loadStaticAsset(`public/assets/props/${prop}.webp`, 'image/webp', IMMUTABLE_WEBP);
   }
+  const staticDir = path.join(__dirname, 'public', 'static');
+  try {
+    for (const fileName of fs.readdirSync(staticDir)) {
+      if (fileName.endsWith('.css')) {
+        staticAssets[`/static/${fileName}`] = loadCompressedStaticAsset(`public/static/${fileName}`, 'text/css; charset=utf-8', IMMUTABLE_WEBP);
+      } else if (fileName.endsWith('.js')) {
+        staticAssets[`/static/${fileName}`] = loadCompressedStaticAsset(`public/static/${fileName}`, 'application/javascript; charset=utf-8', IMMUTABLE_WEBP);
+      }
+    }
+  } catch {}
 
   const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };
@@ -2701,6 +2742,41 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
     const asset = staticAssets[urlPath];
     if (asset) {
+      if (asset.compressible) {
+        const ae = (req.headers && req.headers['accept-encoding']) || '';
+        let body = asset.raw;
+        let etag = asset.etags.identity;
+        let encodingHeader = null;
+        if (ae.includes('br')) {
+          body = asset.br;
+          etag = asset.etags.br;
+          encodingHeader = 'br';
+        } else if (ae.includes('gzip')) {
+          body = asset.gzip;
+          etag = asset.etags.gzip;
+          encodingHeader = 'gzip';
+        }
+        if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
+          res.writeHead(304, withSecurityHeaders(req, {
+            ETag: etag,
+            'Cache-Control': asset.cacheControl,
+            Vary: 'Accept-Encoding',
+            ...(asset.extraHeaders || {})
+          }));
+          res.end();
+          return;
+        }
+        res.writeHead(200, withSecurityHeaders(req, {
+          'Content-Type': asset.contentType,
+          'Cache-Control': asset.cacheControl,
+          Vary: 'Accept-Encoding',
+          ETag: etag,
+          ...(encodingHeader ? { 'Content-Encoding': encodingHeader } : {}),
+          ...(asset.extraHeaders || {})
+        }));
+        res.end(body);
+        return;
+      }
       if (req.headers && req.headers['if-none-match'] === asset.etag) {
         res.writeHead(304, withSecurityHeaders(req, { ETag: asset.etag, 'Cache-Control': asset.cacheControl, ...(asset.extraHeaders || {}) }));
         res.end();

@@ -4,6 +4,7 @@
   "description": "F1 Driving — online multiplayerová závodní hra (1–8 hráčů)",
   "main": "server.js",
   "scripts": {
+    "build": "node scripts/build-assets.js",
     "start": "node server.js",
     "test": "node --test tests/property.test.js",
     "test:ui": "playwright test",
