@@ -232,7 +232,139 @@ function resampleClosedLoop(pts, N) {
   return { points: out, length: totalLen };
 }
 
-// Exact Voronoi-pruned 16x16 spatial index (O(1) single-array lookup on >85% of world cells)
+// Reusable scratch buffers for synchronous buildTrackSpatialIndex() calls
+const _spatialDists = new Float64Array(TRACK_N);
+const _spatialTmp = new Uint16Array(TRACK_N);
+const _spatialDoms = new Int16Array(5);
+const _spatialPolyX0 = new Float64Array(128), _spatialPolyY0 = new Float64Array(128);
+const _spatialPolyX1 = new Float64Array(128), _spatialPolyY1 = new Float64Array(128);
+let _spatialCStart = new Uint32Array(256), _spatialCBuf = new Uint16Array(16384);
+let _spatialMStart = new Uint32Array(256), _spatialMList = new Uint16Array(4096), _spatialMRoad = new Uint8Array(256);
+
+// Exact Voronoi pruning for rare high-candidate (>12) cells (e.g. near concave centers of curvature)
+function refineRareSpatialCell(cellList, base, count, x0, y0, cx, cy) {
+  const x1 = x0 + 16, y1 = y0 + 16;
+  let dLen = 0;
+  for (let ci = 0; ci < 4; ci++) {
+    const qpx = (ci & 1) ? x1 : x0, qpy = (ci & 2) ? y1 : y0;
+    let bSq = Infinity, bIdx = cellList[base];
+    for (let i = 0; i < count; i++) {
+      const idx = cellList[base + i], dx = qpx - cx[idx], dy = qpy - cy[idx], dSq = dx * dx + dy * dy;
+      if (dSq < bSq) { bSq = dSq; bIdx = idx; }
+    }
+    let dup = false;
+    for (let di = 0; di < dLen; di++) if (_spatialDoms[di] === bIdx) { dup = true; break; }
+    if (!dup) _spatialDoms[dLen++] = bIdx;
+  }
+  let wIdx = base;
+  for (let i = 0; i < count; i++) {
+    const idx = cellList[base + i], bxk = cx[idx], byk = cy[idx];
+    let dom = false;
+    for (let di = 0; di < dLen; di++) {
+      const dIdx = _spatialDoms[di];
+      if (dIdx === idx) { dom = false; break; }
+      const qax = cx[dIdx], qay = cy[dIdx];
+      const wx = qax >= bxk ? x0 : x1, wy = qay >= byk ? y0 : y1;
+      const dbx = wx - bxk, dby = wy - byk, dax = wx - qax, day = wy - qay;
+      if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dom = true; break; }
+    }
+    if (!dom) cellList[wIdx++] = idx;
+  }
+  count = wIdx - base;
+  if (count <= 12) return count > 0 ? count : 1;
+
+  // Exact Sutherland-Hodgman half-plane polygon clipping against [x0, x1] x [y0, y1]
+  wIdx = base;
+  for (let i = 0; i < count; i++) {
+    const bIdx = cellList[base + i];
+    const bx = cx[bIdx], by = cy[bIdx], bNorm = bx * bx + by * by;
+    let px = _spatialPolyX0, py = _spatialPolyY0, nx = _spatialPolyX1, ny = _spatialPolyY1;
+    px[0] = x0; py[0] = y0; px[1] = x1; py[1] = y0; px[2] = x1; py[2] = y1; px[3] = x0; py[3] = y1;
+    let n = 4;
+    for (let j = 0; j < count && n > 0; j++) {
+      if (j === i) continue;
+      const aIdx = cellList[base + j], ax = cx[aIdx], ay = cy[aIdx];
+      const coefX = 2 * (ax - bx), coefY = 2 * (ay - by);
+      const rhs = (ax * ax + ay * ay) - bNorm + 1e-7;
+      let outN = 0, prevX = px[n - 1], prevY = py[n - 1];
+      let prevD = coefX * prevX + coefY * prevY - rhs;
+      for (let v = 0; v < n; v++) {
+        const curX = px[v], curY = py[v];
+        const curD = coefX * curX + coefY * curY - rhs;
+        if (curD <= 0) {
+          if (prevD > 0) {
+            const t = prevD / (prevD - curD);
+            nx[outN] = prevX + t * (curX - prevX); ny[outN] = prevY + t * (curY - prevY); outN++;
+          }
+          nx[outN] = curX; ny[outN] = curY; outN++;
+        } else if (prevD <= 0) {
+          const t = prevD / (prevD - curD);
+          nx[outN] = prevX + t * (curX - prevX); ny[outN] = prevY + t * (curY - prevY); outN++;
+        }
+        prevX = curX; prevY = curY; prevD = curD;
+      }
+      n = outN;
+      const tmpX = px; px = nx; nx = tmpX;
+      const tmpY = py; py = ny; ny = tmpY;
+    }
+    if (n > 0) cellList[wIdx++] = bIdx;
+  }
+  return wIdx > base ? wIdx - base : 1;
+}
+
+// Exact cell-center distance to candidate track segments against 1-Lipschitz INNER/OUTER thresholds
+function evalCellRoadStateEdge(px, py, single, cellList, s, e, cx, cy, segDx, segDy, segInvLenSq, innerThreshSq, outerThreshSq) {
+  if (single >= 0) {
+    const prevI = single === 0 ? TRACK_N - 1 : single - 1;
+    let ax0 = cx[prevI], ay0 = cy[prevI], dx0 = segDx[prevI], dy0 = segDy[prevI], inv0 = segInvLenSq[prevI];
+    let t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+    if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+    const ex0 = px - (ax0 + t0 * dx0), ey0 = py - (ay0 + t0 * dy0);
+    const dPrevSq = ex0 * ex0 + ey0 * ey0;
+
+    ax0 = cx[single]; ay0 = cy[single]; dx0 = segDx[single]; dy0 = segDy[single]; inv0 = segInvLenSq[single];
+    t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+    if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+    const ex1 = px - (ax0 + t0 * dx0), ey1 = py - (ay0 + t0 * dy0);
+    const dNextSq = ex1 * ex1 + ey1 * ey1;
+
+    const exactCenterSq = dPrevSq < dNextSq ? dPrevSq : dNextSq;
+    if (exactCenterSq <= innerThreshSq) return 1;
+    if (exactCenterSq > outerThreshSq) return 2;
+    return 0;
+  }
+  let minSegSq = Infinity, maxSegSq = 0;
+  let lastNextIdx = -2, lastNextSq = 0;
+  for (let k = s; k < e; k++) {
+    const idx = cellList[k];
+    const prevI = idx === 0 ? TRACK_N - 1 : idx - 1;
+    let dPrevSq;
+    if (prevI === lastNextIdx) {
+      dPrevSq = lastNextSq;
+    } else {
+      const ax0 = cx[prevI], ay0 = cy[prevI], dx0 = segDx[prevI], dy0 = segDy[prevI], inv0 = segInvLenSq[prevI];
+      let t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+      if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+      const ex0 = px - (ax0 + t0 * dx0), ey0 = py - (ay0 + t0 * dy0);
+      dPrevSq = ex0 * ex0 + ey0 * ey0;
+    }
+    const ax1 = cx[idx], ay1 = cy[idx], dx1 = segDx[idx], dy1 = segDy[idx], inv1 = segInvLenSq[idx];
+    let t1 = inv1 === 0 ? 0 : ((px - ax1) * dx1 + (py - ay1) * dy1) * inv1;
+    if (t1 < 0) t1 = 0; else if (t1 > 1) t1 = 1;
+    const ex1 = px - (ax1 + t1 * dx1), ey1 = py - (ay1 + t1 * dy1);
+    const dNextSq = ex1 * ex1 + ey1 * ey1;
+    lastNextIdx = idx; lastNextSq = dNextSq;
+
+    const dIdxSq = dPrevSq < dNextSq ? dPrevSq : dNextSq;
+    if (dIdxSq < minSegSq) minSegSq = dIdxSq;
+    if (dIdxSq > maxSegSq) maxSegSq = dIdxSq;
+  }
+  if (maxSegSq <= innerThreshSq) return 1;
+  if (minSegSq > outerThreshSq) return 2;
+  return 0;
+}
+
+// Exact Voronoi-pruned 16x16 spatial index in strict row-major layout with triangle-inequality pruning & cellRoadState
 function buildTrackSpatialIndex(track, worldW, worldH) {
   const center = track.center, tangents = track.tangents;
   const cx = new Float64Array(TRACK_N), cy = new Float64Array(TRACK_N);
@@ -243,125 +375,258 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
     cx[i] = center[i].x; cy[i] = center[i].y;
     tx[i] = tangents[i].tx; ty[i] = tangents[i].ty; tang[i] = tangents[i].angle;
   }
+  let maxSegLenSq = 0;
   for (let i = 0; i < TRACK_N; i++) {
     const j = (i + 1) % TRACK_N;
     const dx = cx[j] - cx[i], dy = cy[j] - cy[i], lSq = dx * dx + dy * dy;
     segDx[i] = dx; segDy[i] = dy; segInvLenSq[i] = lSq > 0 ? 1 / lSq : 0;
+    if (lSq > maxSegLenSq) maxSegLenSq = lSq;
     const a0 = tang[i], a1 = tang[(i + 7) % TRACK_N], a2 = tang[(i + 15) % TRACK_N], a3 = tang[(i + 25) % TRACK_N];
     maxCurveAt[i] = Math.max(Math.abs(normalizeAngle(a1 - a0)), Math.abs(normalizeAngle(a2 - a1)) * 0.9, Math.abs(normalizeAngle(a3 - a2)) * 0.7);
   }
 
-  const R_FINE = 8 * Math.SQRT2, TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
+  const R_FINE = 8 * Math.SQRT2;
+  const TWO_R_FINE = 2 * R_FINE + 1e-6;
+  const TWO_R_MED = 32 * Math.SQRT2 + 1e-6;
+  const TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
   const INNER_THRESH = ROAD_HALF - R_FINE - 1e-6;
   const INNER_THRESH_SQ = INNER_THRESH > 0 ? INNER_THRESH * INNER_THRESH : -1;
   const OUTER_THRESH = ROAD_HALF + R_FINE + 1e-6;
   const OUTER_THRESH_SQ = OUTER_THRESH * OUTER_THRESH;
+  const maxSegHalf = Math.sqrt(maxSegLenSq) * 0.5;
+  const fastOffThresh = OUTER_THRESH + maxSegHalf + 1e-6;
+  const fastOffThreshSq = fastOffThresh * fastOffThresh;
+  const fastOff2Thresh = ROAD_HALF + 16 * Math.SQRT2 + maxSegHalf + 1e-6;
+  const fastOff2ThreshSq = fastOff2Thresh * fastOff2Thresh;
+
   const cols = (worldW >> 4) + 1, rows = (worldH >> 4) + 1;
-  const vCols = cols + 1;
-  const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
   const numCells = cols * rows;
+  const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
+  const mCols = Math.ceil(cols / 2), mRows = Math.ceil(rows / 2);
+  const gridMaxX = cols * 16, gridMaxY = rows * 16;
+
   const cellFast = new Uint16Array(numCells);
-  const cellSingle = new Int16Array(numCells).fill(-1);
+  const cellSingle = new Int16Array(numCells);
+  const cellRoadState = new Uint8Array(numCells);
   const cellStart = new Uint32Array(numCells + 1);
-  const vertCache = new Int16Array(vCols * (rows + 1)).fill(-2);
-  const doms = new Int16Array(5);
-  const coarseBuf = new Uint16Array(TRACK_N), coarseDists = new Float64Array(TRACK_N);
-  let flatCap = numCells * 3, flatLen = 0;
+  let flatCap = numCells * 5, flatLen = 0;
   let cellList = new Uint16Array(flatCap);
 
-  function nearestInCoarse(px, py, cCount) {
-    let best = 0, bestSq = Infinity, secondSq = Infinity;
-    for (let k = 0; k < cCount; k++) {
-      const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
-      if (dSq < bestSq) { secondSq = bestSq; bestSq = dSq; best = idx; }
-      else if (dSq < secondSq) secondSq = dSq;
-    }
-    return secondSq - bestSq > 1e-7 ? best : -1;
-  }
-
-  for (let cbY = 0; cbY < cRows; cbY++) {
-    for (let cbX = 0; cbX < cCols; cbX++) {
-      const bx = Math.min(worldW, (cbX * 8 + 4) * 16), by = Math.min(worldH, (cbY * 8 + 4) * 16);
-      let minCoarseSq = Infinity;
+  // Level 0: 8x8 coarse blocks (128x128 px) with triangle-inequality + center/4-corner dominance
+  if (_spatialCStart.length <= cCols * cRows) _spatialCStart = new Uint32Array(cCols * cRows + 1);
+  let cLen = 0;
+  for (let cy8 = 0; cy8 < cRows; cy8++) {
+    const y0_8 = cy8 * 128, y1_8 = Math.min(gridMaxY, y0_8 + 128), by = (y0_8 + y1_8) * 0.5;
+    for (let cx8 = 0; cx8 < cCols; cx8++) {
+      _spatialCStart[cy8 * cCols + cx8] = cLen;
+      const x0_8 = cx8 * 128, x1_8 = Math.min(gridMaxX, x0_8 + 128), bx = (x0_8 + x1_8) * 0.5;
+      let minSq = Infinity, bestI = 0;
       for (let i = 0; i < TRACK_N; i++) {
         const dx = bx - cx[i], dy = by - cy[i], dSq = dx * dx + dy * dy;
-        coarseDists[i] = dSq;
-        if (dSq < minCoarseSq) minCoarseSq = dSq;
+        _spatialDists[i] = dSq;
+        if (dSq < minSq) { minSq = dSq; bestI = i; }
       }
-      let cCount = 0;
-      const cutoff = Math.sqrt(minCoarseSq) + TWO_R_COARSE;
-      const cutoffSq = cutoff * cutoff;
-      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoffSq) coarseBuf[cCount++] = i;
-
-      const fyStart = cbY * 8, fxStart = cbX * 8;
-      const fyEnd = Math.min(rows, fyStart + 8), fxEnd = Math.min(cols, fxStart + 8);
-      for (let vy = fyStart; vy <= fyEnd; vy++) {
-        const vRow = vy * vCols, pyV = vy * 16;
-        for (let vx = fxStart; vx <= fxEnd; vx++) {
-          const vi = vRow + vx;
-          if (vertCache[vi] === -2) vertCache[vi] = nearestInCoarse(vx * 16, pyV, cCount);
+      const cut = Math.sqrt(minSq) + TWO_R_COARSE, cutSq = cut * cut;
+      const ax = cx[bestI], ay = cy[bestI];
+      let tLen = 0;
+      for (let i = 0; i < TRACK_N; i++) {
+        if (_spatialDists[i] > cutSq) continue;
+        if (i !== bestI) {
+          const bxk = cx[i], byk = cy[i];
+          const wx = ax >= bxk ? x0_8 : x1_8, wy = ay >= byk ? y0_8 : y1_8;
+          const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+          if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+        }
+        _spatialTmp[tLen++] = i;
+      }
+      if (cLen + tLen > _spatialCBuf.length) {
+        const grown = new Uint16Array(_spatialCBuf.length * 2);
+        grown.set(_spatialCBuf); _spatialCBuf = grown;
+      }
+      if (tLen <= 8) {
+        for (let i = 0; i < tLen; i++) _spatialCBuf[cLen++] = _spatialTmp[i];
+      } else {
+        let dLen = 0;
+        for (let ci = 0; ci < 4; ci++) {
+          const qx = (ci & 1) ? x1_8 : x0_8, qy = (ci & 2) ? y1_8 : y0_8;
+          let bSq = Infinity, bIdx = _spatialTmp[0];
+          for (let i = 0; i < tLen; i++) {
+            const idx = _spatialTmp[i], dx = qx - cx[idx], dy = qy - cy[idx], dSq = dx * dx + dy * dy;
+            if (dSq < bSq) { bSq = dSq; bIdx = idx; }
+          }
+          let dup = false;
+          for (let di = 0; di < dLen; di++) if (_spatialDoms[di] === bIdx) { dup = true; break; }
+          if (!dup) _spatialDoms[dLen++] = bIdx;
+        }
+        for (let i = 0; i < tLen; i++) {
+          const idx = _spatialTmp[i], bxk = cx[idx], byk = cy[idx];
+          let dom = false;
+          for (let di = 0; di < dLen; di++) {
+            const dIdx = _spatialDoms[di];
+            if (dIdx === idx) { dom = false; break; }
+            const qax = cx[dIdx], qay = cy[dIdx];
+            const wx = qax >= bxk ? x0_8 : x1_8, wy = qay >= byk ? y0_8 : y1_8;
+            const dbx = wx - bxk, dby = wy - byk, dax = wx - qax, day = wy - qay;
+            if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dom = true; break; }
+          }
+          if (!dom) _spatialCBuf[cLen++] = idx;
         }
       }
-      for (let fy = fyStart; fy < fyEnd; fy++) {
-        const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
-        const vRow0 = fy * vCols, vRow1 = vRow0 + vCols;
-        for (let fx = fxStart; fx < fxEnd; fx++) {
-          const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
-          const cellIdx = fy * cols + fx;
-          cellStart[cellIdx] = flatLen;
-          const v00 = vertCache[vRow0 + fx], v10 = vertCache[vRow0 + fx + 1];
-          const v01 = vertCache[vRow1 + fx], v11 = vertCache[vRow1 + fx + 1];
-          let single = -1;
-          if (v00 >= 0 && v10 === v00 && v01 === v00 && v11 === v00) {
-            single = v00;
+    }
+  }
+  _spatialCStart[cCols * cRows] = cLen;
+
+  if (_spatialMStart.length <= mCols) {
+    _spatialMStart = new Uint32Array(mCols + 1);
+    _spatialMRoad = new Uint8Array(mCols);
+  }
+
+  // Level 1 & 2: Stream 2x2 medium-block rows (32x32 px) and emit fine 16x16 cells in strict row-major order
+  for (let my = 0; my < mRows; my++) {
+    let mLen = 0;
+    const y0_2 = my * 32, y1_2 = Math.min(gridMaxY, y0_2 + 32), by2 = (y0_2 + y1_2) * 0.5;
+    const cy8 = my >> 2;
+    for (let mx = 0; mx < mCols; mx++) {
+      _spatialMStart[mx] = mLen;
+      const x0_2 = mx * 32, x1_2 = Math.min(gridMaxX, x0_2 + 32), bx2 = (x0_2 + x1_2) * 0.5;
+      const cbIdx = cy8 * cCols + (mx >> 2);
+      const cs = _spatialCStart[cbIdx], ce = _spatialCStart[cbIdx + 1];
+      if (ce - cs === 1) {
+        if (mLen + 1 > _spatialMList.length) {
+          const grown = new Uint16Array(_spatialMList.length * 2);
+          grown.set(_spatialMList); _spatialMList = grown;
+        }
+        const idx = _spatialCBuf[cs];
+        _spatialMList[mLen++] = idx;
+        const dx = bx2 - cx[idx], dy = by2 - cy[idx];
+        _spatialMRoad[mx] = (dx * dx + dy * dy > fastOff2ThreshSq) ? 2 : 0;
+        continue;
+      }
+      let minSq = Infinity, bestI = _spatialCBuf[cs];
+      for (let k = cs; k < ce; k++) {
+        const idx = _spatialCBuf[k], dx = bx2 - cx[idx], dy = by2 - cy[idx], dSq = dx * dx + dy * dy;
+        _spatialDists[k - cs] = dSq;
+        if (dSq < minSq) { minSq = dSq; bestI = idx; }
+      }
+      _spatialMRoad[mx] = minSq > fastOff2ThreshSq ? 2 : 0;
+      const cut = Math.sqrt(minSq) + TWO_R_MED, cutSq = cut * cut;
+      if (mLen + (ce - cs) > _spatialMList.length) {
+        const grown = new Uint16Array(_spatialMList.length * 2);
+        grown.set(_spatialMList); _spatialMList = grown;
+      }
+      const ax = cx[bestI], ay = cy[bestI];
+      for (let k = cs; k < ce; k++) {
+        if (_spatialDists[k - cs] > cutSq) continue;
+        const idx = _spatialCBuf[k];
+        if (idx !== bestI) {
+          const bxk = cx[idx], byk = cy[idx];
+          const wx = ax >= bxk ? x0_2 : x1_2, wy = ay >= byk ? y0_2 : y1_2;
+          const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+          if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+        }
+        _spatialMList[mLen++] = idx;
+      }
+    }
+    _spatialMStart[mCols] = mLen;
+
+    const fyEnd = Math.min(rows, my * 2 + 2);
+    for (let fy = my * 2; fy < fyEnd; fy++) {
+      const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
+      const rowOff = fy * cols;
+      for (let fx = 0; fx < cols; fx++) {
+        const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
+        const cellIdx = rowOff + fx;
+        cellStart[cellIdx] = flatLen;
+        const mx = fx >> 1;
+        const ms = _spatialMStart[mx], me = _spatialMStart[mx + 1];
+        const mCnt = me - ms;
+        const mR = _spatialMRoad[mx];
+
+        if (mR === 2 && mCnt <= 6) {
+          if (mCnt === 1) {
+            const single = _spatialMList[ms];
             cellSingle[cellIdx] = single;
+            cellRoadState[cellIdx] = 2;
+            cellFast[cellIdx] = (2 << 9) | single;
           } else {
-            let domLen = 0;
-            if (v00 >= 0) doms[domLen++] = v00;
-            if (v10 >= 0 && v10 !== v00) doms[domLen++] = v10;
-            if (v01 >= 0 && v01 !== v00 && v01 !== v10) doms[domLen++] = v01;
-            if (v11 >= 0 && v11 !== v00 && v11 !== v10 && v11 !== v01) doms[domLen++] = v11;
-            if (domLen === 0) {
-              let domC = coarseBuf[0], bestCenterSq = Infinity;
-              for (let k = 0; k < cCount; k++) {
-                const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
-                if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
-              }
-              doms[domLen++] = domC;
-            }
-            if (flatLen + cCount > flatCap) {
+            if (flatLen + mCnt > flatCap) {
               flatCap *= 2;
               const grown = new Uint16Array(flatCap);
               grown.set(cellList); cellList = grown;
             }
-            for (let k = 0; k < cCount; k++) {
-              const idx = coarseBuf[k], bxk = cx[idx], byk = cy[idx];
-              let dominated = false;
-              for (let di = 0; di < domLen; di++) {
-                const dIdx = doms[di];
-                if (dIdx === idx) break;
-                const ax = cx[dIdx], ay = cy[dIdx], wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
-                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
-                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dominated = true; break; }
-              }
-              if (!dominated) cellList[flatLen++] = idx;
-            }
-            if (flatLen - cellStart[cellIdx] === 1) {
-              single = cellList[cellStart[cellIdx]];
-              cellSingle[cellIdx] = single;
-            }
+            for (let k = ms; k < me; k++) cellList[flatLen++] = _spatialMList[k];
+            cellSingle[cellIdx] = -1;
+            cellRoadState[cellIdx] = 2;
           }
+          continue;
+        }
 
-          if (single >= 0) {
-            const prevI = single === 0 ? TRACK_N - 1 : single - 1;
-            const d0x = px - cx[single], d0y = py - cy[single], d0Sq = d0x * d0x + d0y * d0y;
-            const dPrevSq = distPointToSegmentSq(px, py, cx[prevI], cy[prevI], cx[single], cy[single]);
-            const nextI = single === TRACK_N - 1 ? 0 : single + 1;
-            const dNextSq = distPointToSegmentSq(px, py, cx[single], cy[single], cx[nextI], cy[nextI]);
-            const exactCenterSq = d0Sq < dPrevSq ? (d0Sq < dNextSq ? d0Sq : dNextSq) : (dPrevSq < dNextSq ? dPrevSq : dNextSq);
-            if (exactCenterSq <= INNER_THRESH_SQ) cellFast[cellIdx] = (1 << 9) | single;
-            else if (exactCenterSq > OUTER_THRESH_SQ) cellFast[cellIdx] = (2 << 9) | single;
+        let single = -1, minSq = Infinity, maxCandSq = 0;
+        if (mCnt === 1) {
+          single = _spatialMList[ms];
+          cellSingle[cellIdx] = single;
+          const dx = px - cx[single], dy = py - cy[single];
+          minSq = dx * dx + dy * dy; maxCandSq = minSq;
+        } else {
+          let bestI = _spatialMList[ms];
+          for (let k = ms; k < me; k++) {
+            const idx = _spatialMList[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
+            _spatialDists[k - ms] = dSq;
+            if (dSq < minSq) { minSq = dSq; bestI = idx; }
           }
+          const cut = Math.sqrt(minSq) + TWO_R_FINE, cutSq = cut * cut;
+          if (flatLen + mCnt > flatCap) {
+            flatCap *= 2;
+            const grown = new Uint16Array(flatCap);
+            grown.set(cellList); cellList = grown;
+          }
+          if (mCnt <= 6) {
+            for (let k = ms; k < me; k++) {
+              const dSq = _spatialDists[k - ms];
+              if (dSq <= cutSq) {
+                cellList[flatLen++] = _spatialMList[k];
+                if (dSq > maxCandSq) maxCandSq = dSq;
+              }
+            }
+          } else {
+            const ax = cx[bestI], ay = cy[bestI];
+            for (let k = ms; k < me; k++) {
+              const dSq = _spatialDists[k - ms];
+              if (dSq > cutSq) continue;
+              const idx = _spatialMList[k];
+              if (idx !== bestI) {
+                const bxk = cx[idx], byk = cy[idx];
+                const wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
+                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+              }
+              cellList[flatLen++] = idx;
+              if (dSq > maxCandSq) maxCandSq = dSq;
+            }
+          }
+          let count = flatLen - cellStart[cellIdx];
+          if (count > 12) {
+            count = refineRareSpatialCell(cellList, cellStart[cellIdx], count, x0, y0, cx, cy);
+            flatLen = cellStart[cellIdx] + count;
+          }
+          if (count === 1) {
+            single = cellList[cellStart[cellIdx]];
+            cellSingle[cellIdx] = single;
+            flatLen = cellStart[cellIdx];
+          } else {
+            cellSingle[cellIdx] = -1;
+          }
+        }
+
+        let roadState = mR;
+        if (roadState === 0) {
+          if (minSq > fastOffThreshSq) roadState = 2;
+          else if (maxCandSq <= INNER_THRESH_SQ) roadState = 1;
+          else roadState = evalCellRoadStateEdge(px, py, single, cellList, cellStart[cellIdx], flatLen, cx, cy, segDx, segDy, segInvLenSq, INNER_THRESH_SQ, OUTER_THRESH_SQ);
+        }
+        cellRoadState[cellIdx] = roadState;
+        if (single >= 0 && roadState !== 0) {
+          cellFast[cellIdx] = (roadState << 9) | single;
         }
       }
     }
@@ -369,7 +634,7 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   cellStart[numCells] = flatLen;
   track._spatial = {
     cx, cy, segDx, segDy, segInvLenSq, tx, ty, tang, maxCurveAt,
-    cols, rows, cellFast, cellSingle, cellStart, cellList: cellList.subarray(0, flatLen)
+    cols, rows, cellFast, cellSingle, cellRoadState, cellStart, cellList: cellList.subarray(0, flatLen)
   };
 }
 
@@ -687,6 +952,11 @@ function createGameEngine(options) {
       }
     }
     c.trackIdx = bestIdx;
+    const roadState = sp.cellRoadState[cellIdx];
+    if (roadState !== 0) {
+      c.off = roadState === 2;
+      return;
+    }
     if (bestDistSq <= ROAD_HALF_SQ) { c.off = false; return; }
     const prevIdx = bestIdx === 0 ? 359 : bestIdx - 1;
     if (fastSegDistSq(sp, prevIdx, x, y) <= ROAD_HALF_SQ) { c.off = false; return; }
