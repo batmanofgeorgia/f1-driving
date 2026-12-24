@@ -2123,7 +2123,13 @@
           if (pane) pane.classList.toggle('active', key === target);
         }
         if (moveFocus && activeBtn) activeBtn.focus();
-        if (target === 'tracks') fetchCloudTracks();
+        if (target === 'tracks') {
+          const authKey = authUser ? authUser.id : '';
+          const isFresh = cloudTracksLoadedAt > 0
+            && cloudTracksLoadedAuthKey === authKey
+            && (Date.now() - cloudTracksLoadedAt) < CLOUD_TRACKS_MIN_REFRESH_MS;
+          if (!isFresh) fetchCloudTracks();
+        }
       }
 
       function syncLobbyTabSemantics(hostMode = isHost) {
@@ -2587,6 +2593,10 @@
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
+        cloudMyTracks = [];
+        cloudPublicTracks = [];
+        cloudTracksLoadedAt = 0;
+        cloudTracksLoadedAuthKey = null;
         try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
         clearOAuthSessionState();
         updateAuthUI();
@@ -2594,25 +2604,89 @@
 
       // Cloud tracks (myTracks + publicTracks gallery)
       const trackPointsCache = new Map();
+      const CLOUD_TRACKS_MIN_REFRESH_MS = 15000;
+      let cloudMyTracks = [];
+      let cloudPublicTracks = [];
+      let cloudTracksLoadedAt = 0;
+      let cloudTracksLoadedAuthKey = null;
+      let cloudTracksInFlight = null;
+
+      function renderCloudTracksState() {
+        renderTrackList(myTracksListEl, cloudMyTracks, true);
+        renderTrackList(publicTracksListEl, cloudPublicTracks, false);
+      }
+
+      function upsertTrackById(list, track) {
+        if (!track || !track.id) return list;
+        const idx = list.findIndex((item) => item && item.id === track.id);
+        if (idx === -1) return [track, ...list].slice(0, 50);
+        const next = list.slice();
+        next[idx] = { ...next[idx], ...track };
+        return next;
+      }
+
+      function removeTrackById(list, trackId) {
+        return list.filter((item) => !item || item.id !== trackId);
+      }
+
+      function applyCloudTrackUpsert(track) {
+        if (!track || !track.id) return;
+        cloudMyTracks = upsertTrackById(cloudMyTracks, track);
+        if (track.is_public) {
+          cloudPublicTracks = upsertTrackById(cloudPublicTracks, track);
+        } else {
+          cloudPublicTracks = removeTrackById(cloudPublicTracks, track.id);
+        }
+        cloudTracksLoadedAt = Date.now();
+        cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
+        renderCloudTracksState();
+      }
+
+      function applyCloudTrackDelete(trackId) {
+        cloudMyTracks = removeTrackById(cloudMyTracks, trackId);
+        cloudPublicTracks = removeTrackById(cloudPublicTracks, trackId);
+        cloudTracksLoadedAt = Date.now();
+        cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
+        renderCloudTracksState();
+      }
+
       async function fetchCloudTracks() {
         const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
         const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
         if (!appConfig.authEnabled) {
           if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
           if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
+          if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+          if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
+          if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
           myTracksListEl.replaceChildren();
           publicTracksListEl.replaceChildren();
           return;
         }
         if (cloudSec) { cloudSec.hidden = false; cloudSec.style.display = 'flex'; }
         if (offlineNote) { offlineNote.hidden = true; offlineNote.style.display = 'none'; }
-        try {
-          const data = await apiFetch('/api/tracks');
-          renderTrackList(myTracksListEl, data.myTracks || [], true);
-          renderTrackList(publicTracksListEl, data.publicTracks || [], false);
-        } catch (err) {
-          myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+        if (typeof cloudTracksInFlight !== 'undefined' && cloudTracksInFlight) {
+          return cloudTracksInFlight;
         }
+        const run = (async () => {
+          try {
+            const data = await apiFetch('/api/tracks');
+            const myList = Array.isArray(data && data.myTracks) ? data.myTracks : [];
+            const pubList = Array.isArray(data && data.publicTracks) ? data.publicTracks : [];
+            if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = myList;
+            if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = pubList;
+            if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = Date.now();
+            if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
+            renderTrackList(myTracksListEl, myList, true);
+            renderTrackList(publicTracksListEl, pubList, false);
+          } catch (err) {
+            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+          } finally {
+            if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
+          }
+        })();
+        if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = run;
+        return run;
       }
 
       function renderTrackList(container, list, isOwnerList) {
@@ -2684,8 +2758,13 @@
               pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
               pubBtn.addEventListener('click', async () => {
                 try {
-                  await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-                  fetchCloudTracks();
+                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
+                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
+                  if (typeof applyCloudTrackUpsert === 'function') {
+                    applyCloudTrackUpsert(patchedTrack);
+                  } else {
+                    fetchCloudTracks();
+                  }
                 } catch (e) { showBannerError(lobbyError, e.message); }
               });
               const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
@@ -2697,7 +2776,11 @@
                 try {
                   await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
                   trackPointsCache.delete(t.id);
-                  fetchCloudTracks();
+                  if (typeof applyCloudTrackDelete === 'function') {
+                    applyCloudTrackDelete(t.id);
+                  } else {
+                    fetchCloudTracks();
+                  }
                 } catch (e) { showBannerError(lobbyError, e.message); }
               });
               row.append(pubBtn, delBtn);
@@ -2730,7 +2813,7 @@
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
         try {
-          await apiFetch('/api/tracks', {
+          const created = await apiFetch('/api/tracks', {
             method: 'POST',
             body: JSON.stringify({
               name,
@@ -2744,7 +2827,12 @@
           favTrackNameEl.value = '';
           showBannerError(lobbyError, '');
           showLobbyInfo(`Trať „${name}“ uložena.`);
-          fetchCloudTracks();
+          if (created && created.track && created.track.id) {
+            trackPointsCache.set(created.track.id, trackData.center);
+            applyCloudTrackUpsert(created.track);
+          } else {
+            fetchCloudTracks();
+          }
         } catch (err) {
           showBannerError(lobbyError, err.message);
         }

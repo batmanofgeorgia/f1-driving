@@ -1750,6 +1750,7 @@ const DEFAULT_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
+const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
 
 function normalizeSupabaseUser(id, email, userMetadata) {
   const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
@@ -1859,6 +1860,8 @@ function createSupabaseClient(env = process.env, options = {}) {
 
   // Bounded short-TTL cache keyed by SHA-256 hash of bearer token (never stores raw tokens)
   const fallbackCache = new Map();
+  // In-flight remote auth verification deduplication map keyed by SHA-256 tokenHash
+  const verifyInflight = new Map();
 
   function getCachedFallbackUser(tokenHash) {
     const entry = fallbackCache.get(tokenHash);
@@ -1934,19 +1937,33 @@ function createSupabaseClient(env = process.env, options = {}) {
     const cached = getCachedFallbackUser(tokenHash);
     if (cached) return cached;
 
-    try {
-      const res = await fetch(`${url}/auth/v1/user`, {
-        headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
-      });
-      if (!res.ok) return null;
-      const user = await res.json();
-      if (!user || !user.id) return null;
-      const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
-      setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
-      return normalized;
-    } catch {
-      return null;
+    const existing = verifyInflight.get(tokenHash);
+    if (existing) {
+      const user = await existing;
+      return user ? { ...user } : null;
     }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(`${url}/auth/v1/user`, {
+          headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
+        });
+        if (!res.ok) return null;
+        const user = await res.json();
+        if (!user || !user.id) return null;
+        const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
+        setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
+        return normalized;
+      } catch {
+        return null;
+      } finally {
+        verifyInflight.delete(tokenHash);
+      }
+    })();
+
+    verifyInflight.set(tokenHash, promise);
+    const user = await promise;
+    return user ? { ...user } : null;
   }
 
   function validateJwtClaims(payload) {
@@ -1973,7 +1990,7 @@ function createSupabaseClient(env = process.env, options = {}) {
     return true;
   }
 
-  async function verifyUser(bearerToken) {
+  async function verifyUser(bearerToken, { allowRlsPassThrough = false } = {}) {
     if (!enabled || typeof bearerToken !== 'string' || !bearerToken) return null;
     if (bearerToken.length > 16384) return null;
 
@@ -2000,6 +2017,16 @@ function createSupabaseClient(env = process.env, options = {}) {
       return null;
     }
 
+    // For RLS-enforced read routes when local HS256 secret is unset, decode UUID sub locally
+    // so PostgREST validates the JWT & RLS in a single round-trip without calling /auth/v1/user.
+    if (alg === 'HS256' && !jwtSecret && allowRlsPassThrough) {
+      const sub = decodeJwtSub(bearerToken);
+      if (sub) {
+        return normalizeSupabaseUser(sub, payload.email, payload.user_metadata);
+      }
+      return verifyUserRemote(bearerToken, typeof payload.exp === 'number' ? payload.exp * 1000 : undefined);
+    }
+
     if (!validateJwtClaims(payload)) {
       return null;
     }
@@ -2023,8 +2050,15 @@ function createSupabaseClient(env = process.env, options = {}) {
       const kid = typeof header.kid === 'string' && header.kid ? header.kid : null;
       let keys = await loadJwks(false);
 
-      // If JWKS is completely unavailable (no keys loaded), fall back to cached /auth/v1/user
+      // If JWKS is completely unavailable (no keys loaded), pass through to PostgREST RLS on read routes
+      // or fall back to cached /auth/v1/user on write routes.
       if (!keys || keys.length === 0) {
+        if (allowRlsPassThrough) {
+          const sub = decodeJwtSub(bearerToken);
+          if (sub) {
+            return normalizeSupabaseUser(sub, payload.email, payload.user_metadata);
+          }
+        }
         return verifyUserRemote(bearerToken, payload.exp * 1000);
       }
 
@@ -2237,9 +2271,78 @@ function buildHtmlCsp(htmlCache, sb) {
   ].join('; ');
 }
 
-function sendJson(req, res, status, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, withSecurityHeaders(req, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }));
+function negotiateJsonEncoding(req) {
+  const raw = req && req.headers ? req.headers['accept-encoding'] : '';
+  const ae = Array.isArray(raw) ? raw.join(',') : (typeof raw === 'string' ? raw : '');
+  if (!ae) return 'identity';
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const part of ae.split(',')) {
+    const [encRaw, ...params] = part.trim().toLowerCase().split(';');
+    const enc = encRaw.trim();
+    if (enc !== 'br' && enc !== 'gzip') continue;
+    let q = 1;
+    for (const p of params) {
+      const m = p.trim().match(/^q\s*=\s*([0-9.]+)$/);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (enc === 'br' && q > brQ) brQ = q;
+    if (enc === 'gzip' && q > gzipQ) gzipQ = q;
+  }
+  if (brQ > 0 && brQ >= gzipQ) return 'br';
+  if (gzipQ > 0) return 'gzip';
+  return 'identity';
+}
+
+function sendJson(req, res, status, obj, options = {}) {
+  const isError = status >= 400;
+  const cacheControl = !isError && typeof options.cacheControl === 'string' && options.cacheControl
+    ? options.cacheControl
+    : 'no-store';
+  const useEtag = !isError && Boolean(options.etag);
+  const allowCompress = options.compress !== false;
+  const encoding = allowCompress ? negotiateJsonEncoding(req) : 'identity';
+  const rawBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+  const vary = 'Accept-Encoding';
+
+  let etag = null;
+  if (useEtag) {
+    const digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
+    etag = `"${digest}-${encoding}"`;
+    if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
+      res.writeHead(304, withSecurityHeaders(req, {
+        'Cache-Control': cacheControl,
+        ETag: etag,
+        Vary: vary
+      }));
+      res.end();
+      return;
+    }
+  }
+
+  let body = rawBuf;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': cacheControl,
+    Vary: vary
+  };
+  if (etag) headers.ETag = etag;
+  if (encoding === 'br') {
+    body = zlib.brotliCompressSync(rawBuf, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+      }
+    });
+    headers['Content-Encoding'] = 'br';
+  } else if (encoding === 'gzip') {
+    body = zlib.gzipSync(rawBuf, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+  }
+  res.writeHead(status, withSecurityHeaders(req, headers));
   res.end(body);
 }
 
@@ -2494,6 +2597,46 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
   const sb = createSupabaseClient(env);
+  const publicTracksCacheTtlMs = Number.isFinite(opts.publicTracksCacheTtlMs) && opts.publicTracksCacheTtlMs >= 0
+    ? opts.publicTracksCacheTtlMs
+    : DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS;
+  let publicTracksCache = null;
+  let publicTracksInflight = null;
+  let publicTracksCacheVersion = 0;
+
+  function invalidatePublicTracksCache() {
+    publicTracksCacheVersion++;
+    publicTracksCache = null;
+    publicTracksInflight = null;
+  }
+
+  async function getPublicTracksCached(trackMetaSelect) {
+    const now = Date.now();
+    if (publicTracksCacheTtlMs > 0 && publicTracksCache && now < publicTracksCache.expiresAt) {
+      return publicTracksCache.tracks;
+    }
+    if (publicTracksInflight) {
+      return publicTracksInflight;
+    }
+    const version = publicTracksCacheVersion;
+    const publicTracksQuery = `tracks?is_public=eq.true&select=${trackMetaSelect}&order=created_at.desc&limit=50`;
+    const promise = (async () => {
+      try {
+        const rows = await sb.rest(publicTracksQuery, { token: undefined });
+        const list = Array.isArray(rows) ? rows : [];
+        if (publicTracksCacheTtlMs > 0 && publicTracksCacheVersion === version) {
+          publicTracksCache = { tracks: list, expiresAt: Date.now() + publicTracksCacheTtlMs };
+        }
+        return list;
+      } finally {
+        if (publicTracksInflight === promise) {
+          publicTracksInflight = null;
+        }
+      }
+    })();
+    publicTracksInflight = promise;
+    return promise;
+  }
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -2554,7 +2697,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
     try {
       if (urlPath === '/api/profile') {
-        const user = await sb.verifyUser(token);
+        const user = await sb.verifyUser(token, { allowRlsPassThrough: method === 'GET' });
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'GET') {
           const rows = await sb.rest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=display_name,car_model,sound_preset`, { token });
@@ -2580,29 +2723,29 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
 
       if (urlPath === '/api/tracks' && method === 'GET') {
-        const publicTracksQuery = `tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`;
+        const tracksSendOpts = { cacheControl: 'private, no-cache', etag: true };
         if (!token) {
-          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
-          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const jwtSub = decodeJwtSub(token);
         if (jwtSub) {
           const [publicTracks, myTracks] = await Promise.all([
-            sb.rest(publicTracksQuery, { token }),
+            getPublicTracksCached(TRACK_META_SELECT),
             sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
           ]);
-          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
         }
         const user = await sb.verifyUser(token);
         if (!user) {
-          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
-          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const [publicTracks, myTracks] = await Promise.all([
-          sb.rest(publicTracksQuery, { token }),
+          getPublicTracksCached(TRACK_META_SELECT),
           sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
         ]);
-        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
@@ -2631,6 +2774,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             is_public: Boolean(body.is_public)
           }
         });
+        invalidatePublicTracksCache();
         return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
       }
 
@@ -2638,7 +2782,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (trackIdMatch) {
         const id = trackIdMatch[1];
         if (method === 'GET') {
-          const user = token ? await sb.verifyUser(token) : null;
+          const user = token ? await sb.verifyUser(token, { allowRlsPassThrough: true }) : null;
           const filter = user
             ? `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`
             : `id=eq.${encodeURIComponent(id)}&is_public=eq.true`;
@@ -2647,7 +2791,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          return sendJson(req, res, 200, { track });
+          const trackCacheControl = track.is_public
+            ? 'public, max-age=300, stale-while-revalidate=60'
+            : 'no-store';
+          return sendJson(req, res, 200, { track }, { cacheControl: trackCacheControl, etag: true });
         }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
@@ -2660,12 +2807,14 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
+          invalidatePublicTracksCache();
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
         }
         if (method === 'DELETE') {
           await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
+          invalidatePublicTracksCache();
           return sendJson(req, res, 200, { ok: true });
         }
       }

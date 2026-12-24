@@ -2574,7 +2574,7 @@ test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey
     SUPABASE_URL: mockUrl,
     SUPABASE_ANON_KEY: ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY
-  });
+  }, { publicTracksCacheTtlMs: 0 });
   await new Promise((resolve) => appWithServiceKey.server.listen(0, '127.0.0.1', resolve));
   const appPort = appWithServiceKey.server.address().port;
 
@@ -2619,7 +2619,7 @@ test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey
     assert.equal(restRequests[0].apikey, ANON_KEY);
     assert.equal(restRequests[0].authorization, `Bearer ${ANON_KEY}`);
 
-    // 4. Valid user Bearer token passes anonKey as apikey and user JWT as Authorization
+    // 4. Valid user Bearer token passes anonKey as apikey and user JWT as Authorization for myTracks (anonKey for shared public gallery)
     restRequests.length = 0;
     const authRes = await fetch(`http://127.0.0.1:${appPort}/api/tracks`, {
       method: 'GET',
@@ -2629,7 +2629,11 @@ test('PROP-22 [security]: Unauthenticated Supabase REST calls default to anonKey
     assert.equal(restRequests.length, 2);
     for (const req of restRequests) {
       assert.equal(req.apikey, ANON_KEY);
-      assert.equal(req.authorization, `Bearer ${VALID_USER_TOKEN}`);
+      if (req.search.includes('owner_id=')) {
+        assert.equal(req.authorization, `Bearer ${VALID_USER_TOKEN}`);
+      } else {
+        assert.equal(req.authorization, `Bearer ${ANON_KEY}`);
+      }
     }
 
     // 5. Unauthenticated GET /api/tracks works when SUPABASE_SERVICE_ROLE_KEY is unset
@@ -8905,7 +8909,7 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
   const app = srv.createAppServer(undefined, {
     SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
     SUPABASE_ANON_KEY: 'anon-key'
-  });
+  }, { publicTracksCacheTtlMs: 0 });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
 
@@ -8927,7 +8931,11 @@ test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT su
     assert.ok(jwtMs < SIM_RTT_MS * 1.85, `Expected 1-RTT parallel latency (< ${SIM_RTT_MS * 1.85}ms), got ${jwtMs.toFixed(1)}ms`);
     for (const c of restCalls) {
       assert.equal(c.apikey, 'anon-key');
-      assert.equal(c.bearer, VALID_JWT, 'PostgREST queries must forward bearer JWT for verification and RLS');
+      if (c.ownerId) {
+        assert.equal(c.bearer, VALID_JWT, 'Owner PostgREST query must forward bearer JWT for verification and RLS');
+      } else {
+        assert.equal(c.bearer, 'anon-key', 'Public gallery PostgREST query must use anon key for safe shared caching');
+      }
       assert.equal(c.order, 'created_at.desc');
       assert.equal(c.limit, '50');
       assert.ok(!c.select.split(',').includes('points'));
@@ -10196,4 +10204,494 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
 });
+
+// PROP-31 [perf]: Single-hop RLS reads, verifyUserRemote in-flight deduplication, public gallery cache + invalidation, compression/ETag/304, and client reconciliation
+test('PROP-31 [perf]: Auth deduplication, single-hop RLS reads, public gallery cache, compression/ETag/304 & client reconciliation', async () => {
+  const zlib = require('node:zlib');
+  const vm = require('node:vm');
+  const OWNER_UUID = '33333333-3333-4333-8333-333333333333';
+  const PUBLIC_TRACK_ID = '44444444-4444-4444-8444-444444444444';
+  const PRIVATE_TRACK_ID = '55555555-5555-4555-8555-555555555555';
+  const sampleTrack = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3131)), 1600, 900).track;
+
+  const makeJwt = (payload, sig = 'sig') => {
+    const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const p = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    return `${h}.${p}.${Buffer.from(sig).toString('base64url')}`;
+  };
+
+  let VALID_JWT = '';
+  const INVALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'pilot@f1.cz',
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) - 60
+  }, 'bad-sig');
+
+  // Build 70 tracks for realistic gallery compression benchmark
+  const galleryTracks = Array.from({ length: 70 }, (_, i) => ({
+    id: `66666666-6666-4666-8666-${String(i + 1).padStart(12, '0')}`,
+    owner_id: OWNER_UUID,
+    owner_name: 'Karel',
+    name: `Okruh ${i + 1}`,
+    map_size: i % 2 === 0 ? 'standard' : 'large',
+    biome: ['europe', 'desert', 'monaco'][i % 3],
+    length: 1200 + i * 17,
+    is_public: true,
+    created_at: '2026-02-01T12:00:00.000Z'
+  }));
+  const publicFullTrack = {
+    id: PUBLIC_TRACK_ID,
+    owner_id: OWNER_UUID,
+    owner_name: 'Karel',
+    name: 'Public 360 Circuit',
+    map_size: 'standard',
+    biome: 'europe',
+    points: sampleTrack.center.map((p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })),
+    length: sampleTrack.length,
+    is_public: true,
+    created_at: '2026-02-01T12:00:00.000Z'
+  };
+  const privateFullTrack = {
+    ...publicFullTrack,
+    id: PRIVATE_TRACK_ID,
+    name: 'Private Secret Circuit',
+    is_public: false
+  };
+
+  let authCalls = 0;
+  let restCalls = 0;
+  let publicQueryCalls = 0;
+  let authDelayMs = 25;
+  let failAuthToken = 'opaque-fail-token';
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      authCalls++;
+      setTimeout(() => {
+        if (bearer === failAuthToken) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'Invalid token' }));
+          return;
+        }
+        if (bearer.startsWith('opaque-') || bearer === VALID_JWT) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ id: OWNER_UUID, email: 'pilot@f1.cz', user_metadata: { full_name: 'Karel' } }));
+          return;
+        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Unauthorized' }));
+      }, authDelayMs);
+      return;
+    }
+
+    if (u.pathname.startsWith('/rest/v1/')) {
+      restCalls++;
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (bearer === INVALID_JWT) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'JWT expired' }));
+          return;
+        }
+        if (u.pathname === '/rest/v1/profiles') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([{ display_name: 'Karel', car_model: 'ferrari', sound_preset: 'v8' }]));
+          return;
+        }
+        if (u.pathname === '/rest/v1/tracks') {
+          if (req.method === 'POST') {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            res.writeHead(201, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([{
+              id: '77777777-7777-4777-8777-777777777777',
+              owner_id: body.owner_id,
+              owner_name: body.owner_name,
+              name: body.name,
+              map_size: body.map_size,
+              biome: body.biome,
+              length: body.length,
+              is_public: body.is_public,
+              created_at: '2026-02-02T00:00:00.000Z'
+            }]));
+            return;
+          }
+          if (req.method === 'PATCH') {
+            const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([{ ...galleryTracks[0], ...body }]));
+            return;
+          }
+          if (req.method === 'DELETE') {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          const idParam = u.searchParams.get('id');
+          if (idParam === `eq.${PUBLIC_TRACK_ID}`) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([publicFullTrack]));
+            return;
+          }
+          if (idParam === `eq.${PRIVATE_TRACK_ID}`) {
+            if (bearer !== VALID_JWT && bearer !== 'opaque-ok-token') {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify([]));
+              return;
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([privateFullTrack]));
+            return;
+          }
+          if (u.searchParams.get('is_public') === 'eq.true') {
+            publicQueryCalls++;
+            setTimeout(() => {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify(galleryTracks));
+            }, 15);
+            return;
+          }
+          if (u.searchParams.get('owner_id') === `eq.${OWNER_UUID}`) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([galleryTracks[0]]));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([]));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  VALID_JWT = makeJwt({
+    sub: OWNER_UUID,
+    email: 'pilot@f1.cz',
+    iss: `${sbUrl}/auth/v1`,
+    aud: 'authenticated',
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    user_metadata: { full_name: 'Karel' }
+  }, 'good-sig');
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  const rawHttpGet = (urlStr, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(urlStr, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  try {
+    // 1. Concurrency test: 5 parallel verifyUser cache misses trigger 1 /auth/v1/user fetch & clean up on success and failure
+    const sbClient = srv.createSupabaseClient({ SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' });
+    authCalls = 0;
+    const okUsers = await Promise.all(Array.from({ length: 5 }, () => sbClient.verifyUser('opaque-ok-token')));
+    assert.equal(authCalls, 1, '5 concurrent verifyUser misses must coalesce into 1 /auth/v1/user fetch');
+    for (const u of okUsers) assert.equal(u.id, OWNER_UUID);
+    // Returned objects must not be shared mutable references
+    okUsers[0].name = 'Mutated';
+    assert.notEqual(okUsers[1].name, 'Mutated');
+
+    // Failure cleanup: 5 concurrent failing misses fire 1 fetch, and a subsequent miss fires a fresh fetch
+    authCalls = 0;
+    const failUsers = await Promise.all(Array.from({ length: 5 }, () => sbClient.verifyUser(failAuthToken)));
+    assert.equal(authCalls, 1, '5 concurrent failing verifyUser misses must coalesce into 1 /auth/v1/user fetch');
+    for (const u of failUsers) assert.equal(u, null);
+    const retryFail = await sbClient.verifyUser(failAuthToken);
+    assert.equal(retryFail, null);
+    assert.equal(authCalls, 2, 'In-flight entry must be cleaned up on failure so subsequent retries fetch again');
+
+    // 2. Single-hop RLS reads on GET /api/profile and GET /api/tracks/:id (1 upstream call, 0 /auth/v1/user calls)
+    authCalls = 0; restCalls = 0;
+    const profRes = await rawHttpGet(`${base}/api/profile`, { Authorization: `Bearer ${VALID_JWT}` });
+    assert.equal(profRes.status, 200);
+    assert.equal(authCalls, 0, 'GET /api/profile with valid JWT must not call /auth/v1/user');
+    assert.equal(restCalls, 1, 'GET /api/profile with valid JWT must make exactly 1 upstream Supabase call');
+    assert.equal(profRes.headers['cache-control'], 'no-store', 'GET /api/profile must keep Cache-Control: no-store');
+    const profData = JSON.parse(profRes.body.toString('utf8'));
+    assert.equal(profData.id, OWNER_UUID);
+    assert.equal(profData.email, 'pilot@f1.cz');
+    assert.equal(profData.display_name, 'Karel');
+
+    // Invalid/expired JWT rejected by PostgREST -> 401 on /api/profile and 401/404 on /api/tracks/:id
+    const badProfRes = await rawHttpGet(`${base}/api/profile`, { Authorization: `Bearer ${INVALID_JWT}` });
+    assert.equal(badProfRes.status, 401, 'GET /api/profile must return 401 when PostgREST rejects expired JWT');
+    assert.equal(badProfRes.headers['cache-control'], 'no-store');
+
+    authCalls = 0; restCalls = 0;
+    const pubTrackRes = await rawHttpGet(`${base}/api/tracks/${PUBLIC_TRACK_ID}`, {
+      Authorization: `Bearer ${VALID_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(pubTrackRes.status, 200);
+    assert.equal(authCalls, 0, 'GET /api/tracks/:id with valid JWT must not call /auth/v1/user');
+    assert.equal(restCalls, 1, 'GET /api/tracks/:id with valid JWT must make exactly 1 upstream Supabase call');
+    assert.equal(pubTrackRes.headers['content-encoding'], 'br');
+    assert.equal(pubTrackRes.headers.vary, 'Accept-Encoding');
+    assert.equal(pubTrackRes.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+    assert.ok(pubTrackRes.headers.etag, 'GET /api/tracks/:id must emit ETag');
+    const pubTrackRaw = zlib.brotliDecompressSync(pubTrackRes.body);
+    assert.ok(pubTrackRaw.length > 3000, '360-point track JSON should be multi-KB raw');
+    assert.ok(pubTrackRes.body.length < pubTrackRaw.length * 0.35, `Expected >65% brotli compression on 360-point track (raw=${pubTrackRaw.length}, br=${pubTrackRes.body.length})`);
+
+    // 304 Not Modified on GET /api/tracks/:id
+    const pubTrack304 = await rawHttpGet(`${base}/api/tracks/${PUBLIC_TRACK_ID}`, {
+      Authorization: `Bearer ${VALID_JWT}`,
+      'Accept-Encoding': 'br',
+      'If-None-Match': pubTrackRes.headers.etag
+    });
+    assert.equal(pubTrack304.status, 304);
+    assert.equal(pubTrack304.body.length, 0);
+    assert.equal(pubTrack304.headers.vary, 'Accept-Encoding');
+
+    // Private track keeps Cache-Control: no-store
+    const privTrackRes = await rawHttpGet(`${base}/api/tracks/${PRIVATE_TRACK_ID}`, {
+      Authorization: `Bearer ${VALID_JWT}`,
+      'Accept-Encoding': 'gzip'
+    });
+    assert.equal(privTrackRes.status, 200);
+    assert.equal(privTrackRes.headers['content-encoding'], 'gzip');
+    assert.equal(privTrackRes.headers['cache-control'], 'no-store', 'Private track must keep Cache-Control: no-store');
+    assert.equal(JSON.parse(zlib.gunzipSync(privTrackRes.body).toString('utf8')).track.id, PRIVATE_TRACK_ID);
+
+    // Expired JWT on GET /api/tracks/:id returns 401 or 404
+    const badTrackRes = await rawHttpGet(`${base}/api/tracks/${PRIVATE_TRACK_ID}`, { Authorization: `Bearer ${INVALID_JWT}` });
+    assert.ok(badTrackRes.status === 401 || badTrackRes.status === 404, `Expected 401/404 for expired JWT on track detail, got ${badTrackRes.status}`);
+
+    // 3. Public track list cache + coalescing + mutation invalidation + compression/304 on GET /api/tracks
+    publicQueryCalls = 0;
+    const [g1, g2] = await Promise.all([
+      rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'br' }),
+      rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'br' })
+    ]);
+    assert.equal(g1.status, 200);
+    assert.equal(g2.status, 200);
+    assert.equal(publicQueryCalls, 1, 'Concurrent GET /api/tracks misses must coalesce into 1 public query');
+    assert.equal(g1.headers['content-encoding'], 'br');
+    assert.equal(g1.headers.vary, 'Accept-Encoding');
+    assert.equal(g1.headers['cache-control'], 'private, no-cache');
+    assert.ok(g1.headers.etag);
+    const galleryRaw = zlib.brotliDecompressSync(g1.body);
+    assert.ok(galleryRaw.length > 10000, '70-track gallery JSON should be >10KB raw');
+    assert.ok(g1.body.length < galleryRaw.length / 8, `Expected >8x brotli compression on 70-track gallery (raw=${galleryRaw.length}, br=${g1.body.length})`);
+
+    // Consecutive GET /api/tracks hits server cache (0 extra public queries) and returns 304 on matching ETag
+    const g3 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'br', 'If-None-Match': g1.headers.etag });
+    assert.equal(g3.status, 304);
+    assert.equal(g3.body.length, 0);
+    assert.equal(publicQueryCalls, 1, 'Two consecutive GET /api/tracks calls must trigger 1 public Supabase query');
+
+    // gzip negotiation on GET /api/tracks
+    const gGzip = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gGzip.status, 200);
+    assert.equal(gGzip.headers['content-encoding'], 'gzip');
+    assert.equal(JSON.parse(zlib.gunzipSync(gGzip.body).toString('utf8')).publicTracks.length, 70);
+    assert.equal(publicQueryCalls, 1);
+
+    // POST invalidates public cache
+    const postRes = await fetch(`${base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${VALID_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'New Track', map_size: 'standard', biome: 'europe', points: sampleTrack.center, is_public: true })
+    });
+    assert.equal(postRes.status, 201);
+    await rawHttpGet(`${base}/api/tracks`);
+    assert.equal(publicQueryCalls, 2, 'POST /api/tracks must immediately invalidate cached public list');
+
+    // PATCH invalidates public cache
+    const patchRes = await fetch(`${base}/api/tracks/${PUBLIC_TRACK_ID}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${VALID_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(patchRes.status, 200);
+    await rawHttpGet(`${base}/api/tracks`);
+    assert.equal(publicQueryCalls, 3, 'PATCH /api/tracks/:id must immediately invalidate cached public list');
+
+    // DELETE invalidates public cache
+    const delRes = await fetch(`${base}/api/tracks/${PUBLIC_TRACK_ID}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${VALID_JWT}` }
+    });
+    assert.equal(delRes.status, 200);
+    await rawHttpGet(`${base}/api/tracks`);
+    assert.equal(publicQueryCalls, 4, 'DELETE /api/tracks/:id must immediately invalidate cached public list');
+
+    // 4. Client-side reconciliation: POST, PATCH, DELETE update rendered lists with 0 follow-up GET /api/tracks, and rapid tab switches skip refetch
+    const tabMatch = INDEX_HTML.match(/function activateLobbyTab\(tabName, moveFocus = false\)\s*\{[\s\S]*?\n      \}/);
+    const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?saveFavBtn\.addEventListener\('click', async \(\) => \{[\s\S]*?\n      \}\);/);
+    assert.ok(tabMatch && cloudBlockMatch, 'Client lobby tab and cloud tracks blocks must exist');
+
+    const createEl = (tag, cls = '', text = '') => {
+      const el = {
+        tag, className: cls, textContent: text == null ? '' : String(text), value: '', checked: false,
+        type: '', disabled: false, hidden: false, style: {}, dataset: {}, attrs: {}, children: [], listeners: {},
+        classList: { toggle() {}, contains() { return false; } },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+        appendChild(ch) { ch.parent = this; this.children.push(ch); return ch; },
+        append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
+        replaceChildren(...nodes) { this.children = []; nodes.forEach((n) => this.appendChild(n)); },
+        contains() { return false; },
+        closest() { return null; },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (n) => {
+            for (const c of n.children) {
+              if (sel === '.track-row' && c.className.split(/\s+/).includes('track-row')) out.push(c);
+              if (sel === 'button[data-track-id]' && c.tag === 'button' && c.dataset.trackId) out.push(c);
+              walk(c);
+            }
+          };
+          walk(this);
+          return out;
+        },
+        focus() {}
+      };
+      return el;
+    };
+
+    const myListEl = createEl('ul', 'track-list');
+    const pubListEl = createEl('ul', 'track-list');
+    const saveBtn = createEl('button');
+    const nameInput = createEl('input');
+    const pubCheck = createEl('input');
+    const apiCalls = [];
+    const initialTrack = {
+      id: '88888888-8888-4888-8888-888888888881',
+      owner_id: OWNER_UUID,
+      owner_name: 'Karel',
+      name: 'Imola',
+      map_size: 'standard',
+      biome: 'europe',
+      length: 1400,
+      is_public: false
+    };
+    const createdTrack = {
+      id: '88888888-8888-4888-8888-888888888882',
+      owner_id: OWNER_UUID,
+      owner_name: 'Karel',
+      name: 'Silverstone',
+      map_size: 'standard',
+      biome: 'europe',
+      length: 1650,
+      is_public: true
+    };
+
+    const clientSandbox = {
+      appConfig: { authEnabled: true },
+      authUser: { id: OWNER_UUID, display_name: 'Karel' },
+      isHost: true,
+      trackData: { center: sampleTrack.center },
+      lobbyState: { biome: 'europe', mapSize: 'standard' },
+      lobbyError: createEl('div'),
+      lobbyTabButtons: [],
+      lobbyTabPanes: { race: createEl('div'), settings: createEl('div'), tracks: createEl('div') },
+      MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+      BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+      myTracksListEl: myListEl,
+      publicTracksListEl: pubListEl,
+      saveFavBtn: saveBtn,
+      favTrackNameEl: nameInput,
+      favTrackPublicEl: pubCheck,
+      playerNameInput: createEl('input'),
+      document: { activeElement: null },
+      Date,
+      Map,
+      Array,
+      Object,
+      Math,
+      String,
+      Boolean,
+      JSON,
+      encodeURIComponent,
+      mkEl: (t, c, txt) => createEl(t, c || '', txt),
+      showBannerError: () => {},
+      showLobbyInfo: () => {},
+      sendMsg: () => {},
+      isElementFocusable: () => false,
+      apiFetch: async (url, opts = {}) => {
+        const method = opts.method || 'GET';
+        apiCalls.push({ method, url });
+        if (url === '/api/tracks' && method === 'GET') {
+          return { myTracks: [initialTrack], publicTracks: [] };
+        }
+        if (url === '/api/tracks' && method === 'POST') {
+          return { track: createdTrack };
+        }
+        if (url === `/api/tracks/${initialTrack.id}` && method === 'PATCH') {
+          return { track: { ...initialTrack, is_public: true } };
+        }
+        if (url === `/api/tracks/${initialTrack.id}` && method === 'DELETE') {
+          return { ok: true };
+        }
+        return {};
+      }
+    };
+
+    vm.runInNewContext(
+      `${tabMatch[0]}\n${cloudBlockMatch[0]}\nthis.activateLobbyTab = activateLobbyTab;\nthis.fetchCloudTracks = fetchCloudTracks;`,
+      clientSandbox
+    );
+
+    // First tab open fetches once; immediate rapid tab switches do not refetch
+    clientSandbox.activateLobbyTab('tracks');
+    await new Promise((r) => setImmediate(r));
+    clientSandbox.activateLobbyTab('race');
+    clientSandbox.activateLobbyTab('tracks');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(apiCalls.filter((c) => c.method === 'GET' && c.url === '/api/tracks').length, 1, 'Rapid tab switches must not refetch GET /api/tracks');
+    assert.equal(myListEl.querySelectorAll('.track-row').length, 1);
+    assert.equal(pubListEl.querySelectorAll('.track-row').length, 0);
+
+    // POST reconciles locally without GET /api/tracks
+    nameInput.value = 'Silverstone';
+    pubCheck.checked = true;
+    await saveBtn.listeners.click[0]();
+    assert.equal(apiCalls.filter((c) => c.method === 'GET' && c.url === '/api/tracks').length, 1, 'POST must not trigger follow-up GET /api/tracks');
+    assert.equal(myListEl.querySelectorAll('.track-row').length, 2, 'POST must add created track to myTracks list');
+    assert.equal(pubListEl.querySelectorAll('.track-row').length, 1, 'Public POST must add created track to publicTracks list');
+
+    // PATCH toggles public locally without GET /api/tracks
+    const toggleBtn = myListEl.querySelectorAll('button[data-track-id]').find((b) => b.dataset.trackId === initialTrack.id && b.dataset.action === 'toggle-public');
+    assert.ok(toggleBtn, 'Toggle public button must exist');
+    await toggleBtn.listeners.click[0]();
+    assert.equal(apiCalls.filter((c) => c.method === 'GET' && c.url === '/api/tracks').length, 1, 'PATCH must not trigger follow-up GET /api/tracks');
+    assert.equal(pubListEl.querySelectorAll('.track-row').length, 2, 'PATCH to public must add track to publicTracks list');
+
+    // DELETE removes locally without GET /api/tracks
+    const deleteBtn = myListEl.querySelectorAll('button[data-track-id]').find((b) => b.dataset.trackId === initialTrack.id && b.dataset.action === 'delete');
+    assert.ok(deleteBtn, 'Delete button must exist');
+    await deleteBtn.listeners.click[0]();
+    assert.equal(apiCalls.filter((c) => c.method === 'GET' && c.url === '/api/tracks').length, 1, 'DELETE must not trigger follow-up GET /api/tracks');
+    assert.equal(myListEl.querySelectorAll('.track-row').length, 1, 'DELETE must remove track from myTracks list');
+    assert.equal(pubListEl.querySelectorAll('.track-row').length, 1, 'DELETE must remove track from publicTracks list');
+  } finally {
+    if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
+});
+
 
