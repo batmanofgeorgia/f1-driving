@@ -638,3 +638,163 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     }
   });
 });
+
+test.describe('Race screen interactive control keyboard guards & Spacebar gating', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function enterRace(page, baseUrl, wasdShortcutsEnabled) {
+    await page.addInitScript((enabled) => {
+      localStorage.setItem('f1DrivingWasdShortcutsV11', String(enabled));
+    }, wasdShortcutsEnabled);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.fill('#playerNameInput', 'KbTester');
+    await page.click('#joinBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    if (await page.locator('#startRaceBtn').isDisabled()) {
+      await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+    }
+    await expect(page.locator('#startRaceBtn')).toBeEnabled();
+    await page.click('#startRaceBtn');
+    await expect(page.locator('#raceScreen.active')).toBeVisible();
+    await expect(page.locator('#gasPedal')).toBeVisible();
+    await page.click('#raceMenuBtn');
+    await expect(page.locator('#hudExitBtn')).toBeVisible();
+  }
+
+  for (const wasdEnabled of [true, false]) {
+    test(`Space and Enter operate HUD controls & #gasPedal properly when wasdShortcutsEnabled=${wasdEnabled}`, async ({ page }) => {
+      const server = await startFreshServer();
+      try {
+        await enterRace(page, server.baseUrl, wasdEnabled);
+
+        const hudExitBtn = page.locator('#hudExitBtn');
+        const soundToggleBtn = page.locator('#soundToggleBtn');
+        const autoGasBtn = page.locator('#autoGasBtn');
+        const gasPedal = page.locator('#gasPedal');
+
+        // 1. Space on #hudExitBtn arms confirmation instead of activating #gasPedal
+        await hudExitBtn.focus();
+        await page.keyboard.press('Space');
+        await expect(hudExitBtn).toHaveText('Potvrdit?');
+        await expect(hudExitBtn).toHaveClass(/confirming/);
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+        await page.keyboard.press('Escape');
+        if (await hudExitBtn.isHidden()) {
+          await page.click('#raceMenuBtn');
+          await expect(hudExitBtn).toBeVisible();
+        }
+        await expect(hudExitBtn).toHaveText('Lobby');
+
+        // 2. Enter on #hudExitBtn also arms confirmation cleanly
+        await hudExitBtn.focus();
+        await page.keyboard.press('Enter');
+        await expect(hudExitBtn).toHaveText('Potvrdit?');
+        await page.keyboard.press('Escape');
+        if (await hudExitBtn.isHidden()) {
+          await page.click('#raceMenuBtn');
+          await expect(hudExitBtn).toBeVisible();
+        }
+        await expect(hudExitBtn).toHaveText('Lobby');
+
+        // 3. Space and Enter on #soundToggleBtn toggle aria-pressed without pressing #gasPedal
+        await soundToggleBtn.focus();
+        await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Space');
+        await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+        await page.keyboard.press('Enter');
+        await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
+
+        // 4. Space and Enter on #autoGasBtn toggle aria-pressed
+        await autoGasBtn.focus();
+        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await page.keyboard.press('Space');
+        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Enter');
+        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+
+        // 5. Space and Enter on focused #gasPedal activate throttle regardless of wasdShortcutsEnabled
+        await gasPedal.focus();
+        await page.keyboard.down('Space');
+        await expect(gasPedal).toHaveClass(/pressed/);
+        await expect(gasPedal).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.up('Space');
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+
+        await page.keyboard.down('Enter');
+        await expect(gasPedal).toHaveClass(/pressed/);
+        await page.keyboard.up('Enter');
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+
+        // 6. Global Space throttle on non-interactive race surface obeys wasdShortcutsEnabled
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        });
+        await page.keyboard.down('Space');
+        if (wasdEnabled) {
+          await expect(gasPedal).toHaveClass(/pressed/);
+          // Focus shift while holding Space must not leave throttle stuck on after release
+          await hudExitBtn.focus();
+          await page.keyboard.up('Space');
+          await expect(gasPedal).not.toHaveClass(/pressed/);
+        } else {
+          await expect(gasPedal).not.toHaveClass(/pressed/);
+          await page.keyboard.up('Space');
+
+          // Arrow keys must still drive the car when wasdShortcutsEnabled is false (even with focus on #hudExitBtn)
+          await hudExitBtn.focus();
+          await page.keyboard.down('ArrowUp');
+          await expect(gasPedal).toHaveClass(/pressed/);
+          await page.keyboard.up('ArrowUp');
+          await expect(gasPedal).not.toHaveClass(/pressed/);
+
+          const arrowResults = await page.evaluate(() => {
+            const hudBtn = document.getElementById('hudExitBtn');
+            hudBtn.focus();
+            const leftEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true, bubbles: true });
+            const rightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true });
+            hudBtn.dispatchEvent(leftEv);
+            hudBtn.dispatchEvent(rightEv);
+            hudBtn.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true, bubbles: true }));
+            hudBtn.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true }));
+            return { leftPrevented: leftEv.defaultPrevented, rightPrevented: rightEv.defaultPrevented };
+          });
+          expect(arrowResults.leftPrevented).toBe(true);
+          expect(arrowResults.rightPrevented).toBe(true);
+        }
+      } finally {
+        await server.close();
+      }
+    });
+  }
+});
