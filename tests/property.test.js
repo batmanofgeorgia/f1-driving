@@ -3426,8 +3426,9 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
-    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+    /function isInteractiveControl\(target\)/.test(INDEX_HTML) &&
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Window keyboard handler must guard all interactive controls (including #autoGasBtn and #soundToggleBtn) via isInteractiveControl()'
   );
 
   // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
@@ -3564,7 +3565,7 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     '#gasPedal::after desktop keyboard hint must be removed'
   );
 
-  // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
+  // 2. getDrivingAction gates W/A/D and Space when wasdShortcutsEnabled is false while keeping Arrows active
   const actionFnMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(actionFnMatch, 'getDrivingAction must exist');
   const sandbox = { wasdShortcutsEnabled: true };
@@ -3589,15 +3590,15 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     { code: 'KeyA', key: 'a' },
     { code: 'KeyA', key: 'A' },
     { code: 'KeyD', key: 'd' },
-    { code: 'KeyD', key: 'D' }
+    { code: 'KeyD', key: 'D' },
+    { code: 'Space', key: ' ' }
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), null, `With WASD disabled, ${ev.code}/${ev.key} must be ignored`);
   }
   for (const [ev, expected] of [
     [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
     [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
-    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
-    [{ code: 'Space', key: ' ' }, 'up']
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right']
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD disabled, ${ev.code} must remain active`);
   }
@@ -7047,8 +7048,8 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   );
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key guard must include hapticsToggleBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect button controls including hapticsToggleBtn'
   );
 
   // 2. All 7 race events and stop hooks are wired in index.html
@@ -7309,8 +7310,8 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -8985,9 +8986,9 @@ test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announce
   assert.ok(!INDEX_HTML.includes('clearConfirmTimer'), 'clearConfirmTimer must be removed');
   assert.ok(!INDEX_HTML.includes('hudExitTimer'), 'hudExitTimer must be removed');
 
-  // 2. Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
-  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
-  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
+  // 2. Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
+  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
+  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
 
   // 3. Forced-colors CSS covers confirmation states and #hudExitBtn focus-visible
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -9609,3 +9610,80 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     await app.close();
   }
 });
+
+// PROP-30 (a11y): Generalized interactive control guard (SC 2.1.1) and gated Spacebar throttle (SC 2.1.4)
+test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space gating, and keyup stuck-throttle clearance', () => {
+  const vm = require('node:vm');
+
+  const interactiveMatch = INDEX_HTML.match(/function isInteractiveControl\(target\)\s*\{[\s\S]*?\n      \}/);
+  const singleCharMatch = INDEX_HTML.match(/function isSingleCharacterDrivingKey\(e\)\s*\{[\s\S]*?\n      \}/);
+  const drivingActionMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(interactiveMatch, 'isInteractiveControl(target) must exist');
+  assert.ok(singleCharMatch, 'isSingleCharacterDrivingKey(e) must exist');
+  assert.ok(drivingActionMatch, 'getDrivingAction(e) must exist');
+
+  class FakeElement {
+    constructor(matched) { this._matched = matched; }
+    closest(selector) {
+      assert.ok(selector.includes('button'), 'selector must match button');
+      assert.ok(selector.includes('a[href]'), 'selector must match a[href]');
+      assert.ok(selector.includes('[role="button"]'), 'selector must match [role="button"]');
+      assert.ok(selector.includes('[contenteditable="true"]'), 'selector must match [contenteditable="true"]');
+      return this._matched ? this : null;
+    }
+  }
+
+  const sandbox = { Element: FakeElement, wasdShortcutsEnabled: true };
+  vm.runInNewContext(
+    `${interactiveMatch[0]}\n${singleCharMatch[0]}\n${drivingActionMatch[0]}\nthis.isInteractiveControl = isInteractiveControl; this.isSingleCharacterDrivingKey = isSingleCharacterDrivingKey; this.getDrivingAction = getDrivingAction;`,
+    sandbox
+  );
+
+  // 1. isInteractiveControl handles Element matches, nested spans, non-matching elements, and non-Element targets (Text/null/window)
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(true)), true, 'Interactive Element or nested child must return true');
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(false)), false, 'Non-interactive Element must return false');
+  assert.equal(sandbox.isInteractiveControl(null), false, 'null target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl(undefined), false, 'undefined target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl({ nodeType: 3, textContent: 'Lobby' }), false, 'Text node must return false without throwing');
+
+  // 2. isSingleCharacterDrivingKey matches Space, W, A, D (case-insensitive) and excludes Arrows/Enter/Escape
+  for (const ev of [
+    { code: 'Space', key: ' ' },
+    { code: 'KeyW', key: 'w' },
+    { code: 'KeyW', key: 'W' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'KeyA', key: 'A' },
+    { code: 'KeyD', key: 'd' },
+    { code: 'KeyD', key: 'D' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), true, `${ev.code}/${ev.key} must be classified as single-character driving key`);
+  }
+  for (const ev of [
+    { code: 'ArrowUp', key: 'ArrowUp' },
+    { code: 'ArrowLeft', key: 'ArrowLeft' },
+    { code: 'ArrowRight', key: 'ArrowRight' },
+    { code: 'Enter', key: 'Enter' },
+    { code: 'Escape', key: 'Escape' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), false, `${ev.code}/${ev.key} must not be classified as single-character driving key`);
+  }
+
+  // 3. Space is gated behind wasdShortcutsEnabled while arrows remain active
+  sandbox.wasdShortcutsEnabled = true;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), 'up');
+  sandbox.wasdShortcutsEnabled = false;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), null);
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowUp', key: 'ArrowUp' }), 'up');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowLeft', key: 'ArrowLeft' }), 'left');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowRight', key: 'ArrowRight' }), 'right');
+
+  // 4. keyup handler clears keysDown flags even when interactiveSingleChar skips preventDefault()
+  const keyupMatch = INDEX_HTML.match(/window\.addEventListener\('keyup',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(keyupMatch, 'window keyup listener must exist');
+  assert.ok(
+    keyupMatch[0].includes('interactiveSingleChar') &&
+    keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
+    'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
+  );
+});
+
