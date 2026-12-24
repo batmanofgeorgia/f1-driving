@@ -11,7 +11,7 @@ import urllib.request
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-VIEWPORTS = [(360, 640), (390, 844), (844, 390)]
+VIEWPORTS = [(360, 640), (390, 844), (667, 375), (844, 390)]
 RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (844, 390)]
 
 SAMPLE_RACERS = [
@@ -479,13 +479,28 @@ def verify_layout(screenshot_dir: str | None = None):
                         screen.scrollTop = 0;
                         const card = screen.querySelector('.card');
                         const title = card.querySelector('h1');
+                        const hero = card.querySelector('.hero-img');
+                        const nameInput = document.getElementById('playerNameInput');
+                        const joinBtn = document.getElementById('joinBtn');
                         const cRect = card.getBoundingClientRect();
                         const tRect = title.getBoundingClientRect();
+                        const hRect = hero.getBoundingClientRect();
+                        const iRect = nameInput.getBoundingClientRect();
+                        const bRect = joinBtn.getBoundingClientRect();
                         return {
                             scrollTop: screen.scrollTop,
                             cardTop: cRect.top,
                             cardBottom: cRect.bottom,
                             titleTop: tRect.top,
+                            heroWidth: hRect.width,
+                            heroHeight: hRect.height,
+                            inputTop: iRect.top,
+                            inputBottom: iRect.bottom,
+                            inputHeight: iRect.height,
+                            inputFontSize: parseFloat(getComputedStyle(nameInput).fontSize),
+                            btnTop: bRect.top,
+                            btnBottom: bRect.bottom,
+                            btnHeight: bRect.height,
                             vh: window.innerHeight,
                             scrollHeight: screen.scrollHeight,
                             clientHeight: screen.clientHeight,
@@ -497,6 +512,12 @@ def verify_layout(screenshot_dir: str | None = None):
                     )
                     assert join_metrics["titleTop"] >= 0, (
                         f"#joinScreen titleTop={join_metrics['titleTop']} < 0 at {vw}x{vh}"
+                    )
+                    assert join_metrics["inputFontSize"] >= 16.0, (
+                        f"#playerNameInput font-size={join_metrics['inputFontSize']} < 16px at {vw}x{vh}"
+                    )
+                    assert join_metrics["inputHeight"] >= 44.0, (
+                        f"#playerNameInput height={join_metrics['inputHeight']} < 44px at {vw}x{vh}"
                     )
                     if vw == 390 and vh == 844:
                         join_btn_metrics = page.evaluate("""() => {
@@ -512,11 +533,63 @@ def verify_layout(screenshot_dir: str | None = None):
                         assert join_btn_metrics["h"] >= 44 and join_btn_metrics["w"] >= 44
                         if screenshot_dir:
                             page.screenshot(path=os.path.join(screenshot_dir, "join-390x844.png"))
-                    if screenshot_dir and (vw, vh) == (844, 390):
-                        page.screenshot(path=os.path.join(screenshot_dir, "join-844x390.png"))
+                    if (vw, vh) in ((667, 375), (844, 390)):
+                        assert join_metrics["inputTop"] >= 0 and join_metrics["inputBottom"] <= join_metrics["vh"], (
+                            f"#playerNameInput not above the fold at {vw}x{vh}: "
+                            f"top={join_metrics['inputTop']:.1f}, bottom={join_metrics['inputBottom']:.1f}, vh={join_metrics['vh']}"
+                        )
+                        assert join_metrics["btnTop"] >= 0 and join_metrics["btnBottom"] <= join_metrics["vh"], (
+                            f"#joinBtn not above the fold at {vw}x{vh}: "
+                            f"top={join_metrics['btnTop']:.1f}, bottom={join_metrics['btnBottom']:.1f}, vh={join_metrics['vh']}"
+                        )
+                        assert join_metrics["heroHeight"] <= 111.0, (
+                            f".hero-img height={join_metrics['heroHeight']:.1f} > 110px cap at {vw}x{vh}"
+                        )
+                        if screenshot_dir:
+                            page.screenshot(path=os.path.join(screenshot_dir, f"join-{vw}x{vh}.png"))
+                        # Edge case: optional join banners/auth controls shown in landscape must scroll without clipping card top
+                        overflow_metrics = page.evaluate("""() => {
+                            const screen = document.getElementById('joinScreen');
+                            const card = screen.querySelector('.card');
+                            const title = card.querySelector('h1');
+                            const pill = document.getElementById('lobbyStatusPill');
+                            const err = document.getElementById('joinError');
+                            const auth = document.getElementById('authStatusRow');
+                            const googleBtn = document.getElementById('googleLoginBtn');
+                            pill.hidden = false;
+                            pill.textContent = 'Lobby otevřeno · 2/8 hráčů';
+                            err.style.display = 'block';
+                            err.textContent = 'Ukázková chybová zpráva';
+                            auth.style.display = 'flex';
+                            googleBtn.style.display = 'inline-flex';
+                            screen.scrollTop = 0;
+                            const cRect = card.getBoundingClientRect();
+                            const tRect = title.getBoundingClientRect();
+                            screen.scrollTop = screen.scrollHeight;
+                            const btnBottomAtEnd = document.getElementById('joinBtn').getBoundingClientRect().bottom;
+                            screen.scrollTop = 0;
+                            return {
+                                cardTop: cRect.top,
+                                titleTop: tRect.top,
+                                btnBottomAtEnd,
+                                vh: window.innerHeight,
+                            };
+                        }""")
+                        assert overflow_metrics["cardTop"] >= 0, (
+                            f"#joinScreen cardTop={overflow_metrics['cardTop']} < 0 with optional banners at {vw}x{vh}"
+                        )
+                        assert overflow_metrics["titleTop"] >= 0, (
+                            f"#joinScreen titleTop={overflow_metrics['titleTop']} < 0 with optional banners at {vw}x{vh}"
+                        )
+                        assert overflow_metrics["btnBottomAtEnd"] <= overflow_metrics["vh"] + 1, (
+                            f"#joinBtn unreachable after scrolling with optional banners at {vw}x{vh}: "
+                            f"{overflow_metrics['btnBottomAtEnd']} > {overflow_metrics['vh']}"
+                        )
                     print(
                         f"PASS joinScreen {vw}x{vh}: cardTop={join_metrics['cardTop']:.1f}, "
-                        f"titleTop={join_metrics['titleTop']:.1f}"
+                        f"titleTop={join_metrics['titleTop']:.1f}, "
+                        f"input={join_metrics['inputFontSize']:.0f}px/{join_metrics['inputHeight']:.1f}px, "
+                        f"joinBtnBottom={join_metrics['btnBottom']:.1f}/{join_metrics['vh']}"
                     )
 
                     # Check #finishScreen with 8 racers
@@ -578,6 +651,36 @@ def verify_layout(screenshot_dir: str | None = None):
                             f"PASS finishScreen(1) bottom-anchored 390x844: "
                             f"cy={short_fin['cy']:.1f}, bottom={short_fin['bottom']:.1f}"
                         )
+
+                    # Check #favTrackName text input sizing (>= 16px font-size, >= 44px height)
+                    fav_input_metrics = page.evaluate("""() => {
+                        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+                        const lobby = document.getElementById('lobbyScreen');
+                        lobby.classList.add('active');
+                        const tabTracks = document.getElementById('tabTracks');
+                        const cloudSection = document.getElementById('cloudTracksSection');
+                        tabTracks.hidden = false;
+                        tabTracks.classList.add('active');
+                        cloudSection.hidden = false;
+                        cloudSection.style.display = 'flex';
+                        const input = document.getElementById('favTrackName');
+                        const r = input.getBoundingClientRect();
+                        return {
+                            fontSize: parseFloat(getComputedStyle(input).fontSize),
+                            height: r.height,
+                            width: r.width,
+                        };
+                    }""")
+                    assert fav_input_metrics["fontSize"] >= 16.0, (
+                        f"#favTrackName font-size={fav_input_metrics['fontSize']} < 16px at {vw}x{vh}"
+                    )
+                    assert fav_input_metrics["height"] >= 44.0, (
+                        f"#favTrackName height={fav_input_metrics['height']} < 44px at {vw}x{vh}"
+                    )
+                    print(
+                        f"PASS #favTrackName {vw}x{vh}: fontSize={fav_input_metrics['fontSize']:.0f}px, "
+                        f"height={fav_input_metrics['height']:.1f}px"
+                    )
 
                     ctx.close()
 
