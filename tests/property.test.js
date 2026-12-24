@@ -2278,7 +2278,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 21, 'All 21 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 23, 'All 23 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -7188,7 +7188,7 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   assert.equal(hLight.getMode(), 'light', 'Re-enabling via checkbox must restore Jemné (light)');
   assert.equal(lightStore.getItem('f1DrivingHapticsV1'), 'light');
 
-  // 3b. prefersReducedMotion defaults motor to off with ZERO navigator.vibrate calls, while keeping static visual fallbacks enabled until explicit Vypnuto
+  // 3b. prefersReducedMotion defaults mode to off with strict off gating (ZERO vibrations and ZERO visual cues until explicit opt-in)
   const rmCalls = [];
   const rmStore = makeStore();
   const hRm = sandbox.createHapticsManager({
@@ -7199,26 +7199,26 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   });
   assert.equal(hRm.getMode(), 'off');
   assert.equal(hRm.isMotorEnabled(), false);
-  assert.equal(hRm.isVisualEnabled(), true, 'Reduced motion without explicit opt-out must keep static visual fallbacks enabled');
+  assert.equal(hRm.isVisualEnabled(), false, 'Reduced motion defaulting to off must strictly suppress visual pulses');
   const rmDisp = hRm.dispatch('explosion', { now: now + 100 });
-  assert.equal(rmDisp.fired, true);
+  assert.equal(rmDisp.fired, false);
+  assert.equal(rmDisp.reason, 'disabled');
   assert.equal(rmDisp.vibrated, false);
-  assert.equal(rmDisp.visual, true);
+  assert.equal(rmDisp.visual, false);
   assert.equal(hRm.trigger('collision', now + 200), false);
   hRm.stop();
   assert.equal(rmCalls.length, 0, 'prefers-reduced-motion with no override must emit zero navigator.vibrate calls');
 
-  // Explicit Vypnuto under reduced motion suppresses both vibration and visual cues
-  hRm.setMode('off', true);
-  assert.equal(hRm.isVisualEnabled(), false, 'Explicit Vypnuto must disable static visual fallbacks');
-  const rmOptOut = hRm.dispatch('finish', { now: now + 500 });
-  assert.equal(rmOptOut.fired, false);
-  assert.equal(rmOptOut.reason, 'disabled');
-
   // Explicit user override works even under reduced motion, and mid-session reduced motion stops active vibration
+  hRm.setMode('light', true);
+  assert.equal(hRm.isVisualEnabled(), true, 'Explicit light mode under reduced motion enables non-shaking visual cues');
+  const rmLightDisp = hRm.dispatch('finish', { now: now + 500 });
+  assert.equal(rmLightDisp.fired, true);
+  assert.equal(rmLightDisp.visual, true);
+
   hRm.setMode('full');
   assert.equal(hRm.trigger('explosion', now + 1500), true);
-  assert.equal(rmCalls.length, 1);
+  assert.equal(rmCalls.length, 2);
   hRm.onReducedMotionChange(true);
   assert.equal(rmCalls[rmCalls.length - 1], 0, 'Mid-session reduced motion activation must cancel active vibration');
 
@@ -7401,12 +7401,12 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?role="group" aria-labelledby="guestHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest three-state haptics segmented control must exist inside .guest-only in #tabRace'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host haptics checkbox must exist in #tabSettings'
+    /<div id="tabSettings"[\s\S]*?<div id="hapticsToggleHost">[\s\S]*?role="group" aria-labelledby="hostHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host three-state haptics segmented control must exist in #tabSettings'
   );
   assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
 
@@ -7566,12 +7566,19 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   drawCalls.length = 0;
   sandbox.prefersReducedMotion = true;
   sandbox.Haptics.onReducedMotionChange(true);
+  const rmOffRes = sandbox.triggerTactileFeedback('explosion', { now: 6500 });
+  assert.equal(rmOffRes.fired, false, 'Reduced motion default off must suppress visual pulses');
+  assert.equal(rmOffRes.visual, false);
+  // Explicit opt-in under reduced motion renders static strokeRect border
+  sandbox.Haptics.setMode('full', true);
   sandbox.triggerTactileFeedback('explosion', { now: 7000 });
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7050);
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7250);
   const strokeCalls = drawCalls.filter(c => c.kind === 'strokeRect');
-  assert.equal(strokeCalls.length, 2, 'prefersReducedMotion must render static strokeRect border');
+  assert.equal(strokeCalls.length, 2, 'prefersReducedMotion with explicit mode must render static strokeRect border');
   assert.equal(strokeCalls[0].alpha, strokeCalls[1].alpha, 'prefersReducedMotion rim border alpha must stay fixed (no oscillation)');
+  sandbox.prefersReducedMotion = false;
+  sandbox.Haptics.onReducedMotionChange(false);
 
   // 3d. Subtle micro-audio for kerb, slipstream & live finish only when soundOn=true and audioCtx is active
   sandbox.soundOn = true;
@@ -7639,6 +7646,49 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     nt += 1500;
   }
   assert.equal(vibrations.length + tones.length + noises.length, 0, 'Explicit Vypnuto must emit zero vibrations or micro-audio');
+
+  // 3f. iOS (no navigator.vibrate) light mode scales visual alpha/duration by 0.6, filters kerb/slipstream visuals, and scales audio gain by 0.55
+  const hIosLight = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  assert.equal(hIosLight.getLabel('full'), 'Plná', 'Unsupported device must use feminine Czech label Plná');
+  assert.equal(hIosLight.getLabel('light'), 'Jemná', 'Unsupported device must use feminine Czech label Jemná');
+  assert.equal(hIosLight.getLabel('off'), 'Vypnuto');
+
+  tones.length = 0;
+  noises.length = 0;
+  hIosLight.setMode('full', true);
+  hIosLight.dispatch('collision', { now: 30000 });
+  const fullAlpha = sandbox.tactileRimState.peakAlpha;
+  const fullDur = sandbox.tactileRimState.durationMs;
+  hIosLight.dispatch('kerb', { now: 31000 });
+  const fullKerbNoiseVol = noises[0].vol;
+  const fullKerbToneVol = tones[0].vol;
+
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.resetTactileFeedbackState();
+  hIosLight.setMode('light', true);
+  hIosLight.dispatch('collision', { now: 32000 });
+  const lightAlpha = sandbox.tactileRimState.peakAlpha;
+  const lightDur = sandbox.tactileRimState.durationMs;
+  assert.ok(Math.abs(lightAlpha - Number((fullAlpha * 0.6).toFixed(3))) < 1e-6, 'iOS light mode must scale visual peakAlpha by 0.6');
+  assert.equal(lightDur, Math.round(fullDur * 0.6), 'iOS light mode must scale visual durationMs by 0.6');
+
+  const lightKerb = hIosLight.dispatch('kerb', { now: 33000 });
+  const lightSlip = hIosLight.dispatch('slipstream', { now: 34000 });
+  assert.equal(lightKerb.visual, false, 'iOS light mode must skip low-priority kerb visual cues');
+  assert.equal(lightSlip.visual, false, 'iOS light mode must skip low-priority slipstream visual cues');
+  assert.equal(lightKerb.audio, true, 'iOS light mode still emits scaled kerb micro-audio when audio is active');
+  assert.ok(Math.abs(noises[0].vol - fullKerbNoiseVol * 0.55) < 1e-6, 'iOS light mode must scale kerb noise gain by 0.55');
+  assert.ok(Math.abs(tones[0].vol - fullKerbToneVol * 0.55) < 1e-6, 'iOS light mode must scale kerb tone gain by 0.55');
 });
 
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
