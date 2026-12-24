@@ -3426,8 +3426,9 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
-    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+    /function isInteractiveControl\(target\)/.test(INDEX_HTML) &&
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Window keyboard handler must guard all interactive controls (including #autoGasBtn and #soundToggleBtn) via isInteractiveControl()'
   );
 
   // 5b. Base and portrait mobile (<=440px) HUD grid reflow clears #leaderboard with zero horizontal overlap
@@ -3555,7 +3556,7 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     '#gasPedal::after desktop keyboard hint must be removed'
   );
 
-  // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
+  // 2. getDrivingAction gates W/A/D and Space when wasdShortcutsEnabled is false while keeping Arrows active
   const actionFnMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(actionFnMatch, 'getDrivingAction must exist');
   const sandbox = { wasdShortcutsEnabled: true };
@@ -3580,15 +3581,15 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     { code: 'KeyA', key: 'a' },
     { code: 'KeyA', key: 'A' },
     { code: 'KeyD', key: 'd' },
-    { code: 'KeyD', key: 'D' }
+    { code: 'KeyD', key: 'D' },
+    { code: 'Space', key: ' ' }
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), null, `With WASD disabled, ${ev.code}/${ev.key} must be ignored`);
   }
   for (const [ev, expected] of [
     [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
     [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
-    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
-    [{ code: 'Space', key: ' ' }, 'up']
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right']
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD disabled, ${ev.code} must remain active`);
   }
@@ -4667,13 +4668,13 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records origin and repositions wheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record steeringOriginY');
-  assert.ok(pdBody.includes('positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel');
+  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
+  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4731,6 +4732,32 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   assert.ok(
     resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
     'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  assert.ok(
+    INDEX_HTML.includes('function getActiveViewportSize()') && INDEX_HTML.includes('window.visualViewport'),
+    'Floating wheel clamping must prefer window.visualViewport with innerWidth/innerHeight fallback'
+  );
+  assert.ok(
+    posFnMatch[0].includes('getActiveViewportSize()') && posFnMatch[0].includes('return { x:'),
+    'positionFloatingWheel must clamp against active viewport size and return clamped center coordinates'
+  );
+  assert.ok(
+    clearFnMatch[0].includes('gasPedal.releasePointerCapture') &&
+      clearFnMatch[0].indexOf('gasPedal.releasePointerCapture') < clearFnMatch[0].indexOf('gasPointerIds.clear()'),
+    'clearDrivingInputs must release active #gasPedal pointer captures before clearing gasPointerIds'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete[\s\S]*?gasPointerIds\.clear[\s\S]*?updateGasVisual\(\)/.test(INDEX_HTML),
+    '#gasPedal lostpointercapture must clean up gasPointerIds and call updateGasVisual()'
+  );
+  assert.ok(
+    resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
+      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
+    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
@@ -7038,8 +7065,8 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   );
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key guard must include hapticsToggleBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect button controls including hapticsToggleBtn'
   );
 
   // 2. All 7 race events and stop hooks are wired in index.html
@@ -7300,8 +7327,8 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -8976,9 +9003,9 @@ test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announce
   assert.ok(!INDEX_HTML.includes('clearConfirmTimer'), 'clearConfirmTimer must be removed');
   assert.ok(!INDEX_HTML.includes('hudExitTimer'), 'hudExitTimer must be removed');
 
-  // 2. Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
-  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
-  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
+  // 2. Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
+  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
+  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
 
   // 3. Forced-colors CSS covers confirmation states and #hudExitBtn focus-visible
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -9645,5 +9672,200 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
   const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
   assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
   assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+});
+
+// PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
+test('PROP-30 [a11y]: #playerNameInput uses autocomplete="nickname" and showBannerError links aria-invalid, aria-describedby, focus, scroll, and input cleanup', () => {
+  const vm = require('vm');
+
+  // 1. #playerNameInput declares autocomplete="nickname" and no autocomplete="off" (WCAG 2.2 SC 1.3.5 / H98 / F107)
+  const inputMatch = INDEX_HTML.match(/<input\b[^>]*id="playerNameInput"[^>]*>/);
+  assert.ok(inputMatch, '#playerNameInput markup must exist');
+  assert.ok(/\bautocomplete="nickname"/.test(inputMatch[0]), '#playerNameInput must declare autocomplete="nickname"');
+  assert.ok(!/\bautocomplete="off"/.test(inputMatch[0]), '#playerNameInput must not declare autocomplete="off"');
+
+  // 2. #saveFavBtn passes { field: favTrackNameEl, focus: true } for empty #favTrackName
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!name\)\s*return\s+showBannerError\(lobbyError,\s*'Zadej název tratě\.',\s*\{\s*field:\s*favTrackNameEl,\s*focus:\s*true\s*\}\);/,
+    '#saveFavBtn must link #favTrackName and focus it via showBannerError on empty submission'
+  );
+
+  // 3. Extract showBannerError helper block and verify behavior in a VM sandbox
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist in index.html');
+
+  const announced = [];
+  const sandbox = {
+    prefersReducedMotion: false,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError, attachDescribedBy, detachDescribedBy };`,
+    sandbox
+  );
+  const { showBannerError } = sandbox.__exports;
+
+  function makeBanner(id) {
+    const scrolls = [];
+    return {
+      id,
+      textContent: '',
+      style: { display: 'none' },
+      scrolls,
+      scrollIntoView(opts) { scrolls.push(opts); }
+    };
+  }
+  function makeField(initialDescribedBy) {
+    const attrs = new Map();
+    if (initialDescribedBy) attrs.set('aria-describedby', initialDescribedBy);
+    const listeners = new Map();
+    const focuses = [];
+    return {
+      attrs,
+      focuses,
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.has(type)) listeners.get(type).delete(fn);
+      },
+      dispatch(type) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn();
+      },
+      listenerCount(type) { return (listeners.get(type) || new Set()).size; },
+      focus(opts) { focuses.push(opts || {}); }
+    };
+  }
+
+  const lobbyError = makeBanner('lobbyError');
+  const favField = makeField('existingHint');
+
+  // 3a. Field error sets aria-invalid, appends banner id to aria-describedby, focuses field, scrolls smoothly, and announces
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: favField, focus: true });
+  assert.equal(lobbyError.textContent, 'Zadej název tratě.');
+  assert.equal(lobbyError.style.display, 'block');
+  assert.equal(favField.getAttribute('aria-invalid'), 'true');
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint lobbyError');
+  assert.equal(favField.focuses.length, 1);
+  assert.equal(favField.focuses[0].preventScroll, true);
+  assert.deepEqual({ ...lobbyError.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+  assert.equal(announced.length, 1);
+  assert.equal(announced[0].msg, 'Zadej název tratě.');
+  assert.equal(announced[0].level, 'assertive');
+
+  // 3b. Editing the invalid input clears aria-invalid, detaches lobbyError while preserving existingHint, removes listener, and hides banner
+  favField.dispatch('input');
+  assert.equal(favField.getAttribute('aria-invalid'), null);
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint');
+  assert.equal(favField.listenerCount('input'), 0);
+  assert.equal(lobbyError.style.display, 'none');
+  assert.equal(lobbyError.textContent, '');
+
+  // 3c. Reduced motion uses instant ('auto') scroll; clearing via showBannerError(el, '') removes aria-describedby completely when no other tokens exist
+  sandbox.prefersReducedMotion = true;
+  const plainField = makeField(null);
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: plainField, focus: true });
+  assert.equal(plainField.getAttribute('aria-invalid'), 'true');
+  assert.equal(plainField.getAttribute('aria-describedby'), 'lobbyError');
+  assert.deepEqual({ ...lobbyError.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  showBannerError(lobbyError, '');
+  assert.equal(plainField.getAttribute('aria-invalid'), null);
+  assert.equal(plainField.getAttribute('aria-describedby'), null);
+  assert.equal(plainField.listenerCount('input'), 0);
+
+  // 3d. Non-field errors on #joinError and #drawError announce and scroll into view
+  const joinError = makeBanner('joinError');
+  const drawError = makeBanner('drawError');
+  showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+  showBannerError(drawError, 'Nejprve nakresli platnou trať.');
+  assert.equal(joinError.style.display, 'block');
+  assert.equal(drawError.style.display, 'block');
+  assert.deepEqual({ ...joinError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+  assert.deepEqual({ ...drawError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
+// PROP-30 (a11y): Generalized interactive control guard (SC 2.1.1) and gated Spacebar throttle (SC 2.1.4)
+test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space gating, and keyup stuck-throttle clearance', () => {
+  const vm = require('node:vm');
+
+  const interactiveMatch = INDEX_HTML.match(/function isInteractiveControl\(target\)\s*\{[\s\S]*?\n      \}/);
+  const singleCharMatch = INDEX_HTML.match(/function isSingleCharacterDrivingKey\(e\)\s*\{[\s\S]*?\n      \}/);
+  const drivingActionMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(interactiveMatch, 'isInteractiveControl(target) must exist');
+  assert.ok(singleCharMatch, 'isSingleCharacterDrivingKey(e) must exist');
+  assert.ok(drivingActionMatch, 'getDrivingAction(e) must exist');
+
+  class FakeElement {
+    constructor(matched) { this._matched = matched; }
+    closest(selector) {
+      assert.ok(selector.includes('button'), 'selector must match button');
+      assert.ok(selector.includes('a[href]'), 'selector must match a[href]');
+      assert.ok(selector.includes('[role="button"]'), 'selector must match [role="button"]');
+      assert.ok(selector.includes('[contenteditable="true"]'), 'selector must match [contenteditable="true"]');
+      return this._matched ? this : null;
+    }
+  }
+
+  const sandbox = { Element: FakeElement, wasdShortcutsEnabled: true };
+  vm.runInNewContext(
+    `${interactiveMatch[0]}\n${singleCharMatch[0]}\n${drivingActionMatch[0]}\nthis.isInteractiveControl = isInteractiveControl; this.isSingleCharacterDrivingKey = isSingleCharacterDrivingKey; this.getDrivingAction = getDrivingAction;`,
+    sandbox
+  );
+
+  // 1. isInteractiveControl handles Element matches, nested spans, non-matching elements, and non-Element targets (Text/null/window)
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(true)), true, 'Interactive Element or nested child must return true');
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(false)), false, 'Non-interactive Element must return false');
+  assert.equal(sandbox.isInteractiveControl(null), false, 'null target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl(undefined), false, 'undefined target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl({ nodeType: 3, textContent: 'Lobby' }), false, 'Text node must return false without throwing');
+
+  // 2. isSingleCharacterDrivingKey matches Space, W, A, D (case-insensitive) and excludes Arrows/Enter/Escape
+  for (const ev of [
+    { code: 'Space', key: ' ' },
+    { code: 'KeyW', key: 'w' },
+    { code: 'KeyW', key: 'W' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'KeyA', key: 'A' },
+    { code: 'KeyD', key: 'd' },
+    { code: 'KeyD', key: 'D' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), true, `${ev.code}/${ev.key} must be classified as single-character driving key`);
+  }
+  for (const ev of [
+    { code: 'ArrowUp', key: 'ArrowUp' },
+    { code: 'ArrowLeft', key: 'ArrowLeft' },
+    { code: 'ArrowRight', key: 'ArrowRight' },
+    { code: 'Enter', key: 'Enter' },
+    { code: 'Escape', key: 'Escape' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), false, `${ev.code}/${ev.key} must not be classified as single-character driving key`);
+  }
+
+  // 3. Space is gated behind wasdShortcutsEnabled while arrows remain active
+  sandbox.wasdShortcutsEnabled = true;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), 'up');
+  sandbox.wasdShortcutsEnabled = false;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), null);
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowUp', key: 'ArrowUp' }), 'up');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowLeft', key: 'ArrowLeft' }), 'left');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowRight', key: 'ArrowRight' }), 'right');
+
+  // 4. keyup handler clears keysDown flags even when interactiveSingleChar skips preventDefault()
+  const keyupMatch = INDEX_HTML.match(/window\.addEventListener\('keyup',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(keyupMatch, 'window keyup listener must exist');
+  assert.ok(
+    keyupMatch[0].includes('interactiveSingleChar') &&
+    keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
+    'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
+  );
 });
 
