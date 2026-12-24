@@ -3427,34 +3427,26 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
-    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+    /function isInteractiveControl\(target\)/.test(INDEX_HTML) &&
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Window keyboard handler must guard all interactive controls (including #autoGasBtn and #soundToggleBtn) via isInteractiveControl()'
   );
 
-  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
-  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
-  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
-  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
-  assert.ok(
-    baseHudRight >= baseLbRight + baseLbWidth + 8,
-    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
-  );
+  // 5b. Base and portrait mobile (<=440px) HUD grid reflow clears #leaderboard with zero horizontal overlap
+  const raceScreenRule = styleBlock.match(/(?:^|\n)\s*#raceScreen\s*\{[^}]*\}/)[0];
+  const hudGridRule = styleBlock.match(/(?:^|\n)\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--hud-right-col\)/.test(hudGridRule), '.race-hud-grid must place .hud-top in minmax(0, 1fr) and right stack in var(--hud-right-col)');
+  assert.ok(/gap:\s*var\(--hud-gap\)/.test(hudGridRule), '.race-hud-grid must separate columns with var(--hud-gap)');
+  const baseHudGap = Number(raceScreenRule.match(/--hud-gap:\s*(\d+)px/)[1]);
+  assert.ok(baseHudGap >= 8, `Base --hud-gap (${baseHudGap}px) must leave at least 8px gap beside #leaderboard`);
   const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
   const portraitBlock = portraitMediaMatch[1];
   assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
-  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
-  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
-  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
-  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
-  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
-  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
-  assert.ok(
-    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
-    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
-  );
+  const portraitRaceRule = portraitBlock.match(/#raceScreen\s*\{[^}]*\}/);
+  assert.ok(portraitRaceRule, 'Portrait <=440px query must update #raceScreen grid tokens');
+  assert.ok(/--hud-right-col:\s*124px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must set --hud-right-col: 124px');
+  assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only" id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -3565,7 +3557,7 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     '#gasPedal::after desktop keyboard hint must be removed'
   );
 
-  // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
+  // 2. getDrivingAction gates W/A/D and Space when wasdShortcutsEnabled is false while keeping Arrows active
   const actionFnMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(actionFnMatch, 'getDrivingAction must exist');
   const sandbox = { wasdShortcutsEnabled: true };
@@ -3590,15 +3582,15 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     { code: 'KeyA', key: 'a' },
     { code: 'KeyA', key: 'A' },
     { code: 'KeyD', key: 'd' },
-    { code: 'KeyD', key: 'D' }
+    { code: 'KeyD', key: 'D' },
+    { code: 'Space', key: ' ' }
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), null, `With WASD disabled, ${ev.code}/${ev.key} must be ignored`);
   }
   for (const [ev, expected] of [
     [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
     [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
-    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
-    [{ code: 'Space', key: ' ' }, 'up']
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right']
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD disabled, ${ev.code} must remain active`);
   }
@@ -4585,8 +4577,11 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(screenRule), '.screen must declare height: 100dvh with 100% fallback');
   assert.ok(/overscroll-behavior-y\s*:\s*contain\b/.test(screenRule), '.screen must declare overscroll-behavior-y: contain');
 
+  const raceHudGridRule = styleBlock.match(/\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
+
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/height\s*:\s*68vh\s*;[\s\S]*height\s*:\s*68dvh\b/.test(steeringZoneRule), '#steeringZone must declare height: 68dvh with 68vh fallback');
+  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -4613,19 +4608,15 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/--gas-right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), '--gas-right must include env(safe-area-inset-right, 0px)');
   assert.ok(/--gas-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(rootRule), '--gas-bottom must include env(safe-area-inset-bottom, 0px)');
 
-  // 6. Safe-area inset offsets on fixed HUD overlays
-  const hudTopRule = styleBlock.match(/\.hud-top\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(hudTopRule), '.hud-top must offset top with safe-area-inset-top');
-  assert.ok(/left\s*:[^;]*env\(safe-area-inset-left,\s*0px\)/.test(hudTopRule), '.hud-top must offset left with safe-area-inset-left');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(hudTopRule), '.hud-top must offset right with safe-area-inset-right');
-
-  const minimapRule = styleBlock.match(/#minimapCanvas\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset right with safe-area-inset-right');
-
-  const lbRule = styleBlock.match(/#leaderboard\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(lbRule), '#leaderboard must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(lbRule), '#leaderboard must offset right with safe-area-inset-right');
+  // 6. Safe-area inset offsets on race HUD grid shell
+  const raceScreenRule = styleBlock.match(/#raceScreen\s*\{[^}]*\}/)[0];
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    assert.ok(raceScreenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `#raceScreen HUD padding tokens must include env(safe-area-inset-${edge}, 0px)`);
+  }
+  assert.ok(
+    /padding\s*:\s*var\(--hud-pad-top\)\s+var\(--hud-pad-right\)\s+var\(--hud-pad-bottom\)\s+var\(--hud-pad-left\)/.test(raceHudGridRule),
+    '.race-hud-grid must apply safe-area padding tokens'
+  );
 
   // 7. Safe-area padding on screens and action bars
   for (const edge of ['top', 'right', 'bottom', 'left']) {
@@ -4678,13 +4669,13 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records origin and repositions wheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record steeringOriginY');
-  assert.ok(pdBody.includes('positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel');
+  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
+  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4742,6 +4733,32 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   assert.ok(
     resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
     'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+  );
+  assert.ok(
+    INDEX_HTML.includes('function getActiveViewportSize()') && INDEX_HTML.includes('window.visualViewport'),
+    'Floating wheel clamping must prefer window.visualViewport with innerWidth/innerHeight fallback'
+  );
+  assert.ok(
+    posFnMatch[0].includes('getActiveViewportSize()') && posFnMatch[0].includes('return { x:'),
+    'positionFloatingWheel must clamp against active viewport size and return clamped center coordinates'
+  );
+  assert.ok(
+    clearFnMatch[0].includes('gasPedal.releasePointerCapture') &&
+      clearFnMatch[0].indexOf('gasPedal.releasePointerCapture') < clearFnMatch[0].indexOf('gasPointerIds.clear()'),
+    'clearDrivingInputs must release active #gasPedal pointer captures before clearing gasPointerIds'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete[\s\S]*?gasPointerIds\.clear[\s\S]*?updateGasVisual\(\)/.test(INDEX_HTML),
+    '#gasPedal lostpointercapture must clean up gasPointerIds and call updateGasVisual()'
+  );
+  assert.ok(
+    resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
+      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
+    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
@@ -5553,9 +5570,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -7048,8 +7066,8 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   );
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key guard must include hapticsToggleBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect button controls including hapticsToggleBtn'
   );
 
   // 2. All 7 race events and stop hooks are wired in index.html
@@ -7310,8 +7328,8 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -8986,9 +9004,9 @@ test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announce
   assert.ok(!INDEX_HTML.includes('clearConfirmTimer'), 'clearConfirmTimer must be removed');
   assert.ok(!INDEX_HTML.includes('hudExitTimer'), 'hudExitTimer must be removed');
 
-  // 2. Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
-  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
-  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
+  // 2. Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
+  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
+  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
 
   // 3. Forced-colors CSS covers confirmation states and #hudExitBtn focus-visible
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -9247,9 +9265,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -9734,3 +9753,334 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   assert.equal(raceClasses.has('one-thumb-active'), false);
   assert.equal(wheelClasses.has('throttle-active'), false);
 });
+
+// PROP-30 (mobile landscape ergonomics): Sticky #finishScreen dock, 2-column 44px #drawScreen side rail, and coarse-pointer #drawKeyboardBar hiding
+test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor side rail, and coarse-pointer keyboard bar rule', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+
+  // 1. #finishScreen pins .portrait-bottom-action with position: sticky and safe-area-inset-bottom
+  const finishDockRule = landscapeBlock.match(/#finishScreen\s+\.portrait-bottom-action\s*\{[^}]*\}/);
+  assert.ok(finishDockRule, 'Landscape media query must style #finishScreen .portrait-bottom-action');
+  assert.ok(/position:\s*sticky/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must use position: sticky');
+  assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
+  assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
+
+  // 2. #drawScreen uses two-column .draw-workspace grid and 2-column sub-grids in .draw-side-rail
+  assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
+
+  // 3. All editor buttons restore 44px (--touch-min) touch targets in landscape
+  for (const [label, pattern] of [
+    ['.preset-track-btn', /\.preset-track-btn\s*\{[^}]*\}/],
+    ['.draw-zoom-btn', /\.draw-zoom-btn\s*\{[^}]*\}/],
+    ['.draw-controls .btn', /\.draw-controls\s+\.btn\s*\{[^}]*\}/]
+  ]) {
+    const m = landscapeBlock.match(pattern);
+    assert.ok(m, `Landscape query must declare ${label}`);
+    assert.ok(/min-height:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-height: var(--touch-min)`);
+    assert.ok(/min-width:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-width: var(--touch-min)`);
+  }
+
+  // 4. Coarse-pointer landscape media query hides #drawKeyboardBar unless #drawCanvas has :focus-visible
+  const coarseLandscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseLandscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse)');
+  assert.ok(/#drawKeyboardBar\s*\{\s*display:\s*none;\s*\}/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must hide #drawKeyboardBar');
+  assert.ok(/:has\(#drawCanvas:focus-visible\)\s*#drawKeyboardBar/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must restore #drawKeyboardBar on #drawCanvas:focus-visible');
+
+  // 5. Structural wrappers exist in #drawScreen markup
+  assert.ok(INDEX_HTML.includes('<div class="draw-workspace">'), '#drawScreen must include .draw-workspace');
+  assert.ok(INDEX_HTML.includes('<div class="draw-main">'), '#drawScreen must include .draw-main');
+  assert.ok(INDEX_HTML.includes('<div class="draw-side-rail">'), '#drawScreen must include .draw-side-rail');
+});
+
+// PROP-30 (mobile lobby): Unpinned invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
+test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. .invite-row and #inviteStatus live inline inside #tabRace directly below #playersList, not inside .lobby-bottom-dock
+  const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
+  assert.ok(tabRaceMatch, '#tabRace must exist');
+  assert.ok(
+    /<ul id="playersList" class="players-list" role="list"><\/ul>\s*<\/div>\s*<div class="invite-row">[\s\S]*?<div id="inviteStatus"/.test(tabRaceMatch[0]),
+    '.invite-row and #inviteStatus must sit inline inside #tabRace directly below #playersList'
+  );
+  const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
+  assert.ok(dockMatch, '.lobby-bottom-dock must exist');
+  assert.ok(!dockMatch[1].includes('invite-row') && !dockMatch[1].includes('inviteStatus'), '.lobby-bottom-dock must not contain .invite-row or #inviteStatus');
+  assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
+
+  // 2. Guest .lobby-bottom-dock is hidden and guest scroll-padding-bottom is reduced
+  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden with display: none');
+  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
+
+  // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
+  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
+  assert.ok(/lobby:\s*\(\)\s*=>\s*screens\.lobby\.querySelector\('h1'\)/.test(INDEX_HTML), 'SCREEN_FOCUS_TARGETS.lobby must target #lobbyScreen h1');
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('screens.lobby.scrollTop = 0;'), 'showScreen must reset screens.lobby.scrollTop = 0 on lobby entry');
+  assert.ok(showScreenMatch[0].includes('target.focus({ preventScroll: true })'), 'showScreen must call target.focus({ preventScroll: true })');
+
+  // 4. Guest personal preferences are collapsed inside <details class="settings-details guest-only"> and synced by updatePersonalPrefsSummary
+  const guestDetailsMatch = tabRaceMatch[0].match(/<details\s+id="guestPersonalPrefsDetails"\s+class="settings-details guest-only">[\s\S]*?<\/details>/);
+  assert.ok(guestDetailsMatch, '#tabRace must wrap guest personal preferences inside <details id="guestPersonalPrefsDetails" class="settings-details guest-only">');
+  assert.ok(!/<details\s+id="guestPersonalPrefsDetails"[^>]*\bopen\b/.test(guestDetailsMatch[0]), 'Guest personal preferences <details> must start collapsed');
+  for (const id of ['guestPersonalPrefsSummary', 'guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
+    assert.ok(guestDetailsMatch[0].includes(`id="${id}"`), `Guest <details> must include #${id}`);
+  }
+  const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
+
+  // 5. Narrow viewport (<400px) switches .players-list to 1 column
+  assert.ok(/@media\s*\(max-width:\s*399px\)\s*\{[^}]*\.players-list\s*\{[^}]*grid-template-columns:\s*1fr/.test(styleBlock), '@media (max-width: 399px) must switch .players-list to 1fr');
+
+  // 6. Track section heading avoids nested parentheses
+  assert.ok(INDEX_HTML.includes('<h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>'), 'Track heading must use middle dot separator instead of outer parentheses');
+  assert.ok(INDEX_HTML.includes('`připravena, ${Math.round(trackData.length)} m`'), 'trackStatusLabel must format track length without nested parentheses');
+});
+
+// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell eliminates collisions across portrait and compact landscape
+test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center band, and lower #steeringZone with safe-area tokens', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const raceHtmlMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
+  assert.ok(raceHtmlMatch, '#raceScreen markup must exist');
+  const raceHtml = raceHtmlMatch[0];
+
+  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), .hud-center-band (#startLights + #countdownBanner), and #steeringZone
+  const gridMatch = raceHtml.match(/<div class="race-hud-grid">[\s\S]*?<\/div>\s*\n\s*<svg id="steeringWheel"/);
+  assert.ok(gridMatch, '#raceScreen must wrap HUD regions inside .race-hud-grid');
+  const gridHtml = gridMatch[0];
+  for (const snippet of [
+    'class="hud-top"',
+    'class="hud-right-stack"',
+    'id="minimapCanvas"',
+    'id="leaderboard"',
+    'class="hud-center-band"',
+    'id="startLights"',
+    'id="countdownBanner"',
+    'id="steeringZone"'
+  ]) {
+    assert.ok(gridHtml.includes(snippet), `.race-hud-grid must contain ${snippet}`);
+  }
+
+  // 2. CSS: .race-hud-grid is a fixed pointer-events: none CSS Grid with shared custom properties on #raceScreen
+  const gridRule = styleBlock.match(/\n\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/position:\s*fixed/.test(gridRule), '.race-hud-grid must be position: fixed');
+  assert.ok(/display:\s*grid/.test(gridRule), '.race-hud-grid must use display: grid');
+  assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
+  assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
+
+  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
+  const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
+  const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
+  assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
+  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+
+  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
+  assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+});
+
+// PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
+test('PROP-30 [a11y]: #playerNameInput uses autocomplete="nickname" and showBannerError links aria-invalid, aria-describedby, focus, scroll, and input cleanup', () => {
+  const vm = require('vm');
+
+  // 1. #playerNameInput declares autocomplete="nickname" and no autocomplete="off" (WCAG 2.2 SC 1.3.5 / H98 / F107)
+  const inputMatch = INDEX_HTML.match(/<input\b[^>]*id="playerNameInput"[^>]*>/);
+  assert.ok(inputMatch, '#playerNameInput markup must exist');
+  assert.ok(/\bautocomplete="nickname"/.test(inputMatch[0]), '#playerNameInput must declare autocomplete="nickname"');
+  assert.ok(!/\bautocomplete="off"/.test(inputMatch[0]), '#playerNameInput must not declare autocomplete="off"');
+
+  // 2. #saveFavBtn passes { field: favTrackNameEl, focus: true } for empty #favTrackName
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!name\)\s*return\s+showBannerError\(lobbyError,\s*'Zadej název tratě\.',\s*\{\s*field:\s*favTrackNameEl,\s*focus:\s*true\s*\}\);/,
+    '#saveFavBtn must link #favTrackName and focus it via showBannerError on empty submission'
+  );
+
+  // 3. Extract showBannerError helper block and verify behavior in a VM sandbox
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist in index.html');
+
+  const announced = [];
+  const sandbox = {
+    prefersReducedMotion: false,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError, attachDescribedBy, detachDescribedBy };`,
+    sandbox
+  );
+  const { showBannerError } = sandbox.__exports;
+
+  function makeBanner(id) {
+    const scrolls = [];
+    return {
+      id,
+      textContent: '',
+      style: { display: 'none' },
+      scrolls,
+      scrollIntoView(opts) { scrolls.push(opts); }
+    };
+  }
+  function makeField(initialDescribedBy) {
+    const attrs = new Map();
+    if (initialDescribedBy) attrs.set('aria-describedby', initialDescribedBy);
+    const listeners = new Map();
+    const focuses = [];
+    return {
+      attrs,
+      focuses,
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.has(type)) listeners.get(type).delete(fn);
+      },
+      dispatch(type) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn();
+      },
+      listenerCount(type) { return (listeners.get(type) || new Set()).size; },
+      focus(opts) { focuses.push(opts || {}); }
+    };
+  }
+
+  const lobbyError = makeBanner('lobbyError');
+  const favField = makeField('existingHint');
+
+  // 3a. Field error sets aria-invalid, appends banner id to aria-describedby, focuses field, scrolls smoothly, and announces
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: favField, focus: true });
+  assert.equal(lobbyError.textContent, 'Zadej název tratě.');
+  assert.equal(lobbyError.style.display, 'block');
+  assert.equal(favField.getAttribute('aria-invalid'), 'true');
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint lobbyError');
+  assert.equal(favField.focuses.length, 1);
+  assert.equal(favField.focuses[0].preventScroll, true);
+  assert.deepEqual({ ...lobbyError.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+  assert.equal(announced.length, 1);
+  assert.equal(announced[0].msg, 'Zadej název tratě.');
+  assert.equal(announced[0].level, 'assertive');
+
+  // 3b. Editing the invalid input clears aria-invalid, detaches lobbyError while preserving existingHint, removes listener, and hides banner
+  favField.dispatch('input');
+  assert.equal(favField.getAttribute('aria-invalid'), null);
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint');
+  assert.equal(favField.listenerCount('input'), 0);
+  assert.equal(lobbyError.style.display, 'none');
+  assert.equal(lobbyError.textContent, '');
+
+  // 3c. Reduced motion uses instant ('auto') scroll; clearing via showBannerError(el, '') removes aria-describedby completely when no other tokens exist
+  sandbox.prefersReducedMotion = true;
+  const plainField = makeField(null);
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: plainField, focus: true });
+  assert.equal(plainField.getAttribute('aria-invalid'), 'true');
+  assert.equal(plainField.getAttribute('aria-describedby'), 'lobbyError');
+  assert.deepEqual({ ...lobbyError.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  showBannerError(lobbyError, '');
+  assert.equal(plainField.getAttribute('aria-invalid'), null);
+  assert.equal(plainField.getAttribute('aria-describedby'), null);
+  assert.equal(plainField.listenerCount('input'), 0);
+
+  // 3d. Non-field errors on #joinError and #drawError announce and scroll into view
+  const joinError = makeBanner('joinError');
+  const drawError = makeBanner('drawError');
+  showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+  showBannerError(drawError, 'Nejprve nakresli platnou trať.');
+  assert.equal(joinError.style.display, 'block');
+  assert.equal(drawError.style.display, 'block');
+  assert.deepEqual({ ...joinError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+  assert.deepEqual({ ...drawError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
+// PROP-30 (a11y): Generalized interactive control guard (SC 2.1.1) and gated Spacebar throttle (SC 2.1.4)
+test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space gating, and keyup stuck-throttle clearance', () => {
+  const vm = require('node:vm');
+
+  const interactiveMatch = INDEX_HTML.match(/function isInteractiveControl\(target\)\s*\{[\s\S]*?\n      \}/);
+  const singleCharMatch = INDEX_HTML.match(/function isSingleCharacterDrivingKey\(e\)\s*\{[\s\S]*?\n      \}/);
+  const drivingActionMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(interactiveMatch, 'isInteractiveControl(target) must exist');
+  assert.ok(singleCharMatch, 'isSingleCharacterDrivingKey(e) must exist');
+  assert.ok(drivingActionMatch, 'getDrivingAction(e) must exist');
+
+  class FakeElement {
+    constructor(matched) { this._matched = matched; }
+    closest(selector) {
+      assert.ok(selector.includes('button'), 'selector must match button');
+      assert.ok(selector.includes('a[href]'), 'selector must match a[href]');
+      assert.ok(selector.includes('[role="button"]'), 'selector must match [role="button"]');
+      assert.ok(selector.includes('[contenteditable="true"]'), 'selector must match [contenteditable="true"]');
+      return this._matched ? this : null;
+    }
+  }
+
+  const sandbox = { Element: FakeElement, wasdShortcutsEnabled: true };
+  vm.runInNewContext(
+    `${interactiveMatch[0]}\n${singleCharMatch[0]}\n${drivingActionMatch[0]}\nthis.isInteractiveControl = isInteractiveControl; this.isSingleCharacterDrivingKey = isSingleCharacterDrivingKey; this.getDrivingAction = getDrivingAction;`,
+    sandbox
+  );
+
+  // 1. isInteractiveControl handles Element matches, nested spans, non-matching elements, and non-Element targets (Text/null/window)
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(true)), true, 'Interactive Element or nested child must return true');
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(false)), false, 'Non-interactive Element must return false');
+  assert.equal(sandbox.isInteractiveControl(null), false, 'null target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl(undefined), false, 'undefined target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl({ nodeType: 3, textContent: 'Lobby' }), false, 'Text node must return false without throwing');
+
+  // 2. isSingleCharacterDrivingKey matches Space, W, A, D (case-insensitive) and excludes Arrows/Enter/Escape
+  for (const ev of [
+    { code: 'Space', key: ' ' },
+    { code: 'KeyW', key: 'w' },
+    { code: 'KeyW', key: 'W' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'KeyA', key: 'A' },
+    { code: 'KeyD', key: 'd' },
+    { code: 'KeyD', key: 'D' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), true, `${ev.code}/${ev.key} must be classified as single-character driving key`);
+  }
+  for (const ev of [
+    { code: 'ArrowUp', key: 'ArrowUp' },
+    { code: 'ArrowLeft', key: 'ArrowLeft' },
+    { code: 'ArrowRight', key: 'ArrowRight' },
+    { code: 'Enter', key: 'Enter' },
+    { code: 'Escape', key: 'Escape' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), false, `${ev.code}/${ev.key} must not be classified as single-character driving key`);
+  }
+
+  // 3. Space is gated behind wasdShortcutsEnabled while arrows remain active
+  sandbox.wasdShortcutsEnabled = true;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), 'up');
+  sandbox.wasdShortcutsEnabled = false;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), null);
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowUp', key: 'ArrowUp' }), 'up');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowLeft', key: 'ArrowLeft' }), 'left');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowRight', key: 'ArrowRight' }), 'right');
+
+  // 4. keyup handler clears keysDown flags even when interactiveSingleChar skips preventDefault()
+  const keyupMatch = INDEX_HTML.match(/window\.addEventListener\('keyup',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(keyupMatch, 'window keyup listener must exist');
+  assert.ok(
+    keyupMatch[0].includes('interactiveSingleChar') &&
+    keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
+    'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
+  );
+});
+
