@@ -5244,19 +5244,29 @@
       function setThumbNubOffset(nx, ny) {
         if (wheelThumbNub) wheelThumbNub.setAttribute('transform', `translate(${nx.toFixed(2)} ${ny.toFixed(2)})`);
       }
+      function getActiveViewportSize() {
+        const vv = window.visualViewport;
+        const width = (vv && Number.isFinite(vv.width) && vv.width > 0) ? vv.width : window.innerWidth;
+        const height = (vv && Number.isFinite(vv.height) && vv.height > 0) ? vv.height : window.innerHeight;
+        return { width, height };
+      }
       function positionFloatingWheel(cx, cy) {
         const wheelRect = steeringWheel.getBoundingClientRect();
         if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
         const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
         const half = wheelSize / 2, margin = 8;
-        const maxX = Math.max(half + margin, window.innerWidth - half - margin);
-        const maxY = Math.max(half + margin, window.innerHeight - half - margin);
+        const { width: viewW, height: viewH } = getActiveViewportSize();
+        const maxX = Math.max(half + margin, viewW - half - margin);
+        const maxY = Math.max(half + margin, viewH - half - margin);
         const clampedX = Math.min(maxX, Math.max(half + margin, cx));
         const clampedY = Math.min(maxY, Math.max(half + margin, cy));
-        steeringWheel.style.left = `${(clampedX - half).toFixed(1)}px`;
+        const leftPx = Number((clampedX - half).toFixed(1));
+        const topPx = Number((clampedY - half).toFixed(1));
+        steeringWheel.style.left = `${leftPx.toFixed(1)}px`;
         steeringWheel.style.right = 'auto';
-        steeringWheel.style.top = `${(clampedY - half).toFixed(1)}px`;
+        steeringWheel.style.top = `${topPx.toFixed(1)}px`;
         steeringWheel.style.bottom = 'auto';
+        return { x: leftPx + half, y: topPx + half };
       }
       function resetSteeringInput() {
         const activePointerId = steeringPointerId;
@@ -5299,10 +5309,10 @@
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
-        steeringOriginX = e.clientX;
-        steeringOriginY = e.clientY;
         steeringWheel.classList.add('held');
-        positionFloatingWheel(e.clientX, e.clientY);
+        const origin = positionFloatingWheel(e.clientX, e.clientY);
+        steeringOriginX = origin.x;
+        steeringOriginY = origin.y;
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
       });
@@ -5353,6 +5363,15 @@
         keysDown.right = false;
         keysDown.up = false;
         gasButtonKeyHeld = false;
+        if (gasPointerIds.size > 0 && typeof gasPedal.releasePointerCapture === 'function') {
+          for (const pointerId of Array.from(gasPointerIds)) {
+            try {
+              if (typeof gasPedal.hasPointerCapture !== 'function' || gasPedal.hasPointerCapture(pointerId)) {
+                gasPedal.releasePointerCapture(pointerId);
+              }
+            } catch {}
+          }
+        }
         gasPointerIds.clear();
         updateGasVisual();
         resetSteeringInput();
@@ -5392,7 +5411,7 @@
       gasPedal.addEventListener('pointerup', (e) => { e.stopPropagation(); endGas(e); });
       gasPedal.addEventListener('pointercancel', (e) => { e.stopPropagation(); endGas(e); });
       gasPedal.addEventListener('lostpointercapture', (e) => {
-        if (e.pointerId !== undefined) {
+        if (e.pointerId !== undefined && e.pointerId !== null) {
           if (gasPointerIds.delete(e.pointerId)) updateGasVisual();
         } else if (gasPointerIds.size > 0) {
           gasPointerIds.clear();
@@ -6357,8 +6376,18 @@
         if (screens.race.classList.contains('active')) {
           resizeRaceCanvas();
           renderMinimap();
-          const wheelRect = steeringWheel.getBoundingClientRect();
-          if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+          if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
+            const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
+            steeringOriginX = origin.x;
+            steeringOriginY = origin.y;
+          } else {
+            steeringWheel.style.left = '';
+            steeringWheel.style.right = '';
+            steeringWheel.style.top = '';
+            steeringWheel.style.bottom = '';
+            const wheelRect = steeringWheel.getBoundingClientRect();
+            if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+          }
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
         if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
