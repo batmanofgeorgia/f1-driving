@@ -41,9 +41,18 @@
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
     #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
     .portrait-bottom-action { margin-top: 10px; }
-    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; overflow-y: hidden; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
-    #lobbyScreen > .card { margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
+    #lobbyScreen > .card { display: flex; flex-direction: column; max-height: calc(100% - 24px - env(safe-area-inset-bottom, 0px)); min-height: 0; overflow: hidden; margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
+    #lobbyScreen > .card > h1,
+    #lobbyScreen > .card > .error-banner,
+    #lobbyScreen > .card > .info-banner { flex-shrink: 0; }
+    .lobby-scroll-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; margin: 0 -18px; padding: 4px 18px 12px; }
+    .lobby-scroll-body::-webkit-scrollbar { width: 4px; }
+    .lobby-scroll-body::-webkit-scrollbar-track { background: transparent; }
+    .lobby-scroll-body::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 9999px; }
+    .lobby-scroll-body::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); }
+    #lobbyScreen:not(.is-host) .lobby-scroll-body { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
@@ -110,7 +119,7 @@
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 0; }
     .invite-status { margin-top: 2px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
     .invite-status:empty { display: none; margin-top: 0; }
-    .lobby-bottom-dock { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 12px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
+    .lobby-bottom-dock { position: static; flex-shrink: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 0 -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
     #lobbyScreen:not(.is-host) .lobby-bottom-dock { display: none; }
     #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
@@ -355,8 +364,8 @@
     @media (max-width: 600px) and (orientation: portrait) {
       #joinScreen.active, #finishScreen.active { padding-bottom: 0; }
       #joinScreen > .card, #finishScreen > .card { margin: 0; min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
-      #lobbyScreen > .card { min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
-      #lobbyScreen > .card > .lobby-bottom-dock { margin-top: auto; }
+      #lobbyScreen > .card { height: 100%; max-height: 100%; min-height: 0; margin-bottom: 0; display: flex; flex-direction: column; }
+      #lobbyScreen > .card > .lobby-bottom-dock { margin-top: 0; }
       .portrait-bottom-action { margin-top: auto; position: sticky; bottom: 0; background: #0f172a; margin-left: -18px; margin-right: -18px; margin-bottom: -18px; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; z-index: 5; }
       .race-menu-popover { bottom: calc(var(--gas-h) + 10px); }
     }
@@ -365,7 +374,9 @@
       #lobbyScreen > .card { padding: 12px 14px; }
       #lobbyScreen .card h1 { font-size: 22px; margin-bottom: 2px; }
       #lobbyScreen .lobby-tabs { margin: 7px 0; }
-      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px 0; margin: 10px -14px -12px; gap: 6px; }
+      #lobbyScreen .lobby-scroll-body { margin: 0 -14px; padding: 4px 14px 10px; }
+      #lobbyScreen:not(.is-host) .lobby-scroll-body { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px 0; margin: 0 -14px -12px; gap: 6px; }
       #lobbyScreen .lobby-bottom-dock .lobby-tabs { margin: 0; }
       #lobbyScreen .tab-pane { gap: 7px; }
       #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
@@ -410,7 +421,10 @@
         --gas-right: calc(clamp(10px, 2.5vmin, 18px) + env(safe-area-inset-right, 0px));
         --gas-bottom: calc(clamp(8px, 2.5vmin, 14px) + env(safe-area-inset-bottom, 0px));
       }
-      .lobby-bottom-dock { position: static; }
+      #lobbyScreen.active { overflow-y: auto; }
+      #lobbyScreen > .card { height: auto; max-height: none; overflow: visible; }
+      #lobbyScreen .lobby-scroll-body { flex: 0 0 auto; overflow-y: visible; margin: 0; padding: 0; }
+      .lobby-bottom-dock { position: static; margin-top: 12px; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
       #joinScreen .card h1 { font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
@@ -575,6 +589,7 @@
       <h1 id="lobbyTitle" tabindex="-1">F1 Driving</h1>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
+      <div id="lobbyScrollBody" class="lobby-scroll-body">
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
@@ -810,6 +825,7 @@
             <ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"></ul>
           </div>
         </div>
+      </div>
       </div>
 
       <div class="lobby-bottom-dock">
@@ -1176,6 +1192,8 @@
           if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
         } else if (name === 'lobby') {
           screens.lobby.scrollTop = 0;
+          const lobbyScrollBody = $('lobbyScrollBody');
+          if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
           ensureCarSpritesLoaded();
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
@@ -2122,6 +2140,8 @@
         for (const [key, pane] of Object.entries(lobbyTabPanes)) {
           if (pane) pane.classList.toggle('active', key === target);
         }
+        const lobbyScrollBody = $('lobbyScrollBody');
+        if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
         if (moveFocus && activeBtn) activeBtn.focus();
         if (target === 'tracks') fetchCloudTracks();
       }

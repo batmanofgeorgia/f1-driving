@@ -11,7 +11,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'a11y-baseline.json');
 const REPORT_DIR = path.join(ROOT_DIR, 'test-results');
 const REPORT_PATH = path.join(REPORT_DIR, 'a11y-report.json');
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const UPDATE_BASELINE = process.env.UPDATE_A11Y_BASELINE === '1';
 
 function loadBaseline() {
@@ -429,7 +429,7 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     }
   });
 
-  test('audits all 7 UI states for WCAG 2.1 AA, keyboard/focus behavior, and color contrast', async ({ page }) => {
+  test('audits all 7 UI states for WCAG 2.2 AA, keyboard/focus behavior, and color contrast', async ({ page }) => {
     const allFindings = { axe: [], keyboard: [], contrast: [] };
 
     async function auditState(stateName, rootSelector, keyboardChecks) {
@@ -803,4 +803,165 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       }
     });
   }
+});
+
+test.describe('Lobby scroll separation, target-size clearance & landscape fallback', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('separates scrollable lobby content from static bottom dock with zero overlap and zero focus occlusion', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ScrollHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      for (const vp of [
+        { width: 320, height: 568 },
+        { width: 375, height: 667 },
+      ]) {
+        await page.setViewportSize(vp);
+
+        // Verify .lobby-bottom-dock is static and strictly below #lobbyScrollBody
+        const layout = await page.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          return {
+            dockPosition: getComputedStyle(dock).position,
+            scrollOverflowY: getComputedStyle(scrollBody).overflowY,
+            scrollBottom: scrollRect.bottom,
+            dockTop: dockRect.top,
+          };
+        });
+        expect(layout.dockPosition).toBe('static');
+        expect(layout.scrollOverflowY).toBe('auto');
+        expect(layout.scrollBottom).toBeLessThanOrEqual(layout.dockTop + 1);
+
+        // Check all 3 lobby tabs scroll to their last interactive control above .lobby-bottom-dock without focus occlusion
+        const tabs = [
+          { btn: '#tabBtnRace', pane: '#tabRace' },
+          { btn: '#tabBtnSettings', pane: '#tabSettings' },
+          { btn: '#tabBtnTracks', pane: '#tabTracks' },
+        ];
+        for (const t of tabs) {
+          await page.click(t.btn);
+          await expect(page.locator(`${t.pane}.active`)).toBeVisible();
+
+          const focusClearance = await page.evaluate((paneSel) => {
+            const pane = document.querySelector(paneSel);
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const controls = Array.from(
+              pane.querySelectorAll('button, input, summary, a[href]')
+            ).filter((el) => {
+              const closedDetails = el.closest('details:not([open])');
+              if (closedDetails && !el.closest('summary')) return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && !el.disabled;
+            });
+            const last = controls[controls.length - 1];
+            last.scrollIntoView({ block: 'nearest' });
+            last.focus({ preventScroll: false });
+            const lastRect = last.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+            const scrollRect = scrollBody.getBoundingClientRect();
+            return {
+              controlCount: controls.length,
+              lastBottom: lastRect.bottom,
+              lastTop: lastRect.top,
+              dockTop: dockRect.top,
+              scrollTopEdge: scrollRect.top,
+              scrollBottomEdge: scrollRect.bottom,
+            };
+          }, t.pane);
+
+          expect(focusClearance.controlCount).toBeGreaterThan(0);
+          expect(focusClearance.lastBottom).toBeLessThanOrEqual(focusClearance.dockTop + 1);
+          expect(focusClearance.lastTop).toBeGreaterThanOrEqual(focusClearance.scrollTopEdge - 1);
+        }
+
+        // Specifically verify map-size buttons in lobby_settings have zero overlap with .lobby-bottom-dock and pass axe target-size
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        for (const size of ['standard', 'large']) {
+          const sel = `button[data-map-size="${size}"]`;
+          const btn = page.locator(sel);
+          await btn.scrollIntoViewIfNeeded();
+          const metrics = await page.evaluate((selector) => {
+            const el = document.querySelector(selector);
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const r = el.getBoundingClientRect();
+            const d = dock.getBoundingClientRect();
+            return {
+              width: r.width,
+              height: r.height,
+              bottom: r.bottom,
+              dockTop: d.top,
+            };
+          }, sel);
+          expect(metrics.width).toBeGreaterThanOrEqual(44);
+          expect(metrics.height).toBeGreaterThanOrEqual(44);
+          expect(metrics.bottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        }
+
+        const axeResults = await new AxeBuilder({ page }).withTags(['wcag22aa']).analyze();
+        const targetSizeViolations = axeResults.violations.filter((v) => v.id === 'target-size');
+        expect(targetSizeViolations).toEqual([]);
+      }
+
+      // Verify short landscape viewport (max-height: 500px) restores full-card scrolling with static dock in document flow
+      await page.setViewportSize({ width: 667, height: 375 });
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      const landscape = await page.evaluate(() => {
+        const lobby = document.getElementById('lobbyScreen');
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        return {
+          lobbyOverflowY: getComputedStyle(lobby).overflowY,
+          scrollBodyOverflowY: getComputedStyle(scrollBody).overflowY,
+          dockPosition: getComputedStyle(dock).position,
+          lobbyCanScroll: lobby.scrollHeight > lobby.clientHeight,
+        };
+      });
+      expect(landscape.lobbyOverflowY).toBe('auto');
+      expect(landscape.scrollBodyOverflowY).toBe('visible');
+      expect(landscape.dockPosition).toBe('static');
+      expect(landscape.lobbyCanScroll).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
 });
