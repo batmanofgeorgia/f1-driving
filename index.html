@@ -1175,9 +1175,8 @@
         confirmActionModal.classList.remove('open');
         if (typeof confirmActionModal.close === 'function' && confirmActionModal.open) {
           confirmActionModal.close();
-        } else {
-          finalizeConfirmDialogClose();
         }
+        finalizeConfirmDialogClose();
       }
       function openConfirmDialog(options = {}) {
         if (!confirmActionModal) return;
@@ -2920,15 +2919,9 @@
         });
       }
       if (confirmActionModal) {
-        confirmActionModal.addEventListener('cancel', () => {
-          if (confirmDialogState && !confirmDialogState.settled) {
-            confirmDialogState.settled = true;
-            confirmDialogState.restoreFocus = true;
-            if (confirmDialogState.cancelStatusMessage && typeof announceStatus === 'function') {
-              announceStatus(confirmDialogState.cancelStatusMessage, 'polite', { repeat: true });
-            }
-          }
-          confirmActionModal.classList.remove('open');
+        confirmActionModal.addEventListener('cancel', (e) => {
+          e.preventDefault();
+          closeConfirmDialog({ restoreFocus: true, announceCancel: true });
         });
         confirmActionModal.addEventListener('close', () => {
           finalizeConfirmDialogClose();
