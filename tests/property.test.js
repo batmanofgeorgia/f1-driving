@@ -375,10 +375,15 @@ test('PROP-07 [v6]: Dead spectator camera frames every active car inside viewpor
 test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish early, and qualifying/DNF rules hold', () => {
   const rng = makeRng(809);
   const eng = srv.createGameEngine();
-  const host = makeMockSocket(eng);
+  let host = makeMockSocket(eng);
   host.clientSend({ type: 'join', name: 'Host' });
 
   for (let i = 0; i < 30; i++) {
+    if (i > 0 && i % 10 === 0) {
+      host.clientSend({ type: 'leave' });
+      host = makeMockSocket(eng);
+      host.clientSend({ type: 'join', name: 'Host' });
+    }
     const ms = rng.bool() ? 'large' : 'standard';
     host.clientSend({ type: 'mapSize', mapSize: ms });
     const { w, h } = srv.MAP_SIZES[ms];
@@ -10195,5 +10200,105 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
+});
+
+// PROP-31 (security): WebSocket mapSize handler enforces drawLimiter, short-circuits no-ops, and shares budget with presetTrack/draw
+test('PROP-31 [security]: mapSize short-circuits no-ops, enforces drawLimiter on bursts, and shares budget with presetTrack/draw', async () => {
+  // 1. Repeated identical mapSize messages are no-ops and do not trigger rebuilds or consume drawLimiter tokens
+  const engNoop = srv.createGameEngine();
+  const hostNoop = makeMockSocket(engNoop);
+  hostNoop.clientSend({ type: 'join', name: 'NoopHost' });
+  const initialTrack = engNoop.getState().trackData;
+  assert.equal(engNoop.getState().mapSize, 'standard');
+  hostNoop.inbox.length = 0;
+
+  for (let i = 0; i < 40; i++) {
+    hostNoop.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  }
+  assert.equal(hostNoop.inbox.length, 0, 'Repeated identical mapSize must not broadcast track/lobby or emit errors');
+  assert.equal(engNoop.getState().trackData, initialTrack, 'Repeated identical mapSize must not rebuild trackData');
+
+  // Verify drawLimiter bucket is still intact after 40 no-ops: an actual mapSize change succeeds immediately
+  hostNoop.clientSend({ type: 'mapSize', mapSize: 'large' });
+  assert.equal(engNoop.getState().mapSize, 'large');
+  assert.equal(hostNoop.inbox.filter(m => m.type === 'track').length, 1);
+  assert.equal(hostNoop.inbox.filter(m => m.type === 'trackError').length, 0);
+
+  // 2. Shared drawLimiter budget across mapSize, presetTrack, and draw prevents alternating bypass
+  const engShared = srv.createGameEngine();
+  const hostShared = makeMockSocket(engShared);
+  hostShared.clientSend({ type: 'join', name: 'SharedHost' });
+  hostShared.inbox.length = 0;
+  const rng = makeRng(3101);
+  const sampleStd = makeParametricTrack(rng, 1600, 900);
+  const sampleLarge = makeParametricTrack(rng, 2400, 1350);
+
+  for (let i = 0; i < srv.WS_RATE_DRAW_BURST + 15; i++) {
+    const st = engShared.getState();
+    if (i % 3 === 0) {
+      hostShared.clientSend({ type: 'mapSize', mapSize: st.mapSize === 'large' ? 'standard' : 'large' });
+    } else if (i % 3 === 1) {
+      hostShared.clientSend({ type: 'presetTrack', preset: i % 2 === 0 ? 'monaco' : 'silverstone' });
+    } else {
+      hostShared.clientSend({ type: 'draw', raw: st.mapSize === 'large' ? sampleLarge : sampleStd });
+    }
+  }
+  const sharedTracks = hostShared.inbox.filter(m => m.type === 'track').length;
+  const sharedErrors = hostShared.inbox.filter(m => m.type === 'trackError');
+  assert.ok(sharedTracks <= srv.WS_RATE_DRAW_BURST + 2, `Shared drawLimiter must cap rebuilds near ${srv.WS_RATE_DRAW_BURST}, got ${sharedTracks}`);
+  assert.ok(sharedErrors.length >= 12, `Excess mixed mapSize/presetTrack/draw requests must emit trackError, got ${sharedErrors.length}`);
+  assert.ok(sharedErrors.every(m => Array.isArray(m.errors) && m.errors.some(e => e.includes('Příliš mnoho požadavků'))));
+
+  // 3. Live WebSocket burst of 40 alternating mapSize messages is capped by drawLimiter with trackError responses
+  const app = srv.createAppServer();
+  let ws;
+  try {
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+    const msgs = [];
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    ws.on('message', (data) => {
+      try { msgs.push(JSON.parse(data.toString())); } catch {}
+    });
+
+    ws.send(JSON.stringify({ type: 'join', name: 'BurstHost' }));
+    const waitUntil = (pred, timeoutMs = 4000) => new Promise((resolve, reject) => {
+      const deadline = Date.now() + timeoutMs;
+      const poll = () => {
+        if (pred()) return resolve();
+        if (Date.now() > deadline) return reject(new Error('Timed out waiting for WS messages'));
+        setTimeout(poll, 10);
+      };
+      poll();
+    });
+    await waitUntil(() => msgs.some(m => m.type === 'welcome') && msgs.some(m => m.type === 'lobby'));
+    const startIdx = msgs.length;
+
+    for (let i = 0; i < 40; i++) {
+      ws.send(JSON.stringify({ type: 'mapSize', mapSize: i % 2 === 0 ? 'large' : 'standard' }));
+    }
+    // Sentinel message to deterministically know all 40 mapSize messages were processed
+    ws.send(JSON.stringify({ type: 'biome', biome: 'desert' }));
+    await waitUntil(() => msgs.slice(startIdx).some(m => m.type === 'lobby' && m.biome === 'desert'));
+
+    const after = msgs.slice(startIdx);
+    const trackCount = after.filter(m => m.type === 'track').length;
+    const trackErrorCount = after.filter(m => m.type === 'trackError').length;
+    assert.ok(trackCount > 0 && trackCount <= srv.WS_RATE_DRAW_BURST + 2, `Expected 1..${srv.WS_RATE_DRAW_BURST + 2} track broadcasts, got ${trackCount}`);
+    assert.ok(trackErrorCount >= 4, `Expected >= 4 trackError responses (throttled non-noop mapSize requests), got ${trackErrorCount}`);
+    assert.equal(ws.readyState, WebSocket.OPEN, 'Rate-limited mapSize burst must not disconnect host');
+  } finally {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      const closedP = new Promise((resolve) => ws.once('close', resolve));
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'leave' }));
+      ws.close();
+      await Promise.race([closedP, new Promise((r) => setTimeout(r, 500))]);
+    }
+    await app.close();
+  }
 });
 

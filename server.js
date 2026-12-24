@@ -1593,31 +1593,52 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h;
-        let rebuilt = null;
-        if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
-          rebuilt = buildAndValidateTrack(buildPresetTrackPoints(activeTrackSource.key, worldW, worldH));
-        } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
-          const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
-          rebuilt = buildAndValidateTrack(scaledPoints);
+        if (msg.mapSize === mapSize) return;
+        if (!drawLimiter.take()) {
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          return;
         }
-        if (rebuilt && rebuilt.ok) {
-          trackData = rebuilt.track;
-          ensureSpatial();
-        } else {
-          const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
-          const fallback = buildAndValidateTrack(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH));
-          if (fallback.ok) {
-            trackData = fallback.track;
-            activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
+        const prevMapSize = mapSize;
+        const prevWorldW = worldW;
+        const prevWorldH = worldH;
+        const prevTrack = trackData;
+        const prevTrackSource = activeTrackSource;
+        try {
+          mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h;
+          let rebuilt = null;
+          if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
+            rebuilt = buildAndValidateTrack(buildPresetTrackPoints(activeTrackSource.key, worldW, worldH));
+          } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
+            const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
+            rebuilt = buildAndValidateTrack(scaledPoints);
+          }
+          if (rebuilt && rebuilt.ok) {
+            trackData = rebuilt.track;
             ensureSpatial();
           } else {
-            trackData = null;
-            activeTrackSource = null;
+            const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
+            const fallback = buildAndValidateTrack(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH));
+            if (fallback.ok) {
+              trackData = fallback.track;
+              activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
+              ensureSpatial();
+            } else {
+              trackData = null;
+              activeTrackSource = null;
+            }
+            if (wasCustom) {
+              sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
+            }
           }
-          if (wasCustom) {
-            sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
-          }
+        } catch (err) {
+          mapSize = prevMapSize;
+          worldW = prevWorldW;
+          worldH = prevWorldH;
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+          console.error('Failed to rebuild track for map size:', err);
+          sendTo(ws, { type: 'trackError', errors: ['Velikost mapy se nepodařilo změnit.'] });
+          return;
         }
         if (trackData) {
           refreshOpenWs();
