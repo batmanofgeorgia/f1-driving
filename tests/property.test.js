@@ -4826,7 +4826,7 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     'Clear weather viewSpan must remain constant when off-track (no dynamic zoom-out)'
   );
 
-  // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) apply +15% clear zoom, preserve fog zoom & zero portrait bias
+  // 3. Desktop widescreen (1280x720, 1920x1080) keep 0.5 fog zoom, short landscape phones (667x375, 844x390) widen fog to 0.85 (0.55..0.70s vertical lookahead) while staying narrower than clear
   for (const [cw, ch, baseSpan] of [[1280, 720, 920], [1920, 1080, 920], [667, 375, 760], [844, 390, 760]]) {
     const expectedSpan = baseSpan / 1.15;
     const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 0);
@@ -4834,7 +4834,21 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     const zoom = helpers.computeCameraZoom(cw, ch, span);
     const expectedZoom = Math.max(cw / baseSpan, ch / baseSpan) * 0.72 * 1.15;
     assert.ok(Math.abs(zoom - expectedZoom) < 1e-12, `Landscape/desktop +15% zoom mismatch at ${cw}x${ch}: ${zoom} vs ${expectedZoom}`);
-    assert.equal(helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 0), baseSpan * 0.5, `Foggy landscape viewSpan must stay unchanged at ${cw}x${ch}`);
+    const isShortLandscape = cw >= ch && ch < 500;
+    const expectedFogSpan = baseSpan * (isShortLandscape ? 0.85 : 0.5);
+    const fogSpan = helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 0);
+    assert.equal(fogSpan, expectedFogSpan, `Foggy viewSpan mismatch at ${cw}x${ch}`);
+    assert.ok(fogSpan < span, `Foggy viewSpan (${fogSpan}) must stay narrower than clear (${span}) at ${cw}x${ch}`);
+    assert.equal(helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 600), fogSpan, `Off-track distance must not widen fog viewSpan at ${cw}x${ch}`);
+    if (isShortLandscape) {
+      const fogZoom = helpers.computeCameraZoom(cw, ch, fogSpan);
+      const halfVerticalWorld = (ch / 2) / fogZoom;
+      const verticalLookaheadSec = halfVerticalWorld / MAX_SPEED;
+      assert.ok(
+        verticalLookaheadSec >= 0.55 && verticalLookaheadSec <= 0.70,
+        `Foggy short-landscape vertical lookahead at ${cw}x${ch} must be 0.55..0.70s, got ${verticalLookaheadSec.toFixed(3)}s`
+      );
+    }
     assert.equal(helpers.computePortraitBiasPx(cw, ch), 0, `Portrait bias must be 0 on landscape ${cw}x${ch}`);
   }
 
@@ -5114,8 +5128,63 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.ok(handleMsgMatch, 'handleServerMessage must exist');
   assert.match(handleMsgMatch[0], /msg\.type === 'lobby'[\s\S]*?serverState = null;[\s\S]*?syncClientLoops\(\);/, 'lobby branch must clear serverState and call syncClientLoops()');
   assert.match(handleMsgMatch[0], /msg\.type === 'state'[\s\S]*?updateHUD\(\);\s*\n\s*syncClientLoops\(\);/, 'state branch must call syncClientLoops()');
-  assert.match(handleMsgMatch[0], /msg\.type === 'qualFinish'[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?syncClientLoops\(\);/, 'qualFinish branch must clear serverState, show finish, and call syncClientLoops()');
-  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?syncClientLoops\(\);/, 'finish branch must clear serverState, show finish, and call syncClientLoops()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'qualFinish'[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?startQualCountdown\(msg\.pauseMs\);[\s\S]*?syncClientLoops\(\);/, 'qualFinish branch must clear serverState, show finish, start qualifying countdown, and call syncClientLoops()');
+  assert.match(handleMsgMatch[0], /msg\.type === 'finish'[\s\S]*?clearQualCountdown\(\);[\s\S]*?serverState = null;[\s\S]*?showScreen\('finish'\);[\s\S]*?syncClientLoops\(\);/, 'finish branch must clear qualifying countdown, clear serverState, show finish, and call syncClientLoops()');
+  assert.match(openSocketMatch[0], /addEventListener\('close',[\s\S]*?clearQualCountdown\(\);/, 'WebSocket close handler must clear qualifying countdown');
+  assert.match(INDEX_HTML, /function resetRaceFeelState\(\)\s*\{[\s\S]*?clearQualCountdown\(\);/, 'resetRaceFeelState must clear qualifying countdown');
+  assert.match(INDEX_HTML, /function resetSessionToJoin\([^)]*\)\s*\{[\s\S]*?clearQualCountdown\(\);/, 'resetSessionToJoin must clear qualifying countdown');
+
+  // Verify live qualifying pause countdown ticks every 200ms, defaults omitted pauseMs to 6000ms, clamps at 0s, and cleans up
+  {
+    const vm = require('vm');
+    const extractQualFn = (name) => {
+      const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+      const m = INDEX_HTML.match(re);
+      assert.ok(m, `Expected ${name} to exist in index.html`);
+      return m[0];
+    };
+    let fakeNow = 10_000;
+    let nextIvId = 1;
+    const intervals = new Map();
+    const qualNoteMock = { textContent: '' };
+    const qualSandbox = {
+      DEFAULT_QUAL_PAUSE_MS: 6000,
+      qualCountdownInterval: null,
+      qualCountdownEndAt: 0,
+      Date: { now: () => fakeNow },
+      $: (id) => (id === 'qualNote' ? qualNoteMock : null),
+      setInterval: (fn, ms) => {
+        const id = nextIvId++;
+        intervals.set(id, { fn, ms });
+        return id;
+      },
+      clearInterval: (id) => { intervals.delete(id); }
+    };
+    vm.runInNewContext(
+      `${extractQualFn('formatQualNoteText')}\n${extractQualFn('clearQualCountdown')}\n${extractQualFn('startQualCountdown')}\nthis.formatQualNoteText = formatQualNoteText; this.clearQualCountdown = clearQualCountdown; this.startQualCountdown = startQualCountdown;`,
+      qualSandbox
+    );
+    // Omitted pauseMs defaults to 6000ms
+    qualSandbox.startQualCountdown(undefined);
+    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 6 s se startovním roštem podle kvalifikace…');
+    assert.equal(intervals.size, 1, 'startQualCountdown must register a 200ms interval');
+    assert.equal([...intervals.values()][0].ms, 200, 'Qualifying countdown interval must tick every 200ms');
+    const tick = [...intervals.values()][0].fn;
+    fakeNow += 2100;
+    tick();
+    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
+    // Clamps at 0s and clears interval when server lags past 6000ms
+    fakeNow += 5000;
+    tick();
+    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 0 s se startovním roštem podle kvalifikace…');
+    assert.equal(intervals.size, 0, 'Countdown must self-clear once remaining reaches 0ms');
+    // Explicit pauseMs and manual clearQualCountdown
+    qualSandbox.startQualCountdown(3500);
+    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
+    assert.equal(intervals.size, 1);
+    qualSandbox.clearQualCountdown();
+    assert.equal(intervals.size, 0, 'clearQualCountdown must cancel active interval');
+  }
 
   assert.match(
     INDEX_HTML,
@@ -6644,6 +6713,28 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Inline confirmations must not use auto-expiring timers');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
+
+  // 4. Wrong-way canvas turnaround arrow, off-track priority, and throttled audio/haptic cues
+  assert.ok(INDEX_HTML.includes('WRONG_WAY_CUE_INTERVAL_MS = 1500'), 'Wrong-way cue throttle interval must be 1500ms');
+  assert.ok(INDEX_HTML.includes('wasMyCarWrongWay') && INDEX_HTML.includes('lastWrongWayCueAt'), 'Wrong-way state flags must be tracked alongside wasMyCarOff');
+  assert.match(INDEX_HTML, /function resetRaceFeelState\(\)\s*\{[\s\S]*?wasMyCarWrongWay = false;[\s\S]*?lastWrongWayCueAt = 0;/, 'resetRaceFeelState must reset wrong-way cue state');
+  assert.match(INDEX_HTML, /if \(showWrongWay\)\s*\{[\s\S]*?!wasMyCarWrongWay \|\| \(hudNow - lastWrongWayCueAt\) >= WRONG_WAY_CUE_INTERVAL_MS[\s\S]*?playTone\([\s\S]*?triggerTactileFeedback\('wrongWay'/, 'updateHUD must trigger throttled playTone and wrongWay tactile feedback');
+  assert.match(INDEX_HTML, /if \(!isDeadSpectator && offTrackNearest && offTrackNearest\.dist > 80 && focusCar\)[\s\S]*?\} else if \(!isDeadSpectator && focusCar && focusCar\.wrongWay[\s\S]*?computeTrackForwardAngle\(trackData\.center, focusCar\.x, focusCar\.y\)[\s\S]*?computeClampedOffTrackArrow\(/, 'renderLoop must draw clamped wrong-way turnaround arrow while giving off-track arrow priority when dist > 80');
+
+  const fwdFnMatch = INDEX_HTML.match(/function computeTrackForwardAngle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fwdFnMatch, 'computeTrackForwardAngle must exist in index.html');
+  const computeTrackForwardAngle = new Function(`${fwdFnMatch[0]}; return computeTrackForwardAngle;`)();
+  const sampleLoop = [
+    { x: 0, y: 0 },
+    { x: 100, y: 0 },
+    { x: 100, y: 100 },
+    { x: 0, y: 100 }
+  ];
+  const angEast = computeTrackForwardAngle(sampleLoop, 50, 2);
+  assert.ok(Math.abs(angEast) < Math.PI / 2, `Expected forward angle pointing roughly east near (50,2), got ${angEast}`);
+  const angWest = computeTrackForwardAngle(sampleLoop, 50, 98);
+  assert.ok(Math.abs(angWest) > Math.PI / 2, `Expected forward angle pointing roughly west near (50,98), got ${angWest}`);
+  assert.equal(computeTrackForwardAngle([], 0, 0), null, 'Empty centerline must return null');
 });
 
 // PROP-28: DPR-scaled raceCanvas backing buffer, 2x cap, mobile viewport listeners, and CSS-pixel renderLoop transform
@@ -8182,18 +8273,22 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
     eng.finishQualifying();
 
     assert.equal(eng.getPhase(), 'qualPause');
+    const liveQualMsg = host.inbox.find(m => m.type === 'qualFinish');
+    assert.ok(liveQualMsg, 'finishQualifying must broadcast qualFinish');
+    assert.equal(liveQualMsg.pauseMs, 6000, 'qualFinish payload must include pauseMs: 6000');
     const cachedQual = eng.getState().lastQualResults;
     assert.equal(cachedQual.length, 2, 'finishQualifying must cache lastQualResults');
     assert.equal(cachedQual[0].name, 'QualHost');
     assert.equal(cachedQual[1].name, 'QualGuest');
 
-    // Guest disconnects and reconnects during qualPause -> receives qualFinish with reconnected: true
+    // Guest disconnects and reconnects during qualPause -> receives qualFinish with reconnected: true and remaining pauseMs
     guest.disconnect();
     const guestRe = makeMockSocket(eng);
     guestRe.clientSend({ type: 'reconnect', sessionToken: wg.sessionToken });
     const replayedQual = guestRe.inbox.find(m => m.type === 'qualFinish');
     assert.ok(replayedQual, 'Reconnect during qualPause must replay qualFinish');
     assert.equal(replayedQual.reconnected, true, 'Replayed qualFinish must carry reconnected: true');
+    assert.ok(typeof replayedQual.pauseMs === 'number' && replayedQual.pauseMs >= 0 && replayedQual.pauseMs <= 6000, 'Replayed qualFinish must carry remaining pauseMs in 0..6000');
     assert.deepEqual(replayedQual.results, cachedQual, 'Replayed qualFinish results must match cached lastQualResults');
 
     // Firing the 6s qualTimer enters countdown, calls setupRaceStart, and clears lastQualResults
