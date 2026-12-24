@@ -4581,7 +4581,7 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
 
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
+  assert.ok(/position\s*:\s*fixed\b/.test(steeringZoneRule) && /top\s*:\s*0\b/.test(steeringZoneRule) && /bottom\s*:\s*0\b/.test(steeringZoneRule) && /height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(steeringZoneRule), '#steeringZone must be a full-viewport fixed layer (top: 0; bottom: 0; height: 100%; height: 100dvh)');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -9988,13 +9988,16 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
   assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
   assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
 
-  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is decoupled into a full-viewport fixed layer
   const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const hudBarRule = styleBlock.match(/\n\s*\.hud-bar\s*\{[^}]*\}/)[0];
+  const hudAlertsRule = styleBlock.match(/\n\s*\.hud-alerts\s*\{[^}]*\}/)[0];
   const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
   const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
   const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
   assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
-  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+  assert.ok(/position:\s*fixed/.test(szRule) && /top:\s*0/.test(szRule) && /bottom:\s*0/.test(szRule) && !/grid-row:\s*3/.test(szRule), '#steeringZone must be decoupled from grid-row: 3 as a full-viewport fixed layer');
+  assert.ok(/pointer-events:\s*none/.test(hudBarRule) && /pointer-events:\s*none/.test(hudAlertsRule), '.hud-bar and .hud-alerts must declare pointer-events: none');
 
   // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
   const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
