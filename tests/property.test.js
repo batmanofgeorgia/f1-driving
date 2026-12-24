@@ -4795,17 +4795,22 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
 
   const MAX_SPEED = 376;
 
-  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy)
+  // 1. 390x844 portrait horizontal reaction time >= 1,000 ms (clear, zoomed in 15%) and >= 700 ms (foggy, unchanged)
   const clearSpan390 = helpers.computeCameraViewSpan(390, 844, 'sunny', false, 0);
   const clearZoom390 = helpers.computeCameraZoom(390, 844, clearSpan390);
   const clearHalfW390 = (390 / 2) / clearZoom390;
   const clearStaticMs390 = (clearHalfW390 / MAX_SPEED) * 1000;
-  assert.ok(clearStaticMs390 >= 1100, `390x844 clear static reaction time ${clearStaticMs390.toFixed(1)}ms < 1100ms`);
+  assert.ok(Math.abs(clearSpan390 - 760 / 1.15) < 1e-9, `Expected 390x844 clear viewSpan 760/1.15, got ${clearSpan390}`);
+  assert.ok(clearStaticMs390 >= 1000, `390x844 clear static reaction time ${clearStaticMs390.toFixed(1)}ms < 1000ms`);
+
+  const rainSpan390 = helpers.computeCameraViewSpan(390, 844, 'rain', false, 0);
+  assert.equal(rainSpan390, clearSpan390, 'Rain weather must share the 15% zoomed-in clear viewSpan');
 
   const fogSpan390 = helpers.computeCameraViewSpan(390, 844, 'foggy', false, 0);
   const fogZoom390 = helpers.computeCameraZoom(390, 844, fogSpan390);
   const fogHalfW390 = (390 / 2) / fogZoom390;
   const fogStaticMs390 = (fogHalfW390 / MAX_SPEED) * 1000;
+  assert.equal(fogSpan390, 760 * 0.65, 'Fog viewSpan on narrow portrait must remain unchanged');
   assert.ok(fogStaticMs390 >= 700, `390x844 foggy static reaction time ${fogStaticMs390.toFixed(1)}ms < 700ms`);
   assert.ok(fogSpan390 < clearSpan390, 'Fog must still narrow sightlines relative to clear weather on portrait');
 
@@ -4821,13 +4826,15 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     'Clear weather viewSpan must remain constant when off-track (no dynamic zoom-out)'
   );
 
-  // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) preserve baseline zoom & zero portrait bias
-  for (const [cw, ch, expectedSpan] of [[1280, 720, 920], [1920, 1080, 920], [667, 375, 760], [844, 390, 760]]) {
+  // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) apply +15% clear zoom, preserve fog zoom & zero portrait bias
+  for (const [cw, ch, baseSpan] of [[1280, 720, 920], [1920, 1080, 920], [667, 375, 760], [844, 390, 760]]) {
+    const expectedSpan = baseSpan / 1.15;
     const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 0);
-    assert.equal(span, expectedSpan, `Unexpected clear viewSpan for ${cw}x${ch}`);
+    assert.ok(Math.abs(span - expectedSpan) < 1e-9, `Unexpected clear viewSpan for ${cw}x${ch}: ${span} vs ${expectedSpan}`);
     const zoom = helpers.computeCameraZoom(cw, ch, span);
-    const baselineZoom = Math.max(cw / expectedSpan, ch / expectedSpan) * 0.72;
-    assert.ok(Math.abs(zoom - baselineZoom) < 1e-12, `Landscape/desktop zoom changed at ${cw}x${ch}: ${zoom} vs ${baselineZoom}`);
+    const expectedZoom = Math.max(cw / baseSpan, ch / baseSpan) * 0.72 * 1.15;
+    assert.ok(Math.abs(zoom - expectedZoom) < 1e-12, `Landscape/desktop +15% zoom mismatch at ${cw}x${ch}: ${zoom} vs ${expectedZoom}`);
+    assert.equal(helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 0), baseSpan * 0.5, `Foggy landscape viewSpan must stay unchanged at ${cw}x${ch}`);
     assert.equal(helpers.computePortraitBiasPx(cw, ch), 0, `Portrait bias must be 0 on landscape ${cw}x${ch}`);
   }
 
@@ -4900,12 +4907,15 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     }
   }
 
-  // 6. renderLoop integration checks: locked car center without look-ahead sway, offset culling, fogHalfSq on focusCar
+  // 6. renderLoop integration checks: locked car center without look-ahead sway, offset culling, fogHalfSq on focusCar, own-car top-layer highlight
   assert.ok(INDEX_HTML.includes('const camCenterX = focusCar ? focusCar.x : 0;'), 'Camera X must stay locked directly to focusCar.x');
   assert.ok(INDEX_HTML.includes('const camCenterY = focusCar ? focusCar.y : 0;'), 'Camera Y must stay locked directly to focusCar.y');
   assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Dynamic look-ahead camera sway must be removed');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
+  assert.ok(INDEX_HTML.includes('if (isOwnCar && !car.eliminated && !car.exploded)'), 'Own car must draw colored under-car highlight ring while active');
+  assert.ok(INDEX_HTML.includes('if (!isOwnCar) ctx.globalAlpha *= 0.68;'), 'Opponent nameplates must be subtly dimmed relative to own nameplate');
+  assert.ok(INDEX_HTML.includes('if (ownCarToDraw) {\n            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);'), 'Own car must be rendered last on top of opponents');
 });
 
 // PROP-26b: Minimap start/finish line, cache invalidation, player highlight drawn last, fog & spectator edge cases

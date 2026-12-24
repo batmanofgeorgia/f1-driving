@@ -6228,12 +6228,29 @@
         }
       }
 
-      function drawRealistic3DFormula1Car(ctx, car, weather) {
+      function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false) {
         const modelId = car.carModel || 'f1';
         const carImg = IMG_ASSETS.cars[modelId];
         const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
+        const accentColor = car.color || '#f5c518';
         ctx.save(); ctx.translate(car.x, car.y);
         if (car.eliminated || car.exploded) ctx.globalAlpha = 0.45;
+        if (isOwnCar && !car.eliminated && !car.exploded) {
+          ctx.save();
+          ctx.rotate(car.heading);
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = accentColor;
+          ctx.beginPath(); ctx.ellipse(0, 0, 32, 20.5, 0, 0, TAU); ctx.fill();
+          ctx.globalAlpha = 0.92;
+          ctx.strokeStyle = accentColor;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.ellipse(0, 0, 30.5, 19, 0, 0, TAU); ctx.stroke();
+          ctx.globalAlpha = 0.55;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.0;
+          ctx.beginPath(); ctx.ellipse(0, 0, 28.8, 17.4, 0, 0, TAU); ctx.stroke();
+          ctx.restore();
+        }
         ctx.save();
         ctx.translate(weather === 'sunny' ? 4.5 : 2.5, weather === 'sunny' ? 5.5 : 3.0);
         ctx.rotate(car.heading);
@@ -6289,13 +6306,28 @@
         }
         ctx.restore();
 
-        ctx.font = 'bold 11.5px system-ui, sans-serif'; ctx.textAlign = 'center';
         const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
-        let textW = labelWidthCache.get(label);
-        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(label, textW); }
-        ctx.fillStyle = 'rgba(9,13,22,0.82)'; ctx.beginPath(); ctx.roundRect(-textW / 2 - 5, -29, textW + 10, 16, 4); ctx.fill();
-        ctx.strokeStyle = car.color; ctx.lineWidth = 1.2; ctx.stroke();
-        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : '#fff'; ctx.fillText(label, 0, -17);
+        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
+        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
+        ctx.font = fontSpec; ctx.textAlign = 'center';
+        let textW = labelWidthCache.get(cacheKey);
+        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(cacheKey, textW); }
+        ctx.save();
+        if (!isOwnCar) ctx.globalAlpha *= 0.68;
+        const padX = isOwnCar ? 7 : 5;
+        const boxH = isOwnCar ? 18 : 15;
+        const boxY = isOwnCar ? -32 : -28;
+        ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
+        ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
+        ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
+        if (isOwnCar) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
+        }
+        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
+        ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
+        ctx.restore();
         ctx.restore();
       }
 
@@ -6666,9 +6698,9 @@
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
         const isPortrait = ch > cw;
         const isNarrowPortrait = isPortrait && cw < 500;
-        let viewSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) viewSpan *= isNarrowPortrait ? 0.65 : 0.5;
-        return viewSpan;
+        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
+        if (activeWeather === 'foggy' && !isDeadSpectator) return baseSpan * (isNarrowPortrait ? 0.65 : 0.5);
+        return baseSpan / 1.15;
       }
 
       function computeCameraZoom(cw, ch, viewSpan) {
@@ -6854,12 +6886,20 @@
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
+          let ownCarToDraw = null;
           for (const car of renderCars.values()) {
             if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
             if (activeWeather === 'foggy' && !isDeadSpectator && focusCar && car.id !== focusCar.id) {
               if ((car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq) continue;
             }
-            drawRealistic3DFormula1Car(ctx, car, activeWeather);
+            if (car.id === myId) {
+              ownCarToDraw = car;
+              continue;
+            }
+            drawRealistic3DFormula1Car(ctx, car, activeWeather, false);
+          }
+          if (ownCarToDraw) {
+            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);
           }
           ctx.restore();
 
