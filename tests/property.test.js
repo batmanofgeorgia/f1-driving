@@ -375,10 +375,16 @@ test('PROP-07 [v6]: Dead spectator camera frames every active car inside viewpor
 test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish early, and qualifying/DNF rules hold', () => {
   const rng = makeRng(809);
   const eng = srv.createGameEngine();
-  const host = makeMockSocket(eng);
+  let host = makeMockSocket(eng);
   host.clientSend({ type: 'join', name: 'Host' });
+  const hostToken = host.inbox.find(m => m.type === 'welcome').sessionToken;
 
   for (let i = 0; i < 30; i++) {
+    // mapSize shares drawLimiter (burst 30) with draw; refresh socket every 10 pairs to stay within per-socket burst
+    if (i > 0 && i % 10 === 0) {
+      host = makeMockSocket(eng);
+      host.clientSend({ type: 'reconnect', sessionToken: hostToken });
+    }
     const ms = rng.bool() ? 'large' : 'standard';
     host.clientSend({ type: 'mapSize', mapSize: ms });
     const { w, h } = srv.MAP_SIZES[ms];
@@ -10196,4 +10202,173 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
 });
+
+// PROP-31 [perf]: Lazy preset track cache, mapSize no-op guard & drawLimiter, and deferred lobby spatial indexing
+test('PROP-31 [perf]: Lazy preset cache, mapSize no-op/rate-limit/fallback guards, and deferred lobby spatial indexing', () => {
+  const { performance } = require('node:perf_hooks');
+  const presets = Object.keys(srv.PRESET_CIRCUITS);
+  const sizes = Object.keys(srv.MAP_SIZES);
+
+  // 1. Fresh cache: createGameEngine(), presetTrack, mapSize, and draw defer _spatial until race/query
+  srv.clearPresetTrackCache();
+  const eng1 = srv.createGameEngine();
+  const initTrack = eng1.getState().trackData;
+  assert.ok(initTrack && initTrack.center.length === srv.TRACK_N, 'Fresh engine must preload monza:standard');
+  assert.equal(initTrack._spatial, undefined, 'createGameEngine() startup must defer _spatial build');
+  assert.ok(Object.isFrozen(initTrack.center) && Object.isFrozen(initTrack.left) && Object.isFrozen(initTrack.right) && Object.isFrozen(initTrack.tangents),
+    'Cached preset geometry arrays must be frozen read-only');
+
+  // Second engine immediately shares the exact same cached monza:standard object
+  const eng2 = srv.createGameEngine();
+  assert.equal(eng2.getState().trackData, initTrack, 'Second createGameEngine() must reuse cached monza:standard');
+  assert.equal(eng2.getState().trackData._spatial, undefined, 'Shared cached preset remains unindexed before first race');
+
+  const host = makeMockSocket(eng1);
+  host.clientSend({ type: 'join', name: 'CacheHost' });
+  const hostToken = host.inbox.find(m => m.type === 'welcome').sessionToken;
+  assert.equal(typeof initTrack._trackMsgJson, 'string', 'Join must populate cached _trackMsgJson on preset track');
+
+  // Reconnect populates _trackReconnectMsgJson and preserves both serialized payloads on cached track
+  const reconnectedHost = makeMockSocket(eng1);
+  reconnectedHost.clientSend({ type: 'reconnect', sessionToken: hostToken });
+  assert.equal(typeof initTrack._trackReconnectMsgJson, 'string', 'Reconnect must populate _trackReconnectMsgJson on cached preset');
+
+  // 2. All 4 presets x 2 map sizes populate cache lazily, defer _spatial, reuse object identity & _trackMsgJson, and switch in <1ms warm
+  const cachedByKey = new Map();
+  for (const size of sizes) {
+    const engS = srv.createGameEngine();
+    const wsS = makeMockSocket(engS);
+    wsS.clientSend({ type: 'join', name: `Host_${size}` });
+    if (size !== 'standard') {
+      wsS.clientSend({ type: 'mapSize', mapSize: size });
+      assert.equal(engS.getState().trackData._spatial, undefined, `mapSize(${size}) must defer _spatial`);
+    }
+    for (const preset of presets) {
+      wsS.clientSend({ type: 'presetTrack', preset });
+      const td = engS.getState().trackData;
+      assert.equal(td._spatial, undefined, `presetTrack(${preset}, ${size}) must defer _spatial`);
+      assert.equal(typeof td._trackMsgJson, 'string', `presetTrack(${preset}, ${size}) must cache _trackMsgJson`);
+      cachedByKey.set(`${preset}:${size}`, td);
+    }
+    // Warm switches must reuse identical object & cached JSON and complete in < 1 ms
+    for (const preset of presets) {
+      const expected = cachedByKey.get(`${preset}:${size}`);
+      const expectedJson = expected._trackMsgJson;
+      const t0 = performance.now();
+      wsS.clientSend({ type: 'presetTrack', preset });
+      const elapsed = performance.now() - t0;
+      assert.equal(engS.getState().trackData, expected, `Warm presetTrack(${preset}, ${size}) must reuse cached track object`);
+      assert.equal(engS.getState().trackData._trackMsgJson, expectedJson, `Warm presetTrack(${preset}, ${size}) must preserve _trackMsgJson`);
+      assert.ok(elapsed < 1.0, `Warm presetTrack(${preset}, ${size}) took ${elapsed.toFixed(3)}ms (expected < 1ms)`);
+    }
+    engS.clearAllUnjoinedTimers();
+  }
+
+  // Invalid keys do not pollute cache
+  assert.equal(srv.getCachedPresetTrack('__proto__', 'standard').ok, false);
+  assert.equal(srv.getCachedPresetTrack('monza', 'toString').ok, false);
+
+  // 3. No-op mapSize guard: 88 identical mapSize messages on preset and custom tracks trigger 0 rebuilds, 0 broadcasts, and 0 drawLimiter tokens
+  const engNoop = srv.createGameEngine();
+  const wsNoop = makeMockSocket(engNoop);
+  wsNoop.clientSend({ type: 'join', name: 'NoopHost' });
+  const presetBefore = engNoop.getState().trackData;
+  wsNoop.inbox.length = 0;
+  for (let i = 0; i < 88; i++) {
+    wsNoop.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  }
+  assert.equal(engNoop.getState().trackData, presetBefore, 'No-op mapSize on preset must not rebuild trackData');
+  assert.equal(wsNoop.inbox.length, 0, '88 identical mapSize messages on preset must emit zero broadcasts');
+
+  // Verify drawLimiter was NOT consumed by no-op mapSize messages by drawing a custom track + switching mapSize
+  const customRaw = makeParametricTrack(makeRng(3101), 1600, 900);
+  wsNoop.clientSend({ type: 'draw', raw: customRaw });
+  const customTrack = engNoop.getState().trackData;
+  assert.equal(engNoop.getState().activePreset, null, 'Custom draw must succeed after 88 no-op mapSize messages');
+  assert.equal(customTrack._spatial, undefined, 'Lobby draw must defer _spatial build');
+  wsNoop.inbox.length = 0;
+  for (let i = 0; i < 88; i++) {
+    wsNoop.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  }
+  assert.equal(engNoop.getState().trackData, customTrack, 'No-op mapSize on custom track must not rebuild trackData');
+  assert.equal(wsNoop.inbox.length, 0, '88 identical mapSize messages on custom track must emit zero broadcasts');
+
+  // 4. Alternating mapSize bursts exceeding WS_RATE_DRAW_BURST (30) return drawLimiter trackError without mutating state
+  const engBurst = srv.createGameEngine();
+  const wsBurst = makeMockSocket(engBurst);
+  wsBurst.clientSend({ type: 'join', name: 'BurstHost' });
+  wsBurst.inbox.length = 0;
+  for (let i = 0; i < srv.WS_RATE_DRAW_BURST; i++) {
+    wsBurst.clientSend({ type: 'mapSize', mapSize: i % 2 === 0 ? 'large' : 'standard' });
+  }
+  assert.equal(wsBurst.inbox.filter(m => m.type === 'trackError').length, 0, 'First WS_RATE_DRAW_BURST alternating mapSize changes must succeed');
+  const sizeBeforeLimit = engBurst.getState().mapSize;
+  const trackBeforeLimit = engBurst.getState().trackData;
+  wsBurst.inbox.length = 0;
+  wsBurst.clientSend({ type: 'mapSize', mapSize: sizeBeforeLimit === 'standard' ? 'large' : 'standard' });
+  assert.ok(
+    wsBurst.inbox.some(m => m.type === 'trackError' && m.errors.some(e => e.includes('Příliš mnoho požadavků'))),
+    '31st alternating mapSize must return drawLimiter trackError'
+  );
+  assert.equal(engBurst.getState().mapSize, sizeBeforeLimit, 'Rate-limited mapSize must not mutate mapSize');
+  assert.equal(engBurst.getState().trackData, trackBeforeLimit, 'Rate-limited mapSize must not mutate trackData');
+
+  // 5. Custom track rescale fallback on mapSize loads cached monza without rebuilding twice and sends lobbyInfo + track before lobby
+  const engFb = srv.createGameEngine();
+  const wsFb = makeMockSocket(engFb);
+  wsFb.clientSend({ type: 'join', name: 'FallbackHost' });
+  wsFb.clientSend({ type: 'mapSize', mapSize: 'large' });
+  const smallLargeLoop = Array.from({ length: 48 }, (_, k) => {
+    const a = (k / 48) * Math.PI * 2;
+    return { x: 1200 + Math.cos(a) * 135, y: 675 + Math.sin(a) * 135 };
+  });
+  wsFb.clientSend({ type: 'draw', raw: smallLargeLoop });
+  assert.equal(engFb.getState().activePreset, null);
+  wsFb.inbox.length = 0;
+  wsFb.clientSend({ type: 'mapSize', mapSize: 'standard' });
+  const expectedMonzaStd = cachedByKey.get('monza:standard');
+  assert.equal(engFb.getState().trackData, expectedMonzaStd, 'Custom mapSize fallback must reuse cached monza:standard');
+  assert.equal(engFb.getState().activePreset, 'monza');
+  const infoIdx = wsFb.inbox.findIndex(m => m.type === 'lobbyInfo' && m.message.includes('Monza'));
+  const trackIdx = wsFb.inbox.findIndex(m => m.type === 'track');
+  const lobbyIdx = wsFb.inbox.findIndex(m => m.type === 'lobby');
+  assert.ok(infoIdx !== -1 && trackIdx !== -1 && lobbyIdx !== -1 && trackIdx < lobbyIdx,
+    'Custom fallback must send lobbyInfo and broadcast track before lobby');
+
+  // 6. Lazy _spatial builds on setupRaceStart() and spatial queries, persists on cached preset, and setConfig stays eager
+  assert.equal(expectedMonzaStd._spatial, undefined, 'monza:standard must still lack _spatial before any race or spatial query');
+  eng1.setupRaceStart(null);
+  assert.ok(expectedMonzaStd._spatial, 'setupRaceStart() must lazily build _spatial');
+  const eng3 = srv.createGameEngine();
+  assert.equal(eng3.getState().trackData, expectedMonzaStd, 'Subsequent engine shares cached monza:standard');
+  assert.ok(eng3.getState().trackData._spatial, 'Cached preset must retain _spatial after its first race');
+
+  // Query guard on an unindexed cached preset (monaco:standard)
+  const monacoStd = cachedByKey.get('monaco:standard');
+  assert.equal(monacoStd._spatial, undefined);
+  const engQuery = srv.createGameEngine();
+  const wsQuery = makeMockSocket(engQuery);
+  wsQuery.clientSend({ type: 'join', name: 'QueryHost' });
+  wsQuery.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  assert.equal(engQuery.getState().trackData._spatial, undefined);
+  const nearest = engQuery.findNearestTrackPoint(monacoStd.center[0].x, monacoStd.center[0].y);
+  assert.equal(nearest.idx, 0);
+  assert.ok(monacoStd._spatial, 'findNearestTrackPoint() must lazily build _spatial');
+
+  // setConfig({ trackData }) must continue building _spatial eagerly
+  const builtRaw = srv.buildAndValidateTrackForWorld(makeParametricTrack(makeRng(3102), 1600, 900), 1600, 900);
+  assert.equal(builtRaw.ok, true);
+  assert.equal(builtRaw.track._spatial, undefined);
+  eng3.setConfig({ trackData: builtRaw.track });
+  assert.ok(builtRaw.track._spatial, 'setConfig({ trackData }) must continue building _spatial eagerly');
+
+  eng1.clearAllUnjoinedTimers();
+  eng2.clearAllUnjoinedTimers();
+  eng3.clearAllUnjoinedTimers();
+  engNoop.clearAllUnjoinedTimers();
+  engBurst.clearAllUnjoinedTimers();
+  engFb.clearAllUnjoinedTimers();
+  engQuery.clearAllUnjoinedTimers();
+});
+
 

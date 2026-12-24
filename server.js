@@ -506,6 +506,31 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   return { ok: true, track: { center: roundedCenter, left, right, tangents, length: Math.round(totalLength * 10) / 10 } };
 }
 
+const PRESET_TRACK_CACHE = new Map();
+
+function getCachedPresetTrack(presetKey, sizeKey) {
+  if (!isValidPresetKey(presetKey) || !isValidMapSize(sizeKey)) {
+    return { ok: false, errors: ['Neznámý přednastavený okruh.'] };
+  }
+  const cacheKey = `${presetKey}:${sizeKey}`;
+  const cached = PRESET_TRACK_CACHE.get(cacheKey);
+  if (cached) return { ok: true, track: cached };
+  const { w, h } = MAP_SIZES[sizeKey];
+  const built = buildAndValidateTrackForWorld(buildPresetTrackPoints(presetKey, w, h), w, h);
+  if (built.ok) {
+    Object.freeze(built.track.center);
+    Object.freeze(built.track.left);
+    Object.freeze(built.track.right);
+    Object.freeze(built.track.tangents);
+    PRESET_TRACK_CACHE.set(cacheKey, built.track);
+  }
+  return built;
+}
+
+function clearPresetTrackCache() {
+  PRESET_TRACK_CACHE.clear();
+}
+
 function compareCars(a, b) {
   if (a.finished !== b.finished) return a.finished ? -1 : 1;
   if (a.finished) return (a.elapsed - b.elapsed) || (a.id - b.id);
@@ -618,10 +643,9 @@ function createGameEngine(options) {
   }
 
   {
-    const initialPreset = buildAndValidateTrackForWorld(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH), worldW, worldH);
+    const initialPreset = getCachedPresetTrack(DEFAULT_PRESET_KEY, mapSize);
     if (initialPreset.ok) {
       trackData = initialPreset.track;
-      ensureSpatial();
     } else {
       activeTrackSource = null;
     }
@@ -1593,31 +1617,54 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h;
-        let rebuilt = null;
-        if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
-          rebuilt = buildAndValidateTrack(buildPresetTrackPoints(activeTrackSource.key, worldW, worldH));
-        } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
-          const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
-          rebuilt = buildAndValidateTrack(scaledPoints);
+        if (msg.mapSize === mapSize) return;
+        if (!drawLimiter.take()) {
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          return;
         }
-        if (rebuilt && rebuilt.ok) {
-          trackData = rebuilt.track;
-          ensureSpatial();
-        } else {
-          const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
-          const fallback = buildAndValidateTrack(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH));
-          if (fallback.ok) {
-            trackData = fallback.track;
-            activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
-            ensureSpatial();
+        const prevMapSize = mapSize;
+        const prevWorldW = worldW;
+        const prevWorldH = worldH;
+        const prevTrack = trackData;
+        const prevTrackSource = activeTrackSource;
+        let showCustomFallbackInfo = false;
+        try {
+          mapSize = msg.mapSize;
+          worldW = MAP_SIZES[mapSize].w;
+          worldH = MAP_SIZES[mapSize].h;
+          let rebuilt = null;
+          if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
+            rebuilt = getCachedPresetTrack(activeTrackSource.key, mapSize);
+          } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
+            const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
+            rebuilt = buildAndValidateTrack(scaledPoints);
+          }
+          if (rebuilt && rebuilt.ok) {
+            trackData = rebuilt.track;
           } else {
-            trackData = null;
-            activeTrackSource = null;
+            const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
+            const fallback = getCachedPresetTrack(DEFAULT_PRESET_KEY, mapSize);
+            if (fallback.ok) {
+              trackData = fallback.track;
+              activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
+            } else {
+              trackData = null;
+              activeTrackSource = null;
+            }
+            if (wasCustom) showCustomFallbackInfo = true;
           }
-          if (wasCustom) {
-            sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
-          }
+        } catch (err) {
+          mapSize = prevMapSize;
+          worldW = prevWorldW;
+          worldH = prevWorldH;
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+          console.error('Failed to resize map track:', err);
+          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo upravit pro novou velikost mapy.'] });
+          return;
+        }
+        if (showCustomFallbackInfo) {
+          sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
         }
         if (trackData) {
           refreshOpenWs();
@@ -1636,11 +1683,10 @@ function createGameEngine(options) {
         const prevTrack = trackData;
         const prevTrackSource = activeTrackSource;
         try {
-          const v = buildAndValidateTrack(buildPresetTrackPoints(msg.preset, worldW, worldH));
+          const v = getCachedPresetTrack(msg.preset, mapSize);
           if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
           trackData = v.track;
           activeTrackSource = { type: 'preset', key: msg.preset };
-          ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
@@ -1670,7 +1716,6 @@ function createGameEngine(options) {
           }
           trackData = v.track;
           activeTrackSource = { type: 'custom', normalized };
-          ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
@@ -2847,7 +2892,7 @@ module.exports = {
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
-  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints,
+  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
