@@ -10197,3 +10197,59 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
   );
 });
 
+// PROP-30 (a11y): Centralized opaque high-contrast border tokens for shared buttons and HUD controls (WCAG 2.2 SC 1.4.11)
+test('PROP-30 [a11y]: Centralized opaque border tokens cover shared buttons, editor zoom/pan, and HUD controls', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  // 1. :root defines all centralized opaque border tokens
+  const rootMatch = styleBlock.match(/:root\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(rootMatch, ':root block must exist');
+  const rootBlock = rootMatch[1];
+  for (const [token, hex] of [
+    ['--btn-border', '#94a3b8'],
+    ['--btn-primary-border', '#fca5a5'],
+    ['--btn-blue-border', '#93c5fd'],
+    ['--btn-green-border', '#86efac'],
+    ['--hud-control-border', '#94a3b8'],
+  ]) {
+    assert.match(rootBlock, new RegExp(`${token}:\\s*${hex};`), `:root must define ${token}: ${hex}`);
+  }
+
+  // 2. Shared button variants consume opaque border tokens (no translucent rgba borders)
+  const btnRule = styleBlock.match(/(?:^|\n)\s*\.btn\s*\{[^}]*\}/)[0];
+  assert.match(btnRule, /border:\s*1\.5px solid var\(--btn-primary-border\);/, '.btn must use 1.5px solid var(--btn-primary-border)');
+  assert.doesNotMatch(btnRule, /border:\s*[^;]*rgba\(/, '.btn must not use a translucent border');
+
+  const btnSecondaryRule = styleBlock.match(/(?:^|\n)\s*\.btn-secondary\s*\{[^}]*\}/)[0];
+  assert.match(btnSecondaryRule, /border-color:\s*var\(--btn-border\);/, '.btn-secondary must use var(--btn-border)');
+
+  const btnBlueRule = styleBlock.match(/(?:^|\n)\s*\.btn-blue\s*\{[^}]*\}/)[0];
+  assert.match(btnBlueRule, /border-color:\s*var\(--btn-blue-border\);/, '.btn-blue must use var(--btn-blue-border)');
+
+  const btnGreenRule = styleBlock.match(/(?:^|\n)\s*\.btn-green\s*\{[^}]*\}/)[0];
+  assert.match(btnGreenRule, /border-color:\s*var\(--btn-green-border\);/, '.btn-green must use var(--btn-green-border)');
+
+  // 3. Track editor zoom/pan and race HUD controls consume --hud-control-border
+  for (const sel of ['.draw-zoom-btn', '.draw-pan-btn', '.hud-sound-btn', '.hud-exit-btn']) {
+    const escaped = sel.replace('.', '\\.');
+    const rule = styleBlock.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{[^}]*\\}`))[0];
+    assert.match(rule, /border:\s*1\.5px solid var\(--hud-control-border\);/, `${sel} must use 1.5px solid var(--hud-control-border)`);
+    assert.doesNotMatch(rule, /border:\s*[^;]*rgba\(/, `${sel} must not use a translucent border`);
+  }
+
+  const hapticsOffRule = styleBlock.match(/(?:^|\n)\s*#hapticsToggleBtn\[data-haptics-mode="off"\]\s*\{[^}]*\}/)[0];
+  assert.match(hapticsOffRule, /border-color:\s*var\(--hud-control-border\);/, '#hapticsToggleBtn[data-haptics-mode="off"] must use var(--hud-control-border)');
+
+  // 4. Preserve existing high-contrast state overrides
+  assert.match(styleBlock, /#autoGasBtn\[aria-pressed="true"\]\s*\{[^}]*border-color:\s*#22c55e;/, '#autoGasBtn[aria-pressed="true"] must preserve #22c55e border');
+  assert.match(styleBlock, /\.hud-exit-btn\.confirming\s*\{[^}]*border-color:\s*#fca5a5;/, '.hud-exit-btn.confirming must preserve #fca5a5 border');
+  assert.match(styleBlock, /\.btn-confirm-danger\s*\{[^}]*border-color:\s*#f87171\s*!important;/, '.btn-confirm-danger must preserve #f87171 border');
+
+  // 5. @media (forced-colors: active) retains .hud-exit-btn:focus-visible and #resetZoomBtn:focus-visible
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
+  assert.ok(forcedMatch[0].includes('.hud-exit-btn:focus-visible'), 'forced-colors must include .hud-exit-btn:focus-visible');
+  assert.ok(forcedMatch[0].includes('#resetZoomBtn:focus-visible'), 'forced-colors must include #resetZoomBtn:focus-visible');
+});
+
+
