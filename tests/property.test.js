@@ -5246,6 +5246,170 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.equal(activeRafs.size, 1, 'Main race countdown must restart renderLoop');
   assert.equal(activeIntervals.size, 1, 'Main race countdown must restart input timer');
   assert.equal(sentMsgs.length, 3, 'Main race entry must immediately send input');
+
+  // 4. Draw pulse loop gating (active-stroke + visible-tab + reduced-motion) & cached drawCanvas metrics
+  assert.ok(
+    !showScreenMatch[0].includes('startDrawPulseLoop('),
+    'showScreen must not unconditionally call startDrawPulseLoop(); syncClientLoops() must gate it'
+  );
+  assert.match(
+    INDEX_HTML,
+    /const onReducedMotionChange = \(e\) => \{[\s\S]*?syncClientLoops\(\);[\s\S]*?\};/,
+    'onReducedMotionChange must call syncClientLoops()'
+  );
+
+  let drawScreenActive = false;
+  let drawNextRaf = 1;
+  const drawActiveRafs = new Map();
+  let drawRenderCalls = 0;
+  let drawRectCalls = 0;
+  const noopCtx = {
+    save() {}, restore() {}, setTransform() {}, fillRect() {}, strokeRect() {},
+    translate() {}, scale() {}, drawImage() {}, beginPath() {}, moveTo() {},
+    lineTo() {}, closePath() {}, stroke() {}, setLineDash() {}, arc() {},
+    fill() {}, fillText() {}
+  };
+  const mockDrawCanvas = {
+    width: 0,
+    height: 0,
+    clientWidth: 800,
+    clientHeight: 500,
+    getBoundingClientRect() {
+      drawRectCalls++;
+      return { width: 800, height: 500, left: 40, top: 20 };
+    },
+    getContext() { return noopCtx; }
+  };
+
+  const drawSandbox = {
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    performance: { now: () => 1000 },
+    window: { devicePixelRatio: 2 },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: () => false } },
+      join: { classList: { contains: () => false } },
+      draw: { classList: { contains: (cls) => cls === 'active' && drawScreenActive } }
+    },
+    ws: null,
+    serverState: null,
+    renderRafId: null,
+    inputTimerId: null,
+    drawPulseRaf: 0,
+    drawCanvasRect: null,
+    drawCanvas: mockDrawCanvas,
+    bakedWorldCanvas: null,
+    drawBackdropSuppressed: false,
+    drawCanvasFocused: false,
+    drawKeyboardUsed: false,
+    drawCursor: { x: 1000, y: 700 },
+    WORLD_W: 2200,
+    WORLD_H: 1400,
+    ROAD_HALF: 46,
+    DRAW_SNAP_RADIUS: 68,
+    TAU: Math.PI * 2,
+    drawZoom: 1,
+    drawPanX: 0,
+    drawPanY: 0,
+    isDrawingTrack: false,
+    prefersReducedMotion: false,
+    rawDrawPoints: [{ x: 300, y: 300 }, { x: 600, y: 300 }, { x: 600, y: 600 }, { x: 300, y: 600 }],
+    drawValidation: { ok: true, empty: false, nearStart: false, tooShort: false, crossesSelf: false, tooClose: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null },
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    startInputLoop: () => {},
+    stopInputLoop: () => {},
+    updateZoomPillUI: () => {},
+    requestAnimationFrame: (cb) => { const id = drawNextRaf++; drawActiveRafs.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { drawActiveRafs.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('getDrawViewportMetrics')}
+    ${extractFn('clampDrawPan')}
+    ${extractFn('resizeDrawCanvas')}
+    ${extractFn('getCanvasWorldCoords')}
+    ${extractFn('renderDrawCanvas')}
+    ${extractFn('startDrawPulseLoop')}
+    ${extractFn('stopDrawPulseLoop')}
+    ${extractFn('syncClientLoops')}
+    const _origRenderDrawCanvas = renderDrawCanvas;
+    renderDrawCanvas = () => { drawRenderCallsRef(); _origRenderDrawCanvas(); };
+    this.getDrawViewportMetrics = getDrawViewportMetrics;
+    this.clampDrawPan = clampDrawPan;
+    this.resizeDrawCanvas = resizeDrawCanvas;
+    this.getCanvasWorldCoords = getCanvasWorldCoords;
+    this.renderDrawCanvas = renderDrawCanvas;
+    this.startDrawPulseLoop = startDrawPulseLoop;
+    this.stopDrawPulseLoop = stopDrawPulseLoop;
+    this.syncClientLoops = syncClientLoops;
+  `, Object.assign(drawSandbox, { drawRenderCallsRef: () => { drawRenderCalls++; } }));
+
+  // Idle on active draw screen with a loaded preset -> drawPulseRaf stays inactive
+  drawScreenActive = true;
+  drawSandbox.isDrawingTrack = false;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawSandbox.drawPulseRaf, 0, 'Idle draw screen with preset must not start drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 0, 'Idle draw screen must schedule 0 RAFs');
+
+  // Active stroke on visible draw screen -> starts drawPulseRaf (idempotently)
+  drawSandbox.isDrawingTrack = true;
+  drawSandbox.syncClientLoops();
+  assert.ok(drawSandbox.drawPulseRaf > 0, 'Active stroke on visible draw screen must start drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 1, 'Active stroke must schedule exactly 1 draw pulse RAF');
+  drawSandbox.syncClientLoops();
+  assert.equal(drawActiveRafs.size, 1, 'Repeated syncClientLoops must not leak duplicate draw pulse RAFs');
+
+  // Hidden tab during active stroke -> stops drawPulseRaf; visible tab restarts it
+  drawSandbox.document.hidden = true;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawSandbox.drawPulseRaf, 0, 'Hidden tab must stop drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 0, 'Hidden tab must cancel draw pulse RAF');
+  drawSandbox.document.hidden = false;
+  drawSandbox.syncClientLoops();
+  assert.ok(drawSandbox.drawPulseRaf > 0, 'Visible tab during active stroke must restart drawPulseRaf');
+
+  // Reduced motion enabled -> stops drawPulseRaf; disabled restarts it
+  drawSandbox.prefersReducedMotion = true;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawSandbox.drawPulseRaf, 0, 'prefersReducedMotion must stop drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 0, 'prefersReducedMotion must cancel draw pulse RAF');
+  drawSandbox.prefersReducedMotion = false;
+  drawSandbox.syncClientLoops();
+  assert.ok(drawSandbox.drawPulseRaf > 0, 'Disabling prefersReducedMotion during active stroke must restart drawPulseRaf');
+
+  // Stroke ends -> stops drawPulseRaf
+  drawSandbox.isDrawingTrack = false;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawSandbox.drawPulseRaf, 0, 'Ending stroke must stop drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 0, 'Ending stroke must cancel draw pulse RAF');
+
+  // Leaving draw screen while stroke active -> stops drawPulseRaf
+  drawSandbox.isDrawingTrack = true;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawActiveRafs.size, 1);
+  drawScreenActive = false;
+  drawSandbox.syncClientLoops();
+  assert.equal(drawSandbox.drawPulseRaf, 0, 'Leaving draw screen must stop drawPulseRaf');
+  assert.equal(drawActiveRafs.size, 0, 'Leaving draw screen must cancel draw pulse RAF');
+
+  // Cached drawCanvas metrics: resizeDrawCanvas reads rect once; renderDrawCanvas & clampDrawPan read 0 times
+  drawRectCalls = 0;
+  drawSandbox.resizeDrawCanvas();
+  assert.equal(drawRectCalls, 1, 'resizeDrawCanvas must measure getBoundingClientRect once');
+  assert.equal(mockDrawCanvas.width, 1600, 'resizeDrawCanvas must apply DPR-2 backing width');
+  assert.equal(mockDrawCanvas.height, 1000, 'resizeDrawCanvas must apply DPR-2 backing height');
+
+  drawRenderCalls = 0;
+  drawSandbox.renderDrawCanvas();
+  drawSandbox.clampDrawPan();
+  assert.equal(drawRenderCalls, 1, 'renderDrawCanvas must execute');
+  assert.equal(drawRectCalls, 1, 'renderDrawCanvas and clampDrawPan must use cached rect without calling getBoundingClientRect');
+
+  // Pointer coordinate mapping refreshes rect on demand
+  const worldPt = drawSandbox.getCanvasWorldCoords(mockDrawCanvas, 440, 270);
+  assert.equal(drawRectCalls, 2, 'getCanvasWorldCoords must refresh rect via getBoundingClientRect');
+  assert.ok(Math.abs(worldPt.x - 1100) < 1 && Math.abs(worldPt.y - 700) < 1, 'getCanvasWorldCoords must map canvas center to world center');
 });
 
 // PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
