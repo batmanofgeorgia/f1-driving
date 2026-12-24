@@ -265,6 +265,9 @@
     .hud-exit-btn:focus-visible,
     #hudExitBtn:focus-visible,
     #raceMenuBtn:focus-visible,
+    #spectatorPrevBtn:focus-visible,
+    #spectatorNextBtn:focus-visible,
+    #spectatorOverviewBtn:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -277,6 +280,9 @@
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
+    .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
+    .hud-chip.finished-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; animation: spectatorPulse 1.8s ease-in-out infinite; }
+    @keyframes spectatorPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
@@ -324,6 +330,24 @@
     #raceScreen.one-thumb-active #gasPedal { display: none; }
     #raceScreen.one-thumb-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
     #raceScreen.one-thumb-active.controls-swapped #steeringZone { justify-self: start; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
+    #raceScreen.spectator-mode #steeringWheel { display: none; }
+    #raceScreen.spectator-mode #gasPedal { display: none; }
+    #raceScreen.spectator-mode #wheelModeCue { display: none; }
+    #raceScreen.spectator-mode #steeringZone { pointer-events: none; }
+    #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 66px); }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; align-items: center; gap: 2px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(148, 163, 184, 0.48); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
+    .spectator-pill[hidden] { display: none; }
+    .spectator-nav-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border: 0; border-radius: 999px; background: transparent; color: #f8fafc; font-size: 20px; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
+    .spectator-nav-btn:hover:not(:disabled) { background: rgba(51, 65, 85, 0.85); color: #facc15; }
+    .spectator-nav-btn:disabled { opacity: 0.4; cursor: default; }
+    .spectator-target { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; min-width: 0; max-width: min(260px, calc(100vw - 190px)); }
+    .spectator-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; flex-shrink: 0; }
+    .spectator-dot[hidden] { display: none; }
+    .spectator-label { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .spectator-sep { width: 1px; height: 22px; background: rgba(148, 163, 184, 0.42); margin: 0 2px; flex-shrink: 0; }
+    .spectator-overview-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
+    .spectator-overview-btn:hover { background: rgba(51, 65, 85, 0.85); color: #f8fafc; }
+    .spectator-overview-btn[aria-pressed="true"] { background: #f59e0b; color: #090d16; }
     .finish-checkered-divider { width: 112px; height: 6px; margin: 8px auto 12px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
     .results-list { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
     .result-row { position: relative; overflow: hidden; background: #070e1d; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -426,6 +450,8 @@
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
       .hud-center-band { grid-column: 1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .spectator-pill { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+      #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 64px); }
       .race-menu-popover { flex-direction: row; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 16px); min-width: 0; }
       .race-menu-popover .hud-sound-btn,
       .race-menu-popover .hud-exit-btn { width: auto; white-space: nowrap; }
@@ -533,6 +559,9 @@
       #hudExitBtn:focus-visible,
       #drawCanvas:focus-visible,
       #raceMenuBtn:focus-visible,
+      #spectatorPrevBtn:focus-visible,
+      #spectatorNextBtn:focus-visible,
+      #spectatorOverviewBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
       #gasPedal:focus-visible,
@@ -540,6 +569,12 @@
       .race-menu-pill { background: ButtonFace; color: ButtonText; border: 2px solid ButtonText; }
       .race-menu-pill[aria-expanded="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
       .race-menu-popover { background: Canvas; border: 2px solid CanvasText; }
+      .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .spectator-nav-btn,
+      .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+      .spectator-overview-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
     }
   </style>
 </head>
@@ -964,6 +999,16 @@
       </g>
     </svg>
     <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
+    <div id="spectatorPill" class="spectator-pill" role="region" aria-label="Přepínání sledovaného jezdce" hidden>
+      <button id="spectatorPrevBtn" type="button" class="spectator-nav-btn" aria-label="Předchozí jezdec">‹</button>
+      <div class="spectator-target">
+        <span id="spectatorDot" class="spectator-dot" aria-hidden="true"></span>
+        <span id="spectatorLabel" class="spectator-label">Sleduješ: —</span>
+      </div>
+      <button id="spectatorNextBtn" type="button" class="spectator-nav-btn" aria-label="Další jezdec">›</button>
+      <span class="spectator-sep" aria-hidden="true"></span>
+      <button id="spectatorOverviewBtn" type="button" class="spectator-overview-btn" aria-pressed="false">Celá trať</button>
+    </div>
     <div id="raceQuickMenu" class="race-quick-menu">
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
@@ -1151,6 +1196,7 @@
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
+          if (typeof resetSpectatorState === 'function') resetSpectatorState();
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
@@ -1448,7 +1494,9 @@
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
+      const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
       let raceMenuOpen = false;
+      const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -1466,7 +1514,7 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
+      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -2225,7 +2273,8 @@
           if (typeof gasButtonKeyHeld !== 'undefined') gasButtonKeyHeld = false;
         }
         if (typeof gasPedal !== 'undefined' && gasPedal) {
-          gasPedal.hidden = isOneThumb;
+          const isSpectating = typeof spectatorState !== 'undefined' && Boolean(spectatorState && spectatorState.active);
+          gasPedal.hidden = isOneThumb || isSpectating;
         }
         if (autoGasBtn) {
           const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
@@ -3571,6 +3620,7 @@
           updateLobbyUI();
           if (msg.phase === 'lobby') {
             serverState = null;
+            if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
             if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
               updateEngineSound(0, false, false);
@@ -3652,6 +3702,7 @@
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
             clearSkidMarks();
+            if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
           }
           if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
@@ -3710,6 +3761,7 @@
               }
             }
           }
+          if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
@@ -5546,6 +5598,7 @@
       }
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
+        if (typeof isLocalSpectating === 'function' && isLocalSpectating()) return;
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
@@ -5570,12 +5623,21 @@
       window.addEventListener('pointercancel', endSteering);
 
       function isRaceInputActive() {
-        return Boolean(
+        if (!(
           screens.race &&
           screens.race.classList.contains('active') &&
           serverState &&
           (serverState.phase === 'countdown' || serverState.phase === 'race')
-        );
+        )) {
+          return false;
+        }
+        if (typeof isLocalSpectating === 'function') {
+          if (isLocalSpectating(serverState)) return false;
+        } else if (serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId);
+          if (myCar && (myCar.finished || myCar.eliminated || myCar.exploded)) return false;
+        }
+        return true;
       }
       function updateGasVisual() {
         const raceActive = isRaceInputActive();
@@ -5722,6 +5784,19 @@
         }
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
+        if (typeof isLocalSpectating === 'function' && isLocalSpectating(serverState)) {
+          if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (!e.repeat) cycleSpectatorTarget(-1);
+            return;
+          }
+          if (e.code === 'ArrowRight' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (!e.repeat) cycleSpectatorTarget(1);
+            return;
+          }
+          return;
+        }
         if ((isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e)) return;
         const action = getDrivingAction(e);
         if (!action) return;
@@ -5760,8 +5835,211 @@
         Haptics.stop();
       });
 
+      function getLocalSpectatorReason(state, localId) {
+        if (!state || state.phase !== 'race' || !Array.isArray(state.cars)) return null;
+        const id = localId !== undefined ? localId : myId;
+        if (id === null || id === undefined) return null;
+        const myCar = state.cars.find(c => c && c.id === id);
+        if (!myCar) return null;
+        if (myCar.exploded) return 'exploded';
+        if (myCar.eliminated) return 'eliminated';
+        if (myCar.finished) return 'finished';
+        return null;
+      }
+
+      function isLocalSpectating(state) {
+        return Boolean(getLocalSpectatorReason(state !== undefined ? state : serverState, myId));
+      }
+
+      function getActiveSpectatorCars(carsCollection) {
+        if (!carsCollection) return [];
+        const list = [];
+        const iter = typeof carsCollection.values === 'function' ? carsCollection.values() : carsCollection;
+        for (const car of iter) {
+          if (!car || car.finished || car.eliminated || car.exploded) continue;
+          list.push(car);
+        }
+        list.sort((a, b) => {
+          const rankDiff = (a.rank || 999) - (b.rank || 999);
+          if (rankDiff !== 0) return rankDiff;
+          return String(a.id).localeCompare(String(b.id));
+        });
+        return list;
+      }
+
+      function resolveSpectatorTarget(carsCollection) {
+        const activeCars = getActiveSpectatorCars(carsCollection);
+        if (activeCars.length === 0) {
+          spectatorState.targetId = null;
+          return null;
+        }
+        if (spectatorState.targetId !== null) {
+          const existing = activeCars.find(c => c.id === spectatorState.targetId);
+          if (existing) return existing;
+        }
+        spectatorState.targetId = activeCars[0].id;
+        return activeCars[0];
+      }
+
+      function updateSpectatorPillUI(carsCollection) {
+        if (!spectatorPill) return;
+        const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
+        spectatorPill.hidden = !isActive;
+        if (!isActive) return;
+
+        const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
+        const target = resolveSpectatorTarget(activeCars);
+        const isOverview = spectatorState.mode === 'overview' || !target;
+
+        if (spectatorOverviewBtn) {
+          spectatorOverviewBtn.setAttribute('aria-pressed', String(spectatorState.mode === 'overview'));
+        }
+        if (spectatorLabel) {
+          const nextLabel = isOverview
+            ? (activeCars.length > 0 ? `Celá trať (${activeCars.length})` : 'Celá trať')
+            : `Sleduješ: P${target.rank || '?'} · ${target.name || 'Jezdec'}`;
+          if (spectatorLabel.textContent !== nextLabel) spectatorLabel.textContent = nextLabel;
+        }
+        if (spectatorDot) {
+          spectatorDot.hidden = isOverview;
+          if (!isOverview && target && target.color) {
+            spectatorDot.style.backgroundColor = target.color;
+          }
+        }
+        const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
+        if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
+        if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
+      }
+
+      function cycleSpectatorTarget(delta) {
+        if (!spectatorState.active) return null;
+        const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
+        const activeCars = getActiveSpectatorCars(carsSource);
+        if (activeCars.length === 0) {
+          updateSpectatorPillUI(activeCars);
+          return null;
+        }
+        const curIdx = activeCars.findIndex(c => c.id === spectatorState.targetId);
+        let nextIdx;
+        if (spectatorState.mode === 'overview' || curIdx < 0) {
+          nextIdx = delta < 0 ? activeCars.length - 1 : 0;
+        } else {
+          nextIdx = (curIdx + (delta < 0 ? -1 : 1) + activeCars.length) % activeCars.length;
+        }
+        const nextTarget = activeCars[nextIdx];
+        spectatorState.mode = 'follow';
+        spectatorState.targetId = nextTarget.id;
+        updateSpectatorPillUI(activeCars);
+        announceStatus(`Sleduješ: P${nextTarget.rank || '?'} ${nextTarget.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
+        return nextTarget;
+      }
+
+      function toggleSpectatorOverview() {
+        if (!spectatorState.active) return;
+        const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
+        const activeCars = getActiveSpectatorCars(carsSource);
+        if (spectatorState.mode === 'overview') {
+          spectatorState.mode = 'follow';
+          const target = resolveSpectatorTarget(activeCars);
+          updateSpectatorPillUI(activeCars);
+          if (target) {
+            announceStatus(`Sleduješ: P${target.rank || '?'} ${target.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
+          }
+        } else {
+          spectatorState.mode = 'overview';
+          updateSpectatorPillUI(activeCars);
+          announceStatus('Celá trať — přehled všech aktivních vozů', 'polite', { key: 'spectatorTarget', repeat: true });
+        }
+      }
+
+      function resetSpectatorState() {
+        const wasActive = spectatorState.active;
+        spectatorState.active = false;
+        spectatorState.reason = null;
+        spectatorState.mode = 'follow';
+        spectatorState.targetId = null;
+        spectatorState.camX = null;
+        spectatorState.camY = null;
+        if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
+        if (spectatorPill) spectatorPill.hidden = true;
+        if (hudExplodedWarn) {
+          hudExplodedWarn.classList.remove('finished-banner');
+          hudExplodedWarn.style.display = 'none';
+        }
+        if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
+          const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
+          gasPedal.hidden = isOneThumb;
+        }
+        if (typeof announceStatus === 'function') {
+          announceStatus('', 'polite', { key: 'spectatorTarget' });
+          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+        }
+      }
+
+      function syncSpectatorMode(state) {
+        const reason = getLocalSpectatorReason(state, myId);
+        const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
+        const wasActive = spectatorState.active;
+        spectatorState.active = nowActive;
+        spectatorState.reason = reason;
+
+        if (screens.race && screens.race.classList) {
+          screens.race.classList.toggle('spectator-mode', nowActive);
+        }
+
+        if (nowActive && !wasActive) {
+          spectatorState.mode = 'follow';
+          spectatorState.targetId = null;
+          spectatorState.camX = null;
+          spectatorState.camY = null;
+          if (typeof gasPedal !== 'undefined' && gasPedal) {
+            if (document.activeElement === gasPedal && typeof gasPedal.blur === 'function') gasPedal.blur();
+            gasPedal.hidden = true;
+          }
+          clearDrivingInputs();
+        } else if (!nowActive && wasActive) {
+          resetSpectatorState();
+          return;
+        }
+
+        if (nowActive) {
+          updateSpectatorPillUI(state && state.cars);
+        }
+      }
+
+      if (spectatorPill) {
+        spectatorPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      if (spectatorPrevBtn) {
+        spectatorPrevBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cycleSpectatorTarget(-1);
+          if (e.detail > 0) spectatorPrevBtn.blur();
+        });
+      }
+      if (spectatorNextBtn) {
+        spectatorNextBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cycleSpectatorTarget(1);
+          if (e.detail > 0) spectatorNextBtn.blur();
+        });
+      }
+      if (spectatorOverviewBtn) {
+        spectatorOverviewBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleSpectatorOverview();
+          if (e.detail > 0) spectatorOverviewBtn.blur();
+        });
+      }
+
       function sendInputTick() {
         if (!screens.race.classList.contains('active') || !serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+        if (typeof isLocalSpectating === 'function') {
+          if (isLocalSpectating(serverState)) return;
+        } else if (serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId);
+          if (myCar && (myCar.finished || myCar.eliminated || myCar.exploded)) return;
+        }
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
         const now = performance.now();
         const changed = lastSentHeading === null || Math.abs(steeringHeading - lastSentHeading) > 0.008 || gasPressed !== lastSentGas;
@@ -5823,7 +6101,10 @@
         }
         const phaseActive = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
         const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
-        if (raceActive && phaseActive && wsOpen) {
+        const isSpectating = typeof isLocalSpectating === 'function'
+          ? isLocalSpectating(serverState)
+          : Boolean(serverState && serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars) && serverState.cars.some(c => c && c.id === myId && (c.finished || c.eliminated || c.exploded)));
+        if (raceActive && phaseActive && wsOpen && !isSpectating) {
           startInputLoop();
         } else {
           stopInputLoop();
@@ -5937,7 +6218,7 @@
         hudSpeed.textContent = `${myCar.speedKmh} km/h`;
         hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
         const hudSlipEl = $('hudSlipBadge');
-        const showSlip = Boolean(myCar.slip && !myCar.exploded && !myCar.eliminated);
+        const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
           triggerTactileFeedback('slipstream', { now: hudNow });
         }
@@ -5949,7 +6230,7 @@
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
         if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 
-        const isOffNow = Boolean(myCar.off && !myCar.exploded && !myCar.eliminated);
+        const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
           triggerTactileFeedback('offTrack', { now: hudNow });
         }
@@ -5959,14 +6240,20 @@
         const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
         if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
         announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
-        if (myCar.exploded || myCar.eliminated) {
-          const nextExplodedText = myCar.exploded ? 'VYBOUCHL JSI — sleduješ mapu' : 'VYŘAZEN — sleduješ mapu';
-          if (hudExplodedWarn.textContent !== nextExplodedText) hudExplodedWarn.textContent = nextExplodedText;
-          hudExplodedWarn.style.display = 'block';
-          announceStatus(nextExplodedText, 'assertive', { key: 'hudExplodedWarn' });
+        const spectatorReason = getLocalSpectatorReason(serverState, myId);
+        if (spectatorReason) {
+          const nextSpectatorText = spectatorReason === 'exploded'
+            ? 'VYBOUCHL JSI · SLEDUJEŠ'
+            : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
+          if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
+          hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
+          hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
+          announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          updateSpectatorPillUI(cars);
         } else {
+          hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudExplodedWarn' });
+          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
         }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
@@ -6800,14 +7087,18 @@
           ctx.fillRect(0, 0, cw, ch);
 
           const myFocusCar = renderCars.get(myId);
-          const isDeadSpectator = Boolean(myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded));
-          const focusCar = isDeadSpectator ? null : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
+          const isSpectating = Boolean(serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded));
+          const spectateTargetCar = isSpectating ? resolveSpectatorTarget(renderCars) : null;
+          const isOverviewSpectator = Boolean(isSpectating && (spectatorState.mode === 'overview' || !spectateTargetCar));
+          const focusCar = isSpectating
+            ? (isOverviewSpectator ? null : spectateTargetCar)
+            : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
           let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
 
           offTrackNearest = null;
           let isMyCarOnKerb = false;
-          const needKerbScan = Boolean(!isDeadSpectator && myFocusCar && !myFocusCar.off && !myFocusCar.finished && serverState && serverState.phase === 'race' && (Number(myFocusCar.speedKmh) || 0) >= KERB_MIN_SPEED_KMH && bakedTrackCurv && trackData.center && bakedTrackCurv.length === trackData.center.length);
-          if (!isDeadSpectator && myFocusCar && trackData.center && (myFocusCar.off || needKerbScan)) {
+          const needKerbScan = Boolean(!isSpectating && myFocusCar && !myFocusCar.off && !myFocusCar.finished && serverState && serverState.phase === 'race' && (Number(myFocusCar.speedKmh) || 0) >= KERB_MIN_SPEED_KMH && bakedTrackCurv && trackData.center && bakedTrackCurv.length === trackData.center.length);
+          if (!isSpectating && myFocusCar && trackData.center && (myFocusCar.off || needKerbScan)) {
             let bestDSq = Infinity, bestIdx = -1;
             const centerPts = trackData.center;
             const carX = myFocusCar.x, carY = myFocusCar.y;
@@ -6833,12 +7124,12 @@
           }
           wasMyCarKerb = isMyCarOnKerb;
 
-          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator);
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating);
           const zoom = computeCameraZoom(cw, ch, viewSpan);
-          const portraitBiasPx = (!isDeadSpectator && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
+          const portraitBiasPx = (!isSpectating && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
           const anchorY = ch / 2 - portraitBiasPx;
 
-          if (isDeadSpectator) {
+          if (isOverviewSpectator) {
             let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, actFound = false;
             for (const cc of renderCars.values()) {
               if (cc.exploded || cc.eliminated || cc.finished) continue;
@@ -6852,6 +7143,8 @@
               spectateY = (minY + maxY) / 2;
               hasSpectate = true;
             }
+            spectatorState.camX = null;
+            spectatorState.camY = null;
           }
 
           const camCenterX = focusCar ? focusCar.x : 0;
@@ -6889,7 +7182,7 @@
           let ownCarToDraw = null;
           for (const car of renderCars.values()) {
             if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
-            if (activeWeather === 'foggy' && !isDeadSpectator && focusCar && car.id !== focusCar.id) {
+            if (activeWeather === 'foggy' && !isSpectating && focusCar && car.id !== focusCar.id) {
               if ((car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq) continue;
             }
             if (car.id === myId) {
@@ -6905,10 +7198,10 @@
 
           renderWeatherOverlay(ctx, cw, ch, dt, activeWeather);
 
-          const isMyCarOffActive = Boolean(myFocusCar && myFocusCar.off && !myFocusCar.exploded && !myFocusCar.eliminated && serverState && serverState.phase === 'race');
+          const isMyCarOffActive = Boolean(!isSpectating && myFocusCar && myFocusCar.off && !myFocusCar.finished && !myFocusCar.exploded && !myFocusCar.eliminated && serverState && serverState.phase === 'race');
           if (isMyCarOffActive) {
             offTrackVignetteAlpha = prefersReducedMotion ? 0.85 : Math.min(1, offTrackVignetteAlpha + dt * 5.5);
-          } else if (!myFocusCar || myFocusCar.exploded || myFocusCar.eliminated || !serverState || serverState.phase !== 'race') {
+          } else if (isSpectating || !myFocusCar || myFocusCar.finished || myFocusCar.exploded || myFocusCar.eliminated || !serverState || serverState.phase !== 'race') {
             offTrackVignetteAlpha = 0;
           } else {
             offTrackVignetteAlpha = Math.max(0, offTrackVignetteAlpha - dt * 8.5);
@@ -6923,7 +7216,7 @@
 
           renderTactileRimOverlay(ctx, cw, ch, now);
 
-          if (!isDeadSpectator && offTrackNearest && offTrackNearest.dist > 80 && focusCar) {
+          if (!isSpectating && offTrackNearest && offTrackNearest.dist > 80 && focusCar) {
             const ang = Math.atan2(offTrackNearest.y - focusCar.y, offTrackNearest.x - focusCar.x);
             const distTxt = `Trať ${Math.round(offTrackNearest.dist)} m`;
             ctx.save(); ctx.font = 'bold 16px sans-serif';

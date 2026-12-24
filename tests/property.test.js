@@ -10197,3 +10197,211 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
   );
 });
 
+// PROP-31 (spectator): Unified spectator mode for finished/eliminated/exploded states, control hiding, input gating, driver cycling, overview toggle, and reset
+test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input traffic, cycles active drivers in rank order, and resets on new race', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. CSS rules for spectator mode control hiding, popover clearance, pill touch targets, and forced-colors
+  assert.ok(/#raceScreen\.spectator-mode\s+#steeringWheel\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #steeringWheel');
+  assert.ok(/#raceScreen\.spectator-mode\s+#gasPedal\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #gasPedal');
+  assert.ok(/#raceScreen\.spectator-mode\s+#wheelModeCue\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #wheelModeCue');
+  assert.ok(/#raceScreen\.spectator-mode\s+#steeringZone\s*\{[^}]*pointer-events:\s*none/.test(styleBlock), 'spectator-mode must disable pointer-events on #steeringZone');
+  assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
+  assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*66px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of #spectatorPill');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*$/);
+  assert.ok(forcedMatch && forcedMatch[0].includes('.spectator-pill') && forcedMatch[0].includes('.spectator-overview-btn[aria-pressed="true"]'), 'forced-colors must style .spectator-pill and overview toggle');
+
+  // 2. Markup: #spectatorPill and its controls
+  for (const id of ['spectatorPill', 'spectatorPrevBtn', 'spectatorNextBtn', 'spectatorOverviewBtn', 'spectatorLabel', 'spectatorDot']) {
+    assert.ok(INDEX_HTML.includes(`id="${id}"`), `index.html must include #${id}`);
+  }
+
+  // 3. Foggy weather preserves full visibility in spectator mode
+  assert.ok(INDEX_HTML.includes('computeCameraViewSpan(cw, ch, activeWeather, isSpectating)'), 'renderLoop must pass unified isSpectating to computeCameraViewSpan');
+  assert.ok(INDEX_HTML.includes("if (activeWeather === 'foggy' && !isSpectating && focusCar && car.id !== focusCar.id)"), 'Foggy car culling must be disabled for all spectator states');
+
+  // 4. Behavioral VM check: input gating, control hiding, target fallback, rank-order cycling, overview toggle, and reset
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  }
+
+  const raceClasses = new Set(['active']);
+  const explodedClasses = new Set();
+  const sentMsgs = [];
+  const announcements = [];
+  let clearInputsCalls = 0;
+  let nextInterval = 1;
+  const activeIntervals = new Map();
+  let nowMs = 1000;
+
+  const sb = {
+    WebSocket: { OPEN: 1 },
+    performance: { now: () => nowMs },
+    document: { hidden: false, activeElement: null },
+    myId: 'p1',
+    controlMode: 'manual',
+    screens: {
+      race: {
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); },
+          remove(c) { raceClasses.delete(c); }
+        }
+      },
+      join: { classList: { contains: () => false } }
+    },
+    ws: { readyState: 1 },
+    serverState: null,
+    renderCars: new Map(),
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null },
+    spectatorPill: { hidden: true },
+    spectatorPrevBtn: { disabled: false },
+    spectatorNextBtn: { disabled: false },
+    spectatorOverviewBtn: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+    spectatorLabel: { textContent: '' },
+    spectatorDot: { hidden: false, style: { backgroundColor: '' } },
+    hudExplodedWarn: {
+      style: { display: 'none' },
+      classList: {
+        toggle(c, force) { if (force) explodedClasses.add(c); else explodedClasses.delete(c); },
+        remove(c) { explodedClasses.delete(c); }
+      }
+    },
+    gasPedal: { hidden: false, blur() {} },
+    renderRafId: null,
+    inputTimerId: null,
+    lastFrameTime: 0,
+    lastFrameFps: 60,
+    steeringHeading: 0,
+    gasPressed: true,
+    lastSentHeading: null,
+    lastSentGas: null,
+    lastInputSentAt: 0,
+    clearDrivingInputs: () => { clearInputsCalls++; sb.gasPressed = false; },
+    announceStatus: (msg, pol, opts) => { announcements.push({ msg, pol, key: opts && opts.key }); },
+    sendMsg: (obj) => sentMsgs.push(obj),
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextInterval++; activeIntervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { activeIntervals.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('getLocalSpectatorReason')}
+    ${extractFn('isLocalSpectating')}
+    ${extractFn('getActiveSpectatorCars')}
+    ${extractFn('resolveSpectatorTarget')}
+    ${extractFn('updateSpectatorPillUI')}
+    ${extractFn('cycleSpectatorTarget')}
+    ${extractFn('toggleSpectatorOverview')}
+    ${extractFn('resetSpectatorState')}
+    ${extractFn('syncSpectatorMode')}
+    ${extractFn('isRaceInputActive')}
+    ${extractFn('sendInputTick')}
+    ${extractFn('startInputLoop')}
+    ${extractFn('stopInputLoop')}
+    ${extractFn('syncClientLoops')}
+    this.getLocalSpectatorReason = getLocalSpectatorReason;
+    this.isLocalSpectating = isLocalSpectating;
+    this.resolveSpectatorTarget = resolveSpectatorTarget;
+    this.cycleSpectatorTarget = cycleSpectatorTarget;
+    this.toggleSpectatorOverview = toggleSpectatorOverview;
+    this.resetSpectatorState = resetSpectatorState;
+    this.syncSpectatorMode = syncSpectatorMode;
+    this.isRaceInputActive = isRaceInputActive;
+    this.sendInputTick = sendInputTick;
+    this.syncClientLoops = syncClientLoops;
+  `, sb);
+
+  // Active racing -> inputs allowed, input loop starts
+  sb.serverState = {
+    phase: 'race',
+    cars: [
+      { id: 'p1', name: 'Hráč', rank: 1, color: '#f59e0b', finished: false, eliminated: false, exploded: false },
+      { id: 'b1', name: 'Bot 1', rank: 2, color: '#ef4444', finished: false, eliminated: false, exploded: false },
+      { id: 'b2', name: 'Bot 2', rank: 3, color: '#38bdf8', finished: false, eliminated: false, exploded: false },
+      { id: 'b3', name: 'Bot 3', rank: 4, color: '#22c55e', finished: false, eliminated: false, exploded: false }
+    ]
+  };
+  sb.syncSpectatorMode(sb.serverState);
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(activeIntervals.size, 1);
+  assert.equal(sentMsgs.length, 1);
+  assert.equal(raceClasses.has('spectator-mode'), false);
+  assert.equal(sb.spectatorPill.hidden, true);
+
+  // Entering each non-driving state halts input loop, blocks sendInputTick, hides controls, and clears inputs
+  for (const flag of ['finished', 'eliminated', 'exploded']) {
+    sb.resetSpectatorState();
+    sb.serverState = {
+      phase: 'race',
+      cars: [
+        { id: 'p1', name: 'Hráč', rank: 1, color: '#f59e0b', finished: flag === 'finished', eliminated: flag === 'eliminated', exploded: flag === 'exploded' },
+        { id: 'b2', name: 'Bot 2', rank: 3, color: '#38bdf8', finished: false, eliminated: false, exploded: false },
+        { id: 'b1', name: 'Bot 1', rank: 2, color: '#ef4444', finished: false, eliminated: false, exploded: false },
+        { id: 'b3', name: 'Bot 3', rank: 4, color: '#22c55e', finished: false, eliminated: false, exploded: false }
+      ]
+    };
+    const prevSent = sentMsgs.length;
+    const prevClear = clearInputsCalls;
+    sb.syncSpectatorMode(sb.serverState);
+    sb.syncClientLoops();
+    sb.sendInputTick();
+
+    assert.equal(sb.getLocalSpectatorReason(sb.serverState, 'p1'), flag, `Expected spectator reason ${flag}`);
+    assert.equal(sb.isRaceInputActive(), false, `isRaceInputActive must be false in ${flag} state`);
+    assert.equal(activeIntervals.size, 0, `Input loop must stop in ${flag} state`);
+    assert.equal(sentMsgs.length, prevSent, `Zero input packets may be sent in ${flag} state`);
+    assert.equal(clearInputsCalls, prevClear + 1, `clearDrivingInputs must be called when entering ${flag} state`);
+    assert.equal(raceClasses.has('spectator-mode'), true, `spectator-mode class must be set in ${flag} state`);
+    assert.equal(sb.gasPedal.hidden, true, `#gasPedal must be hidden in ${flag} state`);
+    assert.equal(sb.spectatorPill.hidden, false, `#spectatorPill must be visible in ${flag} state`);
+    assert.equal(sb.spectatorState.targetId, 'b1', `Default spectator target must be highest-ranked active car (b1) in ${flag} state`);
+    assert.equal(sb.spectatorLabel.textContent, 'Sleduješ: P2 · Bot 1');
+  }
+
+  // Cycling next / prev cycles in rank order (b1 -> b2 -> b3 -> b1)
+  sb.cycleSpectatorTarget(1);
+  assert.equal(sb.spectatorState.targetId, 'b2');
+  assert.equal(sb.spectatorLabel.textContent, 'Sleduješ: P3 · Bot 2');
+  sb.cycleSpectatorTarget(1);
+  assert.equal(sb.spectatorState.targetId, 'b3');
+  sb.cycleSpectatorTarget(-1);
+  assert.equal(sb.spectatorState.targetId, 'b2');
+
+  // Toggle overview and back
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'overview');
+  assert.equal(sb.spectatorOverviewBtn.attrs['aria-pressed'], 'true');
+  assert.equal(sb.spectatorDot.hidden, true);
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'follow');
+  assert.equal(sb.spectatorOverviewBtn.attrs['aria-pressed'], 'false');
+  assert.equal(sb.spectatorDot.hidden, false);
+
+  // Automatic fallback when watched car (b2) finishes
+  sb.serverState.cars.find(c => c.id === 'b2').finished = true;
+  sb.syncSpectatorMode(sb.serverState);
+  assert.equal(sb.spectatorState.targetId, 'b1', 'Must auto-fallback to highest-ranked active car when target finishes');
+
+  // Reset on new race restores controls and input loop
+  sb.resetSpectatorState();
+  sb.serverState = {
+    phase: 'countdown',
+    cars: [
+      { id: 'p1', name: 'Hráč', rank: 1, color: '#f59e0b', finished: false, eliminated: false, exploded: false }
+    ]
+  };
+  sb.syncClientLoops();
+  assert.equal(raceClasses.has('spectator-mode'), false);
+  assert.equal(sb.spectatorPill.hidden, true);
+  assert.equal(sb.gasPedal.hidden, false, '#gasPedal must be restored on new race in manual mode');
+  assert.equal(activeIntervals.size, 1, 'Input loop must resume on new race');
+});
+
+
