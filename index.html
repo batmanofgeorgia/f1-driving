@@ -377,7 +377,10 @@
       .car-grid .car-card img { width: 56px; height: 28px; }
       .car-grid .car-card canvas { width: 48px; height: 26px; }
       #lobbyTrackCanvas { max-width: 300px; }
-      .preset-row { grid-template-columns: repeat(2, 1fr); }
+      .draw-bottom-toolbar { min-width: 0; }
+      .preset-row { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 8px; padding: 2px; scrollbar-width: none; }
+      .preset-row::-webkit-scrollbar { display: none; }
+      .preset-row .preset-track-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px; white-space: nowrap; scroll-snap-align: start; font-size: 13px; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
       .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
@@ -777,18 +780,8 @@
 
       <!-- TAB 3: TRATĚ (host-only) -->
       <div id="tabTracks" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnTracks" hidden>
-        <section id="lobbyPresetsSection" class="settings-panel" aria-labelledby="lobbyPresetsTitle">
-          <h2 class="settings-panel-title" id="lobbyPresetsTitle">Vestavěné okruhy F1</h2>
-          <p class="track-row-sub">Načti hotový okruh jedním klepnutím — hned se zobrazí v záložce Závod.</p>
-          <div class="preset-row" role="group" aria-labelledby="lobbyPresetsTitle">
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monza" style="width:100%;">Monza</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monaco" style="width:100%;">Monako</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
-          </div>
-        </section>
         <div id="cloudTracksOfflineNote" class="offline-note" role="note" hidden style="display:none;">
-          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 výše nebo si nakreslit vlastní trať.
+          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
           <div>
@@ -876,10 +869,10 @@
           </div>
           <div class="draw-bottom-toolbar">
             <div class="preset-row">
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false">Monza</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false">Monako</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false">Silverstone</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false">Red Bull Ring</button>
             </div>
           </div>
           <div class="draw-controls">
@@ -4493,19 +4486,6 @@
         });
       });
 
-      document.querySelectorAll('#lobbyPresetsSection .lobby-preset-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (!isHost) return;
-          const pts = buildPresetPoints(btn.dataset.preset);
-          rawDrawPoints = pts;
-          saveDrawDraft();
-          showBannerError(lobbyError, '');
-          sendMsg({ type: 'draw', raw: pts });
-          showLobbyInfo(`Okruh ${btn.textContent.trim()} načten.`);
-          activateLobbyTab('race');
-        });
-      });
-
       drawCanvas.addEventListener('focus', () => {
         drawCanvasFocused = true;
         drawKeyboardUsed = true;
@@ -4911,7 +4891,11 @@
           return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
         }
         pendingTrackSave = true;
-        sendMsg({ type: 'draw', raw: rawDrawPoints });
+        if (activePresetKey) {
+          sendMsg({ type: 'presetTrack', preset: activePresetKey });
+        } else {
+          sendMsg({ type: 'draw', raw: rawDrawPoints });
+        }
       });
 
       function renderDrawCanvas() {

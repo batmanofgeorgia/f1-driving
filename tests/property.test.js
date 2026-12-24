@@ -9343,19 +9343,15 @@ test('PROP-29 [ux]: Grouped host rules, collapsed personal prefs details, horizo
     '@media (max-width: 440px) must render .car-grid as a single-row horizontal scroll strip'
   );
 
-  // 4. #tabTracks surfaces "Vestavěné okruhy F1" presets and gates cloud tracks behind authEnabled without env var leaks
+  // 4. #tabTracks omits duplicate #lobbyPresetsSection and gates cloud tracks behind authEnabled without env var leaks
   const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
   assert.ok(tabTracksMatch, '#tabTracks section must exist');
   const tabTracksHtml = tabTracksMatch[0];
-  assert.ok(tabTracksHtml.includes('Vestavěné okruhy F1'), '#tabTracks must include "Vestavěné okruhy F1" heading');
-  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
-    assert.ok(
-      new RegExp(`class="[^"]*lobby-preset-btn[^"]*"[^>]*data-preset="${preset}"`).test(tabTracksHtml),
-      `#tabTracks must include one-tap preset button for ${preset}`
-    );
-  }
+  assert.ok(!tabTracksHtml.includes('id="lobbyPresetsSection"'), '#tabTracks must omit duplicate #lobbyPresetsSection');
+  assert.ok(!tabTracksHtml.includes('data-preset='), '#tabTracks must not duplicate F1 preset buttons');
   assert.ok(tabTracksHtml.includes('id="cloudTracksSection"'), '#tabTracks must wrap cloud save & lists in #cloudTracksSection');
   assert.ok(tabTracksHtml.includes('id="cloudTracksOfflineNote"'), '#tabTracks must include plain-language #cloudTracksOfflineNote');
+  assert.ok(tabTracksHtml.includes('v záložce Závod'), '#cloudTracksOfflineNote must direct host to presets in the Race tab');
   assert.ok(!INDEX_HTML.includes('SUPABASE_URL') && !INDEX_HTML.includes('SUPABASE_ANON_KEY'), 'index.html must not expose raw SUPABASE_URL / SUPABASE_ANON_KEY env vars');
 });
 
@@ -10196,4 +10192,76 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
 });
+
+// PROP-31: Consolidated lobby presets (#lobbyPresetRow only), presetTrack save routing for unmodified presets, and compact single-row mobile editor preset strip
+test('PROP-31 [ux]: Single lobby preset selector, presetTrack save routing in editor, and horizontal scrollable portrait preset strip', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. #tabTracks omits #lobbyPresetsSection and its legacy click handler is removed
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
+  assert.ok(tabTracksMatch, '#tabTracks must exist');
+  assert.ok(!tabTracksMatch[0].includes('id="lobbyPresetsSection"'), '#tabTracks must not render #lobbyPresetsSection');
+  assert.ok(!INDEX_HTML.includes('#lobbyPresetsSection'), 'index.html must remove all #lobbyPresetsSection references and handlers');
+  assert.ok(tabTracksMatch[0].includes('v záložce Závod'), '#cloudTracksOfflineNote must point to presets in the Race tab');
+
+  // 2. #lobbyPresetRow remains the sole lobby preset bar synced via data-lobby-preset
+  const lobbyPresetBtnMatches = INDEX_HTML.match(/class="[^"]*\blobby-preset-btn\b[^"]*"/g) || [];
+  assert.equal(lobbyPresetBtnMatches.length, 4, 'Only the 4 #lobbyPresetRow buttons should use .lobby-preset-btn');
+
+  // 3. saveTrackBtn sends presetTrack when activePresetKey is set, and draw when activePresetKey is null
+  const saveHandlerMatch = INDEX_HTML.match(/saveTrackBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(saveHandlerMatch, 'saveTrackBtn click handler must exist');
+  const sent = [];
+  let clickCb = null;
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    ws: { readyState: 1 },
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    rawDrawPoints: [{ x: 100, y: 100 }, { x: 200, y: 100 }],
+    activePresetKey: 'monza',
+    drawValidation: null,
+    pendingTrackSave: false,
+    drawError: {},
+    validateDrawTrack: () => ({ ok: true }),
+    syncDrawControls: () => {},
+    showBannerError: () => {},
+    recoverConnectionIfNeeded: () => {},
+    sendMsg: (m) => sent.push({ ...m }),
+    saveTrackBtn: { addEventListener: (_ev, fn) => { clickCb = fn; } },
+  };
+  vm.runInNewContext(saveHandlerMatch[0], sandbox);
+  assert.equal(typeof clickCb, 'function', 'saveTrackBtn click listener must register');
+
+  clickCb();
+  assert.equal(sandbox.pendingTrackSave, true, 'saveTrackBtn must set pendingTrackSave');
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], { type: 'presetTrack', preset: 'monza' }, 'Unmodified preset save must send presetTrack');
+
+  sent.length = 0;
+  sandbox.pendingTrackSave = false;
+  sandbox.activePresetKey = null;
+  clickCb();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'draw', 'Modified/custom track save must send draw');
+  assert.equal(Array.isArray(sent[0].raw), true, 'draw payload must include raw points');
+
+  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a single horizontal scrollable pill strip
+  const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
+  const mobileCss = mobileMediaMatch[0];
+  assert.ok(
+    /\.preset-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-row as a single-row horizontal scrollable flex strip'
+  );
+  assert.ok(
+    /\.preset-row\s+\.preset-track-btn\s*\{[^}]*min-height:\s*44px;[^}]*border-radius:\s*999px;[^}]*white-space:\s*nowrap;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-track-btn as compact single-line 44px pills'
+  );
+  const drawToolbarMatch = INDEX_HTML.match(/<div class="draw-bottom-toolbar">[\s\S]*?<\/div>\s*<\/div>/);
+  assert.ok(drawToolbarMatch, '.draw-bottom-toolbar must exist');
+  assert.ok(!drawToolbarMatch[0].includes('width:100%'), '.draw-bottom-toolbar .preset-track-btn must not set inline width:100%');
+});
+
 
