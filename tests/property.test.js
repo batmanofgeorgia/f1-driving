@@ -9089,46 +9089,42 @@ test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announce
   assert.equal(announced.length, countBeforeConfirm + 1, 'Confirming must not emit cancellation announcement');
 });
 
-// PROP-29 (mobile ergonomics): Auto-plyn ergonomic coast/wheel positioning and lower-zone #autoGasLowerBtn toggle sync
-test('PROP-29 [mobile ergonomics]: Auto-plyn repositions coast pedal to bottom-left, resting wheel to bottom-right, and syncs #autoGasLowerBtn', () => {
+// PROP-29 (mobile ergonomics): Auto-plyn preserves hand layout, removes duplicate #autoGasLowerBtn pill, and clarifies Lobby copy
+test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layout, removes #autoGasLowerBtn, and updates Lobby labels', () => {
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
 
-  // 1. Ergonomic positioning under #raceScreen.auto-gas-active
+  // 1. #raceScreen.auto-gas-active does NOT override wheel/pedal side placement (controls-swapped is sole authority)
   assert.ok(
-    /#raceScreen\.auto-gas-active\s+#gasPedal\s*\{[^}]*left:\s*var\(--wheel-left\)[^}]*right:\s*auto/.test(styleBlock),
-    '#raceScreen.auto-gas-active #gasPedal must move to bottom-left so right-thumb steering is unobstructed'
+    !/#raceScreen\.auto-gas-active\s+#gasPedal\b/.test(styleBlock),
+    '#raceScreen.auto-gas-active must not override #gasPedal side placement'
   );
   assert.ok(
-    /#raceScreen\.auto-gas-active\s+#steeringWheel:not\(\.held\)\s*\{[^}]*left:\s*auto[^}]*right:\s*var\(--gas-right\)/.test(styleBlock),
-    '#raceScreen.auto-gas-active #steeringWheel:not(.held) must rest at bottom-right'
+    !/#raceScreen\.auto-gas-active\s+#steeringWheel\b/.test(styleBlock),
+    '#raceScreen.auto-gas-active must not override #steeringWheel side placement'
+  );
+  assert.ok(
+    /#raceScreen\.auto-gas-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock),
+    '#raceScreen.auto-gas-active #steeringZone must remain 100vw for one-finger steering'
   );
 
-  // 2. Lower-zone #autoGasLowerBtn markup, 44px touch target, coarse-pointer visibility, and pointer isolation
+  // 2. Duplicate #autoGasLowerBtn is removed from markup, CSS, and JS; #gasPedal still isolates pointerup
   assert.ok(
-    /<button\s+type="button"\s+id="autoGasLowerBtn"\s+aria-pressed="false">Auto-plyn: VYP<\/button>/.test(INDEX_HTML),
-    '#autoGasLowerBtn must be a semantic button inside #raceScreen with Czech default label'
-  );
-  const lowerBtnRule = styleBlock.match(/\n\s*#autoGasLowerBtn\s*\{[^}]*\}/)[0];
-  assert.ok(
-    /min-height:\s*var\(--touch-min\)/.test(lowerBtnRule) && /min-width:\s*var\(--touch-min\)/.test(lowerBtnRule),
-    '#autoGasLowerBtn must meet >= 44px touch target size via --touch-min'
-  );
-  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(
-    coarseMatch && /#autoGasLowerBtn\s*\{[^}]*display:\s*inline-flex/.test(coarseMatch[0]),
-    '@media (pointer: coarse) must display #autoGasLowerBtn'
-  );
-  assert.ok(
-    /const isolateAutoGasPointer = \(e\) => \{ e\.stopPropagation\(\); \};[\s\S]*?autoGasLowerBtn\.addEventListener\('pointerdown', isolateAutoGasPointer\)/.test(INDEX_HTML),
-    '#autoGasLowerBtn must stopPropagation on pointerdown to prevent starting a steering drag'
+    !INDEX_HTML.includes('autoGasLowerBtn'),
+    '#autoGasLowerBtn must be completely removed from index.html'
   );
   assert.ok(
     /gasPedal\.addEventListener\('pointerup',\s*\(e\)\s*=>\s*\{\s*e\.stopPropagation\(\);\s*endGas\(e\);\s*\}\)/.test(INDEX_HTML),
     '#gasPedal must stopPropagation on pointerup'
   );
 
-  // 3. Behavioral VM check: applyAutoGasPref syncs #autoGasLowerBtn alongside #autoGasBtn
+  // 3. Guest and host Lobby Auto-plyn labels describe UBRAT coast pedal and preserved wheel side
+  const guestLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleGuest"[^>]*>\s*<span>([^<]+)<\/span>/);
+  const hostLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleHost"[^>]*>\s*<span>([^<]+)<\/span>/);
+  assert.ok(guestLabel && /UBRAT/.test(guestLabel[1]) && /volantu/i.test(guestLabel[1]), 'Guest Auto-plyn label must mention UBRAT and preserved wheel side');
+  assert.ok(hostLabel && /UBRAT/.test(hostLabel[1]) && /volantu/i.test(hostLabel[1]), 'Host Auto-plyn label must mention UBRAT and preserved wheel side');
+
+  // 4. Behavioral VM check: applyAutoGasPref syncs #autoGasBtn (single in-race toggle) and toggles .auto-gas-active
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
   const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
@@ -9136,7 +9132,6 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn repositions coast pedal to bottom-l
   const raceClasses = new Set(['active']);
   const pedalClasses = new Set();
   const topBtnAttrs = {};
-  const lowerBtnAttrs = {};
   const sb = {
     document: { querySelectorAll: () => [] },
     localStorage: { setItem: () => {} },
@@ -9150,7 +9145,6 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn repositions coast pedal to bottom-l
       }
     },
     autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { topBtnAttrs[k] = v; } },
-    autoGasLowerBtn: { textContent: '', setAttribute(k, v) { lowerBtnAttrs[k] = v; } },
     serverState: { phase: 'race' },
     autoGasEnabled: true,
     gasPressed: false,
@@ -9171,16 +9165,14 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn repositions coast pedal to bottom-l
 
   sb.applyAutoGasPref(false);
   assert.equal(sb.autoGasBtn.stateEl.textContent, ': ZAP');
-  assert.equal(sb.autoGasLowerBtn.textContent, 'Auto-plyn: ZAP');
   assert.equal(topBtnAttrs['aria-pressed'], 'true');
-  assert.equal(lowerBtnAttrs['aria-pressed'], 'true');
+  assert.equal(raceClasses.has('auto-gas-active'), true);
 
   sb.autoGasEnabled = false;
   sb.applyAutoGasPref(false);
   assert.equal(sb.autoGasBtn.stateEl.textContent, ': VYP');
-  assert.equal(sb.autoGasLowerBtn.textContent, 'Auto-plyn: VYP');
   assert.equal(topBtnAttrs['aria-pressed'], 'false');
-  assert.equal(lowerBtnAttrs['aria-pressed'], 'false');
+  assert.equal(raceClasses.has('auto-gas-active'), false);
 });
 
 // PROP-29 [ux]: Restructured lobby tabs with progressive disclosure, compact mobile car strip, and F1 presets
