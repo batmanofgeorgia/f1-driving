@@ -2278,7 +2278,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 19, 'All 19 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 21, 'All 21 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -3398,8 +3398,8 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: VYP<\/span><\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must keep fixed accessible name "Auto-plyn" with an aria-hidden visual state span and aria-pressed="false"'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+data-control-mode="manual"[^>]*>Plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: Manuální<\/span><\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must keep fixed base label "Plyn" with an aria-hidden visual state span and aria-pressed="false"'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -3412,10 +3412,11 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     applyAutoGasMatch &&
     !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
     applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
-    applyAutoGasMatch[0].includes("': ZAP'") &&
-    applyAutoGasMatch[0].includes("': VYP'") &&
-    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"),
-    'applyAutoGasPref must update only .hud-toggle-state text and sync #autoGasBtn aria-pressed'
+    applyAutoGasMatch[0].includes("'Manuální'") &&
+    applyAutoGasMatch[0].includes("'Auto-plyn'") &&
+    applyAutoGasMatch[0].includes("'Jedním palcem'") &&
+    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'))"),
+    'applyAutoGasPref must update only .hud-toggle-state text for all 3 modes and sync #autoGasBtn aria-pressed'
   );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
@@ -3426,42 +3427,34 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
   );
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn/.test(INDEX_HTML),
-    'Space key handler must guard #autoGasBtn alongside #soundToggleBtn'
+    /function isInteractiveControl\(target\)/.test(INDEX_HTML) &&
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Window keyboard handler must guard all interactive controls (including #autoGasBtn and #soundToggleBtn) via isInteractiveControl()'
   );
 
-  // 5b. Base and portrait mobile (<=440px) HUD reflow clears #leaderboard with zero horizontal overlap
-  const baseHudTopRule = styleBlock.match(/(?:^|\n)\s*\.hud-top\s*\{[^}]*\}/)[0];
-  const baseLbRule = styleBlock.match(/(?:^|\n)\s*#leaderboard\s*\{[^}]*\}/)[0];
-  const baseHudRight = Number(baseHudTopRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbRight = Number(baseLbRule.match(/right:\s*calc\((\d+)px/)[1]);
-  const baseLbWidth = Number(baseLbRule.match(/width:\s*(\d+)px/)[1]);
-  assert.ok(
-    baseHudRight >= baseLbRight + baseLbWidth + 8,
-    `Base .hud-top right (${baseHudRight}px) must leave at least 8px gap beside #leaderboard (${baseLbRight}px + ${baseLbWidth}px)`
-  );
+  // 5b. Base and portrait mobile (<=440px) HUD grid reflow clears #leaderboard with zero horizontal overlap
+  const raceScreenRule = styleBlock.match(/(?:^|\n)\s*#raceScreen\s*\{[^}]*\}/)[0];
+  const hudGridRule = styleBlock.match(/(?:^|\n)\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--hud-right-col\)/.test(hudGridRule), '.race-hud-grid must place .hud-top in minmax(0, 1fr) and right stack in var(--hud-right-col)');
+  assert.ok(/gap:\s*var\(--hud-gap\)/.test(hudGridRule), '.race-hud-grid must separate columns with var(--hud-gap)');
+  const baseHudGap = Number(raceScreenRule.match(/--hud-gap:\s*(\d+)px/)[1]);
+  assert.ok(baseHudGap >= 8, `Base --hud-gap (${baseHudGap}px) must leave at least 8px gap beside #leaderboard`);
   const portraitMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(portraitMediaMatch, '@media (max-width: 440px) block must exist');
   const portraitBlock = portraitMediaMatch[1];
   assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
-  const portraitLbRule = portraitBlock.match(/#leaderboard\s*\{[^}]*\}/);
-  const portraitHudTopRule = portraitBlock.match(/\.hud-top\s*\{[^}]*\}/);
-  assert.ok(portraitLbRule && portraitHudTopRule, 'Portrait <=440px query must adjust #leaderboard and .hud-top');
-  assert.ok(/top:\s*calc\(78px\s*\+\s*env\(safe-area-inset-top,\s*0px\)\)/.test(portraitLbRule[0]), 'Portrait #leaderboard must sit at top: calc(78px + env(safe-area-inset-top, 0px))');
-  const portraitLbWidth = Number(portraitLbRule[0].match(/width:\s*(\d+)px/)[1]);
-  const portraitHudRight = Number(portraitHudTopRule[0].match(/right:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-right,\s*0px\)\)/)[1]);
-  assert.ok(
-    portraitHudRight >= baseLbRight + portraitLbWidth + 8,
-    `Portrait .hud-top right (${portraitHudRight}px) must leave at least 8px gap beside portrait #leaderboard (${baseLbRight}px + ${portraitLbWidth}px)`
-  );
+  const portraitRaceRule = portraitBlock.match(/#raceScreen\s*\{[^}]*\}/);
+  assert.ok(portraitRaceRule, 'Portrait <=440px query must update #raceScreen grid tokens');
+  assert.ok(/--hud-right-col:\s*124px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must set --hud-right-col: 124px');
+  assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
+    /<div id="tabRace"[\s\S]*?<div class="guest-only" id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest control mode selector must exist inside .guest-only in #tabRace'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host auto-throttle checkbox must exist in #tabSettings'
+    /<div id="tabSettings"[\s\S]*?<div id="autoGasToggleHost"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host control mode selector must exist in #tabSettings'
   );
   assert.ok(
     /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
@@ -3564,7 +3557,7 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     '#gasPedal::after desktop keyboard hint must be removed'
   );
 
-  // 2. getDrivingAction gates W/A/D when wasdShortcutsEnabled is false while keeping Arrows and Space active
+  // 2. getDrivingAction gates W/A/D and Space when wasdShortcutsEnabled is false while keeping Arrows active
   const actionFnMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(actionFnMatch, 'getDrivingAction must exist');
   const sandbox = { wasdShortcutsEnabled: true };
@@ -3589,15 +3582,15 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     { code: 'KeyA', key: 'a' },
     { code: 'KeyA', key: 'A' },
     { code: 'KeyD', key: 'd' },
-    { code: 'KeyD', key: 'D' }
+    { code: 'KeyD', key: 'D' },
+    { code: 'Space', key: ' ' }
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), null, `With WASD disabled, ${ev.code}/${ev.key} must be ignored`);
   }
   for (const [ev, expected] of [
     [{ code: 'ArrowUp', key: 'ArrowUp' }, 'up'],
     [{ code: 'ArrowLeft', key: 'ArrowLeft' }, 'left'],
-    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right'],
-    [{ code: 'Space', key: ' ' }, 'up']
+    [{ code: 'ArrowRight', key: 'ArrowRight' }, 'right']
   ]) {
     assert.equal(sandbox.getDrivingAction(ev), expected, `With WASD disabled, ${ev.code} must remain active`);
   }
@@ -4584,8 +4577,11 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(screenRule), '.screen must declare height: 100dvh with 100% fallback');
   assert.ok(/overscroll-behavior-y\s*:\s*contain\b/.test(screenRule), '.screen must declare overscroll-behavior-y: contain');
 
+  const raceHudGridRule = styleBlock.match(/\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
+
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/height\s*:\s*68vh\s*;[\s\S]*height\s*:\s*68dvh\b/.test(steeringZoneRule), '#steeringZone must declare height: 68dvh with 68vh fallback');
+  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -4612,19 +4608,15 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/--gas-right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(rootRule), '--gas-right must include env(safe-area-inset-right, 0px)');
   assert.ok(/--gas-bottom\s*:[^;]*env\(safe-area-inset-bottom,\s*0px\)/.test(rootRule), '--gas-bottom must include env(safe-area-inset-bottom, 0px)');
 
-  // 6. Safe-area inset offsets on fixed HUD overlays
-  const hudTopRule = styleBlock.match(/\.hud-top\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(hudTopRule), '.hud-top must offset top with safe-area-inset-top');
-  assert.ok(/left\s*:[^;]*env\(safe-area-inset-left,\s*0px\)/.test(hudTopRule), '.hud-top must offset left with safe-area-inset-left');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(hudTopRule), '.hud-top must offset right with safe-area-inset-right');
-
-  const minimapRule = styleBlock.match(/#minimapCanvas\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(minimapRule), '#minimapCanvas must offset right with safe-area-inset-right');
-
-  const lbRule = styleBlock.match(/#leaderboard\s*\{[^}]*\}/)[0];
-  assert.ok(/top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(lbRule), '#leaderboard must offset top with safe-area-inset-top');
-  assert.ok(/right\s*:[^;]*env\(safe-area-inset-right,\s*0px\)/.test(lbRule), '#leaderboard must offset right with safe-area-inset-right');
+  // 6. Safe-area inset offsets on race HUD grid shell
+  const raceScreenRule = styleBlock.match(/#raceScreen\s*\{[^}]*\}/)[0];
+  for (const edge of ['top', 'right', 'bottom', 'left']) {
+    assert.ok(raceScreenRule.includes(`env(safe-area-inset-${edge}, 0px)`), `#raceScreen HUD padding tokens must include env(safe-area-inset-${edge}, 0px)`);
+  }
+  assert.ok(
+    /padding\s*:\s*var\(--hud-pad-top\)\s+var\(--hud-pad-right\)\s+var\(--hud-pad-bottom\)\s+var\(--hud-pad-left\)/.test(raceHudGridRule),
+    '.race-hud-grid must apply safe-area padding tokens'
+  );
 
   // 7. Safe-area padding on screens and action bars
   for (const edge of ['top', 'right', 'bottom', 'left']) {
@@ -4677,13 +4669,13 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records origin and repositions wheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record steeringOriginY');
-  assert.ok(pdBody.includes('positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel');
+  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
+  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4742,6 +4734,32 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
     'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
   );
+  assert.ok(
+    INDEX_HTML.includes('function getActiveViewportSize()') && INDEX_HTML.includes('window.visualViewport'),
+    'Floating wheel clamping must prefer window.visualViewport with innerWidth/innerHeight fallback'
+  );
+  assert.ok(
+    posFnMatch[0].includes('getActiveViewportSize()') && posFnMatch[0].includes('return { x:'),
+    'positionFloatingWheel must clamp against active viewport size and return clamped center coordinates'
+  );
+  assert.ok(
+    clearFnMatch[0].includes('gasPedal.releasePointerCapture') &&
+      clearFnMatch[0].indexOf('gasPedal.releasePointerCapture') < clearFnMatch[0].indexOf('gasPointerIds.clear()'),
+    'clearDrivingInputs must release active #gasPedal pointer captures before clearing gasPointerIds'
+  );
+  assert.ok(
+    /gasPedal\.addEventListener\('lostpointercapture',[\s\S]*?gasPointerIds\.delete[\s\S]*?gasPointerIds\.clear[\s\S]*?updateGasVisual\(\)/.test(INDEX_HTML),
+    '#gasPedal lostpointercapture must clean up gasPointerIds and call updateGasVisual()'
+  );
+  assert.ok(
+    resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
+      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
+      resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
+    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
+  );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
     pointerMoveSteeringListeners.length,
@@ -4759,7 +4777,7 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
 });
 
 // PROP-26: Adaptive portrait zoom, velocity look-ahead, portrait upward bias, offset culling & clamped off-track arrow
-test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset culling & clamped return arrow', () => {
+test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track zoom, upward bias, offset culling & clamped return arrow', () => {
   const extractFn = (name) => {
     const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
     const m = INDEX_HTML.match(re);
@@ -4777,7 +4795,7 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
 
   const MAX_SPEED = 376;
 
-  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy), even without look-ahead (reduced motion)
+  // 1. 390x844 portrait horizontal reaction time >= 1,100 ms (clear) and >= 700 ms (foggy)
   const clearSpan390 = helpers.computeCameraViewSpan(390, 844, 'sunny', false, 0);
   const clearZoom390 = helpers.computeCameraZoom(390, 844, clearSpan390);
   const clearHalfW390 = (390 / 2) / clearZoom390;
@@ -4791,15 +4809,16 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
   assert.ok(fogStaticMs390 >= 700, `390x844 foggy static reaction time ${fogStaticMs390.toFixed(1)}ms < 700ms`);
   assert.ok(fogSpan390 < clearSpan390, 'Fog must still narrow sightlines relative to clear weather on portrait');
 
-  // 2. Fog anti-cheat: off-track distance never expands viewSpan in foggy weather
+  // 2. Constant zoom invariant: off-track distance never changes viewSpan in clear or foggy weather
   assert.equal(
     helpers.computeCameraViewSpan(390, 844, 'foggy', false, 900),
     fogSpan390,
     'Fog viewSpan must not expand when off-track'
   );
-  assert.ok(
-    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500) > clearSpan390,
-    'Clear weather viewSpan should still expand when far off-track'
+  assert.equal(
+    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500),
+    clearSpan390,
+    'Clear weather viewSpan must remain constant when off-track (no dynamic zoom-out)'
   );
 
   // 3. Desktop widescreen (1280x720, 1920x1080) & landscape (667x375, 844x390) preserve baseline zoom & zero portrait bias
@@ -4881,9 +4900,10 @@ test('PROP-26: Adaptive portrait zoom, damped look-ahead, upward bias, offset cu
     }
   }
 
-  // 6. renderLoop integration checks: countdown/reduced-motion zeroing, exponential damping, offset culling, fogHalfSq on focusCar
-  assert.ok(INDEX_HTML.includes('inCountdown || prefersReducedMotion'), 'Look-ahead must zero during countdown and prefersReducedMotion');
-  assert.ok(INDEX_HTML.includes('1 - Math.exp(-4.5 * dt)'), 'Look-ahead must use frame-rate-independent exponential damping');
+  // 6. renderLoop integration checks: locked car center without look-ahead sway, offset culling, fogHalfSq on focusCar
+  assert.ok(INDEX_HTML.includes('const camCenterX = focusCar ? focusCar.x : 0;'), 'Camera X must stay locked directly to focusCar.x');
+  assert.ok(INDEX_HTML.includes('const camCenterY = focusCar ? focusCar.y : 0;'), 'Camera Y must stay locked directly to focusCar.y');
+  assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Dynamic look-ahead camera sway must be removed');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
 });
@@ -5552,9 +5572,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -7015,10 +7036,10 @@ test('PROP-27 [race feel]: Lap/record cues, HUD toast, reduced-motion-safe camer
   const steeringPdMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(steeringPdMatch && steeringPdMatch[0].includes('ensureAudio()'), 'steeringZone pointerdown must unlock AudioContext via ensureAudio()');
 
-  // 8. Centralized Haptics.trigger() calls remain wired alongside trauma shake
-  assert.ok(INDEX_HTML.includes("Haptics.trigger('explosion')"), 'Explosion haptic trigger must be wired');
-  assert.ok(INDEX_HTML.includes("Haptics.trigger('collision')"), 'Collision haptic trigger must be wired');
-  assert.ok(INDEX_HTML.includes("Haptics.trigger('offTrack')"), 'Off-track haptic trigger must be wired');
+  // 8. Unified tactile/haptics dispatcher calls remain wired alongside trauma shake (zero paired Haptics.trigger duplicates)
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('explosion')"), 'Explosion tactile trigger must be wired');
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('collision')"), 'Collision tactile trigger must be wired');
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('offTrack'"), 'Off-track tactile trigger must be wired');
 });
 
 // PROP-28 (haptics): Centralized Haptics manager, Czech presets, reduced-motion gate, priority throttling, kerb detection & 7 race events
@@ -7047,14 +7068,18 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   );
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key guard must include hapticsToggleBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect button controls including hapticsToggleBtn'
   );
 
-  // 2. All 7 race events and stop hooks are wired in index.html
-  for (const evt of ['startLight', 'startGo', 'kerb', 'offTrack', 'slipstream', 'collision', 'explosion', 'lap', 'lapFinal', 'lapRecord', 'finish']) {
-    assert.ok(INDEX_HTML.includes(`Haptics.trigger('${evt}')`), `Haptics.trigger('${evt}') must be wired in index.html`);
+  // 2. All 11 race event variants route through the single unified dispatcher with ZERO direct Haptics.trigger calls
+  assert.ok(!/Haptics\.trigger\(/.test(INDEX_HTML), 'Direct Haptics.trigger() calls must be removed so every event routes through one entry point');
+  assert.ok(!/function\s+detectCornerKerbContact\s*\(/.test(INDEX_HTML), 'Duplicate detectCornerKerbContact scanner must be removed');
+  assert.ok(!/localStorage\.setItem\(\s*HAPTICS_KEY/.test(INDEX_HTML) && !/localStorage\.setItem\(\s*['"]f1DrivingHapticsV11['"]/.test(INDEX_HTML), 'Legacy f1DrivingHapticsV11 must never be written');
+  for (const evt of ['startLight', 'startGo', 'kerb', 'offTrack', 'slipstream', 'collision', 'explosion', 'finish']) {
+    assert.ok(INDEX_HTML.includes(`triggerTactileFeedback('${evt}'`), `triggerTactileFeedback('${evt}') must be wired in index.html`);
   }
+  assert.ok(INDEX_HTML.includes("'lapRecord'") && INDEX_HTML.includes("'lapFinal'") && INDEX_HTML.includes("'lap'"), 'Lap variants must route through triggerTactileFeedback');
   assert.ok(/document\.addEventListener\('visibilitychange'[\s\S]*?Haptics\.stop\(\)/.test(INDEX_HTML), 'visibilitychange must stop haptics');
   assert.ok(/window\.addEventListener\('pagehide'[\s\S]*?Haptics\.stop\(\)/.test(INDEX_HTML), 'pagehide must stop haptics');
 
@@ -7062,10 +7087,11 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   const sandbox = {
     ROAD_HALF: 58,
     HAPTICS_STORAGE_KEY: 'f1DrivingHapticsV1',
+    HAPTICS_LEGACY_STORAGE_KEY: 'f1DrivingHapticsV11',
     KERB_CURV_THRESH: 0.11,
-    KERB_INNER_SQ: (58 - 18) * (58 - 18),
-    KERB_OUTER_SQ: (58 + 8) * (58 + 8),
-    KERB_MIN_SPEED_KMH: 30
+    KERB_INNER_SQ: (58 - 14) * (58 - 14),
+    KERB_OUTER_SQ: (58 + 10) * (58 + 10),
+    KERB_MIN_SPEED_KMH: 25
   };
   vm.runInNewContext(
     `${extractFn('isKerbAtPoint')}\n${extractFn('detectKerbContact')}\n${extractFn('createHapticsManager')}\nthis.isKerbAtPoint = isKerbAtPoint; this.detectKerbContact = detectKerbContact; this.createHapticsManager = createHapticsManager;`,
@@ -7118,7 +7144,41 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   });
   assert.equal(hReload.getMode(), 'off', 'Reloading must restore saved mode from localStorage');
 
-  // 3b. prefersReducedMotion defaults to off with ZERO navigator.vibrate calls, and mid-session toggle stops active vibration
+  // 3a-2. Legacy f1DrivingHapticsV11='false' migrates once on boot to f1DrivingHapticsV1='off' without writing legacy key
+  const legacyStore = makeStore({ f1DrivingHapticsV11: 'false' });
+  const legacyWrites = [];
+  const wrappedLegacyStore = {
+    getItem: (k) => legacyStore.getItem(k),
+    setItem: (k, v) => { legacyWrites.push([k, v]); legacyStore.setItem(k, v); }
+  };
+  const hLegacy = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: () => true },
+    storageRef: wrappedLegacyStore,
+    getNow: () => now,
+    isReducedMotion: () => false
+  });
+  assert.equal(hLegacy.getMode(), 'off', 'Legacy f1DrivingHapticsV11="false" must migrate to off');
+  assert.equal(hLegacy.isVisualEnabled(), false, 'Migrated explicit opt-out must disable visual cues too');
+  assert.equal(legacyStore.getItem('f1DrivingHapticsV1'), 'off', 'Migration must persist to f1DrivingHapticsV1');
+  assert.ok(legacyWrites.every(([k]) => k === 'f1DrivingHapticsV1'), 'Must never write back to f1DrivingHapticsV11');
+
+  // 3a-3. Toggling setEnabled(false) then setEnabled(true) restores light (Jemné) instead of forcing full (Plné)
+  const lightStore = makeStore({ f1DrivingHapticsV1: 'light' });
+  const hLight = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: () => true },
+    storageRef: lightStore,
+    getNow: () => now,
+    isReducedMotion: () => false
+  });
+  assert.equal(hLight.getMode(), 'light');
+  hLight.setEnabled(false, true);
+  assert.equal(hLight.getMode(), 'off');
+  assert.equal(lightStore.getItem('f1DrivingHapticsV1'), 'off');
+  hLight.setEnabled(true, true);
+  assert.equal(hLight.getMode(), 'light', 'Re-enabling via checkbox must restore Jemné (light)');
+  assert.equal(lightStore.getItem('f1DrivingHapticsV1'), 'light');
+
+  // 3b. prefersReducedMotion defaults motor to off with ZERO navigator.vibrate calls, while keeping static visual fallbacks enabled until explicit Vypnuto
   const rmCalls = [];
   const rmStore = makeStore();
   const hRm = sandbox.createHapticsManager({
@@ -7128,13 +7188,26 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
     isReducedMotion: () => true
   });
   assert.equal(hRm.getMode(), 'off');
-  assert.equal(hRm.trigger('explosion'), false);
+  assert.equal(hRm.isMotorEnabled(), false);
+  assert.equal(hRm.isVisualEnabled(), true, 'Reduced motion without explicit opt-out must keep static visual fallbacks enabled');
+  const rmDisp = hRm.dispatch('explosion', { now: now + 100 });
+  assert.equal(rmDisp.fired, true);
+  assert.equal(rmDisp.vibrated, false);
+  assert.equal(rmDisp.visual, true);
+  assert.equal(hRm.trigger('collision', now + 200), false);
   hRm.stop();
   assert.equal(rmCalls.length, 0, 'prefers-reduced-motion with no override must emit zero navigator.vibrate calls');
 
+  // Explicit Vypnuto under reduced motion suppresses both vibration and visual cues
+  hRm.setMode('off', true);
+  assert.equal(hRm.isVisualEnabled(), false, 'Explicit Vypnuto must disable static visual fallbacks');
+  const rmOptOut = hRm.dispatch('finish', { now: now + 500 });
+  assert.equal(rmOptOut.fired, false);
+  assert.equal(rmOptOut.reason, 'disabled');
+
   // Explicit user override works even under reduced motion, and mid-session reduced motion stops active vibration
   hRm.setMode('full');
-  assert.equal(hRm.trigger('explosion'), true);
+  assert.equal(hRm.trigger('explosion', now + 1500), true);
   assert.equal(rmCalls.length, 1);
   hRm.onReducedMotionChange(true);
   assert.equal(rmCalls[rmCalls.length - 1], 0, 'Mid-session reduced motion activation must cancel active vibration');
@@ -7146,7 +7219,8 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
     navigatorRef: { vibrate: (p) => { pCalls.push(p); return true; } },
     storageRef: makeStore(),
     getNow: () => t,
-    isReducedMotion: () => false
+    isReducedMotion: () => false,
+    isSoundOn: () => true
   });
   assert.equal(hPrio.trigger('kerb'), true);
   t += 50;
@@ -7199,7 +7273,7 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   });
   assert.equal(hThrow.trigger('collision'), false);
 
-  // 4. Kerb proximity detection: triggers on corner edge (|curv| >= 0.11), silent on straight center line
+  // 4. Kerb proximity detection: unified thresholds (>= 25 km/h, |curv| >= 0.11, ROAD_HALF-14..ROAD_HALF+10)
   const center = [
     { x: 100, y: 100 }, // straight
     { x: 300, y: 100 }  // corner
@@ -7209,7 +7283,11 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   assert.equal(sandbox.detectKerbContact(100, 148, 120, false, center, curv), false, 'Straight edge must not trigger kerb');
   assert.equal(sandbox.detectKerbContact(300, 100, 120, false, center, curv), false, 'Corner center line must not trigger kerb');
   assert.equal(sandbox.detectKerbContact(300, 148, 120, false, center, curv), true, 'Corner edge at race speed must trigger kerb');
-  assert.equal(sandbox.detectKerbContact(300, 148, 10, false, center, curv), false, 'Stationary/slow car on kerb must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 144, 25, false, center, curv), true, 'Corner kerb at 25 km/h and ROAD_HALF-14 (44px) must trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 168, 25, false, center, curv), true, 'Corner kerb at 25 km/h and ROAD_HALF+10 (68px) must trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 143, 120, false, center, curv), false, 'Inside ROAD_HALF-14 (43px) must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 169, 120, false, center, curv), false, 'Outside ROAD_HALF+10 (69px) must not trigger kerb');
+  assert.equal(sandbox.detectKerbContact(300, 148, 24, false, center, curv), false, 'Below 25 km/h must not trigger kerb');
   assert.equal(sandbox.detectKerbContact(300, 148, 120, true, center, curv), false, 'Off-track car must not trigger kerb');
 });
 
@@ -7306,11 +7384,11 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   );
   assert.ok(INDEX_HTML.includes("Vypnuto") && INDEX_HTML.includes("Jemné") && INDEX_HTML.includes("Plné"), '#hapticsToggleBtn must cycle through Czech presets Plné, Jemné, Vypnuto');
   assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'syncHapticsToggleUI must sync #hapticsToggleBtn aria-pressed');
-  assert.ok(/try\s*\{\s*localStorage\.setItem\(HAPTICS_KEY/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
+  assert.ok(/try\s*\{\s*if\s*\(storage\s*&&\s*typeof storage\.setItem === 'function'\)\s*storage\.setItem\(storageKey,\s*mode\)/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
-    /document\.activeElement === soundToggleBtn \|\| document\.activeElement === autoGasBtn \|\| document\.activeElement === hapticsToggleBtn/.test(INDEX_HTML),
-    'Space key handler must guard #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
+    /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
+    'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
     /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
@@ -7322,18 +7400,20 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   );
   assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
 
-  // 2. Direct race event sites route through triggerTactileFeedback
+  // 2. Direct race event sites route through triggerTactileFeedback (all 11 variants, including finish)
   assert.ok(/triggerTactileFeedback\('explosion'\)/.test(INDEX_HTML), 'Explosion must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('collision'\)/.test(INDEX_HTML), 'Collision must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('offTrack'/.test(INDEX_HTML), 'Off-track must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('kerb'/.test(INDEX_HTML), 'Kerb contact must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('slipstream'/.test(INDEX_HTML), 'Slipstream must route through triggerTactileFeedback');
-  assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights and GO must route through triggerTactileFeedback');
-  assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\('lap'/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startGo'\)/.test(INDEX_HTML), 'Start GO must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('finish'/.test(INDEX_HTML), 'Finish must route through triggerTactileFeedback');
+  assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\(lapEvent\)/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
 
-  // 3. Behavioral VM tests for triggerTactileFeedback, renderTactileRimOverlay, getTactileRimCanvas, and detectCornerKerbContact
-  const dispatcherBlockMatch = INDEX_HTML.match(/const TACTILE_EVENTS = \{[\s\S]*?function detectCornerKerbContact\(car, td, curv\)[\s\S]*?\n      \}/);
-  assert.ok(dispatcherBlockMatch, 'Tactile feedback dispatcher block must exist');
+  // 3. Behavioral VM tests for unified dispatcher, renderTactileRimOverlay, getTactileRimCanvas, and detectKerbContact
+  const dispatcherBlockMatch = INDEX_HTML.match(/const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';[\s\S]*?function triggerTactileFeedback\(event, options = \{\}\)[\s\S]*?\n      \}/);
+  assert.ok(dispatcherBlockMatch, 'Unified haptics/tactile feedback dispatcher block must exist');
   const rimBlockMatch = INDEX_HTML.match(/function getTactileRimCanvas\(rimKey, rimRgb, cw, ch\)[\s\S]*?function renderTactileRimOverlay\(ctx, cw, ch, nowMs\)[\s\S]*?\n      \}/);
   assert.ok(rimBlockMatch, 'Tactile rim canvas & overlay helpers must exist');
 
@@ -7363,11 +7443,11 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     wasMyCarOff: false,
     wasMyCarSlip: false,
     wasMyCarKerb: false,
-    lastOffHapticAt: 0,
     navigator: {}, // iOS Safari: no navigator.vibrate
     steeringWheel: { classList: makeClassList() },
     startLightsEl: { classList: makeClassList() },
     countdownBanner: { classList: makeClassList() },
+    screens: { finish: { classList: makeClassList() } },
     playTone: (freq, dur, type, vol, delay) => tones.push({ freq, dur, type, vol, delay }),
     playNoiseBurst: (dur, vol, filterFreq) => noises.push({ dur, vol, filterFreq }),
     setTimeout(fn) { const id = nextTimer++; timers.set(id, fn); return id; },
@@ -7393,18 +7473,32 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
 
   vm.runInNewContext(
     `${dispatcherBlockMatch[0]}\n${rimBlockMatch[0]}\n` +
+    `const Haptics = createHapticsManager({\n` +
+    `  navigatorRef: navigator,\n` +
+    `  storageRef: null,\n` +
+    `  isReducedMotion: () => prefersReducedMotion,\n` +
+    `  isSoundOn: () => soundOn,\n` +
+    `  isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state !== 'suspended'),\n` +
+    `  onVisual: emitTactileVisual,\n` +
+    `  onAudio: emitTactileAudio,\n` +
+    `  onClearVisuals: clearTactileVisuals\n` +
+    `});\n` +
+    `this.Haptics = Haptics;\n` +
+    `this.createHapticsManager = createHapticsManager;\n` +
+    `this.emitTactileVisual = emitTactileVisual;\n` +
+    `this.emitTactileAudio = emitTactileAudio;\n` +
     `this.triggerTactileFeedback = triggerTactileFeedback;\n` +
     `this.resetTactileFeedbackState = resetTactileFeedbackState;\n` +
     `this.clearTactileVisuals = clearTactileVisuals;\n` +
     `this.getTactileRimCanvas = getTactileRimCanvas;\n` +
     `this.renderTactileRimOverlay = renderTactileRimOverlay;\n` +
-    `this.detectCornerKerbContact = detectCornerKerbContact;\n` +
+    `this.detectKerbContact = detectKerbContact;\n` +
     `this.tactileRimState = tactileRimState;`,
     sandbox
   );
 
-  // 3a. All 7 events fire visual fallbacks on iOS Safari (no vibrate, muted audio, audioCtx=null) without error
-  const allEvents = ['collision', 'explosion', 'offTrack', 'kerb', 'slipstream', 'startLight', 'lap'];
+  // 3a. All 11 event variants fire visual fallbacks on iOS Safari (no vibrate, muted audio, audioCtx=null) without error
+  const allEvents = ['explosion', 'finish', 'collision', 'startGo', 'lapRecord', 'lapFinal', 'lap', 'startLight', 'slipstream', 'offTrack', 'kerb'];
   let t = 1000;
   for (const ev of allEvents) {
     const res = sandbox.triggerTactileFeedback(ev, { now: t });
@@ -7415,8 +7509,9 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     assert.ok(sandbox.tactileRimState.rimKey, `${ev} must populate tactileRimState`);
     t += 1200;
   }
+  assert.ok(sandbox.screens.finish.classList.contains('tactile-finish'), 'finish must apply tactile-finish class to #finishScreen');
 
-  // Verify DOM class hooks for kerb, slipstream, startLight (light & go), and lap
+  // Verify DOM class hooks for kerb, slipstream, startLight (light & go), lap, and finish
   sandbox.resetTactileFeedbackState();
   sandbox.triggerTactileFeedback('kerb', { now: 2000 });
   assert.ok(sandbox.steeringWheel.classList.contains('tactile-kerb'), 'kerb must apply tactile-kerb class to #steeringWheel');
@@ -7429,6 +7524,8 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
   sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
   assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
+  sandbox.triggerTactileFeedback('finish', { now: 2500 });
+  assert.ok(sandbox.screens.finish.classList.contains('tactile-finish'), 'finish must apply tactile-finish to #finishScreen');
 
   // 3b. Per-event cooldown throttling
   const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
@@ -7449,6 +7546,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     strokeRect(x, y, w, h) { drawCalls.push({ kind: 'strokeRect', x, y, w, h, alpha: this.globalAlpha, strokeStyle: this.strokeStyle }); }
   };
   sandbox.prefersReducedMotion = false;
+  sandbox.Haptics.onReducedMotionChange(false);
   sandbox.triggerTactileFeedback('collision', { now: 5000 });
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5050);
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 5100);
@@ -7457,6 +7555,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
 
   drawCalls.length = 0;
   sandbox.prefersReducedMotion = true;
+  sandbox.Haptics.onReducedMotionChange(true);
   sandbox.triggerTactileFeedback('explosion', { now: 7000 });
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7050);
   sandbox.renderTactileRimOverlay(mockCtx, 390, 844, 7250);
@@ -7464,17 +7563,27 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.equal(strokeCalls.length, 2, 'prefersReducedMotion must render static strokeRect border');
   assert.equal(strokeCalls[0].alpha, strokeCalls[1].alpha, 'prefersReducedMotion rim border alpha must stay fixed (no oscillation)');
 
-  // 3d. Subtle micro-audio for kerb & slipstream only when soundOn=true and audioCtx is active
+  // 3d. Subtle micro-audio for kerb, slipstream & live finish only when soundOn=true and audioCtx is active
   sandbox.soundOn = true;
   sandbox.audioCtx = { state: 'running' };
   tones.length = 0;
   noises.length = 0;
   const kerbAudioRes = sandbox.triggerTactileFeedback('kerb', { now: 9000 });
   const slipAudioRes = sandbox.triggerTactileFeedback('slipstream', { now: 9100 });
+  const finishAudioRes = sandbox.triggerTactileFeedback('finish', { now: 9200, reconnected: false });
   assert.equal(kerbAudioRes.audio, true);
   assert.equal(slipAudioRes.audio, true);
-  assert.ok(tones.length >= 2 && noises.length >= 2, 'kerb and slipstream must synthesize subtle tone/noise cues');
+  assert.equal(finishAudioRes.audio, true);
+  assert.ok(tones.length >= 4 && noises.length >= 2, 'kerb, slipstream, and finish must synthesize subtle tone/noise cues');
   assert.ok(tones.every(x => x.vol <= 0.08) && noises.every(x => x.vol <= 0.1), 'Micro-audio volume must stay subtle to avoid clipping engine audio');
+
+  // Reconnected finish must skip tactile audio cue
+  tones.length = 0;
+  const reconFinishRes = sandbox.triggerTactileFeedback('finish', { now: 10500, reconnected: true });
+  assert.equal(reconFinishRes.fired, true);
+  assert.equal(reconFinishRes.visual, true);
+  assert.equal(reconFinishRes.audio, false, 'Reconnected finish must not play audio cue');
+  assert.equal(tones.length, 0);
 
   tones.length = 0;
   noises.length = 0;
@@ -7483,30 +7592,43 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
   assert.equal(tones.length + noises.length, 0);
 
-  // 3e. Native vibration fires when navigator.vibrate exists and hapticsEnabled=true; suppressed when hapticsEnabled=false
-  sandbox.navigator = { vibrate: (p) => { vibrations.push(p); return true; } };
-  sandbox.prefersReducedMotion = false;
-  sandbox.soundOn = true;
-  sandbox.audioCtx = { state: 'running' };
-  const vibRes = sandbox.triggerTactileFeedback('collision', { now: 11000 });
-  assert.equal(vibRes.vibrated, true);
-  assert.deepEqual(vibrations[vibrations.length - 1], 25);
+  // 3e. Native vibration fires AT MOST ONCE per event for all 11 variants; explicit Vypnuto suppresses all 11 events
+  const hNative = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { vibrations.push(p); return true; } },
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  let nt = 11000;
+  for (const ev of allEvents) {
+    const beforeCount = vibrations.length;
+    const res = hNative.dispatch(ev, { now: nt });
+    assert.equal(res.fired, true, `Native ${ev} must fire`);
+    assert.equal(res.vibrated, true, `Native ${ev} must accurately report vibrated: true`);
+    assert.equal(vibrations.length - beforeCount, 1, `Native ${ev} must call navigator.vibrate exactly once`);
+    nt += 1500;
+  }
 
   vibrations.length = 0;
-  sandbox.hapticsEnabled = false;
-  const disabledRes = sandbox.triggerTactileFeedback('explosion', { now: 13000 });
-  assert.equal(disabledRes.fired, false, 'Disabling haptics must suppress all tactile output');
-  assert.equal(disabledRes.reason, 'disabled');
-  assert.equal(vibrations.length, 0);
-
-  // 3f. detectCornerKerbContact detects corner kerbs near ROAD_HALF and ignores straights / off-track / slow cars
-  const td = { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 200, y: 0 }] };
-  const curv = new Float32Array([0.02, 0.22, 0.01]);
-  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: false }, td, curv), true, 'Car riding corner kerb must be detected');
-  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 10, speedKmh: 120, off: false }, td, curv), false, 'Car in middle of corner lane must not trigger kerb');
-  assert.equal(sandbox.detectCornerKerbContact({ x: 0, y: 54, speedKmh: 120, off: false }, td, curv), false, 'Car near straight edge (|curv| < 0.11) must not trigger kerb');
-  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 10, off: false }, td, curv), false, 'Stopped/very slow car must not trigger kerb');
-  assert.equal(sandbox.detectCornerKerbContact({ x: 100, y: 54, speedKmh: 120, off: true }, td, curv), false, 'Off-track car must not trigger kerb');
+  tones.length = 0;
+  noises.length = 0;
+  hNative.setMode('off', true);
+  assert.equal(vibrations[vibrations.length - 1], 0, 'Switching to Vypnuto while active must cancel vibration via vibrate(0)');
+  vibrations.length = 0;
+  for (const ev of allEvents) {
+    const disabledRes = hNative.dispatch(ev, { now: nt });
+    assert.equal(disabledRes.fired, false, `Explicit Vypnuto must suppress ${ev}`);
+    assert.equal(disabledRes.reason, 'disabled');
+    assert.equal(disabledRes.vibrated, false);
+    assert.equal(disabledRes.visual, false);
+    assert.equal(disabledRes.audio, false);
+    nt += 1500;
+  }
+  assert.equal(vibrations.length + tones.length + noises.length, 0, 'Explicit Vypnuto must emit zero vibrations or micro-audio');
 });
 
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
@@ -8659,9 +8781,9 @@ test('PROP-29 [a11y]: Shared native confirmation dialog eliminates timeouts, man
   assert.ok(INDEX_HTML.includes("hostExit ? 'Vrátit se do lobby?' : 'Odejít ze závodu?'"), '#hudExitBtn must use role-appropriate Czech titles');
   assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Odchod ze závodu zrušen.'"), 'Cancelling race exit must announce via announceStatus');
 
-  // Space key handler exempts #hudExitBtn alongside other HUD buttons in keydown and keyup
-  const spaceExemptMatches = INDEX_HTML.match(/document\.activeElement === soundToggleBtn[^\n]*document\.activeElement === hudExitBtn[^\n]*e\.code === 'Space'/g) || [];
-  assert.equal(spaceExemptMatches.length, 2, 'Both keydown and keyup race handlers must exempt #hudExitBtn from Space acceleration');
+  // Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
+  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
+  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
 
   // Forced-colors active rules
   const forcedMatch = INDEX_HTML.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -9056,11 +9178,11 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
     '#gasPedal must stopPropagation on pointerup'
   );
 
-  // 3. Guest and host Lobby Auto-plyn labels describe UBRAT coast pedal and preserved wheel side
-  const guestLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleGuest"[^>]*>\s*<span>([^<]+)<\/span>/);
-  const hostLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleHost"[^>]*>\s*<span>([^<]+)<\/span>/);
-  assert.ok(guestLabel && /UBRAT/.test(guestLabel[1]) && /volantu/i.test(guestLabel[1]), 'Guest Auto-plyn label must mention UBRAT and preserved wheel side');
-  assert.ok(hostLabel && /UBRAT/.test(hostLabel[1]) && /volantu/i.test(hostLabel[1]), 'Host Auto-plyn label must mention UBRAT and preserved wheel side');
+  // 3. Guest and host Lobby control-mode hints describe UBRAT coast pedal and preserved wheel side
+  const guestHint = INDEX_HTML.match(/id="autoGasToggleGuest"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  const hostHint = INDEX_HTML.match(/id="autoGasToggleHost"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  assert.ok(guestHint && /UBRAT/.test(guestHint[1]) && /volantu/i.test(guestHint[1]), 'Guest control-mode hint must mention UBRAT and preserved wheel side');
+  assert.ok(hostHint && /UBRAT/.test(hostHint[1]) && /volantu/i.test(hostHint[1]), 'Host control-mode hint must mention UBRAT and preserved wheel side');
 
   // 4. Behavioral VM check: applyAutoGasPref syncs #autoGasBtn (single in-race toggle) and toggles .auto-gas-active
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
@@ -9102,13 +9224,13 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
   );
 
   sb.applyAutoGasPref(false);
-  assert.equal(sb.autoGasBtn.stateEl.textContent, ': ZAP');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Auto-plyn');
   assert.equal(topBtnAttrs['aria-pressed'], 'true');
   assert.equal(raceClasses.has('auto-gas-active'), true);
 
   sb.autoGasEnabled = false;
   sb.applyAutoGasPref(false);
-  assert.equal(sb.autoGasBtn.stateEl.textContent, ': VYP');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Manuální');
   assert.equal(topBtnAttrs['aria-pressed'], 'false');
   assert.equal(raceClasses.has('auto-gas-active'), false);
 });
@@ -9185,9 +9307,10 @@ test('PROP-27 [mobile]: vmin control sizing, compact landscape HUD breakpoint, t
   const landscapeBlock = landscapeMatch[0];
   assert.ok(/--gas-w\s*:[^;]*clamp\(/.test(landscapeBlock) && /--gas-h\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --gas-w and --gas-h');
   assert.ok(/--wheel-size\s*:[^;]*clamp\(/.test(landscapeBlock), 'Landscape query must clamp --wheel-size');
-  assert.ok(/#steeringZone\s*\{[^}]*height\s*:/.test(landscapeBlock), 'Landscape query must reduce #steeringZone height');
-  assert.ok(/#minimapCanvas\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas with safe-area-inset-top');
-  assert.ok(/#leaderboard\s*\{[^}]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #leaderboard with safe-area-inset-top');
+  assert.ok(/#raceScreen\s*\{[^}]*--hud-pad-top\s*:[^;]*env\(safe-area-inset-top,\s*0px\)/.test(landscapeBlock), 'Landscape query must compact #raceScreen safe-area top padding');
+  assert.ok(/#minimapCanvas\s*\{[^}]*width\s*:\s*112px/.test(landscapeBlock), 'Landscape query must compact #minimapCanvas');
+  assert.ok(/#leaderboard\s*\{[^}]*font-size\s*:\s*10px/.test(landscapeBlock), 'Landscape query must compact #leaderboard');
+  assert.ok(/#startLights\s+\.light\s*\{[^}]*clamp\(/.test(landscapeBlock) && /#countdownBanner\s*\{[^}]*clamp\(/.test(landscapeBlock), 'Landscape query must scale #startLights and #countdownBanner with clamp()');
 
   // 3. #gasPedal resting state is translucent with text-shadow and .pressed raises contrast
   const gasRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
@@ -9548,3 +9671,458 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     await app.close();
   }
 });
+
+// PROP-30 (one-thumb mode): Hold-to-drive single-thumb mode, 3-state controlMode migration/persistence, HUD feedback & coasting on lift
+test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touch, hides #gasPedal, and renders wheel throttle feedback', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. CSS rules for one-thumb mode: hides #gasPedal, expands #steeringZone to 100vw, wheel throttle ring & mode cue, forced-colors
+  assert.ok(/#raceScreen\.one-thumb-active\s+#gasPedal\s*\{[^}]*display:\s*none/.test(styleBlock), 'one-thumb-active must hide #gasPedal');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock), 'one-thumb-active must expand #steeringZone to 100vw');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#f59e0b/.test(styleBlock), 'one-thumb-active wheel ring must show amber when coasting');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.throttle-active\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#22c55e/.test(styleBlock), 'one-thumb-active wheel ring must show green while held');
+  assert.ok(/#raceScreen\.one-thumb-active\s+\.wheel-mode-cue\s*\{[^}]*display:\s*inline-flex/.test(styleBlock), 'one-thumb-active must display .wheel-mode-cue');
+  assert.ok(/#raceScreen\.one-thumb-active\.controls-swapped\s+\.wheel-mode-cue\s*\{[^}]*right:\s*var\(--wheel-right\)/.test(styleBlock), 'one-thumb-active.controls-swapped must align .wheel-mode-cue with right wheel');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch && forcedMatch[0].includes('#wheelThrottleRing') && forcedMatch[0].includes('.wheel-mode-cue'), 'forced-colors must style #wheelThrottleRing and .wheel-mode-cue');
+
+  // 2. HTML: 3-mode segmented controls in both host #personalPrefsDetails and guest lobby, plus #wheelThrottleRing and #wheelModeCue
+  assert.ok(INDEX_HTML.includes('id="hostControlModeTitle"'), 'Host preferences must expose 3-mode control selector');
+  assert.ok(INDEX_HTML.includes('id="guestControlModeTitle"'), 'Guest lobby must expose 3-mode control selector');
+  assert.equal((INDEX_HTML.match(/class="seg-btn control-mode-btn"[^>]*data-control-mode="one_thumb"/g) || []).length, 2, 'Both host and guest selectors must offer Jedním palcem');
+  assert.ok(INDEX_HTML.includes('id="wheelThrottleRing"'), '#steeringWheel SVG must include #wheelThrottleRing');
+  assert.ok(INDEX_HTML.includes('id="wheelModeCue"'), '#raceScreen must include #wheelModeCue');
+
+  // 3. Pointer lifecycle triggers updateGasVisual() on both pointerdown and resetSteeringInput()
+  const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',[\s\S]*?\n      \}\);/);
+  assert.ok(resetFn && resetFn[0].includes('updateGasVisual()'), 'resetSteeringInput must call updateGasVisual() so lifting thumb cuts throttle');
+  assert.ok(pointerDownMatch && pointerDownMatch[0].includes('updateGasVisual()'), 'steeringZone pointerdown must call updateGasVisual() so touch engages throttle');
+
+  // 4. Behavioral VM check: cycling 3 modes, persistence, hold-to-drive throttle, thumb lift coasting, keyboard fallback, and clearDrivingInputs
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const cycleAndApplyMatch = INDEX_HTML.match(/function cycleControlMode\(\)\s*\{[\s\S]*?function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch && cycleAndApplyMatch, 'gas helpers, cycleControlMode, and applyAutoGasPref must exist');
+
+  const raceClasses = new Set(['active']);
+  const wheelClasses = new Set();
+  const cueClasses = new Set();
+  const pedalClasses = new Set();
+  const storage = {};
+  const btnAttrs = {};
+  const sb = {
+    document: { querySelectorAll: () => [] },
+    localStorage: { setItem(k, v) { storage[k] = v; } },
+    AUTO_GAS_KEY: 'f1DrivingAutoGasV11',
+    CONTROL_MODE_KEY: 'f1DrivingControlModeV1',
+    CONTROL_MODES: ['manual', 'auto_gas', 'one_thumb'],
+    screens: {
+      race: {
+        dataset: {},
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); }
+        }
+      }
+    },
+    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { btnAttrs[k] = v; } },
+    steeringWheel: { classList: { toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); } } },
+    wheelModeCue: { textContent: '', classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } } },
+    gasPedal: { hidden: false, textContent: 'PLYN', classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } }, setAttribute() {} },
+    serverState: { phase: 'race' },
+    controlMode: 'manual',
+    autoGasEnabled: false,
+    steeringPointerId: null,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    resetSteeringInput() { sb.steeringPointerId = null; sb.updateGasVisual(); }
+  };
+  vm.runInNewContext(
+    `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    sb
+  );
+
+  // Cycle manual -> auto_gas -> one_thumb -> manual
+  assert.equal(sb.cycleControlMode(), 'auto_gas');
+  assert.equal(sb.cycleControlMode(), 'one_thumb');
+  sb.applyAutoGasPref(true);
+  assert.equal(raceClasses.has('one-thumb-active'), true);
+  assert.equal(raceClasses.has('auto-gas-active'), false);
+  assert.equal(sb.gasPedal.hidden, true, '#gasPedal must be hidden in one_thumb mode');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Jedním palcem');
+  assert.equal(btnAttrs['data-control-mode'], 'one_thumb');
+  assert.equal(storage.f1DrivingControlModeV1, 'one_thumb');
+
+  // Lifted thumb -> coasting (gasPressed = false)
+  assert.equal(sb.gasPressed, false, 'Lifted thumb in one_thumb mode must coast (gas: false)');
+  assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-idle'), true);
+  assert.ok(sb.wheelModeCue.textContent.includes('VOLNOBĚH'));
+
+  // Touching #steeringZone -> throttle active (gasPressed = true)
+  sb.steeringPointerId = 42;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Holding #steeringZone in one_thumb mode must engage throttle (gas: true)');
+  assert.equal(wheelClasses.has('throttle-active'), true);
+  assert.equal(cueClasses.has('throttle-active'), true);
+  assert.ok(sb.wheelModeCue.textContent.includes('PLYN'));
+
+  // Lifting thumb -> resetSteeringInput immediately cuts throttle
+  sb.resetSteeringInput();
+  assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.gasPressed, false, 'Releasing #steeringZone must immediately cut throttle');
+  assert.equal(wheelClasses.has('throttle-active'), false);
+
+  // Keyboard ArrowUp/W/Space still engages throttle in one_thumb mode
+  sb.keysDown.up = true;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Keyboard throttle must remain functional in one_thumb mode');
+
+  // clearDrivingInputs resets both steeringPointerId and gasPressed
+  sb.steeringPointerId = 99;
+  sb.clearDrivingInputs();
+  assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.gasPressed, false);
+  assert.equal(sb.keysDown.up, false);
+
+  // Cycling back to manual restores #gasPedal visibility
+  assert.equal(sb.cycleControlMode(), 'manual');
+  sb.applyAutoGasPref(false);
+  assert.equal(sb.gasPedal.hidden, false);
+  assert.equal(raceClasses.has('one-thumb-active'), false);
+  assert.equal(wheelClasses.has('throttle-active'), false);
+});
+
+// PROP-30 (mobile landscape ergonomics): Sticky #finishScreen dock, 2-column 44px #drawScreen side rail, and coarse-pointer #drawKeyboardBar hiding
+test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor side rail, and coarse-pointer keyboard bar rule', () => {
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px)');
+  const landscapeBlock = landscapeMatch[0];
+
+  // 1. #finishScreen pins .portrait-bottom-action with position: sticky and safe-area-inset-bottom
+  const finishDockRule = landscapeBlock.match(/#finishScreen\s+\.portrait-bottom-action\s*\{[^}]*\}/);
+  assert.ok(finishDockRule, 'Landscape media query must style #finishScreen .portrait-bottom-action');
+  assert.ok(/position:\s*sticky/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must use position: sticky');
+  assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
+  assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
+
+  // 2. #drawScreen uses two-column .draw-workspace grid and 2-column sub-grids in .draw-side-rail
+  assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
+
+  // 3. All editor buttons restore 44px (--touch-min) touch targets in landscape
+  for (const [label, pattern] of [
+    ['.preset-track-btn', /\.preset-track-btn\s*\{[^}]*\}/],
+    ['.draw-zoom-btn', /\.draw-zoom-btn\s*\{[^}]*\}/],
+    ['.draw-controls .btn', /\.draw-controls\s+\.btn\s*\{[^}]*\}/]
+  ]) {
+    const m = landscapeBlock.match(pattern);
+    assert.ok(m, `Landscape query must declare ${label}`);
+    assert.ok(/min-height:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-height: var(--touch-min)`);
+    assert.ok(/min-width:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-width: var(--touch-min)`);
+  }
+
+  // 4. Coarse-pointer landscape media query hides #drawKeyboardBar unless #drawCanvas has :focus-visible
+  const coarseLandscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseLandscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse)');
+  assert.ok(/#drawKeyboardBar\s*\{\s*display:\s*none;\s*\}/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must hide #drawKeyboardBar');
+  assert.ok(/:has\(#drawCanvas:focus-visible\)\s*#drawKeyboardBar/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must restore #drawKeyboardBar on #drawCanvas:focus-visible');
+
+  // 5. Structural wrappers exist in #drawScreen markup
+  assert.ok(INDEX_HTML.includes('<div class="draw-workspace">'), '#drawScreen must include .draw-workspace');
+  assert.ok(INDEX_HTML.includes('<div class="draw-main">'), '#drawScreen must include .draw-main');
+  assert.ok(INDEX_HTML.includes('<div class="draw-side-rail">'), '#drawScreen must include .draw-side-rail');
+});
+
+// PROP-30 (mobile lobby): Unpinned invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
+test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. .invite-row and #inviteStatus live inline inside #tabRace directly below #playersList, not inside .lobby-bottom-dock
+  const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
+  assert.ok(tabRaceMatch, '#tabRace must exist');
+  assert.ok(
+    /<ul id="playersList" class="players-list" role="list"><\/ul>\s*<\/div>\s*<div class="invite-row">[\s\S]*?<div id="inviteStatus"/.test(tabRaceMatch[0]),
+    '.invite-row and #inviteStatus must sit inline inside #tabRace directly below #playersList'
+  );
+  const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
+  assert.ok(dockMatch, '.lobby-bottom-dock must exist');
+  assert.ok(!dockMatch[1].includes('invite-row') && !dockMatch[1].includes('inviteStatus'), '.lobby-bottom-dock must not contain .invite-row or #inviteStatus');
+  assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
+
+  // 2. Guest .lobby-bottom-dock is hidden and guest scroll-padding-bottom is reduced
+  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden with display: none');
+  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
+
+  // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
+  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
+  assert.ok(/lobby:\s*\(\)\s*=>\s*screens\.lobby\.querySelector\('h1'\)/.test(INDEX_HTML), 'SCREEN_FOCUS_TARGETS.lobby must target #lobbyScreen h1');
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('screens.lobby.scrollTop = 0;'), 'showScreen must reset screens.lobby.scrollTop = 0 on lobby entry');
+  assert.ok(showScreenMatch[0].includes('target.focus({ preventScroll: true })'), 'showScreen must call target.focus({ preventScroll: true })');
+
+  // 4. Guest personal preferences are collapsed inside <details class="settings-details guest-only"> and synced by updatePersonalPrefsSummary
+  const guestDetailsMatch = tabRaceMatch[0].match(/<details\s+id="guestPersonalPrefsDetails"\s+class="settings-details guest-only">[\s\S]*?<\/details>/);
+  assert.ok(guestDetailsMatch, '#tabRace must wrap guest personal preferences inside <details id="guestPersonalPrefsDetails" class="settings-details guest-only">');
+  assert.ok(!/<details\s+id="guestPersonalPrefsDetails"[^>]*\bopen\b/.test(guestDetailsMatch[0]), 'Guest personal preferences <details> must start collapsed');
+  for (const id of ['guestPersonalPrefsSummary', 'guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
+    assert.ok(guestDetailsMatch[0].includes(`id="${id}"`), `Guest <details> must include #${id}`);
+  }
+  const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
+
+  // 5. Narrow viewport (<400px) switches .players-list to 1 column
+  assert.ok(/@media\s*\(max-width:\s*399px\)\s*\{[^}]*\.players-list\s*\{[^}]*grid-template-columns:\s*1fr/.test(styleBlock), '@media (max-width: 399px) must switch .players-list to 1fr');
+
+  // 6. Track section heading avoids nested parentheses
+  assert.ok(INDEX_HTML.includes('<h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>'), 'Track heading must use middle dot separator instead of outer parentheses');
+  assert.ok(INDEX_HTML.includes('`připravena, ${Math.round(trackData.length)} m`'), 'trackStatusLabel must format track length without nested parentheses');
+});
+
+// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell eliminates collisions across portrait and compact landscape
+test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center band, and lower #steeringZone with safe-area tokens', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const raceHtmlMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
+  assert.ok(raceHtmlMatch, '#raceScreen markup must exist');
+  const raceHtml = raceHtmlMatch[0];
+
+  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), .hud-center-band (#startLights + #countdownBanner), and #steeringZone
+  const gridMatch = raceHtml.match(/<div class="race-hud-grid">[\s\S]*?<\/div>\s*\n\s*<svg id="steeringWheel"/);
+  assert.ok(gridMatch, '#raceScreen must wrap HUD regions inside .race-hud-grid');
+  const gridHtml = gridMatch[0];
+  for (const snippet of [
+    'class="hud-top"',
+    'class="hud-right-stack"',
+    'id="minimapCanvas"',
+    'id="leaderboard"',
+    'class="hud-center-band"',
+    'id="startLights"',
+    'id="countdownBanner"',
+    'id="steeringZone"'
+  ]) {
+    assert.ok(gridHtml.includes(snippet), `.race-hud-grid must contain ${snippet}`);
+  }
+
+  // 2. CSS: .race-hud-grid is a fixed pointer-events: none CSS Grid with shared custom properties on #raceScreen
+  const gridRule = styleBlock.match(/\n\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
+  assert.ok(/position:\s*fixed/.test(gridRule), '.race-hud-grid must be position: fixed');
+  assert.ok(/display:\s*grid/.test(gridRule), '.race-hud-grid must use display: grid');
+  assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
+  assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
+
+  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
+  const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
+  const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
+  assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
+  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+
+  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
+  assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
+  assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+});
+
+// PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
+test('PROP-30 [a11y]: #playerNameInput uses autocomplete="nickname" and showBannerError links aria-invalid, aria-describedby, focus, scroll, and input cleanup', () => {
+  const vm = require('vm');
+
+  // 1. #playerNameInput declares autocomplete="nickname" and no autocomplete="off" (WCAG 2.2 SC 1.3.5 / H98 / F107)
+  const inputMatch = INDEX_HTML.match(/<input\b[^>]*id="playerNameInput"[^>]*>/);
+  assert.ok(inputMatch, '#playerNameInput markup must exist');
+  assert.ok(/\bautocomplete="nickname"/.test(inputMatch[0]), '#playerNameInput must declare autocomplete="nickname"');
+  assert.ok(!/\bautocomplete="off"/.test(inputMatch[0]), '#playerNameInput must not declare autocomplete="off"');
+
+  // 2. #saveFavBtn passes { field: favTrackNameEl, focus: true } for empty #favTrackName
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!name\)\s*return\s+showBannerError\(lobbyError,\s*'Zadej název tratě\.',\s*\{\s*field:\s*favTrackNameEl,\s*focus:\s*true\s*\}\);/,
+    '#saveFavBtn must link #favTrackName and focus it via showBannerError on empty submission'
+  );
+
+  // 3. Extract showBannerError helper block and verify behavior in a VM sandbox
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist in index.html');
+
+  const announced = [];
+  const sandbox = {
+    prefersReducedMotion: false,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError, attachDescribedBy, detachDescribedBy };`,
+    sandbox
+  );
+  const { showBannerError } = sandbox.__exports;
+
+  function makeBanner(id) {
+    const scrolls = [];
+    return {
+      id,
+      textContent: '',
+      style: { display: 'none' },
+      scrolls,
+      scrollIntoView(opts) { scrolls.push(opts); }
+    };
+  }
+  function makeField(initialDescribedBy) {
+    const attrs = new Map();
+    if (initialDescribedBy) attrs.set('aria-describedby', initialDescribedBy);
+    const listeners = new Map();
+    const focuses = [];
+    return {
+      attrs,
+      focuses,
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.has(type)) listeners.get(type).delete(fn);
+      },
+      dispatch(type) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn();
+      },
+      listenerCount(type) { return (listeners.get(type) || new Set()).size; },
+      focus(opts) { focuses.push(opts || {}); }
+    };
+  }
+
+  const lobbyError = makeBanner('lobbyError');
+  const favField = makeField('existingHint');
+
+  // 3a. Field error sets aria-invalid, appends banner id to aria-describedby, focuses field, scrolls smoothly, and announces
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: favField, focus: true });
+  assert.equal(lobbyError.textContent, 'Zadej název tratě.');
+  assert.equal(lobbyError.style.display, 'block');
+  assert.equal(favField.getAttribute('aria-invalid'), 'true');
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint lobbyError');
+  assert.equal(favField.focuses.length, 1);
+  assert.equal(favField.focuses[0].preventScroll, true);
+  assert.deepEqual({ ...lobbyError.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+  assert.equal(announced.length, 1);
+  assert.equal(announced[0].msg, 'Zadej název tratě.');
+  assert.equal(announced[0].level, 'assertive');
+
+  // 3b. Editing the invalid input clears aria-invalid, detaches lobbyError while preserving existingHint, removes listener, and hides banner
+  favField.dispatch('input');
+  assert.equal(favField.getAttribute('aria-invalid'), null);
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint');
+  assert.equal(favField.listenerCount('input'), 0);
+  assert.equal(lobbyError.style.display, 'none');
+  assert.equal(lobbyError.textContent, '');
+
+  // 3c. Reduced motion uses instant ('auto') scroll; clearing via showBannerError(el, '') removes aria-describedby completely when no other tokens exist
+  sandbox.prefersReducedMotion = true;
+  const plainField = makeField(null);
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: plainField, focus: true });
+  assert.equal(plainField.getAttribute('aria-invalid'), 'true');
+  assert.equal(plainField.getAttribute('aria-describedby'), 'lobbyError');
+  assert.deepEqual({ ...lobbyError.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  showBannerError(lobbyError, '');
+  assert.equal(plainField.getAttribute('aria-invalid'), null);
+  assert.equal(plainField.getAttribute('aria-describedby'), null);
+  assert.equal(plainField.listenerCount('input'), 0);
+
+  // 3d. Non-field errors on #joinError and #drawError announce and scroll into view
+  const joinError = makeBanner('joinError');
+  const drawError = makeBanner('drawError');
+  showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+  showBannerError(drawError, 'Nejprve nakresli platnou trať.');
+  assert.equal(joinError.style.display, 'block');
+  assert.equal(drawError.style.display, 'block');
+  assert.deepEqual({ ...joinError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+  assert.deepEqual({ ...drawError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
+// PROP-30 (a11y): Generalized interactive control guard (SC 2.1.1) and gated Spacebar throttle (SC 2.1.4)
+test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space gating, and keyup stuck-throttle clearance', () => {
+  const vm = require('node:vm');
+
+  const interactiveMatch = INDEX_HTML.match(/function isInteractiveControl\(target\)\s*\{[\s\S]*?\n      \}/);
+  const singleCharMatch = INDEX_HTML.match(/function isSingleCharacterDrivingKey\(e\)\s*\{[\s\S]*?\n      \}/);
+  const drivingActionMatch = INDEX_HTML.match(/function getDrivingAction\(e\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(interactiveMatch, 'isInteractiveControl(target) must exist');
+  assert.ok(singleCharMatch, 'isSingleCharacterDrivingKey(e) must exist');
+  assert.ok(drivingActionMatch, 'getDrivingAction(e) must exist');
+
+  class FakeElement {
+    constructor(matched) { this._matched = matched; }
+    closest(selector) {
+      assert.ok(selector.includes('button'), 'selector must match button');
+      assert.ok(selector.includes('a[href]'), 'selector must match a[href]');
+      assert.ok(selector.includes('[role="button"]'), 'selector must match [role="button"]');
+      assert.ok(selector.includes('[contenteditable="true"]'), 'selector must match [contenteditable="true"]');
+      return this._matched ? this : null;
+    }
+  }
+
+  const sandbox = { Element: FakeElement, wasdShortcutsEnabled: true };
+  vm.runInNewContext(
+    `${interactiveMatch[0]}\n${singleCharMatch[0]}\n${drivingActionMatch[0]}\nthis.isInteractiveControl = isInteractiveControl; this.isSingleCharacterDrivingKey = isSingleCharacterDrivingKey; this.getDrivingAction = getDrivingAction;`,
+    sandbox
+  );
+
+  // 1. isInteractiveControl handles Element matches, nested spans, non-matching elements, and non-Element targets (Text/null/window)
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(true)), true, 'Interactive Element or nested child must return true');
+  assert.equal(sandbox.isInteractiveControl(new FakeElement(false)), false, 'Non-interactive Element must return false');
+  assert.equal(sandbox.isInteractiveControl(null), false, 'null target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl(undefined), false, 'undefined target must return false without throwing');
+  assert.equal(sandbox.isInteractiveControl({ nodeType: 3, textContent: 'Lobby' }), false, 'Text node must return false without throwing');
+
+  // 2. isSingleCharacterDrivingKey matches Space, W, A, D (case-insensitive) and excludes Arrows/Enter/Escape
+  for (const ev of [
+    { code: 'Space', key: ' ' },
+    { code: 'KeyW', key: 'w' },
+    { code: 'KeyW', key: 'W' },
+    { code: 'KeyA', key: 'a' },
+    { code: 'KeyA', key: 'A' },
+    { code: 'KeyD', key: 'd' },
+    { code: 'KeyD', key: 'D' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), true, `${ev.code}/${ev.key} must be classified as single-character driving key`);
+  }
+  for (const ev of [
+    { code: 'ArrowUp', key: 'ArrowUp' },
+    { code: 'ArrowLeft', key: 'ArrowLeft' },
+    { code: 'ArrowRight', key: 'ArrowRight' },
+    { code: 'Enter', key: 'Enter' },
+    { code: 'Escape', key: 'Escape' },
+  ]) {
+    assert.equal(sandbox.isSingleCharacterDrivingKey(ev), false, `${ev.code}/${ev.key} must not be classified as single-character driving key`);
+  }
+
+  // 3. Space is gated behind wasdShortcutsEnabled while arrows remain active
+  sandbox.wasdShortcutsEnabled = true;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), 'up');
+  sandbox.wasdShortcutsEnabled = false;
+  assert.equal(sandbox.getDrivingAction({ code: 'Space', key: ' ' }), null);
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowUp', key: 'ArrowUp' }), 'up');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowLeft', key: 'ArrowLeft' }), 'left');
+  assert.equal(sandbox.getDrivingAction({ code: 'ArrowRight', key: 'ArrowRight' }), 'right');
+
+  // 4. keyup handler clears keysDown flags even when interactiveSingleChar skips preventDefault()
+  const keyupMatch = INDEX_HTML.match(/window\.addEventListener\('keyup',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(keyupMatch, 'window keyup listener must exist');
+  assert.ok(
+    keyupMatch[0].includes('interactiveSingleChar') &&
+    keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
+    'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
+  );
+});
+
