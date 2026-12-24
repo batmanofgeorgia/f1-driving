@@ -410,15 +410,16 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
             )
 
             rects = metrics["rects"]
+            assert rects["steeringZone"]["top"] == 0.0 and abs(rects["steeringZone"]["height"] - metrics["vh"]) <= 1.0, (
+                f"#steeringZone must span full viewport height at {vw}x{vh} [{state_name}]: {rects['steeringZone']}"
+            )
             pairs = [
                 ("hudTop", "leaderboard"),
                 ("hudTop", "minimapCanvas"),
                 ("hudTop", "startLights"),
-                ("hudTop", "steeringZone"),
                 ("hudBar", "leaderboard"),
                 ("hudBar", "minimapCanvas"),
                 ("hudBar", "startLights"),
-                ("hudBar", "steeringZone"),
                 ("minimapCanvas", "leaderboard"),
             ]
             for a_name, b_name in pairs:

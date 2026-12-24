@@ -4581,7 +4581,7 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
 
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
+  assert.ok(/position\s*:\s*fixed\b/.test(steeringZoneRule) && /height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(steeringZoneRule), '#steeringZone must be position: fixed and declare height: 100dvh with 100% fallback');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -8616,7 +8616,7 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
 
-  // 1. CSS: #raceScreen.auto-gas-active #steeringZone expands to 100vw while manual #steeringZone retains cap & stacking order z-index 32 > 30
+  // 1. CSS: #raceScreen.auto-gas-active #steeringZone expands to 100vw while manual #steeringZone retains cap & stacking order z-index 32 > 15
   assert.ok(
     /#raceScreen\.auto-gas-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock),
     '#raceScreen.auto-gas-active #steeringZone must set width: 100vw and max-width: 100vw'
@@ -8625,7 +8625,7 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   const gasPedalRule = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
   const szZ = Number(steeringZoneRule.match(/z-index:\s*(\d+)/)[1]);
   const gpZ = Number(gasPedalRule.match(/z-index:\s*(\d+)/)[1]);
-  assert.equal(szZ, 30, '#steeringZone must keep z-index: 30');
+  assert.equal(szZ, 15, '#steeringZone must keep z-index: 15');
   assert.equal(gpZ, 32, '#gasPedal must keep z-index: 32 above #steeringZone');
 
   // 2. CSS: coast-mode & coasting styles + forced-colors support
@@ -9957,14 +9957,14 @@ test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, colla
   assert.ok(INDEX_HTML.includes('`připravena, ${Math.round(trackData.length)} m`'), 'trackStatusLabel must format track length without nested parentheses');
 });
 
-// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell eliminates collisions across portrait and compact landscape
-test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center band, and lower #steeringZone with safe-area tokens', () => {
+// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell with decoupled background #steeringZone and bounded landscape quick-menu popover
+test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns and center band while #steeringZone sits on fixed background layer', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
   const raceHtmlMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
   assert.ok(raceHtmlMatch, '#raceScreen markup must exist');
   const raceHtml = raceHtmlMatch[0];
 
-  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), .hud-center-band (#startLights + #countdownBanner), and #steeringZone
+  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), and .hud-center-band (#startLights + #countdownBanner), while #steeringZone is a direct child of #raceScreen
   const gridMatch = raceHtml.match(/<div class="race-hud-grid">[\s\S]*?<\/div>\s*\n\s*<svg id="steeringWheel"/);
   assert.ok(gridMatch, '#raceScreen must wrap HUD regions inside .race-hud-grid');
   const gridHtml = gridMatch[0];
@@ -9975,11 +9975,12 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
     'id="leaderboard"',
     'class="hud-center-band"',
     'id="startLights"',
-    'id="countdownBanner"',
-    'id="steeringZone"'
+    'id="countdownBanner"'
   ]) {
     assert.ok(gridHtml.includes(snippet), `.race-hud-grid must contain ${snippet}`);
   }
+  assert.ok(!gridHtml.includes('id="steeringZone"'), '#steeringZone must be decoupled outside .race-hud-grid');
+  assert.ok(raceHtml.includes('<div id="steeringZone" aria-hidden="true"></div>'), '#steeringZone must remain a direct child of #raceScreen');
 
   // 2. CSS: .race-hud-grid is a fixed pointer-events: none CSS Grid with shared custom properties on #raceScreen
   const gridRule = styleBlock.match(/\n\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
@@ -9988,18 +9989,34 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
   assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
   assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
 
-  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  // 3. Layering: #steeringZone is a fixed full-height background touch layer (z-index: 15) below HUD overlays and interactive controls
   const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
+  const hudRightRule = styleBlock.match(/\n\s*\.hud-right-stack\s*\{[^}]*\}/)[0];
+  const hudCenterRule = styleBlock.match(/\n\s*\.hud-center-band\s*\{[^}]*\}/)[0];
+  const quickMenuRule = styleBlock.match(/\n\s*\.race-quick-menu\s*\{[^}]*\}/)[0];
   const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
   const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
+  const hudRightZ = Number(hudRightRule.match(/z-index:\s*(\d+)/)[1]);
+  const hudCenterZ = Number(hudCenterRule.match(/z-index:\s*(\d+)/)[1]);
+  const quickMenuZ = Number(quickMenuRule.match(/z-index:\s*(\d+)/)[1]);
   const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
-  assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
-  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+  assert.equal(szZ, 15, '#steeringZone must sit on z-index: 15');
+  assert.ok(hudRightZ > szZ && hudCenterZ > szZ && hudTopZ > szZ && quickMenuZ > szZ, `HUD and quick-menu z-index values must exceed #steeringZone (${szZ})`);
+  assert.ok(
+    /position:\s*fixed/.test(szRule) && /top:\s*0/.test(szRule) && /bottom:\s*0/.test(szRule) && /height:\s*100dvh/.test(szRule),
+    '#steeringZone must be position: fixed spanning top: 0; bottom: 0; height: 100dvh'
+  );
 
-  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
+  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3, .hud-center-band in grid-column: 1, and caps .race-menu-popover width between wheel and gas pedal
   const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
   assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
   assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+  const popoverLandscapeRule = landscapeBlock.match(/\.race-menu-popover\s*\{[^}]*\}/)[0];
+  assert.ok(!/width:\s*max-content/.test(popoverLandscapeRule), 'Compact landscape .race-menu-popover must not use width: max-content');
+  assert.ok(
+    popoverLandscapeRule.includes('calc(100vw - var(--wheel-size) - var(--gas-w) - var(--wheel-left) - var(--gas-right) - 24px)'),
+    'Compact landscape .race-menu-popover must bound width to clear space between #steeringWheel and #gasPedal'
+  );
 });
 
 // PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
