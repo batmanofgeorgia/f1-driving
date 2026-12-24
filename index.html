@@ -47,11 +47,12 @@
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
     .hero-img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(245, 197, 24, 0.25); background: #090d16; }
-    .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); }
+    .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]:focus { border-color: #e11d2e; }
+    input[type="text"][aria-invalid="true"] { border-color: #ef4444; }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.15); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
@@ -507,7 +508,7 @@
       </div>
       <button id="googleLoginBtn" type="button" class="btn btn-google" style="display:none;">Přihlásit se přes Google (ukládání tratí)</button>
       <label for="playerNameInput">Tvé jméno (max. 20 znaků):</label>
-      <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="off">
+      <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="nickname">
       <div class="portrait-bottom-action">
         <button id="joinBtn" class="btn">Připojit se do lobby</button>
       </div>
@@ -1507,10 +1508,68 @@
         announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
       }
 
-      function showBannerError(el, msg) {
+      const bannerErrorFields = new WeakMap();
+      function attachDescribedBy(field, bannerId) {
+        if (!field || !bannerId) return;
+        const raw = field.getAttribute('aria-describedby') || '';
+        const tokens = raw.split(/\s+/).filter(Boolean);
+        if (!tokens.includes(bannerId)) {
+          tokens.push(bannerId);
+          field.setAttribute('aria-describedby', tokens.join(' '));
+        }
+      }
+      function detachDescribedBy(field, bannerId) {
+        if (!field || !bannerId) return;
+        const raw = field.getAttribute('aria-describedby') || '';
+        const tokens = raw.split(/\s+/).filter((t) => t && t !== bannerId);
+        if (tokens.length > 0) field.setAttribute('aria-describedby', tokens.join(' '));
+        else field.removeAttribute('aria-describedby');
+      }
+      function clearBannerFieldError(el) {
+        if (!el) return;
+        const linked = bannerErrorFields.get(el);
+        if (!linked) return;
+        bannerErrorFields.delete(el);
+        const { field, onInput } = linked;
+        if (field) {
+          field.removeAttribute('aria-invalid');
+          if (el.id) detachDescribedBy(field, el.id);
+          if (onInput && typeof field.removeEventListener === 'function') {
+            field.removeEventListener('input', onInput);
+          }
+        }
+      }
+      function showBannerError(el, msg, options = {}) {
+        if (!el) return;
+        clearBannerFieldError(el);
         el.textContent = msg || '';
         el.style.display = msg ? 'block' : 'none';
-        if (msg) announceStatus(msg, 'assertive', { repeat: true });
+        if (!msg) return;
+        announceStatus(msg, 'assertive', { repeat: true });
+        const opts = options || {};
+        const field = opts.field || null;
+        if (field) {
+          field.setAttribute('aria-invalid', 'true');
+          if (el.id) attachDescribedBy(field, el.id);
+          const onInput = () => {
+            showBannerError(el, '');
+          };
+          if (typeof field.addEventListener === 'function') {
+            field.addEventListener('input', onInput);
+          }
+          bannerErrorFields.set(el, { field, onInput });
+          if (opts.focus && typeof field.focus === 'function') {
+            try { field.focus({ preventScroll: true }); } catch { field.focus(); }
+          }
+        }
+        if (typeof el.scrollIntoView === 'function') {
+          const reduced = typeof prefersReducedMotion !== 'undefined' && Boolean(prefersReducedMotion);
+          try {
+            el.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+          } catch {
+            el.scrollIntoView({ block: 'nearest' });
+          }
+        }
       }
       function showLobbyInfo(msg) {
         lobbyInfo.textContent = msg || '';
@@ -2503,7 +2562,7 @@
         if (!authUser) return showBannerError(lobbyError, 'Pro uložení tratě do cloudu se přihlas přes Google.');
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
-        if (!name) return showBannerError(lobbyError, 'Zadej název tratě.');
+        if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
         try {
           await apiFetch('/api/tracks', {
             method: 'POST',

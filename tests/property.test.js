@@ -9637,6 +9637,125 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
   }
 });
 
+// PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
+test('PROP-30 [a11y]: #playerNameInput uses autocomplete="nickname" and showBannerError links aria-invalid, aria-describedby, focus, scroll, and input cleanup', () => {
+  const vm = require('vm');
+
+  // 1. #playerNameInput declares autocomplete="nickname" and no autocomplete="off" (WCAG 2.2 SC 1.3.5 / H98 / F107)
+  const inputMatch = INDEX_HTML.match(/<input\b[^>]*id="playerNameInput"[^>]*>/);
+  assert.ok(inputMatch, '#playerNameInput markup must exist');
+  assert.ok(/\bautocomplete="nickname"/.test(inputMatch[0]), '#playerNameInput must declare autocomplete="nickname"');
+  assert.ok(!/\bautocomplete="off"/.test(inputMatch[0]), '#playerNameInput must not declare autocomplete="off"');
+
+  // 2. #saveFavBtn passes { field: favTrackNameEl, focus: true } for empty #favTrackName
+  assert.match(
+    INDEX_HTML,
+    /if\s*\(!name\)\s*return\s+showBannerError\(lobbyError,\s*'Zadej název tratě\.',\s*\{\s*field:\s*favTrackNameEl,\s*focus:\s*true\s*\}\);/,
+    '#saveFavBtn must link #favTrackName and focus it via showBannerError on empty submission'
+  );
+
+  // 3. Extract showBannerError helper block and verify behavior in a VM sandbox
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist in index.html');
+
+  const announced = [];
+  const sandbox = {
+    prefersReducedMotion: false,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError, attachDescribedBy, detachDescribedBy };`,
+    sandbox
+  );
+  const { showBannerError } = sandbox.__exports;
+
+  function makeBanner(id) {
+    const scrolls = [];
+    return {
+      id,
+      textContent: '',
+      style: { display: 'none' },
+      scrolls,
+      scrollIntoView(opts) { scrolls.push(opts); }
+    };
+  }
+  function makeField(initialDescribedBy) {
+    const attrs = new Map();
+    if (initialDescribedBy) attrs.set('aria-describedby', initialDescribedBy);
+    const listeners = new Map();
+    const focuses = [];
+    return {
+      attrs,
+      focuses,
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        if (listeners.has(type)) listeners.get(type).delete(fn);
+      },
+      dispatch(type) {
+        for (const fn of Array.from(listeners.get(type) || [])) fn();
+      },
+      listenerCount(type) { return (listeners.get(type) || new Set()).size; },
+      focus(opts) { focuses.push(opts || {}); }
+    };
+  }
+
+  const lobbyError = makeBanner('lobbyError');
+  const favField = makeField('existingHint');
+
+  // 3a. Field error sets aria-invalid, appends banner id to aria-describedby, focuses field, scrolls smoothly, and announces
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: favField, focus: true });
+  assert.equal(lobbyError.textContent, 'Zadej název tratě.');
+  assert.equal(lobbyError.style.display, 'block');
+  assert.equal(favField.getAttribute('aria-invalid'), 'true');
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint lobbyError');
+  assert.equal(favField.focuses.length, 1);
+  assert.equal(favField.focuses[0].preventScroll, true);
+  assert.deepEqual({ ...lobbyError.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+  assert.equal(announced.length, 1);
+  assert.equal(announced[0].msg, 'Zadej název tratě.');
+  assert.equal(announced[0].level, 'assertive');
+
+  // 3b. Editing the invalid input clears aria-invalid, detaches lobbyError while preserving existingHint, removes listener, and hides banner
+  favField.dispatch('input');
+  assert.equal(favField.getAttribute('aria-invalid'), null);
+  assert.equal(favField.getAttribute('aria-describedby'), 'existingHint');
+  assert.equal(favField.listenerCount('input'), 0);
+  assert.equal(lobbyError.style.display, 'none');
+  assert.equal(lobbyError.textContent, '');
+
+  // 3c. Reduced motion uses instant ('auto') scroll; clearing via showBannerError(el, '') removes aria-describedby completely when no other tokens exist
+  sandbox.prefersReducedMotion = true;
+  const plainField = makeField(null);
+  showBannerError(lobbyError, 'Zadej název tratě.', { field: plainField, focus: true });
+  assert.equal(plainField.getAttribute('aria-invalid'), 'true');
+  assert.equal(plainField.getAttribute('aria-describedby'), 'lobbyError');
+  assert.deepEqual({ ...lobbyError.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  showBannerError(lobbyError, '');
+  assert.equal(plainField.getAttribute('aria-invalid'), null);
+  assert.equal(plainField.getAttribute('aria-describedby'), null);
+  assert.equal(plainField.listenerCount('input'), 0);
+
+  // 3d. Non-field errors on #joinError and #drawError announce and scroll into view
+  const joinError = makeBanner('joinError');
+  const drawError = makeBanner('drawError');
+  showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+  showBannerError(drawError, 'Nejprve nakresli platnou trať.');
+  assert.equal(joinError.style.display, 'block');
+  assert.equal(drawError.style.display, 'block');
+  assert.deepEqual({ ...joinError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+  assert.deepEqual({ ...drawError.scrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
 // PROP-30 (a11y): Generalized interactive control guard (SC 2.1.1) and gated Spacebar throttle (SC 2.1.4)
 test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space gating, and keyup stuck-throttle clearance', () => {
   const vm = require('node:vm');
