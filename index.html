@@ -221,12 +221,12 @@
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
     .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: var(--radius-hud-sm); padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
-    #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
+    #autoGasBtn[data-control-mode="auto_gas"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     #autoGasBtn[data-control-mode="one_thumb"] { background: #0c3b2e; border-color: #22c55e; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="full"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="light"] { background: #1e3a5f; border-color: #38bdf8; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="off"] { background: #1e293b; border-color: rgba(255, 255, 255, 0.25); color: #cbd5e1; }
-    #handLayoutBtn[aria-pressed="true"] { background: #1e3a8a; border-color: #60a5fa; color: #f8fafc; }
+    #handLayoutBtn[data-state="right"] { background: #1e3a8a; border-color: #60a5fa; color: #f8fafc; }
     .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: var(--radius-hud-sm); font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
@@ -491,7 +491,17 @@
       .btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       #gasPedal { background: ButtonFace; background-image: none; color: ButtonText; border: 3px solid ButtonText; box-shadow: none; }
       #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
-      #autoGasBtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .hud-sound-btn,
+      #soundToggleBtn[aria-pressed="false"],
+      #autoGasBtn[data-control-mode="manual"],
+      #hapticsToggleBtn[data-haptics-mode="off"],
+      #handLayoutBtn[data-state="left"] { background: ButtonFace; background-image: none; color: ButtonText; border: 2px solid ButtonText; box-shadow: none; }
+      #soundToggleBtn[aria-pressed="true"],
+      #autoGasBtn[data-control-mode="auto_gas"],
+      #hapticsToggleBtn[data-haptics-mode="full"],
+      #handLayoutBtn[data-state="right"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
+      #autoGasBtn[data-control-mode="one_thumb"],
+      #hapticsToggleBtn[data-haptics-mode="light"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px dashed HighlightText; box-shadow: none; }
       #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: CanvasText; opacity: 1; filter: none; }
       #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: Highlight; opacity: 1; filter: none; }
       .wheel-mode-cue { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
@@ -967,9 +977,9 @@
     <div id="raceQuickMenu" class="race-quick-menu">
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
-        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" data-state="manual" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
+        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" data-state="full" data-haptics-mode="full" aria-label="Vibrace: Plné — přepnout intenzitu" style="pointer-events:auto;">Vibrace: Plné</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" data-state="left" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
@@ -2076,10 +2086,12 @@
           : hapticsEnabled;
         if (!visualsAllowed && typeof clearTactileVisuals === 'function') clearTactileVisuals();
         if (!hapticsToggleBtn) return;
-        hapticsToggleBtn.textContent = `Vibrace: ${label}`;
-        hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled));
-        hapticsToggleBtn.setAttribute('aria-label', `Vibrace: ${label} — přepnout intenzitu`);
-        hapticsToggleBtn.dataset.hapticsMode = m;
+        syncCycleButtonState(hapticsToggleBtn, {
+          state: m,
+          stateAttr: 'data-haptics-mode',
+          text: `Vibrace: ${label}`,
+          ariaLabel: `Vibrace: ${label} — přepnout intenzitu`
+        });
       }
 
       const Haptics = createHapticsManager({
@@ -2103,6 +2115,23 @@
         const isPressed = Boolean(pressed);
         btn.classList.toggle('selected', isPressed);
         btn.setAttribute('aria-pressed', String(isPressed));
+      }
+
+      function syncCycleButtonState(btn, config) {
+        if (!btn || !config) return;
+        if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-pressed');
+        if (typeof btn.setAttribute === 'function') {
+          if (config.state != null) btn.setAttribute('data-state', String(config.state));
+          if (config.stateAttr && config.state != null) btn.setAttribute(config.stateAttr, String(config.state));
+          if (config.ariaLabel) btn.setAttribute('aria-label', config.ariaLabel);
+        }
+        if (typeof config.stateText === 'string' && typeof btn.querySelector === 'function') {
+          const stateEl = btn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = config.stateText;
+          else if (typeof config.text === 'string') btn.textContent = config.text;
+        } else if (typeof config.text === 'string') {
+          btn.textContent = config.text;
+        }
       }
 
       const lobbyTabButtons = Array.from(document.querySelectorAll('#hostTabsBar .tab-btn'));
@@ -2228,11 +2257,12 @@
           gasPedal.hidden = isOneThumb;
         }
         if (autoGasBtn) {
-          const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
-          if (stateEl) stateEl.textContent = `: ${modeLabel}`;
-          autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'));
-          autoGasBtn.setAttribute('data-control-mode', mode);
-          autoGasBtn.setAttribute('aria-label', `Plyn: ${modeLabel} — přepnout režim plynu`);
+          syncCycleButtonState(autoGasBtn, {
+            state: mode,
+            stateAttr: 'data-control-mode',
+            stateText: `: ${modeLabel}`,
+            ariaLabel: `Plyn: ${modeLabel} — přepnout režim plynu`
+          });
         }
         updateGasVisual();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
@@ -2290,9 +2320,11 @@
         });
         if (handLayoutBtn) {
           const handLabel = isRight ? 'Volant: P' : 'Volant: L';
-          handLayoutBtn.textContent = handLabel;
-          handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
-          handLayoutBtn.setAttribute('aria-pressed', String(isRight));
+          syncCycleButtonState(handLayoutBtn, {
+            state: handLayout,
+            text: handLabel,
+            ariaLabel: `${handLabel} — přepnout stranu`
+          });
         }
         if (resetSteering && typeof resetSteeringInput === 'function') {
           resetSteeringInput();
@@ -3197,9 +3229,14 @@
         }
       });
       autoGasBtn.addEventListener('click', () => {
-        cycleControlMode();
+        const nextMode = cycleControlMode();
         ensureAudio();
         applyAutoGasPref(true);
+        const modeLabel = CONTROL_MODE_LABELS[nextMode] || 'Manuální';
+        const announcement = nextMode === 'one_thumb'
+          ? `Plyn: ${modeLabel} — držení volantu přidává plyn, puštění je volnoběh.`
+          : `Plyn: ${modeLabel}`;
+        announceStatus(announcement, 'polite', { repeat: true });
       });
       handLayoutBtn.addEventListener('click', () => {
         handLayout = handLayout === 'right' ? 'left' : 'right';
