@@ -298,8 +298,12 @@
     #steeringWheel.held { opacity: 0.95; }
     #steeringWheel #wheelFeedbackRing { transition: opacity 0.12s ease, stroke 0.12s ease; }
     #steeringWheel #wheelThrottleRing { transition: opacity 0.1s ease, stroke 0.1s ease; }
+    #steeringWheel #wheelCoastRing { transition: opacity 0.1s ease, stroke 0.1s ease, fill 0.1s ease; }
     #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: #f59e0b; opacity: 0.92; filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55)); }
     #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: #22c55e; opacity: 1; filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.85)); }
+    #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { stroke: rgba(245, 158, 11, 0.55); fill: rgba(245, 158, 11, 0.06); opacity: 0.9; }
+    #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { stroke: #f59e0b; stroke-dasharray: none; fill: rgba(245, 158, 11, 0.16); opacity: 1; filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.8)); }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelCoastRing { stroke: rgba(148, 163, 184, 0.45); fill: none; opacity: 0.7; filter: none; }
     .wheel-mode-cue { display: none; position: fixed; left: var(--wheel-left); bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 8px); align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(245, 158, 11, 0.85); color: #fde68a; font-size: 11px; font-weight: 800; letter-spacing: 0.35px; line-height: 1.2; pointer-events: none; z-index: 31; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); white-space: nowrap; }
     .wheel-mode-cue.throttle-active { background: rgba(10, 36, 24, 0.92); border-color: #22c55e; color: #dcfce7; }
     #raceScreen.one-thumb-active .wheel-mode-cue { display: inline-flex; }
@@ -494,6 +498,9 @@
       #autoGasBtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: CanvasText; opacity: 1; filter: none; }
       #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: Highlight; opacity: 1; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { stroke: CanvasText; fill: none; opacity: 0.85; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { stroke: Highlight; fill: none; opacity: 1; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelCoastRing { stroke: CanvasText; fill: none; opacity: 0.55; filter: none; }
       .wheel-mode-cue { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
       .wheel-mode-cue.throttle-active { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       #gasPedal.pressed::before { color: HighlightText; }
@@ -628,7 +635,7 @@
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
                 </div>
-                <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+                <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: vnitřní kruh řídí na volnoběh, tažení ven přidává plyn.</p>
               </div>
               <label class="checkbox-row">
                 <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
@@ -758,7 +765,7 @@
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
               </div>
-              <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+              <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: vnitřní kruh řídí na volnoběh, tažení ven přidává plyn.</p>
             </div>
             <label class="checkbox-row">
               <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
@@ -951,6 +958,7 @@
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
+      <circle id="wheelCoastRing" cx="80" cy="80" r="36" fill="none" stroke="transparent" stroke-width="2.5" stroke-dasharray="6 4" opacity="0"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
       <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
       <circle cx="80" cy="80" r="6" fill="#334155"/>
@@ -963,7 +971,7 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
-    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
+    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · TÁHNI VEN = PLYN</div>
     <div id="raceQuickMenu" class="race-quick-menu">
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
@@ -1409,6 +1417,7 @@
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
       const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
+      const ONE_THUMB_THROTTLE_ENGAGE_PX = 26, ONE_THUMB_THROTTLE_RELEASE_PX = 23;
       const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
       const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
       const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
@@ -1416,6 +1425,7 @@
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
       let steeringOriginX = null, steeringOriginY = null;
+      let steeringDragDist = 0, oneThumbThrottleEngaged = false;
       let cachedWheelSize = 140;
       try {
         const storedControlMode = localStorage.getItem(CONTROL_MODE_KEY);
@@ -5491,7 +5501,8 @@
         steeringWheel.style.bottom = 'auto';
         if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
           const cueTop = Math.max(8, clampedY - half - 30);
-          const cueCenterX = Math.min(viewW - 96, Math.max(96, clampedX));
+          const cueHalfW = Math.max(96, Math.ceil(((wheelModeCue.offsetWidth || 0) / 2) + 8));
+          const cueCenterX = Math.min(viewW - cueHalfW, Math.max(cueHalfW, clampedX));
           wheelModeCue.style.left = `${cueCenterX.toFixed(1)}px`;
           wheelModeCue.style.right = 'auto';
           wheelModeCue.style.top = `${cueTop.toFixed(1)}px`;
@@ -5505,6 +5516,8 @@
         steeringPointerId = null;
         steeringOriginX = null;
         steeringOriginY = null;
+        steeringDragDist = 0;
+        oneThumbThrottleEngaged = false;
         steeringWheel.classList.remove('held');
         steeringWheel.style.left = '';
         steeringWheel.style.right = '';
@@ -5531,11 +5544,20 @@
         if (steeringOriginX === null || steeringOriginY === null) return;
         const dx = cx - steeringOriginX, dy = cy - steeringOriginY;
         const distSq = dx * dx + dy * dy;
+        const dist = Math.sqrt(distSq);
+        steeringDragDist = dist;
+        const engagePx = typeof ONE_THUMB_THROTTLE_ENGAGE_PX === 'number' ? ONE_THUMB_THROTTLE_ENGAGE_PX : 26;
+        const releasePx = typeof ONE_THUMB_THROTTLE_RELEASE_PX === 'number' ? ONE_THUMB_THROTTLE_RELEASE_PX : 23;
+        if (dist >= engagePx) {
+          oneThumbThrottleEngaged = true;
+        } else if (dist <= releasePx) {
+          oneThumbThrottleEngaged = false;
+        }
         if (distSq <= STEERING_DEADZONE_SQ) {
           setThumbNubOffset(0, 0);
+          if (typeof updateGasVisual === 'function') updateGasVisual();
           return;
         }
-        const dist = Math.sqrt(distSq);
         steeringHeading = Math.atan2(dy, dx);
         updateWheelVisual();
         const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
@@ -5543,12 +5565,15 @@
         const maxClientDist = STEERING_NUB_MAX_SVG / svgScale;
         const clampedDist = Math.min(dist, maxClientDist);
         setThumbNubOffset((dx / dist) * clampedDist * svgScale, (dy / dist) * clampedDist * svgScale);
+        if (typeof updateGasVisual === 'function') updateGasVisual();
       }
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
+        steeringDragDist = 0;
+        oneThumbThrottleEngaged = false;
         steeringWheel.classList.add('held');
         const origin = positionFloatingWheel(e.clientX, e.clientY);
         steeringOriginX = origin.x;
@@ -5585,23 +5610,26 @@
           : (autoGasEnabled ? 'auto_gas' : 'manual');
         if (mode === 'one_thumb') {
           const steeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
-          gasPressed = raceActive && (steeringHeld || keysDown.up);
+          const radialThrottle = steeringHeld && (typeof oneThumbThrottleEngaged === 'boolean' ? oneThumbThrottleEngaged : false);
+          gasPressed = raceActive && (radialThrottle || keysDown.up);
           gasPedal.classList.toggle('coast-mode', false);
           gasPedal.classList.toggle('coasting', false);
           gasPedal.classList.toggle('pressed', false);
           if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
             steeringWheel.classList.toggle('throttle-active', gasPressed);
             steeringWheel.classList.toggle('coast-idle', !gasPressed);
+            steeringWheel.classList.toggle('coast-steering', steeringHeld && !gasPressed);
           }
           if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
             if (wheelModeCue.classList) wheelModeCue.classList.toggle('throttle-active', gasPressed);
-            const cueText = gasPressed ? 'PLYN · PUSŤ = VOLNOBĚH' : 'VOLNOBĚH · DRŽ = PLYN';
+            const cueText = gasPressed ? 'PLYN · STŘED = VOLNOBĚH' : 'VOLNOBĚH · TÁHNI VEN = PLYN';
             if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
           }
         } else {
           if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
             steeringWheel.classList.toggle('throttle-active', false);
             steeringWheel.classList.toggle('coast-idle', false);
+            steeringWheel.classList.toggle('coast-steering', false);
           }
           if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
             wheelModeCue.classList.toggle('throttle-active', false);

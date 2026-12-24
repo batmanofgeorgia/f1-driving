@@ -9743,38 +9743,43 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
   }
 });
 
-// PROP-30 (one-thumb mode): Hold-to-drive single-thumb mode, 3-state controlMode migration/persistence, HUD feedback & coasting on lift
-test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touch, hides #gasPedal, and renders wheel throttle feedback', () => {
+// PROP-30 (one-thumb mode): Dual-ring radial throttle with inner coast zone, 3-state controlMode migration/persistence, HUD feedback & coasting on lift
+test('PROP-30 [one-thumb]: 3-state controlMode uses dual-ring radial throttle with inner coast zone, hides #gasPedal, and renders wheel throttle feedback', () => {
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
 
-  // 1. CSS rules for one-thumb mode: hides #gasPedal, expands #steeringZone to 100vw, wheel throttle ring & mode cue, forced-colors
+  // 1. CSS rules for one-thumb mode: hides #gasPedal, expands #steeringZone to 100vw, wheel throttle & coast rings, mode cue, forced-colors
   assert.ok(/#raceScreen\.one-thumb-active\s+#gasPedal\s*\{[^}]*display:\s*none/.test(styleBlock), 'one-thumb-active must hide #gasPedal');
   assert.ok(/#raceScreen\.one-thumb-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock), 'one-thumb-active must expand #steeringZone to 100vw');
   assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#f59e0b/.test(styleBlock), 'one-thumb-active wheel ring must show amber when coasting');
-  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.throttle-active\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#22c55e/.test(styleBlock), 'one-thumb-active wheel ring must show green while held');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.throttle-active\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#22c55e/.test(styleBlock), 'one-thumb-active wheel ring must show green while accelerating');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\s+#wheelCoastRing\s*\{[^}]*stroke:/.test(styleBlock), 'one-thumb-active must style #wheelCoastRing');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.coast-steering\s+#wheelCoastRing\s*\{[^}]*stroke:\s*#f59e0b/.test(styleBlock), 'coast-steering must highlight #wheelCoastRing in amber');
   assert.ok(/#raceScreen\.one-thumb-active\s+\.wheel-mode-cue\s*\{[^}]*display:\s*inline-flex/.test(styleBlock), 'one-thumb-active must display .wheel-mode-cue');
   assert.ok(/#raceScreen\.one-thumb-active\.controls-swapped\s+\.wheel-mode-cue\s*\{[^}]*right:\s*var\(--wheel-right\)/.test(styleBlock), 'one-thumb-active.controls-swapped must align .wheel-mode-cue with right wheel');
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(forcedMatch && forcedMatch[0].includes('#wheelThrottleRing') && forcedMatch[0].includes('.wheel-mode-cue'), 'forced-colors must style #wheelThrottleRing and .wheel-mode-cue');
+  assert.ok(forcedMatch && forcedMatch[0].includes('#wheelThrottleRing') && forcedMatch[0].includes('#wheelCoastRing') && forcedMatch[0].includes('.wheel-mode-cue'), 'forced-colors must style #wheelThrottleRing, #wheelCoastRing, and .wheel-mode-cue');
 
-  // 2. HTML: 3-mode segmented controls in both host #personalPrefsDetails and guest lobby, plus #wheelThrottleRing and #wheelModeCue
+  // 2. HTML: 3-mode segmented controls in both host #personalPrefsDetails and guest lobby, plus #wheelThrottleRing, #wheelCoastRing, and #wheelModeCue
   assert.ok(INDEX_HTML.includes('id="hostControlModeTitle"'), 'Host preferences must expose 3-mode control selector');
   assert.ok(INDEX_HTML.includes('id="guestControlModeTitle"'), 'Guest lobby must expose 3-mode control selector');
   assert.equal((INDEX_HTML.match(/class="seg-btn control-mode-btn"[^>]*data-control-mode="one_thumb"/g) || []).length, 2, 'Both host and guest selectors must offer Jedním palcem');
   assert.ok(INDEX_HTML.includes('id="wheelThrottleRing"'), '#steeringWheel SVG must include #wheelThrottleRing');
+  assert.ok(INDEX_HTML.includes('id="wheelCoastRing"'), '#steeringWheel SVG must include #wheelCoastRing');
   assert.ok(INDEX_HTML.includes('id="wheelModeCue"'), '#raceScreen must include #wheelModeCue');
 
-  // 3. Pointer lifecycle triggers updateGasVisual() on both pointerdown and resetSteeringInput()
+  // 3. Pointer lifecycle triggers updateGasVisual() on pointerdown, pointermove, and resetSteeringInput()
   const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',[\s\S]*?\n      \}\);/);
+  const updateSteeringMatch = INDEX_HTML.match(/function updateSteeringFromClientPoint\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(resetFn && resetFn[0].includes('updateGasVisual()'), 'resetSteeringInput must call updateGasVisual() so lifting thumb cuts throttle');
-  assert.ok(pointerDownMatch && pointerDownMatch[0].includes('updateGasVisual()'), 'steeringZone pointerdown must call updateGasVisual() so touch engages throttle');
+  assert.ok(pointerDownMatch && pointerDownMatch[0].includes('updateGasVisual()'), 'steeringZone pointerdown must call updateGasVisual()');
+  assert.ok(updateSteeringMatch && updateSteeringMatch[0].includes('updateGasVisual()'), 'updateSteeringFromClientPoint must call updateGasVisual() as drag radius crosses coast/throttle ring');
 
-  // 4. Behavioral VM check: cycling 3 modes, persistence, hold-to-drive throttle, thumb lift coasting, keyboard fallback, and clearDrivingInputs
+  // 4. Behavioral VM check: cycling 3 modes, persistence, dual-ring radial throttle with hysteresis, thumb lift coasting, keyboard fallback, and clearDrivingInputs
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
   const cycleAndApplyMatch = INDEX_HTML.match(/function cycleControlMode\(\)\s*\{[\s\S]*?function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(gasHelpersMatch && cycleAndApplyMatch, 'gas helpers, cycleControlMode, and applyAutoGasPref must exist');
+  assert.ok(gasHelpersMatch && cycleAndApplyMatch && updateSteeringMatch, 'gas helpers, cycleControlMode, applyAutoGasPref, and updateSteeringFromClientPoint must exist');
 
   const raceClasses = new Set(['active']);
   const wheelClasses = new Set();
@@ -9782,12 +9787,20 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   const pedalClasses = new Set();
   const storage = {};
   const btnAttrs = {};
+  let wheelVisualUpdates = 0;
+  let lastNubOffset = [0, 0];
   const sb = {
     document: { querySelectorAll: () => [] },
     localStorage: { setItem(k, v) { storage[k] = v; } },
     AUTO_GAS_KEY: 'f1DrivingAutoGasV11',
     CONTROL_MODE_KEY: 'f1DrivingControlModeV1',
     CONTROL_MODES: ['manual', 'auto_gas', 'one_thumb'],
+    STEERING_DEADZONE_PX: 10,
+    STEERING_DEADZONE_SQ: 100,
+    STEERING_NUB_MAX_SVG: 42,
+    ONE_THUMB_THROTTLE_ENGAGE_PX: 26,
+    ONE_THUMB_THROTTLE_RELEASE_PX: 23,
+    cachedWheelSize: 140,
     screens: {
       race: {
         dataset: {},
@@ -9805,14 +9818,28 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
     controlMode: 'manual',
     autoGasEnabled: false,
     steeringPointerId: null,
+    steeringOriginX: null,
+    steeringOriginY: null,
+    steeringHeading: 0,
+    steeringDragDist: 0,
+    oneThumbThrottleEngaged: false,
     gasPressed: false,
     gasButtonKeyHeld: false,
     gasPointerIds: new Set(),
     keysDown: { left: false, right: false, up: false },
-    resetSteeringInput() { sb.steeringPointerId = null; sb.updateGasVisual(); }
+    updateWheelVisual() { wheelVisualUpdates += 1; },
+    setThumbNubOffset(nx, ny) { lastNubOffset = [nx, ny]; },
+    resetSteeringInput() {
+      sb.steeringPointerId = null;
+      sb.steeringOriginX = null;
+      sb.steeringOriginY = null;
+      sb.steeringDragDist = 0;
+      sb.oneThumbThrottleEngaged = false;
+      sb.updateGasVisual();
+    }
   };
   vm.runInNewContext(
-    `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; ${updateSteeringMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs; this.updateSteeringFromClientPoint = updateSteeringFromClientPoint;`,
     sb
   );
 
@@ -9831,31 +9858,71 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   assert.equal(sb.gasPressed, false, 'Lifted thumb in one_thumb mode must coast (gas: false)');
   assert.equal(wheelClasses.has('throttle-active'), false);
   assert.equal(wheelClasses.has('coast-idle'), true);
-  assert.ok(sb.wheelModeCue.textContent.includes('VOLNOBĚH'));
+  assert.equal(wheelClasses.has('coast-steering'), false);
+  assert.equal(sb.wheelModeCue.textContent, 'VOLNOBĚH · TÁHNI VEN = PLYN');
 
-  // Touching #steeringZone -> throttle active (gasPressed = true)
+  // Touching #steeringZone at 0px / 5px inside deadzone -> stays in coast (gasPressed = false)
   sb.steeringPointerId = 42;
+  sb.steeringOriginX = 100;
+  sb.steeringOriginY = 200;
+  sb.steeringDragDist = 0;
+  sb.oneThumbThrottleEngaged = false;
   sb.updateGasVisual();
-  assert.equal(sb.gasPressed, true, 'Holding #steeringZone in one_thumb mode must engage throttle (gas: true)');
-  assert.equal(wheelClasses.has('throttle-active'), true);
-  assert.equal(cueClasses.has('throttle-active'), true);
-  assert.ok(sb.wheelModeCue.textContent.includes('PLYN'));
+  assert.equal(sb.gasPressed, false, 'Initial 0px touchdown in one_thumb mode must keep gas: false');
+  assert.equal(wheelClasses.has('coast-steering'), true);
+  sb.updateSteeringFromClientPoint(105, 200);
+  assert.equal(sb.gasPressed, false, '5px drag inside 10px deadzone must keep gas: false');
+  assert.equal(wheelVisualUpdates, 0, '5px drag inside deadzone must not mutate heading');
 
-  // Lifting thumb -> resetSteeringInput immediately cuts throttle
+  // Dragging 18px into inner coast zone -> steers smoothly while coasting (gasPressed = false)
+  sb.updateSteeringFromClientPoint(100, 218);
+  assert.equal(sb.gasPressed, false, '18px drag in inner coast zone must keep gas: false');
+  assert.ok(Math.abs(sb.steeringHeading - Math.PI / 2) < 1e-6, '18px drag must update steeringHeading');
+  assert.equal(wheelVisualUpdates, 1, '18px drag must rotate #wheelRotor');
+  assert.equal(wheelClasses.has('coast-steering'), true);
+  assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(sb.wheelModeCue.textContent, 'VOLNOBĚH · TÁHNI VEN = PLYN');
+
+  // Dragging 40px into outer throttle ring -> engages full gas (gasPressed = true)
+  sb.updateSteeringFromClientPoint(140, 200);
+  assert.equal(sb.gasPressed, true, '40px drag outside throttle threshold must engage throttle (gas: true)');
+  assert.ok(Math.abs(sb.steeringHeading - 0) < 1e-6, '40px drag must update steeringHeading');
+  assert.equal(wheelClasses.has('throttle-active'), true);
+  assert.equal(wheelClasses.has('coast-steering'), false);
+  assert.equal(cueClasses.has('throttle-active'), true);
+  assert.equal(sb.wheelModeCue.textContent, 'PLYN · STŘED = VOLNOBĚH');
+  assert.ok(lastNubOffset[0] > 0, '40px drag must displace thumb nub');
+
+  // Hysteresis band (24px between 23px release and 26px engage) keeps throttle engaged
+  sb.updateSteeringFromClientPoint(124, 200);
+  assert.equal(sb.gasPressed, true, '24px drag inside hysteresis band must hold throttle');
+
+  // Pulling back to 18px without lifting -> cuts throttle while keeping steering active
+  sb.updateSteeringFromClientPoint(100, 182);
+  assert.equal(sb.gasPressed, false, 'Pulling back from 40px to 18px must release throttle (gas: false)');
+  assert.ok(Math.abs(sb.steeringHeading - (-Math.PI / 2)) < 1e-6, 'Pullback to 18px must continue updating steeringHeading');
+  assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-steering'), true);
+  assert.equal(sb.wheelModeCue.textContent, 'VOLNOBĚH · TÁHNI VEN = PLYN');
+
+  // Lifting thumb -> resetSteeringInput keeps gas: false and clears coast-steering
   sb.resetSteeringInput();
   assert.equal(sb.steeringPointerId, null);
-  assert.equal(sb.gasPressed, false, 'Releasing #steeringZone must immediately cut throttle');
+  assert.equal(sb.gasPressed, false, 'Releasing #steeringZone must keep gas: false');
   assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-steering'), false);
 
   // Keyboard ArrowUp/W/Space still engages throttle in one_thumb mode
   sb.keysDown.up = true;
   sb.updateGasVisual();
   assert.equal(sb.gasPressed, true, 'Keyboard throttle must remain functional in one_thumb mode');
 
-  // clearDrivingInputs resets both steeringPointerId and gasPressed
+  // clearDrivingInputs resets steeringPointerId, throttle latch, and gasPressed
   sb.steeringPointerId = 99;
+  sb.oneThumbThrottleEngaged = true;
   sb.clearDrivingInputs();
   assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.oneThumbThrottleEngaged, false);
   assert.equal(sb.gasPressed, false);
   assert.equal(sb.keysDown.up, false);
 
@@ -9865,6 +9932,7 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   assert.equal(sb.gasPedal.hidden, false);
   assert.equal(raceClasses.has('one-thumb-active'), false);
   assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-steering'), false);
 });
 
 // PROP-30 (mobile landscape ergonomics): Sticky #finishScreen dock, 2-column 44px #drawScreen side rail, and coarse-pointer #drawKeyboardBar hiding
