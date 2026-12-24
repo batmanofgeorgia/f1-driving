@@ -41,7 +41,8 @@
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
     #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
     .portrait-bottom-action { margin-top: 10px; }
-    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(210px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen > .card { margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
@@ -110,6 +111,7 @@
     .invite-status { margin-top: 2px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
     .invite-status:empty { display: none; margin-top: 0; }
     .lobby-bottom-dock { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 12px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
+    #lobbyScreen:not(.is-host) .lobby-bottom-dock { display: none; }
     #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
@@ -120,6 +122,7 @@
     .track-row-sub { font-size: 11px; color: #94a3b8; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
     .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
+    .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
     .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .settings-panel-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #94a3b8; border-bottom: 1px solid #222c40; padding-bottom: 6px; margin-bottom: 1px; }
     .settings-details { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
@@ -150,6 +153,9 @@
     #qrContainer svg { display: block; width: min(200px, 56vw, 42vh); width: min(200px, 56vw, 42dvh); height: auto; max-width: 100%; max-height: 42vh; max-height: 42dvh; aspect-ratio: 1 / 1; }
     #drawScreen { padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px)); justify-content: flex-start; }
     .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 8px; }
+    .draw-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+    .draw-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+    .draw-side-rail { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
     .draw-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
     .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .draw-bottom-toolbar { display: flex; align-items: stretch; gap: 6px; }
@@ -216,6 +222,7 @@
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
     .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.25); color: #f8fafc; border-radius: var(--radius-hud-sm); padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[aria-pressed="true"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
+    #autoGasBtn[data-control-mode="one_thumb"] { background: #0c3b2e; border-color: #22c55e; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="full"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="light"] { background: #1e3a5f; border-color: #38bdf8; color: #f8fafc; }
     #hapticsToggleBtn[data-haptics-mode="off"] { background: #1e293b; border-color: rgba(255, 255, 255, 0.25); color: #cbd5e1; }
@@ -290,6 +297,13 @@
     #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
     #steeringWheel.held { opacity: 0.95; }
     #steeringWheel #wheelFeedbackRing { transition: opacity 0.12s ease, stroke 0.12s ease; }
+    #steeringWheel #wheelThrottleRing { transition: opacity 0.1s ease, stroke 0.1s ease; }
+    #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: #f59e0b; opacity: 0.92; filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55)); }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: #22c55e; opacity: 1; filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.85)); }
+    .wheel-mode-cue { display: none; position: fixed; left: var(--wheel-left); bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 8px); align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(245, 158, 11, 0.85); color: #fde68a; font-size: 11px; font-weight: 800; letter-spacing: 0.35px; line-height: 1.2; pointer-events: none; z-index: 31; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); white-space: nowrap; }
+    .wheel-mode-cue.throttle-active { background: rgba(10, 36, 24, 0.92); border-color: #22c55e; color: #dcfce7; }
+    #raceScreen.one-thumb-active .wheel-mode-cue { display: inline-flex; }
+    #raceScreen.one-thumb-active.controls-swapped .wheel-mode-cue { left: auto; right: var(--wheel-right); }
     #steeringWheel.tactile-kerb #wheelFeedbackRing { stroke: #f59e0b; opacity: 0.92; }
     #steeringWheel.tactile-slipstream #wheelFeedbackRing { stroke: #38bdf8; opacity: 0.92; }
     #steeringWheel.tactile-lap #wheelFeedbackRing { stroke: #22c55e; opacity: 0.92; }
@@ -307,6 +321,9 @@
     #raceScreen.controls-swapped.auto-gas-active #steeringZone { width: 100vw; max-width: 100vw; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
     #raceScreen.controls-swapped #steeringWheel { left: auto; right: var(--wheel-right); }
     #raceScreen.controls-swapped #gasPedal { right: auto; left: var(--gas-left); }
+    #raceScreen.one-thumb-active #gasPedal { display: none; }
+    #raceScreen.one-thumb-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
+    #raceScreen.one-thumb-active.controls-swapped #steeringZone { justify-self: start; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
     .finish-checkered-divider { width: 112px; height: 6px; margin: 8px auto 12px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
     .results-list { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
     .result-row { position: relative; overflow: hidden; background: #070e1d; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -348,8 +365,11 @@
       #lobbyScreen > .card { padding: 12px 14px; }
       #lobbyScreen .card h1 { font-size: 22px; margin-bottom: 2px; }
       #lobbyScreen .lobby-tabs { margin: 7px 0; }
+      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px 0; margin: 10px -14px -12px; gap: 6px; }
+      #lobbyScreen .lobby-bottom-dock .lobby-tabs { margin: 0; }
       #lobbyScreen .tab-pane { gap: 7px; }
       #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
+      #lobbyScreen .lobby-bottom-dock > .sticky-footer { margin: 0; padding: 0 0 calc(10px + env(safe-area-inset-bottom, 0px)); }
       .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 6px; padding-bottom: 2px; scrollbar-width: none; }
       .car-grid::-webkit-scrollbar { display: none; }
       .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
@@ -362,6 +382,9 @@
       #minimapCanvas { width: 112px; height: 63px; }
       .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
       .hud-chip { white-space: normal; }
+    }
+    @media (max-width: 399px) {
+      .players-list { grid-template-columns: 1fr; }
     }
     @media (max-width: 600px) and (orientation: portrait) {
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
@@ -416,19 +439,34 @@
       #startLightsLabel { font-size: clamp(10.5px, 3.5vh, 12.5px); font-size: clamp(10.5px, 3.5dvh, 12.5px); }
       #countdownBanner { font-size: clamp(28px, 11vh, 44px); font-size: clamp(28px, 11dvh, 44px); }
       #gasPedal { border-radius: var(--radius-hud-md); font-size: clamp(15px, 4.5vmin, 20px); }
-      #drawScreen { padding: calc(4px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
-      .draw-container { gap: 4px; }
+      .wheel-mode-cue { bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 6px); font-size: 10px; padding: 3px 8px; }
+      #finishScreen.active { padding-bottom: 0; }
+      #finishScreen > .card { margin: 0; min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
+      #finishScreen .portrait-bottom-action { margin-top: auto; position: sticky; bottom: 0; background: #0f172a; margin-left: -18px; margin-right: -18px; margin-bottom: -18px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
+      #drawScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px)); }
+      .draw-container { max-width: 100%; gap: 6px; min-height: 0; }
       .draw-header { flex-wrap: nowrap; align-items: center; gap: 2px 8px; }
       .draw-title { font-size: 13.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #drawDimsLabel { font-size: 11px !important; white-space: nowrap; flex-shrink: 0; }
-      .preset-row { gap: 4px; }
-      .preset-track-btn { min-height: 32px; padding: 4px 6px; font-size: 11.5px; }
+      #drawError { margin-bottom: 0; padding: 5px 10px; font-size: 12px; }
+      .draw-workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(216px, 32%, 272px); gap: 8px; flex: 1; min-height: 0; align-items: stretch; }
+      .draw-main { min-width: 0; min-height: 0; gap: 4px; }
+      .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
+      .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+      .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+      .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
+      .preset-track-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
       .draw-canvas-wrap { min-height: 0; padding: 3px; border-radius: 10px; }
       .draw-canvas-hud { top: 6px; left: 6px; right: 6px; gap: 4px; }
       .draw-status-pill { min-height: 28px; padding: 3px 9px; font-size: 11px; }
-      .draw-zoom-btn { min-height: 32px; min-width: 36px; padding: 0 9px; font-size: 11px; }
-      .draw-controls { gap: 4px; }
-      .draw-controls .btn { min-height: 34px; padding: 5px 6px; font-size: 12px; }
+      .draw-zoom-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px 8px; font-size: 12px; }
+      .draw-zoom-btn.draw-zoom-step { font-size: 17px; }
+      .draw-controls .btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
+      .draw-kbd-bar { padding: 4px 8px; font-size: 11px; gap: 2px 8px; }
+    }
+    @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+      #drawKeyboardBar { display: none; }
+      .draw-main:has(#drawCanvas:focus-visible) #drawKeyboardBar { display: flex; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -453,6 +491,11 @@
       .btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       #gasPedal { background: ButtonFace; background-image: none; color: ButtonText; border: 3px solid ButtonText; box-shadow: none; }
       #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
+      #autoGasBtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: CanvasText; opacity: 1; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: Highlight; opacity: 1; filter: none; }
+      .wheel-mode-cue { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .wheel-mode-cue.throttle-active { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       #gasPedal.pressed::before { color: HighlightText; }
       #gasPedal.coast-mode { background: ButtonFace; background-image: none; color: ButtonText; border: 3px dashed ButtonText; box-shadow: none; }
       #gasPedal.coast-mode::before { color: ButtonText; }
@@ -529,7 +572,7 @@
 
   <section id="lobbyScreen" class="screen">
     <div class="card">
-      <h1>F1 Driving</h1>
+      <h1 id="lobbyTitle" tabindex="-1">F1 Driving</h1>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
@@ -539,12 +582,17 @@
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
           <ul id="playersList" class="players-list" role="list"></ul>
         </div>
+        <div class="invite-row">
+          <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
+          <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
+        </div>
+        <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
           <div id="carModelGrid" class="car-grid" role="group" aria-labelledby="carModelGroupTitle"></div>
         </div>
         <div>
-          <h2 class="section-title">Závodní trať (<span id="trackStatusLabel">nenakreslena</span>)</h2>
+          <h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>
           <div id="lobbyPresetRow" class="lobby-preset-row host-only" role="group" aria-label="Přednastavené okruhy F1">
             <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monza">Monza</button>
             <button type="button" class="seg-btn lobby-preset-btn" aria-pressed="false" data-lobby-preset="monaco">Monako</button>
@@ -554,31 +602,47 @@
           <div class="track-preview-box"><canvas id="lobbyTrackCanvas" width="340" height="191" role="img" aria-label="Náhled závodní tratě: trať zatím není nakreslena">Náhled závodní tratě: trať zatím není nakreslena</canvas></div>
         </div>
         <div class="guest-only" style="display:none;">
-          <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="guestSoundPresetTitle">
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
-            <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
-          </div>
-        </div>
-        <div class="guest-only" style="display:none;">
-          <label class="checkbox-row">
-            <input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">
-            <span>Auto-plyn (plyn běží sám, pedál se přepne na UBRAT a strana volantu zůstane zachovaná)</span>
-          </label>
-        </div>
-        <div class="guest-only" style="display:none;">
-          <label class="checkbox-row">
-            <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
-            <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-          </label>
-        </div>
-        <div class="guest-only" style="display:none;">
-          <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
-          <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
-            <button type="button" class="seg-btn hand-layout-btn" aria-pressed="true" data-hand-layout="left">Volant vlevo</button>
-            <button type="button" class="seg-btn hand-layout-btn" aria-pressed="false" data-hand-layout="right">Volant vpravo</button>
-          </div>
+          <details id="guestPersonalPrefsDetails" class="settings-details guest-only">
+            <summary class="settings-details-summary">
+              <span class="settings-details-heading">
+                <span class="settings-details-title">Osobní a pokročilé předvolby</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+              </span>
+              <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+            </summary>
+            <div class="settings-details-body">
+              <div>
+                <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestSoundPresetTitle">
+                  <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
+                  <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
+                  <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
+                </div>
+              </div>
+              <div class="guest-only" id="autoGasToggleGuest" style="display:none;">
+                <h2 class="section-title" id="guestControlModeTitle">Režim plynu (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestControlModeTitle">
+                  <button type="button" class="seg-btn control-mode-btn" aria-pressed="true" data-control-mode="manual">Manuální</button>
+                  <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
+                  <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
+                </div>
+                <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
+                <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
+              </label>
+              <div>
+                <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
+                  <button type="button" class="seg-btn hand-layout-btn" aria-pressed="true" data-hand-layout="left">Volant vlevo</button>
+                  <button type="button" class="seg-btn hand-layout-btn" aria-pressed="false" data-hand-layout="right">Volant vpravo</button>
+                </div>
+              </div>
+            </div>
+          </details>
         </div>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
         <div id="guestLobbyNotice" style="text-align:center; font-size:12.5px; color:#94a3b8; display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
@@ -672,7 +736,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -687,10 +751,15 @@
                 <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
               </div>
             </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">
-              <span>Auto-plyn (plyn běží sám, pedál se přepne na UBRAT a strana volantu zůstane zachovaná)</span>
-            </label>
+            <div id="autoGasToggleHost">
+              <h2 class="section-title" id="hostControlModeTitle">Režim plynu (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostControlModeTitle">
+                <button type="button" class="seg-btn control-mode-btn" aria-pressed="true" data-control-mode="manual">Manuální</button>
+                <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
+                <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
+              </div>
+              <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+            </div>
             <label class="checkbox-row">
               <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
               <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
@@ -744,11 +813,6 @@
       </div>
 
       <div class="lobby-bottom-dock">
-        <div class="invite-row">
-          <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
-          <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
-        </div>
-        <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
           <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
           <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
@@ -781,44 +845,50 @@
         </div>
         <button id="dismissHintBtn" type="button" class="orientation-hint-close" aria-label="Zavřít nápovědu">×</button>
       </div>
-      <div class="draw-canvas-wrap">
-        <div class="draw-canvas-hud">
-          <div id="drawStatusPill" class="draw-status-pill is-neutral" role="status" aria-live="polite" aria-atomic="true">
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
+      <div class="draw-workspace">
+        <div class="draw-main">
+          <div class="draw-canvas-wrap">
+            <div class="draw-canvas-hud">
+              <div id="drawStatusPill" class="draw-status-pill is-neutral" role="status" aria-live="polite" aria-atomic="true">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
+              </div>
+            </div>
+            <div id="drawPanPad" class="draw-pan-pad" role="group" aria-label="Posun plochy" hidden>
+              <button id="panUpBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu nahoru" disabled>↑</button>
+              <button id="panLeftBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vlevo" disabled>←</button>
+              <button id="panRightBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vpravo" disabled>→</button>
+              <button id="panDownBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu dolů" disabled>↓</button>
+            </div>
+            <canvas id="drawCanvas" width="1600" height="900" tabindex="0" role="application" aria-label="Plátno editoru tratě — kreslení smyčky klávesnicí nebo myší" aria-describedby="drawKeyboardHint"></canvas>
+          </div>
+          <div id="drawKeyboardBar" class="draw-kbd-bar">
+            <span id="drawKeyboardStatus" class="draw-kbd-status" role="status" aria-live="polite" aria-atomic="true">Kurzor: 800, 450 · Body: 0 (min. 6)</span>
+            <span id="drawKeyboardHint" class="draw-kbd-hint">Šipky: pohyb · Shift: jemně · Mezerník: přidat bod · Backspace: zpět</span>
           </div>
         </div>
-        <div id="drawPanPad" class="draw-pan-pad" role="group" aria-label="Posun plochy" hidden>
-          <button id="panUpBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu nahoru" disabled>↑</button>
-          <button id="panLeftBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vlevo" disabled>←</button>
-          <button id="panRightBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vpravo" disabled>→</button>
-          <button id="panDownBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu dolů" disabled>↓</button>
+        <div class="draw-side-rail">
+          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
+            <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
+            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
+            <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
+            <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
+          </div>
+          <div class="draw-bottom-toolbar">
+            <div class="preset-row">
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
+            </div>
+          </div>
+          <div class="draw-controls">
+            <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
+            <button id="clearTrackBtn" type="button" class="btn btn-secondary" disabled>Vymazat</button>
+            <button id="cancelDrawBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
+            <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Uložit trať</button>
+          </div>
         </div>
-        <canvas id="drawCanvas" width="1600" height="900" tabindex="0" role="application" aria-label="Plátno editoru tratě — kreslení smyčky klávesnicí nebo myší" aria-describedby="drawKeyboardHint"></canvas>
-      </div>
-      <div id="drawKeyboardBar" class="draw-kbd-bar">
-        <span id="drawKeyboardStatus" class="draw-kbd-status" role="status" aria-live="polite" aria-atomic="true">Kurzor: 800, 450 · Body: 0 (min. 6)</span>
-        <span id="drawKeyboardHint" class="draw-kbd-hint">Šipky: pohyb · Shift: jemně · Mezerník: přidat bod · Backspace: zpět</span>
-      </div>
-      <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
-        <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
-        <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
-        <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
-        <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
-      </div>
-      <div class="draw-bottom-toolbar">
-        <div class="preset-row">
-          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
-          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
-          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
-          <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
-        </div>
-      </div>
-      <div class="draw-controls">
-        <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
-        <button id="clearTrackBtn" type="button" class="btn btn-secondary" disabled>Vymazat</button>
-        <button id="cancelDrawBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
-        <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Uložit trať</button>
       </div>
     </div>
   </section>
@@ -877,6 +947,7 @@
       <circle cx="80" cy="80" r="70" fill="none" stroke="#090d16" stroke-width="18"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="14"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="#e2e8f0" stroke-width="2.5"/>
+      <circle id="wheelThrottleRing" cx="80" cy="80" r="76" fill="none" stroke="transparent" stroke-width="4" opacity="0"/>
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
@@ -892,10 +963,11 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
+    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
     <div id="raceQuickMenu" class="race-quick-menu">
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;">Auto-plyn<span class="hud-toggle-state" aria-hidden="true">: VYP</span></button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
         <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
         <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
@@ -1062,9 +1134,7 @@
       }
       const SCREEN_FOCUS_TARGETS = {
         join: () => $('playerNameInput'),
-        lobby: () => (isHost
-          ? (screens.lobby.querySelector('#hostTabsBar .tab-btn.active') || screens.lobby.querySelector('#hostTabsBar .tab-btn'))
-          : $('inviteBtn')),
+        lobby: () => screens.lobby.querySelector('h1'),
         draw: () => screens.draw.querySelector('.preset-track-btn'),
         race: () => screens.race,
         finish: () => $('finishTitle')
@@ -1106,6 +1176,7 @@
         if (name === 'join') {
           if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
         } else if (name === 'lobby') {
+          screens.lobby.scrollTop = 0;
           ensureCarSpritesLoaded();
           renderCarModelGrid();
           if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
@@ -1130,7 +1201,7 @@
         const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
         const defaultTarget = SCREEN_FOCUS_TARGETS[name] ? SCREEN_FOCUS_TARGETS[name]() : null;
         const target = explicitTarget || (isElementFocusable(defaultTarget) ? defaultTarget : null);
-        if (target) target.focus();
+        if (target) target.focus({ preventScroll: true });
       }
 
       const SESSION_TOKEN_KEY = 'f1_session_token';
@@ -1342,15 +1413,24 @@
 
       const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
       const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
+      const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
+      const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
+      const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
-      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
       let steeringOriginX = null, steeringOriginY = null;
       let cachedWheelSize = 140;
       try {
-        const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
-        if (storedAutoGas === 'true') autoGasEnabled = true;
-        else if (storedAutoGas === 'false') autoGasEnabled = false;
+        const storedControlMode = localStorage.getItem(CONTROL_MODE_KEY);
+        if (storedControlMode === 'manual' || storedControlMode === 'auto_gas' || storedControlMode === 'one_thumb') {
+          controlMode = storedControlMode;
+        } else {
+          const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
+          if (storedAutoGas === 'true') controlMode = 'auto_gas';
+          else if (storedAutoGas === 'false') controlMode = 'manual';
+        }
       } catch {}
+      autoGasEnabled = controlMode === 'auto_gas';
       try {
         const storedHandLayout = localStorage.getItem(HAND_LAYOUT_KEY);
         if (storedHandLayout === 'right' || storedHandLayout === 'left') handLayout = storedHandLayout;
@@ -1365,7 +1445,7 @@
       const hostLobbyControls = $('hostLobbyControls'), guestLobbyNotice = $('guestLobbyNotice');
       const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
-      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), gasPedal = $('gasPedal');
+      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
@@ -2081,8 +2161,8 @@
 
       const SOUND_PRESET_LABELS = { f1: 'F1', v8: 'V8', electro: 'Elektro' };
       function updatePersonalPrefsSummary() {
-        const el = $('personalPrefsSummary');
-        if (!el) return;
+        const targets = [$('personalPrefsSummary'), $('guestPersonalPrefsSummary')].filter(Boolean);
+        if (!targets.length) return;
         let curSound = 'f1';
         try { if (typeof soundPreset === 'string') curSound = soundPreset; } catch {}
         const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
@@ -2090,8 +2170,10 @@
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
         const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
         if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
-        if (autoGasEnabled) parts.push('Auto-plyn');
-        el.textContent = parts.join(' · ');
+        const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
+        const text = parts.join(' · ');
+        targets.forEach(el => { el.textContent = text; });
       }
 
       showFpsDebug = new URLSearchParams(window.location.search).get('debug') === '1';
@@ -2114,25 +2196,63 @@
       }
       applyWasdShortcutsPref(false);
 
+      function cycleControlMode() {
+        const cur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const nextIdx = (CONTROL_MODES.indexOf(cur) + 1) % CONTROL_MODES.length;
+        controlMode = CONTROL_MODES[nextIdx];
+        autoGasEnabled = controlMode === 'auto_gas';
+        return controlMode;
+      }
       function applyAutoGasPref(persist = false) {
-        document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => {
-          cb.checked = autoGasEnabled;
+        const mode = typeof controlMode === 'string'
+          ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
+          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        autoGasEnabled = mode === 'auto_gas';
+        const isOneThumb = mode === 'one_thumb';
+        const modeLabel = mode === 'one_thumb' ? 'Jedním palcem' : (mode === 'auto_gas' ? 'Auto-plyn' : 'Manuální');
+        document.querySelectorAll('.control-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.controlMode === mode;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
         });
-        if (screens.race) screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
+        if (screens.race) {
+          screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
+          screens.race.classList.toggle('one-thumb-active', isOneThumb);
+          if (screens.race.dataset) screens.race.dataset.controlMode = mode;
+        }
+        if (isOneThumb) {
+          if (typeof gasPointerIds !== 'undefined' && gasPointerIds) gasPointerIds.clear();
+          if (typeof gasButtonKeyHeld !== 'undefined') gasButtonKeyHeld = false;
+        }
+        if (typeof gasPedal !== 'undefined' && gasPedal) {
+          gasPedal.hidden = isOneThumb;
+        }
         if (autoGasBtn) {
           const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
-          if (stateEl) stateEl.textContent = autoGasEnabled ? ': ZAP' : ': VYP';
-          autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled));
+          if (stateEl) stateEl.textContent = `: ${modeLabel}`;
+          autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'));
+          autoGasBtn.setAttribute('data-control-mode', mode);
+          autoGasBtn.setAttribute('aria-label', `Plyn: ${modeLabel} — přepnout režim plynu`);
         }
         updateGasVisual();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
-          try { localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled)); } catch {}
+          try {
+            localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled));
+            if (typeof CONTROL_MODE_KEY === 'string') localStorage.setItem(CONTROL_MODE_KEY, mode);
+          } catch {}
         }
       }
-      document.querySelectorAll('.auto-gas-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
-        autoGasEnabled = Boolean(e.target.checked);
-        applyAutoGasPref(true);
+      document.querySelectorAll('.control-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.controlMode;
+        if (nextMode === 'manual' || nextMode === 'auto_gas' || nextMode === 'one_thumb') {
+          controlMode = nextMode;
+          autoGasEnabled = controlMode === 'auto_gas';
+          applyAutoGasPref(true);
+        }
       }));
       applyAutoGasPref(false);
 
@@ -3080,7 +3200,7 @@
         }
       });
       autoGasBtn.addEventListener('click', () => {
-        autoGasEnabled = !autoGasEnabled;
+        cycleControlMode();
         ensureAudio();
         applyAutoGasPref(true);
       });
@@ -3724,7 +3844,7 @@
           ensureCarSpritesLoaded();
           renderCarModelGrid();
         }
-        trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena (${Math.round(trackData.length)} m)` : 'nenakreslena';
+        trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
@@ -5372,6 +5492,15 @@
         steeringWheel.style.right = 'auto';
         steeringWheel.style.top = `${topPx.toFixed(1)}px`;
         steeringWheel.style.bottom = 'auto';
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+          const cueTop = Math.max(8, clampedY - half - 30);
+          const cueCenterX = Math.min(viewW - 96, Math.max(96, clampedX));
+          wheelModeCue.style.left = `${cueCenterX.toFixed(1)}px`;
+          wheelModeCue.style.right = 'auto';
+          wheelModeCue.style.top = `${cueTop.toFixed(1)}px`;
+          wheelModeCue.style.bottom = 'auto';
+          wheelModeCue.style.transform = 'translateX(-50%)';
+        }
         return { x: leftPx + half, y: topPx + half };
       }
       function resetSteeringInput() {
@@ -5384,6 +5513,13 @@
         steeringWheel.style.right = '';
         steeringWheel.style.top = '';
         steeringWheel.style.bottom = '';
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+          wheelModeCue.style.left = '';
+          wheelModeCue.style.right = '';
+          wheelModeCue.style.top = '';
+          wheelModeCue.style.bottom = '';
+          wheelModeCue.style.transform = '';
+        }
         setThumbNubOffset(0, 0);
         if (activePointerId !== null && typeof steeringZone.releasePointerCapture === 'function') {
           try {
@@ -5392,6 +5528,7 @@
             }
           } catch {}
         }
+        if (typeof updateGasVisual === 'function') updateGasVisual();
       }
       function updateSteeringFromClientPoint(cx, cy) {
         if (steeringOriginX === null || steeringOriginY === null) return;
@@ -5421,6 +5558,7 @@
         steeringOriginY = origin.y;
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
+        updateGasVisual();
       });
       const endSteering = (e) => { if (e.pointerId === steeringPointerId) resetSteeringInput(); };
       steeringZone.addEventListener('pointerup', endSteering);
@@ -5445,23 +5583,50 @@
       function updateGasVisual() {
         const raceActive = isRaceInputActive();
         const pedalHeld = gasPointerIds.size > 0 || gasButtonKeyHeld;
-        if (autoGasEnabled) {
-          const coastActive = raceActive && pedalHeld;
-          gasPressed = raceActive && !pedalHeld;
-          gasPedal.classList.toggle('coast-mode', true);
-          gasPedal.classList.toggle('coasting', coastActive);
-          gasPedal.classList.toggle('pressed', false);
-          if (gasPedal.textContent !== 'UBRAT') gasPedal.textContent = 'UBRAT';
-          gasPedal.setAttribute('aria-label', coastActive ? 'Ubrat plyn — volnoběh aktivní' : 'Ubrat plyn (volnoběh při podržení)');
-          gasPedal.setAttribute('aria-pressed', String(coastActive));
-        } else {
-          gasPressed = pedalHeld || keysDown.up;
+        const mode = typeof controlMode === 'string'
+          ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
+          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        if (mode === 'one_thumb') {
+          const steeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
+          gasPressed = raceActive && (steeringHeld || keysDown.up);
           gasPedal.classList.toggle('coast-mode', false);
           gasPedal.classList.toggle('coasting', false);
-          gasPedal.classList.toggle('pressed', gasPressed);
-          if (gasPedal.textContent !== 'PLYN') gasPedal.textContent = 'PLYN';
-          gasPedal.setAttribute('aria-label', 'Plyn');
-          gasPedal.setAttribute('aria-pressed', String(gasPressed));
+          gasPedal.classList.toggle('pressed', false);
+          if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+            steeringWheel.classList.toggle('throttle-active', gasPressed);
+            steeringWheel.classList.toggle('coast-idle', !gasPressed);
+          }
+          if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+            if (wheelModeCue.classList) wheelModeCue.classList.toggle('throttle-active', gasPressed);
+            const cueText = gasPressed ? 'PLYN · PUSŤ = VOLNOBĚH' : 'VOLNOBĚH · DRŽ = PLYN';
+            if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
+          }
+        } else {
+          if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+            steeringWheel.classList.toggle('throttle-active', false);
+            steeringWheel.classList.toggle('coast-idle', false);
+          }
+          if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
+            wheelModeCue.classList.toggle('throttle-active', false);
+          }
+          if (mode === 'auto_gas') {
+            const coastActive = raceActive && pedalHeld;
+            gasPressed = raceActive && !pedalHeld;
+            gasPedal.classList.toggle('coast-mode', true);
+            gasPedal.classList.toggle('coasting', coastActive);
+            gasPedal.classList.toggle('pressed', false);
+            if (gasPedal.textContent !== 'UBRAT') gasPedal.textContent = 'UBRAT';
+            gasPedal.setAttribute('aria-label', coastActive ? 'Ubrat plyn — volnoběh aktivní' : 'Ubrat plyn (volnoběh při podržení)');
+            gasPedal.setAttribute('aria-pressed', String(coastActive));
+          } else {
+            gasPressed = pedalHeld || keysDown.up;
+            gasPedal.classList.toggle('coast-mode', false);
+            gasPedal.classList.toggle('coasting', false);
+            gasPedal.classList.toggle('pressed', gasPressed);
+            if (gasPedal.textContent !== 'PLYN') gasPedal.textContent = 'PLYN';
+            gasPedal.setAttribute('aria-label', 'Plyn');
+            gasPedal.setAttribute('aria-pressed', String(gasPressed));
+          }
         }
       }
       function clearDrivingInputs() {
@@ -5479,8 +5644,8 @@
           }
         }
         gasPointerIds.clear();
-        updateGasVisual();
         resetSteeringInput();
+        updateGasVisual();
       }
       function isTextInputFocused(target) {
         const el = target || document.activeElement;
