@@ -2444,13 +2444,25 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       'CSP connect-src must include configured Supabase origin'
     );
 
-    // 3. API JSON responses (200 /api/config and 503 /api/tracks when Supabase disabled)
-    for (const [apiPath, expectedStatus] of [['/api/config', 200], ['/api/tracks', 503]]) {
+    // 3. API JSON responses (200 /api/config with ETag cache and 503 /api/tracks with no-store when Supabase disabled)
+    for (const [apiPath, expectedStatus, expectedCacheControl] of [
+      ['/api/config', 200, 'public, max-age=300, must-revalidate'],
+      ['/api/tracks', 503, 'no-store']
+    ]) {
       const rApi = await httpGet(`${baseUrl}${apiPath}`);
       assert.equal(rApi.status, expectedStatus);
       assertBaseHeaders(rApi.headers, apiPath);
-      assert.equal(rApi.headers['cache-control'], 'no-store');
+      assert.equal(rApi.headers['cache-control'], expectedCacheControl);
       assert.equal(rApi.headers['strict-transport-security'], undefined);
+      if (apiPath === '/api/config') {
+        assert.ok(rApi.headers.etag && rApi.headers.etag.startsWith('"') && rApi.headers.etag.endsWith('"'), '/api/config must emit a strong ETag');
+        const rApi304 = await httpGet(`${baseUrl}${apiPath}`, { 'If-None-Match': rApi.headers.etag });
+        assert.equal(rApi304.status, 304);
+        assert.equal(rApi304.body.length, 0);
+        assertBaseHeaders(rApi304.headers, `${apiPath} 304`);
+        assert.equal(rApi304.headers['cache-control'], expectedCacheControl);
+        assert.equal(rApi304.headers.etag, rApi.headers.etag);
+      }
     }
 
     // 4. /icon.svg includes baseline headers + restrictive SVG CSP on both 200 and 304
@@ -6310,7 +6322,7 @@ test('PROP-27 [mobile layout]: .screen.active avoids top flex clipping and .stic
 test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status endpoint + UI', async () => {
   const vm = require('vm');
 
-  // 1. Public GET /api/lobby-status works with Supabase disabled, sets Cache-Control: no-store, exposes no PII, and tracks live state
+  // 1. Public GET /api/lobby-status works with Supabase disabled, sets Cache-Control: no-cache + ETag + 304 revalidation, exposes no PII, and tracks live state
   const app = srv.createAppServer(undefined, { SUPABASE_URL: '', SUPABASE_ANON_KEY: '' });
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const port = app.server.address().port;
@@ -6336,15 +6348,25 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
   };
 
   try {
-    // 1a. Empty lobby
+    // 1a. Empty lobby + conditional 304 revalidation
     const res0 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
     assert.equal(res0.status, 200);
-    assert.equal(res0.headers.get('cache-control'), 'no-store');
+    assert.equal(res0.headers.get('cache-control'), 'no-cache');
+    const etag0 = res0.headers.get('etag');
+    assert.ok(etag0 && etag0.startsWith('"') && etag0.endsWith('"'), '/api/lobby-status must return a strong ETag');
     const body0 = await res0.json();
     assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'totalPlayers']);
     assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true });
 
-    // 1b. Join 2 humans + 2 bots + draw track -> live counts update and no PII leaks
+    const res0NotMod = await fetch(`http://127.0.0.1:${port}/api/lobby-status`, {
+      headers: { 'If-None-Match': etag0 }
+    });
+    assert.equal(res0NotMod.status, 304);
+    assert.equal(res0NotMod.headers.get('cache-control'), 'no-cache');
+    assert.equal(res0NotMod.headers.get('etag'), etag0);
+    assert.equal(await res0NotMod.text(), '');
+
+    // 1b. Join 2 humans + 2 bots + draw track -> live counts update, ETag changes, and no PII leaks
     const host = await openWs();
     host.ws.send(JSON.stringify({ type: 'join', name: 'SecretDriverAlpha' }));
     await waitForMsg(host.msgs, m => m.type === 'welcome');
@@ -6361,12 +6383,23 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     host.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2701), 1600, 900) }));
     await waitForMsg(host.msgs, m => m.type === 'track', beforeTrack);
 
-    const res1 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
+    const res1 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`, {
+      headers: { 'If-None-Match': etag0 }
+    });
     assert.equal(res1.status, 200);
-    assert.equal(res1.headers.get('cache-control'), 'no-store');
+    assert.equal(res1.headers.get('cache-control'), 'no-cache');
+    const etag1 = res1.headers.get('etag');
+    assert.ok(etag1 && etag1 !== etag0, 'Lobby state change must produce a new ETag');
     const raw1 = await res1.text();
     assert.ok(!raw1.includes('SecretDriverAlpha') && !raw1.includes('SecretDriverBeta'), '/api/lobby-status must not leak player names');
     assert.deepEqual(JSON.parse(raw1), { phase: 'lobby', humanCount: 2, totalPlayers: 4, maxPlayers: 8, hasTrack: true, canJoin: true });
+
+    const res1NotMod = await fetch(`http://127.0.0.1:${port}/api/lobby-status`, {
+      headers: { 'If-None-Match': etag1 }
+    });
+    assert.equal(res1NotMod.status, 304);
+    assert.equal(res1NotMod.headers.get('etag'), etag1);
+    assert.equal(await res1NotMod.text(), '');
 
     // 1c. Start race -> phase changes to countdown and canJoin becomes false
     const beforeStart = host.msgs.length;
@@ -8341,7 +8374,7 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
 
   // 4. Client: visibility-gated 5-second join polling in syncClientLoops & wake/screen listeners
   assert.match(INDEX_HTML, /if\s*\(\s*name === 'join'\s*\)\s*\{[\s\S]*?loadLobbyStatus\(\);/, 'showScreen("join") must call loadLobbyStatus()');
-  assert.match(INDEX_HTML, /window\.addEventListener\('pageshow',\s*refreshJoinLobbyStatusIfActive\)/, 'pageshow must refresh join status');
+  assert.match(INDEX_HTML, /window\.addEventListener\('pageshow',\s*\(e\)\s*=>\s*\{\s*if\s*\(e && e\.persisted\)\s*refreshJoinLobbyStatusIfActive\(\);\s*\}\)/, 'pageshow must refresh join status only when event.persisted is true');
   assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
   assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
   assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
@@ -10195,5 +10228,290 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
+});
+
+// PROP-31 [perf]: Parallel /api/config + /api/profile startup, pageshow/cooldown lobby deduplication, and ETag 304 caching
+test('PROP-31 [perf]: Parallel startup auth, deduplicated pageshow/cooldown refreshes, and ETag 304 caching', async () => {
+  const vm = require('node:vm');
+
+  // 1. Client: initConfigAndAuth starts /api/config and /api/profile concurrently when a stored token exists without OAuth params
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'Auth/profile block must exist in index.html');
+
+  function makeStartupHarness({
+    initialUrl = 'http://127.0.0.1/',
+    localInit = {},
+    sessionInit = {},
+    fetchImpl
+  }) {
+    const lsMap = new Map(Object.entries(localInit));
+    const ssMap = new Map(Object.entries(sessionInit));
+    let currentUrl = new URL(initialUrl);
+    const elems = {
+      googleLoginBtn: { style: {}, addEventListener() {} },
+      logoutBtn: { style: {}, addEventListener() {} },
+      authStatusRow: { style: {} },
+      authStatusText: { textContent: '' }
+    };
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: (k) => { lsMap.delete(k); }
+      },
+      sessionStorage: {
+        getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+        setItem: (k, v) => { ssMap.set(String(k), String(v)); },
+        removeItem: (k) => { ssMap.delete(k); }
+      },
+      window: {
+        location: {
+          get origin() { return currentUrl.origin; },
+          get pathname() { return currentUrl.pathname; },
+          get search() { return currentUrl.search; },
+          get hash() { return currentUrl.hash; },
+          get href() { return currentUrl.href; },
+          set href(v) { currentUrl = new URL(v, 'http://127.0.0.1/'); }
+        },
+        history: { replaceState(_s, _t, u) { currentUrl = new URL(u, 'http://127.0.0.1/'); } },
+        crypto: globalThis.crypto
+      },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elems[id] || { style: {}, addEventListener() {} },
+      appConfig: { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, gt3: { id: 'gt3' } },
+      SOUND_PRESETS: { f1: {}, v8: {}, electro: {} },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      applySoundPreset() {},
+      fetch: fetchImpl
+    };
+    vm.runInNewContext(
+      `${authBlockMatch[0]}\nthis.__exports = { initConfigAndAuth, getState: () => ({ authToken, authUser, name: playerNameInput.value, car: myCarModel, sound: soundPreset }) };`,
+      sandbox
+    );
+    return { api: sandbox.__exports, lsMap, elems };
+  }
+
+  // 1a. Both /api/config and /api/profile must be in-flight simultaneously before /api/config resolves
+  let resolveConfig;
+  let resolveProfile;
+  const startedUrls = [];
+  const authHeadersByUrl = new Map();
+  const hParallel = makeStartupHarness({
+    localInit: { f1DrivingAuthTokenV11: 'stored-jwt-123' },
+    fetchImpl: (url, opts = {}) => {
+      startedUrls.push(url);
+      authHeadersByUrl.set(url, opts.headers && opts.headers.Authorization);
+      if (url === '/api/config') {
+        return new Promise((resolve) => { resolveConfig = resolve; });
+      }
+      if (url === '/api/profile') {
+        return new Promise((resolve) => { resolveProfile = resolve; });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  const initP = hParallel.api.initConfigAndAuth();
+  await Promise.resolve();
+  assert.deepEqual(
+    startedUrls,
+    ['/api/config', '/api/profile'],
+    '/api/profile must start concurrently with /api/config before /api/config resolves'
+  );
+  assert.equal(authHeadersByUrl.get('/api/config'), undefined, '/api/config must not carry Authorization header');
+  assert.equal(authHeadersByUrl.get('/api/profile'), 'Bearer stored-jwt-123');
+  resolveConfig({ ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'k' }) });
+  resolveProfile({ ok: true, status: 200, json: async () => ({ id: 'u1', display_name: 'RychlýJezdec', car_model: 'gt3', sound_preset: 'v8' }) });
+  await initP;
+  assert.equal(hParallel.api.getState().name, 'RychlýJezdec');
+  assert.equal(hParallel.api.getState().car, 'gt3');
+  assert.equal(hParallel.api.getState().sound, 'v8');
+
+  // 1b. When authEnabled is false, a failing /api/profile (503) is ignored without clearing stored token
+  const hDisabled = makeStartupHarness({
+    localInit: { f1DrivingAuthTokenV11: 'keep-me-token' },
+    fetchImpl: async (url) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' }) };
+      if (url === '/api/profile') return { ok: false, status: 503, json: async () => ({ error: 'disabled' }) };
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  await hDisabled.api.initConfigAndAuth();
+  assert.equal(hDisabled.lsMap.get('f1DrivingAuthTokenV11'), 'keep-me-token', 'Stored token must not be cleared when authEnabled is false');
+  assert.equal(hDisabled.api.getState().authUser, null);
+  assert.equal(hDisabled.elems.googleLoginBtn.style.display, 'none');
+
+  // 1c. When authEnabled is true and /api/profile returns 401, authToken and localStorage are cleared
+  const hExpired = makeStartupHarness({
+    localInit: { f1DrivingAuthTokenV11: 'expired-jwt' },
+    fetchImpl: async (url) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'k' }) };
+      if (url === '/api/profile') return { ok: false, status: 401, json: async () => ({ error: 'unauthorized' }) };
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  await hExpired.api.initConfigAndAuth();
+  assert.equal(hExpired.lsMap.has('f1DrivingAuthTokenV11'), false, 'Expired token must be removed when authEnabled is true');
+  assert.equal(hExpired.api.getState().authToken, null);
+  assert.equal(hExpired.api.getState().authUser, null);
+
+  // 1d. When OAuth callback params (?code=...&state=...) are present, /api/profile waits for /api/config + PKCE exchange
+  let resolveOAuthConfig;
+  const oauthStarted = [];
+  const hOAuth = makeStartupHarness({
+    initialUrl: 'http://127.0.0.1/?code=pkce-code&state=expected-state',
+    localInit: { f1DrivingAuthTokenV11: 'stale-old-token' },
+    sessionInit: { f1DrivingOAuthStateV11: 'expected-state', f1DrivingOAuthPkceVerifierV11: 'verifier-123' },
+    fetchImpl: (url, opts = {}) => {
+      oauthStarted.push({ url, auth: opts.headers && opts.headers.Authorization });
+      if (url === '/api/config') return new Promise((resolve) => { resolveOAuthConfig = resolve; });
+      if (url === 'https://sb.test/auth/v1/token?grant_type=pkce') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ access_token: 'fresh-pkce-token' }) });
+      }
+      if (url === '/api/profile') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ id: 'u2', display_name: 'OAuthDriver', car_model: 'f1', sound_preset: 'f1' }) });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  const oauthP = hOAuth.api.initConfigAndAuth();
+  await Promise.resolve();
+  assert.deepEqual(oauthStarted.map((r) => r.url), ['/api/config'], 'OAuth callback must not speculatively fetch /api/profile before /api/config');
+  resolveOAuthConfig({ ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'k' }) });
+  await oauthP;
+  assert.deepEqual(
+    oauthStarted.map((r) => r.url),
+    ['/api/config', 'https://sb.test/auth/v1/token?grant_type=pkce', '/api/profile']
+  );
+  assert.equal(oauthStarted[2].auth, 'Bearer fresh-pkce-token');
+
+  // 2. Client: loadLobbyStatus uses cache: 'no-cache', pageshow guards event.persisted, and refreshJoinLobbyStatusIfActive enforces 2000ms cooldown
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  const refreshBlockMatch = INDEX_HTML.match(/function refreshJoinLobbyStatusIfActive\(\) \{[\s\S]*?window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\);/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus block must exist');
+  assert.ok(refreshBlockMatch, 'refreshJoinLobbyStatusIfActive and window listeners must exist');
+  assert.ok(statusBlockMatch[0].includes("fetch('/api/lobby-status', { cache: 'no-cache' })"), 'loadLobbyStatus must use cache: no-cache');
+
+  let fakeNow = 10000;
+  const fetchCalls = [];
+  const winListeners = new Map();
+  const pillMock = { hidden: true, classList: { add() {}, remove() {} }, replaceChildren() {} };
+  const lobbySandbox = {
+    __now: () => fakeNow,
+    $: (id) => (id === 'lobbyStatusPill' ? pillMock : null),
+    mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    announceStatus: () => {},
+    screens: { join: { classList: { contains: (c) => c === 'active' } } },
+    document: { hidden: false },
+    recoverConnectionIfNeeded: () => {},
+    window: {
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      }
+    },
+    fetch: async (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return { ok: true, json: async () => ({ phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true }) };
+    }
+  };
+  vm.runInNewContext(`Date.now = __now;\n${statusBlockMatch[0]}\n${refreshBlockMatch[0]}\nthis.__exports = { loadLobbyStatus, refreshJoinLobbyStatusIfActive };`, lobbySandbox);
+
+  // Initial load calls loadLobbyStatus once
+  await lobbySandbox.__exports.loadLobbyStatus();
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].opts.cache, 'no-cache');
+
+  // Non-persisted pageshow (initial page load) must NOT trigger a duplicate fetch even after cooldown expires
+  fakeNow += 5000;
+  for (const fn of winListeners.get('pageshow') || []) fn({ persisted: false });
+  assert.equal(fetchCalls.length, 1, 'Initial pageshow (persisted: false) must not duplicate /api/lobby-status');
+
+  // Persisted pageshow (bfcache restore) after cooldown DOES refresh
+  for (const fn of winListeners.get('pageshow') || []) fn({ persisted: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(fetchCalls.length, 2, 'bfcache pageshow (persisted: true) must refresh /api/lobby-status');
+
+  // Immediate focus and online events within 2000ms cooldown are throttled
+  fakeNow += 500;
+  for (const fn of winListeners.get('focus') || []) fn();
+  for (const fn of winListeners.get('online') || []) fn();
+  lobbySandbox.__exports.refreshJoinLobbyStatusIfActive();
+  assert.equal(fetchCalls.length, 2, 'Rapid focus/online/visibility events within 2000ms cooldown must be throttled');
+
+  // After 2000ms cooldown passes, focus refreshes again
+  fakeNow += 2000;
+  for (const fn of winListeners.get('focus') || []) fn();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(fetchCalls.length, 3, 'focus after cooldown must refresh /api/lobby-status');
+
+  // 3. Server: /api/config uses strong ETag + Cache-Control: public, max-age=300, must-revalidate + 304, while /api/profile stays no-store
+  const mockSb = http.createServer((req, res) => {
+    if (req.url === '/auth/v1/user') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: 'u-cache', email: 'driver@test.local', user_metadata: { full_name: 'Driver' } }));
+      return;
+    }
+    if (req.url.startsWith('/rest/v1/profiles')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ display_name: 'Driver', car_model: 'f1', sound_preset: 'f1' }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'svc-key'
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  try {
+    const cfg1 = await fetch(`http://127.0.0.1:${port}/api/config`);
+    assert.equal(cfg1.status, 200);
+    assert.equal(cfg1.headers.get('cache-control'), 'public, max-age=300, must-revalidate');
+    const cfgEtag = cfg1.headers.get('etag');
+    assert.ok(cfgEtag && cfgEtag.startsWith('"') && cfgEtag.endsWith('"'));
+    const cfgJson = await cfg1.json();
+    assert.equal(cfgJson.carModels.length, 8);
+    assert.deepEqual(cfgJson.biomes, ['europe', 'desert', 'monaco']);
+
+    const cfg304 = await fetch(`http://127.0.0.1:${port}/api/config`, {
+      headers: { 'If-None-Match': `W/${cfgEtag}` }
+    });
+    assert.equal(cfg304.status, 304);
+    assert.equal(cfg304.headers.get('etag'), cfgEtag);
+    assert.equal(cfg304.headers.get('cache-control'), 'public, max-age=300, must-revalidate');
+    assert.equal(await cfg304.text(), '');
+
+    const cfgMiss = await fetch(`http://127.0.0.1:${port}/api/config`, {
+      headers: { 'If-None-Match': '"stale-etag"' }
+    });
+    assert.equal(cfgMiss.status, 200);
+    assert.equal(cfgMiss.headers.get('etag'), cfgEtag);
+
+    const profRes = await fetch(`http://127.0.0.1:${port}/api/profile`, {
+      headers: { Authorization: 'Bearer valid-token' }
+    });
+    assert.equal(profRes.status, 200);
+    assert.equal(profRes.headers.get('cache-control'), 'no-store', 'GET /api/profile must remain Cache-Control: no-store');
+  } finally {
+    await app.close();
+    await new Promise((resolve) => mockSb.close(resolve));
+  }
 });
 
