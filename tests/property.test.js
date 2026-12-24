@@ -9899,11 +9899,11 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
     assert.ok(/min-width:\s*var\(--touch-min\)/.test(m[0]), `${label} must restore min-width: var(--touch-min)`);
   }
 
-  // 4. Coarse-pointer landscape media query hides #drawKeyboardBar unless #drawCanvas has :focus-visible
-  const coarseLandscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*and\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(coarseLandscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse)');
-  assert.ok(/#drawKeyboardBar\s*\{\s*display:\s*none;\s*\}/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must hide #drawKeyboardBar');
-  assert.ok(/:has\(#drawCanvas:focus-visible\)\s*#drawKeyboardBar/.test(coarseLandscapeMatch[0]), 'Coarse-pointer landscape query must restore #drawKeyboardBar on #drawCanvas:focus-visible');
+  // 4. Coarse-pointer media query visually hides #drawKeyboardBar unless #drawCanvas has :focus-visible
+  const coarseMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseMatch, 'Stylesheet must include @media (pointer: coarse)');
+  assert.ok(/\.draw-main:not\(:has\(#drawCanvas:focus-visible\)\)\s*#drawKeyboardBar\s*\{[^}]*position:\s*absolute/.test(coarseMatch[0]), 'Coarse-pointer query must visually hide #drawKeyboardBar unless #drawCanvas:focus-visible');
+  assert.ok(/#drawPanPad\s*\{\s*display:\s*none;\s*\}/.test(coarseMatch[0]), 'Coarse-pointer query must hide #drawPanPad by default');
 
   // 5. Structural wrappers exist in #drawScreen markup
   assert.ok(INDEX_HTML.includes('<div class="draw-workspace">'), '#drawScreen must include .draw-workspace');
@@ -10195,5 +10195,159 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     keyupMatch[0].includes("if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }"),
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
+});
+
+// PROP-31 (mobile draw editor): Coarse-pointer #drawKeyboardBar/#drawPanPad hiding, portrait flex shrink containment, compact reset-zoom chip, and #drawError canvas resize
+test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex containment, compact reset chip, and drawError resize', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Portrait flex containment on .draw-main and responsive floor on .draw-canvas-wrap
+  const drawMainRule = styleBlock.match(/\.draw-main\s*\{[^}]*\}/);
+  assert.ok(drawMainRule, '.draw-main CSS rule must exist');
+  assert.ok(/overflow:\s*hidden/.test(drawMainRule[0]), '.draw-main must set overflow: hidden');
+  assert.ok(/min-height:\s*0/.test(drawMainRule[0]), '.draw-main must set min-height: 0');
+
+  const canvasWrapRule = styleBlock.match(/\.draw-canvas-wrap\s*\{[^}]*\}/);
+  assert.ok(canvasWrapRule, '.draw-canvas-wrap CSS rule must exist');
+  assert.ok(/min-height:\s*clamp\(140px,\s*32dvh,\s*220px\)/.test(canvasWrapRule[0]), '.draw-canvas-wrap must use responsive min-height: clamp(140px, 32dvh, 220px)');
+
+  // 2. Broadened @media (pointer: coarse) visually hides #drawKeyboardBar (preserving SR access) and hides #drawPanPad unless keyboard focus is active
+  const coarseBlockMatch = styleBlock.match(/@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(coarseBlockMatch, 'Stylesheet must include broadened @media (pointer: coarse) block');
+  const coarseBlock = coarseBlockMatch[0];
+  const kbdVisuallyHidden = coarseBlock.match(/\.draw-main:not\(:has\(#drawCanvas:focus-visible\)\)\s*#drawKeyboardBar\s*\{[^}]*\}/);
+  assert.ok(kbdVisuallyHidden, '@media (pointer: coarse) must visually hide #drawKeyboardBar when #drawCanvas is not :focus-visible');
+  assert.ok(!/display:\s*none/.test(kbdVisuallyHidden[0]), '#drawKeyboardBar must stay accessible to screen readers (not display: none)');
+  assert.ok(/clip:\s*rect\(0,\s*0,\s*0,\s*0\)/.test(kbdVisuallyHidden[0]), '#drawKeyboardBar must use sr-only clipping');
+  assert.ok(/#drawPanPad\s*\{\s*display:\s*none;\s*\}/.test(coarseBlock), '@media (pointer: coarse) must hide #drawPanPad by default');
+  assert.ok(/\.draw-main:has\(#drawCanvas:focus-visible\)\s*#drawPanPad:not\(\[hidden\]\)/.test(coarseBlock), '@media (pointer: coarse) must restore #drawPanPad on #drawCanvas:focus-visible');
+
+  // 3. Compact reset-zoom chip markup and >= 44px touch target
+  assert.ok(INDEX_HTML.includes('id="drawZoomResetChip"'), '#drawScreen must include #drawZoomResetChip inside .draw-canvas-hud');
+  const chipRule = styleBlock.match(/\.draw-zoom-reset-chip\s*\{[^}]*\}/);
+  assert.ok(chipRule, '.draw-zoom-reset-chip CSS rule must exist');
+  assert.ok(/min-height:\s*var\(--touch-min\)/.test(chipRule[0]), '.draw-zoom-reset-chip must enforce min-height: var(--touch-min)');
+  assert.ok(/min-width:\s*var\(--touch-min\)/.test(chipRule[0]), '.draw-zoom-reset-chip must enforce min-width: var(--touch-min)');
+
+  // 4. Behavioral check: updateZoomPillUI hides #drawPanPad on coarse pointer without keyboard focus, shows it on fine pointer or keyboard focus, and preserves focus on reset
+  const updateZoomMatch = INDEX_HTML.match(/function updateZoomPillUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateZoomMatch, 'updateZoomPillUI must exist');
+
+  function makeBtn() {
+    const attrs = new Map();
+    return {
+      textContent: '',
+      disabled: false,
+      hidden: true,
+      focuses: 0,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || null; },
+      focus() { this.focuses += 1; }
+    };
+  }
+  const zoomInBtn = makeBtn();
+  const zoomOutBtn = makeBtn();
+  const resetZoomBtn = makeBtn();
+  const drawZoomResetChip = makeBtn();
+  const drawZoomResetLabel = { textContent: '' };
+  const drawPanModeBtn = makeBtn();
+  const panBtns = [makeBtn(), makeBtn(), makeBtn(), makeBtn()];
+  let coarseMatches = true;
+  let canvasFocusVisible = false;
+  let panFocusWithin = false;
+  let activeEl = null;
+
+  const drawPanPad = {
+    hidden: true,
+    contains(el) { return panBtns.includes(el); },
+    matches(sel) { return sel === ':focus-within' ? panFocusWithin : false; }
+  };
+  const drawCanvas = {
+    dataset: {},
+    matches(sel) { return sel === ':focus-visible' ? canvasFocusVisible : false; }
+  };
+
+  const zoomSandbox = {
+    drawZoom: 1.5,
+    drawPanX: 0,
+    drawPanY: 0,
+    DRAW_MIN_ZOOM: 1,
+    DRAW_MAX_ZOOM: 3,
+    drawInteractionMode: 'pan',
+    resetZoomBtn,
+    drawZoomResetChip,
+    drawZoomResetLabel,
+    zoomOutBtn,
+    zoomInBtn,
+    drawPanModeBtn,
+    drawPanPad,
+    panUpBtn: panBtns[0],
+    panDownBtn: panBtns[1],
+    panLeftBtn: panBtns[2],
+    panRightBtn: panBtns[3],
+    drawCanvas,
+    screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+    window: { matchMedia: (q) => ({ matches: q === '(pointer: coarse)' ? coarseMatches : false }) },
+    document: { get activeElement() { return activeEl; } }
+  };
+  vm.createContext(zoomSandbox);
+  vm.runInContext(`${updateZoomMatch[0]}\nthis.updateZoomPillUI = updateZoomPillUI;`, zoomSandbox);
+
+  // Coarse pointer at 1.5x without keyboard focus -> pan pad hidden, reset chip visible
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawPanPad.hidden, true, 'Coarse pointer at 1.5x without keyboard focus must keep #drawPanPad hidden');
+  assert.equal(panBtns[0].disabled, true, 'Pan buttons must be disabled when #drawPanPad is hidden');
+  assert.equal(drawZoomResetChip.hidden, false, '#drawZoomResetChip must be visible at 1.5x');
+  assert.equal(drawZoomResetLabel.textContent, '1,5×');
+  assert.ok(drawZoomResetChip.getAttribute('aria-label').includes('1,5×'), '#drawZoomResetChip aria-label must include visible zoom label');
+
+  // Coarse pointer with keyboard focus on #drawCanvas -> pan pad shown
+  canvasFocusVisible = true;
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawPanPad.hidden, false, 'Coarse pointer with #drawCanvas:focus-visible must show #drawPanPad when zoomed');
+  assert.equal(panBtns[0].disabled, false);
+
+  // Resetting zoom while focus is inside #drawPanPad transfers focus to zoomInBtn
+  canvasFocusVisible = false;
+  panFocusWithin = true;
+  activeEl = panBtns[0];
+  zoomSandbox.drawZoom = 1.0;
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawPanPad.hidden, true);
+  assert.equal(zoomInBtn.focuses, 1, 'Focus inside #drawPanPad must move to zoomInBtn on zoom reset');
+
+  // Desktop fine pointer at 1.5x -> pan pad visible without keyboard focus
+  coarseMatches = false;
+  panFocusWithin = false;
+  activeEl = null;
+  zoomSandbox.drawZoom = 1.5;
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawPanPad.hidden, false, 'Desktop fine pointer must show #drawPanPad when zoomed');
+
+  // 5. Behavioral check: showBannerError triggers resizeDrawCanvas and renderDrawCanvas when #drawError toggles on active #drawScreen
+  const bannerMatch = INDEX_HTML.match(/function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(bannerMatch, 'showBannerError must exist');
+  let resizeCalls = 0;
+  let renderCalls = 0;
+  const drawErrEl = { id: 'drawError', textContent: '', style: { display: 'none' } };
+  const bannerSandbox = {
+    drawError: drawErrEl,
+    screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+    clearBannerFieldError() {},
+    announceStatus() {},
+    attachDescribedBy() {},
+    bannerErrorFields: new WeakMap(),
+    resizeDrawCanvas() { resizeCalls += 1; },
+    renderDrawCanvas() { renderCalls += 1; }
+  };
+  vm.createContext(bannerSandbox);
+  vm.runInContext(`${bannerMatch[0]}\nthis.showBannerError = showBannerError;`, bannerSandbox);
+  bannerSandbox.showBannerError(drawErrEl, 'Trať je příliš krátká.');
+  assert.equal(resizeCalls, 1, 'Showing #drawError must call resizeDrawCanvas()');
+  assert.equal(renderCalls, 1, 'Showing #drawError must call renderDrawCanvas()');
+  bannerSandbox.showBannerError(drawErrEl, '');
+  assert.equal(resizeCalls, 2, 'Hiding #drawError must call resizeDrawCanvas()');
+  assert.equal(renderCalls, 2, 'Hiding #drawError must call renderDrawCanvas()');
 });
 
