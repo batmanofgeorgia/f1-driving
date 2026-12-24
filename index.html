@@ -965,6 +965,7 @@
     </svg>
     <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
     <div id="raceQuickMenu" class="race-quick-menu">
+      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
@@ -972,7 +973,6 @@
         <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
       </div>
-      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
     </div>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
   </section>
@@ -3158,16 +3158,27 @@
       }
       function closeRaceMenu(restoreFocus = false) {
         if (!raceMenuOpen && raceMenuPopover && raceMenuPopover.hidden) return;
+        const shouldRestoreFocus = Boolean(
+          restoreFocus &&
+          screens.race &&
+          screens.race.classList.contains('active') &&
+          raceMenuBtn &&
+          isElementFocusable(raceMenuBtn)
+        );
         raceMenuOpen = false;
         if (raceMenuPopover) raceMenuPopover.hidden = true;
         if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'false');
         resetHudExitConfirm();
-        if (restoreFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) raceMenuBtn.focus();
+        if (shouldRestoreFocus) raceMenuBtn.focus();
       }
-      function openRaceMenu() {
+      function openRaceMenu(focusFirst = false) {
         raceMenuOpen = true;
         if (raceMenuPopover) raceMenuPopover.hidden = false;
         if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'true');
+        if (focusFirst && raceMenuPopover) {
+          const firstBtn = Array.from(raceMenuPopover.querySelectorAll('button')).find((btn) => isElementFocusable(btn));
+          if (firstBtn) firstBtn.focus();
+        }
       }
       if (raceQuickMenu) {
         raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
@@ -3176,7 +3187,7 @@
         raceMenuBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           if (raceMenuOpen) closeRaceMenu(false);
-          else openRaceMenu();
+          else openRaceMenu(e.detail === 0);
           if (e.detail > 0) raceMenuBtn.blur();
         });
       }
@@ -3201,18 +3212,18 @@
         ensureAudio();
         applyAutoGasPref(true);
       });
-      handLayoutBtn.addEventListener('click', () => {
+      handLayoutBtn.addEventListener('click', (e) => {
         handLayout = handLayout === 'right' ? 'left' : 'right';
         ensureAudio();
         applyHandLayoutPref(true, true);
-        handLayoutBtn.blur();
+        if (e.detail > 0) handLayoutBtn.blur();
       });
       if (hapticsToggleBtn) {
-        hapticsToggleBtn.addEventListener('click', () => {
+        hapticsToggleBtn.addEventListener('click', (e) => {
           Haptics.cycleMode();
           if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
           announceStatus(`Vibrace: ${Haptics.getLabel()}`, 'polite', { repeat: true });
-          hapticsToggleBtn.blur();
+          if (e.detail > 0) hapticsToggleBtn.blur();
         });
       }
 
