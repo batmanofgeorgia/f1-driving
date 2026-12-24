@@ -283,6 +283,8 @@
     #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
     #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+    #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
@@ -1319,6 +1321,7 @@
       const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
+      const camCenterOut = { x: 0, y: 0 };
       let offTrackVignetteCache = null, offTrackVignetteAlpha = 0;
       const LAP_TOAST_DURATION_MS = 1800;
       const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
@@ -5876,9 +5879,10 @@
         while (leaderboardRowPool.length < count) {
           const row = mkEl('li', 'lb-row');
           const dot = mkColorDot('lb-dot', '');
-          const label = mkEl('span', '', '');
-          row.append(dot, label);
-          leaderboardRowPool.push({ row, dot, label, text: '', color: '', isMe: false });
+          const nameEl = mkEl('span', 'lb-name', '');
+          const statusEl = mkEl('span', 'lb-status', '');
+          row.append(dot, nameEl, statusEl);
+          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
         }
 
         if (count > leaderboardActiveCount) {
@@ -5896,12 +5900,16 @@
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
           const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
-          const lbText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''} · ${status}`;
+          const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
           const color = car.color || '#fff';
           const isMe = car.id === myId;
-          if (entry.text !== lbText) {
-            entry.label.textContent = lbText;
-            entry.text = lbText;
+          if (entry.nameText !== nameText) {
+            entry.nameEl.textContent = nameText;
+            entry.nameText = nameText;
+          }
+          if (entry.statusText !== status) {
+            entry.statusEl.textContent = status;
+            entry.statusText = status;
           }
           if (entry.color !== color) {
             entry.dot.style.backgroundColor = color;
@@ -6714,6 +6722,29 @@
         return Math.max(0, Math.min(desired, ch / 2 - 120));
       }
 
+      function clampCameraCenter(camX, camY, cw, ch, zoom, anchorY, worldW, worldH, out) {
+        const res = out || { x: 0, y: 0 };
+        if (!(zoom > 0) || !Number.isFinite(zoom)) {
+          res.x = camX;
+          res.y = camY;
+          return res;
+        }
+        const halfW = (cw / 2) / zoom;
+        if (cw / zoom >= worldW) {
+          res.x = worldW / 2;
+        } else {
+          res.x = Math.max(halfW, Math.min(worldW - halfW, camX));
+        }
+        const topSpan = anchorY / zoom;
+        const bottomSpan = (ch - anchorY) / zoom;
+        if (ch / zoom >= worldH) {
+          res.y = worldH / 2;
+        } else {
+          res.y = Math.max(topSpan, Math.min(worldH - bottomSpan, camY));
+        }
+        return res;
+      }
+
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
         const isPortrait = ch > cw;
         const isCompactLandscape = !isPortrait && ch <= 500;
@@ -6854,8 +6885,12 @@
             }
           }
 
-          const camCenterX = focusCar ? focusCar.x : 0;
-          const camCenterY = focusCar ? focusCar.y : 0;
+          let camCenterX = 0, camCenterY = 0;
+          if (focusCar) {
+            clampCameraCenter(focusCar.x, focusCar.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);
+            camCenterX = camCenterOut.x;
+            camCenterY = camCenterOut.y;
+          }
 
           if (prefersReducedMotion) {
             camTrauma = 0;

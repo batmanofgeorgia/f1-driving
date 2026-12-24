@@ -4789,8 +4789,9 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     ${extractFn('computeCameraViewSpan')}
     ${extractFn('computeCameraZoom')}
     ${extractFn('computePortraitBiasPx')}
+    ${extractFn('clampCameraCenter')}
     ${extractFn('computeClampedOffTrackArrow')}
-    return { computeCameraViewSpan, computeCameraZoom, computePortraitBiasPx, computeClampedOffTrackArrow };
+    return { computeCameraViewSpan, computeCameraZoom, computePortraitBiasPx, clampCameraCenter, computeClampedOffTrackArrow };
   `)();
 
   const MAX_SPEED = 376;
@@ -4907,9 +4908,57 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     }
   }
 
-  // 6. renderLoop integration checks: locked car center without look-ahead sway, offset culling, fogHalfSq on focusCar, own-car top-layer highlight
-  assert.ok(INDEX_HTML.includes('const camCenterX = focusCar ? focusCar.x : 0;'), 'Camera X must stay locked directly to focusCar.x');
-  assert.ok(INDEX_HTML.includes('const camCenterY = focusCar ? focusCar.y : 0;'), 'Camera Y must stay locked directly to focusCar.y');
+  // 5c. clampCameraCenter clamps camera center to world bounds and centers axis when viewport exceeds world span
+  const camOut = { x: 0, y: 0 };
+  for (const [cw, ch, worldW, worldH] of [
+    [360, 640, 1600, 900],
+    [390, 844, 1600, 900],
+    [667, 375, 1600, 900],
+    [1280, 720, 1600, 900],
+    [360, 640, 2400, 1800],
+    [390, 844, 3200, 2200],
+    [667, 375, 2400, 1350],
+  ]) {
+    const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false);
+    const zoom = helpers.computeCameraZoom(cw, ch, span);
+    const anchorY = ch / 2 - helpers.computePortraitBiasPx(cw, ch);
+    const halfW = (cw / 2) / zoom;
+    const topSpan = anchorY / zoom;
+    const bottomSpan = (ch - anchorY) / zoom;
+
+    // Test corners, beyond-bounds, and interior points
+    for (const [rawX, rawY] of [[-500, -500], [0, 0], [worldW / 2, worldH / 2], [worldW, worldH], [worldW + 500, worldH + 500]]) {
+      const res = helpers.clampCameraCenter(rawX, rawY, cw, ch, zoom, anchorY, worldW, worldH, camOut);
+      assert.equal(res, camOut, 'clampCameraCenter must reuse output object (allocation-free)');
+      if (cw / zoom >= worldW) {
+        assert.ok(Math.abs(res.x - worldW / 2) < 1e-9, `Expected X centered at ${worldW / 2} for ${cw}x${ch} on ${worldW}x${worldH}, got ${res.x}`);
+      } else {
+        assert.ok(res.x >= halfW - 1e-9 && res.x <= worldW - halfW + 1e-9, `Clamped X=${res.x} out of [${halfW}, ${worldW - halfW}] at ${cw}x${ch} on ${worldW}x${worldH}`);
+        assert.ok(res.x - halfW >= -1e-9 && res.x + halfW <= worldW + 1e-9, `Visible X range exceeds [0, ${worldW}] at ${cw}x${ch}`);
+      }
+      if (ch / zoom >= worldH) {
+        assert.ok(Math.abs(res.y - worldH / 2) < 1e-9, `Expected Y centered at ${worldH / 2} for ${cw}x${ch} on ${worldW}x${worldH}, got ${res.y}`);
+      } else {
+        assert.ok(res.y >= topSpan - 1e-9 && res.y <= worldH - bottomSpan + 1e-9, `Clamped Y=${res.y} out of [${topSpan}, ${worldH - bottomSpan}] at ${cw}x${ch} on ${worldW}x${worldH}`);
+        assert.ok(res.y - topSpan >= -1e-9 && res.y + bottomSpan <= worldH + 1e-9, `Visible Y range exceeds [0, ${worldH}] at ${cw}x${ch}`);
+      }
+    }
+
+    // Center point inside a larger world stays unchanged
+    if (cw / zoom < worldW && ch / zoom < worldH) {
+      const midX = worldW / 2;
+      const midY = Math.max(topSpan, Math.min(worldH - bottomSpan, worldH / 2));
+      const mid = helpers.clampCameraCenter(midX, midY, cw, ch, zoom, anchorY, worldW, worldH, camOut);
+      assert.ok(Math.abs(mid.x - midX) < 1e-9 && Math.abs(mid.y - midY) < 1e-9, `Interior point should not shift at ${cw}x${ch} on ${worldW}x${worldH}`);
+    }
+  }
+  // Guard non-positive zoom
+  const badZoomRes = helpers.clampCameraCenter(123, 456, 390, 844, 0, 350, 1600, 900, camOut);
+  assert.equal(badZoomRes.x, 123);
+  assert.equal(badZoomRes.y, 456);
+
+  // 6. renderLoop integration checks: world-clamped car center without look-ahead sway, offset culling, fogHalfSq on focusCar, own-car top-layer highlight
+  assert.ok(INDEX_HTML.includes('clampCameraCenter(focusCar.x, focusCar.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);'), 'renderLoop must clamp focusCar camera center to world bounds');
   assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Dynamic look-ahead camera sway must be removed');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
@@ -8079,24 +8128,27 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
     exploded: false
   }));
 
-  // 1. Initial 8-car render allocates exactly 24 elements (8 * 3)
+  // 1. Initial 8-car render allocates exactly 32 elements (8 * 4: li + dot + lb-name + lb-status)
   sandbox.serverState = { cars: makeCars(8) };
   sandbox.updateLeaderboard();
-  assert.equal(stats.createdElements, 24, 'Initial 8-car build must allocate exactly 24 elements');
+  assert.equal(stats.createdElements, 32, 'Initial 8-car build must allocate exactly 32 elements');
   assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
   assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
   assert.equal(lbListInitial.childNodes.length, 8);
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
   assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
   assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
-  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty) · K1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].className, 'lb-name');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty)');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].className, 'lb-status');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K1');
 
   // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
   const snapBefore = { ...stats };
   for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
   assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
 
-  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place (nameText only, statusText unchanged) and clears old fontWeight
   const swapped = makeCars(8);
   swapped[0].rank = 2; // Driver1 (myId) drops to P2
   swapped[1].rank = 1; // Driver2 rises to P1
@@ -8107,13 +8159,30 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
   assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
   assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
-  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap must update text on only 2 rows');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap with same status must update nameEl on only 2 rows');
   assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
   assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
   assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
-  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2 · K1');
-  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty) · K1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K1');
+  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty)');
+  assert.equal(lbListInitial.childNodes[1].childNodes[2].textContent, 'K1');
+
+  // 3b. Status-only transitions (K2, DOJEL, VYŘAZEN, VYBOUCHL) update only statusEl without rewriting nameEl
+  const statusChanged = swapped.map(c => ({ ...c }));
+  statusChanged[1].lap = 2;
+  statusChanged[2].finished = true;
+  statusChanged[3].eliminated = true;
+  statusChanged[4].exploded = true;
+  sandbox.serverState = { cars: statusChanged };
+  const beforeStatus = { ...stats };
+  sandbox.updateLeaderboard();
+  assert.equal(stats.textWrites - beforeStatus.textWrites, 4, 'Status-only change on 4 cars must write only their 4 statusEl nodes');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K2');
+  assert.equal(lbListInitial.childNodes[2].childNodes[2].textContent, 'DOJEL');
+  assert.equal(lbListInitial.childNodes[3].childNodes[2].textContent, 'VYŘAZEN');
+  assert.equal(lbListInitial.childNodes[4].childNodes[2].textContent, 'VYBOUCHL');
 
   // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
   sandbox.serverState = { cars: makeCars(5) };
@@ -8135,7 +8204,8 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.createdElements, allocBeforeReconnect);
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
   assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
-  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty) · K1');
+  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty)');
+  assert.equal(lbListInitial.childNodes[2].childNodes[2].textContent, 'K1');
 
   // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
   sandbox.resetLeaderboard();
