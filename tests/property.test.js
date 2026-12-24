@@ -8,11 +8,142 @@ const crypto = require('node:crypto');
 const os = require('node:os');
 const zlib = require('node:zlib');
 const http = require('node:http');
+const vm = require('node:vm');
 const { WebSocket } = require('ws');
+
+// Wrap vm.runInNewContext in this test file so modularized client functions that read
+// host.getX() / boot.getX() / raceRenderer.fn() / trackBaker.fn() seamlessly bind to each
+// test's existing sandbox variables and mock functions.
+const _origRunInNewContext = vm.runInNewContext.bind(vm);
+vm.runInNewContext = function runInNewContextWithModuleBridges(code, sandbox, options) {
+  if (sandbox && typeof sandbox === 'object') {
+    const sb = sandbox;
+    if (!('sessionApi' in sb)) sb.sessionApi = null;
+    if (!('window' in sb)) sb.window = sb;
+    if (!('startLobbyStatusLoop' in sb)) sb.startLobbyStatusLoop = () => {};
+    if (!('stopLobbyStatusLoop' in sb)) sb.stopLobbyStatusLoop = () => {};
+    if (!('boot' in sb)) {
+      sb.boot = {
+        getAppConfig: () => sb.appConfig,
+        getAuthToken: () => sb.authToken,
+        getAuthUser: () => sb.authUser,
+        getMyCarModel: () => sb.myCarModel,
+        setMyCarModel: (v) => { sb.myCarModel = v; },
+        getSoundPreset: () => sb.soundPreset,
+        setSoundPreset: (v) => { sb.soundPreset = v; },
+        getSessionToken: () => sb.sessionToken,
+        saveSessionToken: (v) => (typeof sb.saveSessionToken === 'function' ? sb.saveSessionToken(v) : (sb.sessionToken = v)),
+        clearSessionToken: () => (typeof sb.clearSessionToken === 'function' ? sb.clearSessionToken() : (sb.sessionToken = null)),
+        getPrefersReducedMotion: () => Boolean(sb.prefersReducedMotion),
+        apiFetch: (...a) => sb.apiFetch(...a),
+        writeLocalPrefs: (...a) => (typeof sb.writeLocalPrefs === 'function' ? sb.writeLocalPrefs(...a) : undefined),
+        saveProfilePrefs: (...a) => (typeof sb.saveProfilePrefs === 'function' ? sb.saveProfilePrefs(...a) : undefined),
+        updateAuthUI: (...a) => (typeof sb.updateAuthUI === 'function' ? sb.updateAuthUI(...a) : undefined),
+        loadLobbyStatus: (...a) => (typeof sb.loadLobbyStatus === 'function' ? sb.loadLobbyStatus(...a) : undefined),
+        startLobbyStatusLoop: (...a) => (typeof sb.startLobbyStatusLoop === 'function' ? sb.startLobbyStatusLoop(...a) : undefined),
+        stopLobbyStatusLoop: (...a) => (typeof sb.stopLobbyStatusLoop === 'function' ? sb.stopLobbyStatusLoop(...a) : undefined)
+      };
+    }
+    if (!('trackBaker' in sb)) {
+      const tbProxy = new Proxy({}, {
+        get(_t, prop) {
+          if (prop === 'getBakedWorldCanvas') return () => sb.bakedWorldCanvas;
+          if (typeof sb[prop] === 'function') return (...a) => sb[prop](...a);
+          return () => {};
+        }
+      });
+      sb.trackBaker = tbProxy;
+    }
+    if (!('raceRenderer' in sb)) {
+      const rrProxy = new Proxy({}, {
+        get(_t, prop) {
+          if (typeof sb[prop] === 'function') return (...a) => sb[prop](...a);
+          return () => {};
+        }
+      });
+      sb.raceRenderer = rrProxy;
+    }
+    if (!('host' in sb)) {
+      sb.host = {
+        getMyId: () => sb.myId,
+        getIsHost: () => Boolean(sb.isHost),
+        getWs: () => sb.ws,
+        getServerState: () => sb.serverState,
+        getRaceMeta: () => sb.raceMeta,
+        getLobbyState: () => sb.lobbyState,
+        getTrackData: () => sb.trackData,
+        getRenderCars: () => sb.renderCars,
+        getKnownCars: () => sb.knownCars,
+        getGoBannerUntil: () => sb.goBannerUntil,
+        getShowFpsDebug: () => Boolean(sb.showFpsDebug),
+        getWasdShortcutsEnabled: () => sb.wasdShortcutsEnabled,
+        getControlMode: () => (typeof sb.controlMode === 'string' ? sb.controlMode : (sb.autoGasEnabled ? 'auto_gas' : 'manual')),
+        getAutoGasEnabled: () => sb.autoGasEnabled,
+        getHandLayout: () => sb.handLayout,
+        getCamTrauma: () => sb.camTrauma,
+        setCamTrauma: (v) => { sb.camTrauma = v; },
+        getCamShakePhase: () => sb.camShakePhase,
+        setCamShakePhase: (v) => { sb.camShakePhase = v; },
+        getPrefersReducedMotion: () => Boolean(sb.prefersReducedMotion),
+        getTrackBaker: () => sb.trackBaker,
+        getWorldW: () => sb.WORLD_W,
+        getWorldH: () => sb.WORLD_H,
+        getCachedWheelSize: () => sb.cachedWheelSize || 140,
+        setCachedWheelSize: (v) => { sb.cachedWheelSize = v; },
+        isInRaceScreen: () => Boolean(sb.screens && sb.screens.race && sb.screens.race.classList.contains('active')),
+        screens: sb.screens
+      };
+    }
+  }
+  return _origRunInNewContext(code, sandbox, options);
+};
 
 const srv = require('../server.js');
 const ROOT = path.resolve(__dirname, '..');
-const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const INDEX_HTML_RAW = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const CLIENT_TEMPLATE_HTML = fs.readFileSync(path.join(ROOT, 'client', 'index.template.html'), 'utf8');
+function mergeCssBlocks(files) {
+  const raw = files.map((f) => fs.readFileSync(path.join(ROOT, 'client', 'styles', f), 'utf8')).join('\n');
+  // Merge split :root, landscape @media, and forced-colors @media blocks so existing regex checks see the combined declarations
+  const extractAndMerge = (text, headerRe, headerLiteral) => {
+    const bodies = [];
+    let out = '';
+    let i = 0;
+    while (i < text.length) {
+      headerRe.lastIndex = i;
+      const m = headerRe.exec(text);
+      if (!m) { out += text.slice(i); break; }
+      out += text.slice(i, m.index);
+      let depth = 1;
+      let j = m.index + m[0].length;
+      while (j < text.length && depth > 0) {
+        if (text[j] === '{') depth++;
+        else if (text[j] === '}') depth--;
+        j++;
+      }
+      bodies.push(text.slice(m.index + m[0].length, j - 1));
+      i = j;
+    }
+    if (bodies.length === 0) return text;
+    return `${out}\n${headerLiteral} {\n${bodies.join('\n')}\n}\n`;
+  };
+  let merged = raw;
+  merged = extractAndMerge(merged, /^:root\s*\{/gm, ':root');
+  merged = extractAndMerge(merged, /^@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{/gm, '@media (orientation: landscape) and (max-height: 500px)');
+  merged = extractAndMerge(merged, /^@media\s*\(forced-colors:\s*active\)\s*\{/gm, '@media (forced-colors: active)');
+  return merged.replace(/^(?=.)/gm, '    ');
+}
+const CLIENT_STYLE_SRC = mergeCssBlocks(['critical.css', 'join.css', 'app.css']);
+const CLIENT_JS_SRC = ['bootstrap.js', 'session.js', 'qr.js', 'draw-editor.js', 'track-baker.js', 'race-renderer.js']
+  .map((f) => {
+    const src = fs.readFileSync(path.join(ROOT, 'client', 'js', f), 'utf8');
+    const pad = (f === 'bootstrap.js' || f === 'qr.js') ? '      ' : '    ';
+    return src.replace(/^(?=.)/gm, pad);
+  })
+  .join('\n');
+const INDEX_HTML = CLIENT_TEMPLATE_HTML
+  .replace(/<style>[\s\S]*?<\/style>/i, () => `<style>\n${CLIENT_STYLE_SRC}\n</style>`)
+  .replace(/<script type="module" src="__BOOTSTRAP_JS__"><\/script>/i, () => `<script>\n${CLIENT_JS_SRC}\n</script>`);
 
 // Deterministic PRNG (mulberry32) so every randomized property test is 100% reproducible
 function makeRng(seed = 0xF1D21710) {
@@ -98,7 +229,7 @@ test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-cache, 
       }
       const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
         : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
-      assert.equal(decoded, INDEX_HTML);
+      assert.equal(decoded, INDEX_HTML_RAW);
     }
 
     assert.equal(etagsByEncoding.size, 3);
@@ -1884,6 +2015,7 @@ test('PROP-21 [perf]: Pre-baked tileable fog layers avoid per-frame createRadial
     WORLD_W: 1600,
     WORLD_H: 900,
     TAU: Math.PI * 2,
+    host: { getPrefersReducedMotion: () => false },
     fogClouds,
     rainDrops,
     document: {
@@ -2207,7 +2339,7 @@ test('PROP-21: Lazy screen- and biome-scoped asset loading removes eager preload
   assert.ok(preloadMatch, 'preloadImageAsset must exist');
   assert.ok(preloadMatch[0].includes('ASSET_LOAD_STATE.has(url)'), 'preloadImageAsset must deduplicate by URL');
   assert.ok(preloadMatch[0].includes('ASSET_LOAD_STATE.delete(url)'), 'preloadImageAsset must clear in-flight state on error');
-  assert.ok(preloadMatch[0].includes('carSpriteCache.clear()'), 'preloadImageAsset must preserve carSpriteCache.clear()');
+  assert.ok(preloadMatch[0].includes('carSpriteCache.clear()') || preloadMatch[0].includes('clearCarSpriteCache()'), 'preloadImageAsset must preserve carSpriteCache.clear()');
 
   // 5. scheduleTrackRebake filters by active biome and trackData
   const rebakeMatch = INDEX_HTML.match(/function scheduleTrackRebake\([^)]*\)\s*\{[\s\S]*?\n      \}/);
@@ -2358,10 +2490,10 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
   };
 
   try {
-    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
-    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
-    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
-    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP
+    // Zero inline scripts in index.html; only the critical inline <style> block uses a SHA-256 hash.
+    assert.equal(INDEX_HTML_RAW.match(/<script(?![^>]*\bsrc=)[^>]*>/i), null, 'index.html must not contain inline <script> blocks');
+    const styleContent = INDEX_HTML_RAW.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
     const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
 
     const htmlEtags = {};
@@ -2385,10 +2517,10 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
       assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
       assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
-      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
-      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
+      assert.ok(csp.includes("script-src 'self'"), 'CSP script-src must be strict self');
+      assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of critical inline style');
       const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
-      assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
+      assert.equal(scriptDirective, "script-src 'self'", 'script-src must be strictly self with no inline scripts or unsafe-inline');
 
       // 304 Not Modified revalidation for exact tag, list, weak prefix, and wildcard
       const matchingHeaders = [
@@ -2430,7 +2562,7 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
     });
     assert.equal(rWrongEnc.status, 200);
     assert.equal(rWrongEnc.headers.etag, htmlEtags.br);
-    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML);
+    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML_RAW);
 
     // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled and invalidates ETag
     const rSbHtml = await httpGet(`${sbBaseUrl}/`);
@@ -2726,7 +2858,7 @@ test('PROP-23 [a11y]: Visible track name label and graphic text alternatives for
   // 4. Clearing trackData on map size switch with !msg.hasTrack refreshes #lobbyTrackCanvas preview
   assert.match(
     INDEX_HTML,
-    /if \(!msg\.hasTrack\)\s*\{[^}]*trackData = null;[^}]*drawTrackPreview\(lobbyTrackCanvas, null\);/,
+    /if \(!msg\.hasTrack\)\s*\{[\s\S]*?trackData = null;[\s\S]*?(?:drawTrackPreview\(lobbyTrackCanvas, null\)|requestTrackPreview\(null\));/,
     'Clearing trackData when !msg.hasTrack must call drawTrackPreview(lobbyTrackCanvas, null)'
   );
 
@@ -3525,10 +3657,14 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   // 7. prefers-reduced-motion CSS & JS guards
   assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(styleBlock), 'CSS must include @media (prefers-reduced-motion: reduce)');
   assert.ok(INDEX_HTML.includes("window.matchMedia('(prefers-reduced-motion: reduce)')"), 'JS must read prefers-reduced-motion media query');
-  assert.ok(INDEX_HTML.includes('!prefersReducedMotion && (weather === \'rain\' || weather === \'foggy\')'), 'Rain light must stay steady under reduced motion');
-  assert.ok(/function spawnExplosionBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnExplosionBurst must skip under reduced motion');
-  assert.ok(/function spawnSparkBurst[\s\S]*?if \(prefersReducedMotion\) return;/.test(INDEX_HTML), 'spawnSparkBurst must skip under reduced motion');
-  assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \(prefersReducedMotion\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
+  assert.ok(
+    INDEX_HTML.includes('!prefersReducedMotion && (weather === \'rain\' || weather === \'foggy\')') ||
+    INDEX_HTML.includes('!host.getPrefersReducedMotion() && (weather === \'rain\' || weather === \'foggy\')'),
+    'Rain light must stay steady under reduced motion'
+  );
+  assert.ok(/function spawnExplosionBurst[\s\S]*?if \((?:prefersReducedMotion|host\.getPrefersReducedMotion\(\))\) return;/.test(INDEX_HTML), 'spawnExplosionBurst must skip under reduced motion');
+  assert.ok(/function spawnSparkBurst[\s\S]*?if \((?:prefersReducedMotion|host\.getPrefersReducedMotion\(\))\) return;/.test(INDEX_HTML), 'spawnSparkBurst must skip under reduced motion');
+  assert.ok(/function updateAndRenderTireParticles[\s\S]*?if \((?:prefersReducedMotion|host\.getPrefersReducedMotion\(\))\)/.test(INDEX_HTML), 'updateAndRenderTireParticles must skip under reduced motion');
 });
 
 // PROP-25 (a11y): Synced WASD shortcut toggle (SC 2.1.4) and high-contrast visible start lights (SC 1.4.1 / SC 1.4.11)
@@ -3548,7 +3684,7 @@ test('PROP-25 [a11y]: Synced WASD shortcut toggle, Arrow/Space preservation, and
     'localStorage writes for WASD preference must be wrapped in try/catch'
   );
   assert.ok(
-    /if \(!wasdShortcutsEnabled\) clearDrivingInputs\(\);/.test(INDEX_HTML),
+    /if \(!wasdShortcutsEnabled(?:\s*&&\s*raceRenderer)?\)\s*(?:raceRenderer\.)?clearDrivingInputs\(\);/.test(INDEX_HTML),
     'Disabling WASD shortcuts must call clearDrivingInputs()'
   );
   assert.equal(
@@ -3928,13 +4064,14 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   );
   assert.match(
     INDEX_HTML,
-    /if\s*\(!msg\.hasTrack\)\s*\{[^}]*bakedWorldDirty\s*=\s*false/,
+    /if\s*\(!msg\.hasTrack\)\s*\{[^}]*(?:bakedWorldDirty\s*=\s*false|resetBakedWorld\(\))/,
     'Track clear in lobby handler must reset bakedWorldDirty = false'
   );
   const raceMetaMatch = INDEX_HTML.match(/else if \(msg\.type === 'raceMeta'\) \{([\s\S]*?)\n\s*\} else if \(msg\.type === 'lobby'\)/);
   assert.ok(raceMetaMatch, 'Could not locate raceMeta handler in index.html');
   assert.ok(
-    raceMetaMatch[1].includes('ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false)'),
+    raceMetaMatch[1].includes('ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false)') ||
+    raceMetaMatch[1].includes('requestTrackBake(trackData, raceMeta.weather, raceMeta.biome, false)'),
     'raceMeta handler must guard track baking via ensureTrackBaked(..., false)'
   );
   assert.ok(
@@ -3945,7 +4082,8 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   const stateMatch = INDEX_HTML.match(/else if \(msg\.type === 'state'\) \{([\s\S]*?)if \(\(msg\.phase === 'countdown' \|\| msg\.phase === 'race'\)/);
   assert.ok(stateMatch, 'Could not locate state handler bake section in index.html');
   assert.ok(
-    stateMatch[1].includes('ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition)'),
+    stateMatch[1].includes('ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition)') ||
+    stateMatch[1].includes('requestTrackBake(trackData, activeWeather, activeBiome, isPhaseTransition)'),
     'state handler must call ensureTrackBaked with isPhaseTransition as clearSkids'
   );
   assert.ok(
@@ -4282,7 +4420,7 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\([^;]*getBakedWorldCanvas\(\)[^;]*, 0, 0\);\s*\n\s*if \(host\.getTrackBaker\(\)\) host\.getTrackBaker\(\)\.renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -4973,6 +5111,15 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
     let raceMeta = { weather: 'sunny' };
     let lobbyState = { weather: 'sunny' };
     let minimapBase = null;
+    const host = {
+      getTrackData: () => trackData,
+      getRenderCars: () => renderCars,
+      getMyId: () => myId,
+      getRaceMeta: () => raceMeta,
+      getLobbyState: () => lobbyState,
+      getWorldW: () => WORLD_W,
+      getWorldH: () => WORLD_H
+    };
     ${fnMatch[0]}
     return {
       renderMinimap,
@@ -5560,7 +5707,11 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
   assert.ok(INDEX_HTML.includes("window.addEventListener('online', recoverConnectionIfNeeded)"), 'Client must recover connection on online');
   assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?recoverConnectionIfNeeded\(\)/, 'Client must recover connection on visibilitychange');
   assert.ok(INDEX_HTML.includes("msg.code === 'session_expired'"), 'Client must handle session_expired error by resetting to joinScreen');
-  assert.ok(INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack'), 'Reconnect track payload must not kick user out of drawScreen');
+  assert.ok(
+    INDEX_HTML.includes('msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack') ||
+    INDEX_HTML.includes('msg.reconnected || (drawEditor && drawEditor.hasActiveDrawing())'),
+    'Reconnect track payload must not kick user out of drawScreen'
+  );
 });
 
 // PROP-27 (mobile): vmin-scaled touch controls, compact landscape HUD, translucent #gasPedal, and coarse-pointer hint hiding
@@ -6754,7 +6905,11 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
   assert.ok(INDEX_HTML.includes('ZÁVĚTŘÍ +7%'), 'Slipstream HUD badge must use Czech "ZÁVĚTŘÍ"');
   assert.ok(!INDEX_HTML.includes('3 biomy, slipstream, F1 okruhy'), 'English "slipstream" must not appear in lobby');
   assert.ok(INDEX_HTML.includes("p.id === myId ? ' (ty)' : ''"), 'Lobby player list must use "(ty)"');
-  assert.ok(INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''"), 'Race leaderboard must use "(ty)"');
+  assert.ok(
+    INDEX_HTML.includes("car.id === myId ? ' (ty)' : ''") ||
+    INDEX_HTML.includes("car.id === host.getMyId() ? ' (ty)' : ''"),
+    'Race leaderboard must use "(ty)"'
+  );
   assert.ok(!INDEX_HTML.includes('(vy)'), 'Formal "(vy)" must not appear');
   assert.ok(INDEX_HTML.includes("mkEl('span', 'host-badge', 'HOSTITEL')"), 'Host badge must use "HOSTITEL"');
   assert.ok(!INDEX_HTML.includes("mkEl('span', 'host-badge', 'HOST')"), 'English "HOST" badge must not appear');
@@ -6809,6 +6964,7 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
       trackPointsCache: new Map(),
       applySoundPresetCalls: 0,
       applySoundPreset() { sandbox.applySoundPresetCalls++; },
+      sessionApi: { applySoundPreset() { sandbox.applySoundPresetCalls++; } },
       fetch: async (url) => {
         if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled, supabaseUrl: '', supabaseAnonKey: '' }) };
         if (url === '/api/profile') return { ok: true, status: 200, json: async () => profileResp || {} };
@@ -8345,7 +8501,12 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
   assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
   assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
-  assert.ok(INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);'), 'Startup must sync client loops and auto-reconnect when sessionToken exists');
+  assert.ok(
+    INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);') ||
+    (INDEX_HTML.includes('if (!document.hidden && joinScreen.classList.contains(\'active\')) startLobbyStatusLoop();') &&
+     INDEX_HTML.includes('if (sessionToken) {\n        loadSessionModule().then((s) => s.openSocket(true))')),
+    'Startup must sync client loops and auto-reconnect when sessionToken exists'
+  );
 
   const extractFn = (name) => {
     const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
@@ -9432,7 +9593,8 @@ test('PROP-29 [mobile ux]: Lobby, draw editor, and race HUD strip desktop contro
   assert.match(INDEX_HTML, /id="tabBtnTracks"[^>]*\bhidden\b/);
   assert.match(INDEX_HTML, /id="tabTracks"[^>]*\bhidden\b/);
   assert.ok(
-    INDEX_HTML.includes("if (target === 'tracks' && !appConfig.authEnabled) target = 'race';"),
+    INDEX_HTML.includes("if (target === 'tracks' && !appConfig.authEnabled) target = 'race';") ||
+    INDEX_HTML.includes("if (target === 'tracks' && !boot.getAppConfig().authEnabled) target = 'race';"),
     'activateLobbyTab must redirect tracks tab to race when authEnabled is false'
   );
   assert.ok(
@@ -10196,4 +10358,138 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
     'window keyup listener must skip preventDefault for interactive controls while still clearing keysDown.up'
   );
 });
+
+// PROP-31 [perf]: Split static CSS/JS with immutable caching, Brotli-11 compression, lazy non-join modules, and strict CSP
+test('PROP-31 [perf]: Split static CSS/JS with immutable caching, Brotli-11 compression, lazy non-join modules, and strict CSP', async () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+
+  // 1. Regression guard: server.js must use Brotli quality 11 + BROTLI_MODE_TEXT and never regress to quality 6
+  assert.ok(
+    /BROTLI_PARAM_QUALITY\]:\s*11/.test(serverSrc) && /BROTLI_MODE_TEXT/.test(serverSrc),
+    'server.js must pre-compress text assets with Brotli quality 11 and BROTLI_MODE_TEXT'
+  );
+  assert.equal(
+    /BROTLI_PARAM_QUALITY\]:\s*6\b/.test(serverSrc),
+    false,
+    'server.js must not regress to Brotli quality 6'
+  );
+
+  // 2. HTML shell invariants: lightweight, zero inline scripts, fetchpriority="high" on /hero.webp, hashed join CSS & bootstrap JS
+  assert.ok(
+    Buffer.byteLength(INDEX_HTML_RAW, 'utf8') < 40000,
+    `Built index.html must stay lightweight (<40 KB raw), got ${Buffer.byteLength(INDEX_HTML_RAW, 'utf8')} B`
+  );
+  assert.equal(
+    INDEX_HTML_RAW.match(/<script(?![^>]*\bsrc=)[^>]*>/i),
+    null,
+    'index.html must not contain inline <script> blocks'
+  );
+  assert.match(
+    INDEX_HTML_RAW,
+    /<img[^>]*src="\/hero\.webp"[^>]*fetchpriority="high"|<img[^>]*fetchpriority="high"[^>]*src="\/hero\.webp"/i,
+    '/hero.webp LCP image must declare fetchpriority="high"'
+  );
+  const joinCssMatch = INDEX_HTML_RAW.match(/<link\s+rel="stylesheet"\s+href="(\/static\/join\.[0-9a-f]{10}\.css)"/i);
+  const bootstrapJsMatch = INDEX_HTML_RAW.match(/<script\s+type="module"\s+src="(\/static\/bootstrap\.[0-9a-f]{10}\.js)"><\/script>/i);
+  const assetMetaMatch = INDEX_HTML_RAW.match(/<meta\s+name="f1-assets"\s+content=(?:'([^']+)'|"([^"]+)")/i);
+  assert.ok(joinCssMatch, 'index.html must reference content-hashed /static/join.<hash>.css');
+  assert.ok(bootstrapJsMatch, 'index.html must reference content-hashed /static/bootstrap.<hash>.js');
+  assert.ok(assetMetaMatch, 'index.html must include <meta name="f1-assets"> manifest for lazy modules');
+
+  const rawManifest = (assetMetaMatch[1] || assetMetaMatch[2]).replace(/&quot;/g, '"');
+  const assetManifest = JSON.parse(rawManifest);
+  for (const key of ['appCss', 'session', 'qr', 'drawEditor', 'trackBaker', 'raceRenderer']) {
+    assert.match(assetManifest[key], /^\/static\/[a-z-]+\.[0-9a-f]{10}\.(css|js)$/, `f1-assets.${key} must be a content-hashed /static/ path`);
+  }
+
+  // 3. Initial join payload (index.html + join.css + bootstrap.js) must exclude non-join code
+  const joinCssRaw = fs.readFileSync(path.join(ROOT, 'public', joinCssMatch[1]), 'utf8');
+  const bootstrapJsRaw = fs.readFileSync(path.join(ROOT, 'public', bootstrapJsMatch[1]), 'utf8');
+  const initialCombined = `${INDEX_HTML_RAW}\n${joinCssRaw}\n${bootstrapJsRaw}`;
+  for (const forbidden of ['bakeRealistic3DTrack', 'renderDrawCanvas', 'renderLoop', 'buildQrSvg', 'PRESET_CIRCUITS', 'paintSkidMark']) {
+    assert.equal(
+      initialCombined.includes(forbidden),
+      false,
+      `Initial join payload must not include non-join symbol "${forbidden}"`
+    );
+  }
+
+  // 4. Live HTTP verification: / (no-cache, Brotli-11, strict CSP) and /static/* (immutable, Brotli-11, gzip-9, encoding-specific ETags & 304)
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  try {
+    const rootBr = await httpGet(`${baseUrl}/`, { 'Accept-Encoding': 'br' });
+    assert.equal(rootBr.status, 200);
+    assert.equal(rootBr.headers['content-encoding'], 'br');
+    assert.equal(rootBr.headers['cache-control'], 'no-cache');
+    assert.equal(rootBr.headers.vary, 'Accept-Encoding');
+    const rootBrotli6 = zlib.brotliCompressSync(Buffer.from(INDEX_HTML_RAW, 'utf8'), {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 }
+    });
+    assert.ok(
+      rootBr.body.length < rootBrotli6.length,
+      `Brotli-11 HTML (${rootBr.body.length} B) must be smaller than Brotli-6 (${rootBrotli6.length} B)`
+    );
+
+    const staticRoutes = [
+      joinCssMatch[1],
+      bootstrapJsMatch[1],
+      assetManifest.appCss,
+      assetManifest.session,
+      assetManifest.qr,
+      assetManifest.drawEditor,
+      assetManifest.trackBaker,
+      assetManifest.raceRenderer
+    ];
+
+    let initialWireBytes = rootBr.body.length;
+    for (const route of staticRoutes) {
+      const etags = new Set();
+      for (const [ae, expectedEnc] of [['', undefined], ['gzip', 'gzip'], ['br', 'br']]) {
+        const res = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+        assert.equal(res.status, 200, `${route} (${ae || 'identity'}) must return 200`);
+        assert.equal(res.headers['cache-control'], 'public, max-age=31536000, immutable', `${route} must set immutable Cache-Control`);
+        assert.equal(res.headers.vary, 'Accept-Encoding', `${route} must set Vary: Accept-Encoding`);
+        assert.equal(res.headers['content-encoding'], expectedEnc, `${route} encoding mismatch`);
+        assert.match(res.headers.etag, /^"[^"]+"$/, `${route} must set strong ETag`);
+        etags.add(res.headers.etag);
+
+        const r304 = await httpGet(`${baseUrl}${route}`, {
+          ...(ae ? { 'Accept-Encoding': ae } : {}),
+          'If-None-Match': res.headers.etag
+        });
+        assert.equal(r304.status, 304, `${route} must return 304 on matching If-None-Match`);
+        assert.equal(r304.body.length, 0);
+
+        const expectedFileBuf = fs.readFileSync(path.join(ROOT, 'public', route));
+        const decoded = expectedEnc === 'br' ? zlib.brotliDecompressSync(res.body)
+          : expectedEnc === 'gzip' ? zlib.gunzipSync(res.body) : res.body;
+        assert.equal(Buffer.compare(decoded, expectedFileBuf), 0, `${route} decoded body must match disk bytes`);
+
+        if (expectedEnc === 'br' && (route === joinCssMatch[1] || route === bootstrapJsMatch[1])) {
+          initialWireBytes += res.body.length;
+        }
+      }
+      assert.equal(etags.size, 3, `${route} must emit distinct ETags for identity, gzip, and br`);
+    }
+
+    assert.ok(
+      initialWireBytes < 25000,
+      `Initial HTML+CSS+JS Brotli-11 wire transfer (${initialWireBytes} B) must stay under 25 KB (baseline 79,693 B)`
+    );
+  } finally {
+    await new Promise((resolve) => app.server.close(resolve));
+  }
+});
+
 
