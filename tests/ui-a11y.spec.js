@@ -735,13 +735,19 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await page.keyboard.press('Enter');
         await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
 
-        // 4. Space and Enter on #autoGasBtn toggle aria-pressed
+        // 4. Space and Enter on #autoGasBtn cycle through all 3 control modes (manual -> auto_gas -> one_thumb -> manual)
         await autoGasBtn.focus();
         await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
         await page.keyboard.press('Space');
         await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'auto_gas');
         await page.keyboard.press('Enter');
+        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'one_thumb');
+        await page.keyboard.press('Space');
         await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
 
         // 5. Space and Enter on focused #gasPedal activate throttle regardless of wasdShortcutsEnabled
         await gasPedal.focus();

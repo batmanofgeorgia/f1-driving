@@ -2278,7 +2278,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 19, 'All 19 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 21, 'All 21 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -3398,8 +3398,8 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+style="pointer-events:auto;">Auto-plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: VYP<\/span><\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must keep fixed accessible name "Auto-plyn" with an aria-hidden visual state span and aria-pressed="false"'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+data-control-mode="manual"[^>]*>Plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: Manuální<\/span><\/button>/.test(INDEX_HTML),
+    '#autoGasBtn must keep fixed base label "Plyn" with an aria-hidden visual state span and aria-pressed="false"'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -3412,10 +3412,11 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     applyAutoGasMatch &&
     !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
     applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
-    applyAutoGasMatch[0].includes("': ZAP'") &&
-    applyAutoGasMatch[0].includes("': VYP'") &&
-    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(autoGasEnabled))"),
-    'applyAutoGasPref must update only .hud-toggle-state text and sync #autoGasBtn aria-pressed'
+    applyAutoGasMatch[0].includes("'Manuální'") &&
+    applyAutoGasMatch[0].includes("'Auto-plyn'") &&
+    applyAutoGasMatch[0].includes("'Jedním palcem'") &&
+    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'))"),
+    'applyAutoGasPref must update only .hud-toggle-state text for all 3 modes and sync #autoGasBtn aria-pressed'
   );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
@@ -3448,12 +3449,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="autoGasToggleGuest" class="auto-gas-toggle-input">[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest auto-throttle checkbox must exist inside .guest-only in #tabRace'
+    /<div id="tabRace"[\s\S]*?<div class="guest-only" id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest control mode selector must exist inside .guest-only in #tabRace'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="autoGasToggleHost" class="auto-gas-toggle-input">[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host auto-throttle checkbox must exist in #tabSettings'
+    /<div id="tabSettings"[\s\S]*?<div id="autoGasToggleHost"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host control mode selector must exist in #tabSettings'
   );
   assert.ok(
     /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
@@ -9135,11 +9136,11 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
     '#gasPedal must stopPropagation on pointerup'
   );
 
-  // 3. Guest and host Lobby Auto-plyn labels describe UBRAT coast pedal and preserved wheel side
-  const guestLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleGuest"[^>]*>\s*<span>([^<]+)<\/span>/);
-  const hostLabel = INDEX_HTML.match(/<input type="checkbox" id="autoGasToggleHost"[^>]*>\s*<span>([^<]+)<\/span>/);
-  assert.ok(guestLabel && /UBRAT/.test(guestLabel[1]) && /volantu/i.test(guestLabel[1]), 'Guest Auto-plyn label must mention UBRAT and preserved wheel side');
-  assert.ok(hostLabel && /UBRAT/.test(hostLabel[1]) && /volantu/i.test(hostLabel[1]), 'Host Auto-plyn label must mention UBRAT and preserved wheel side');
+  // 3. Guest and host Lobby control-mode hints describe UBRAT coast pedal and preserved wheel side
+  const guestHint = INDEX_HTML.match(/id="autoGasToggleGuest"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  const hostHint = INDEX_HTML.match(/id="autoGasToggleHost"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  assert.ok(guestHint && /UBRAT/.test(guestHint[1]) && /volantu/i.test(guestHint[1]), 'Guest control-mode hint must mention UBRAT and preserved wheel side');
+  assert.ok(hostHint && /UBRAT/.test(hostHint[1]) && /volantu/i.test(hostHint[1]), 'Host control-mode hint must mention UBRAT and preserved wheel side');
 
   // 4. Behavioral VM check: applyAutoGasPref syncs #autoGasBtn (single in-race toggle) and toggles .auto-gas-active
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
@@ -9181,13 +9182,13 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
   );
 
   sb.applyAutoGasPref(false);
-  assert.equal(sb.autoGasBtn.stateEl.textContent, ': ZAP');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Auto-plyn');
   assert.equal(topBtnAttrs['aria-pressed'], 'true');
   assert.equal(raceClasses.has('auto-gas-active'), true);
 
   sb.autoGasEnabled = false;
   sb.applyAutoGasPref(false);
-  assert.equal(sb.autoGasBtn.stateEl.textContent, ': VYP');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Manuální');
   assert.equal(topBtnAttrs['aria-pressed'], 'false');
   assert.equal(raceClasses.has('auto-gas-active'), false);
 });
@@ -9627,6 +9628,130 @@ test('PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above t
     app.server.closeAllConnections();
     await app.close();
   }
+});
+
+// PROP-30 (one-thumb mode): Hold-to-drive single-thumb mode, 3-state controlMode migration/persistence, HUD feedback & coasting on lift
+test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touch, hides #gasPedal, and renders wheel throttle feedback', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. CSS rules for one-thumb mode: hides #gasPedal, expands #steeringZone to 100vw, wheel throttle ring & mode cue, forced-colors
+  assert.ok(/#raceScreen\.one-thumb-active\s+#gasPedal\s*\{[^}]*display:\s*none/.test(styleBlock), 'one-thumb-active must hide #gasPedal');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringZone\s*\{[^}]*width:\s*100vw[^}]*max-width:\s*100vw/.test(styleBlock), 'one-thumb-active must expand #steeringZone to 100vw');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#f59e0b/.test(styleBlock), 'one-thumb-active wheel ring must show amber when coasting');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.throttle-active\s+#wheelThrottleRing\s*\{[^}]*stroke:\s*#22c55e/.test(styleBlock), 'one-thumb-active wheel ring must show green while held');
+  assert.ok(/#raceScreen\.one-thumb-active\s+\.wheel-mode-cue\s*\{[^}]*display:\s*inline-flex/.test(styleBlock), 'one-thumb-active must display .wheel-mode-cue');
+  assert.ok(/#raceScreen\.one-thumb-active\.controls-swapped\s+\.wheel-mode-cue\s*\{[^}]*right:\s*var\(--wheel-right\)/.test(styleBlock), 'one-thumb-active.controls-swapped must align .wheel-mode-cue with right wheel');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch && forcedMatch[0].includes('#wheelThrottleRing') && forcedMatch[0].includes('.wheel-mode-cue'), 'forced-colors must style #wheelThrottleRing and .wheel-mode-cue');
+
+  // 2. HTML: 3-mode segmented controls in both host #personalPrefsDetails and guest lobby, plus #wheelThrottleRing and #wheelModeCue
+  assert.ok(INDEX_HTML.includes('id="hostControlModeTitle"'), 'Host preferences must expose 3-mode control selector');
+  assert.ok(INDEX_HTML.includes('id="guestControlModeTitle"'), 'Guest lobby must expose 3-mode control selector');
+  assert.equal((INDEX_HTML.match(/class="seg-btn control-mode-btn"[^>]*data-control-mode="one_thumb"/g) || []).length, 2, 'Both host and guest selectors must offer Jedním palcem');
+  assert.ok(INDEX_HTML.includes('id="wheelThrottleRing"'), '#steeringWheel SVG must include #wheelThrottleRing');
+  assert.ok(INDEX_HTML.includes('id="wheelModeCue"'), '#raceScreen must include #wheelModeCue');
+
+  // 3. Pointer lifecycle triggers updateGasVisual() on both pointerdown and resetSteeringInput()
+  const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
+  const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',[\s\S]*?\n      \}\);/);
+  assert.ok(resetFn && resetFn[0].includes('updateGasVisual()'), 'resetSteeringInput must call updateGasVisual() so lifting thumb cuts throttle');
+  assert.ok(pointerDownMatch && pointerDownMatch[0].includes('updateGasVisual()'), 'steeringZone pointerdown must call updateGasVisual() so touch engages throttle');
+
+  // 4. Behavioral VM check: cycling 3 modes, persistence, hold-to-drive throttle, thumb lift coasting, keyboard fallback, and clearDrivingInputs
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const cycleAndApplyMatch = INDEX_HTML.match(/function cycleControlMode\(\)\s*\{[\s\S]*?function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(gasHelpersMatch && cycleAndApplyMatch, 'gas helpers, cycleControlMode, and applyAutoGasPref must exist');
+
+  const raceClasses = new Set(['active']);
+  const wheelClasses = new Set();
+  const cueClasses = new Set();
+  const pedalClasses = new Set();
+  const storage = {};
+  const btnAttrs = {};
+  const sb = {
+    document: { querySelectorAll: () => [] },
+    localStorage: { setItem(k, v) { storage[k] = v; } },
+    AUTO_GAS_KEY: 'f1DrivingAutoGasV11',
+    CONTROL_MODE_KEY: 'f1DrivingControlModeV1',
+    CONTROL_MODES: ['manual', 'auto_gas', 'one_thumb'],
+    screens: {
+      race: {
+        dataset: {},
+        classList: {
+          contains(c) { return raceClasses.has(c); },
+          toggle(c, force) { if (force) raceClasses.add(c); else raceClasses.delete(c); }
+        }
+      }
+    },
+    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { btnAttrs[k] = v; } },
+    steeringWheel: { classList: { toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); } } },
+    wheelModeCue: { textContent: '', classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } } },
+    gasPedal: { hidden: false, textContent: 'PLYN', classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } }, setAttribute() {} },
+    serverState: { phase: 'race' },
+    controlMode: 'manual',
+    autoGasEnabled: false,
+    steeringPointerId: null,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    resetSteeringInput() { sb.steeringPointerId = null; sb.updateGasVisual(); }
+  };
+  vm.runInNewContext(
+    `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    sb
+  );
+
+  // Cycle manual -> auto_gas -> one_thumb -> manual
+  assert.equal(sb.cycleControlMode(), 'auto_gas');
+  assert.equal(sb.cycleControlMode(), 'one_thumb');
+  sb.applyAutoGasPref(true);
+  assert.equal(raceClasses.has('one-thumb-active'), true);
+  assert.equal(raceClasses.has('auto-gas-active'), false);
+  assert.equal(sb.gasPedal.hidden, true, '#gasPedal must be hidden in one_thumb mode');
+  assert.equal(sb.autoGasBtn.stateEl.textContent, ': Jedním palcem');
+  assert.equal(btnAttrs['data-control-mode'], 'one_thumb');
+  assert.equal(storage.f1DrivingControlModeV1, 'one_thumb');
+
+  // Lifted thumb -> coasting (gasPressed = false)
+  assert.equal(sb.gasPressed, false, 'Lifted thumb in one_thumb mode must coast (gas: false)');
+  assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-idle'), true);
+  assert.ok(sb.wheelModeCue.textContent.includes('VOLNOBĚH'));
+
+  // Touching #steeringZone -> throttle active (gasPressed = true)
+  sb.steeringPointerId = 42;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Holding #steeringZone in one_thumb mode must engage throttle (gas: true)');
+  assert.equal(wheelClasses.has('throttle-active'), true);
+  assert.equal(cueClasses.has('throttle-active'), true);
+  assert.ok(sb.wheelModeCue.textContent.includes('PLYN'));
+
+  // Lifting thumb -> resetSteeringInput immediately cuts throttle
+  sb.resetSteeringInput();
+  assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.gasPressed, false, 'Releasing #steeringZone must immediately cut throttle');
+  assert.equal(wheelClasses.has('throttle-active'), false);
+
+  // Keyboard ArrowUp/W/Space still engages throttle in one_thumb mode
+  sb.keysDown.up = true;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Keyboard throttle must remain functional in one_thumb mode');
+
+  // clearDrivingInputs resets both steeringPointerId and gasPressed
+  sb.steeringPointerId = 99;
+  sb.clearDrivingInputs();
+  assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.gasPressed, false);
+  assert.equal(sb.keysDown.up, false);
+
+  // Cycling back to manual restores #gasPedal visibility
+  assert.equal(sb.cycleControlMode(), 'manual');
+  sb.applyAutoGasPref(false);
+  assert.equal(sb.gasPedal.hidden, false);
+  assert.equal(raceClasses.has('one-thumb-active'), false);
+  assert.equal(wheelClasses.has('throttle-active'), false);
 });
 
 // PROP-30 (mobile landscape ergonomics): Sticky #finishScreen dock, 2-column 44px #drawScreen side rail, and coarse-pointer #drawKeyboardBar hiding
