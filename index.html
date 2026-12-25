@@ -1399,6 +1399,8 @@
           ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
           resizeRaceCanvas();
+          if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
+          if (typeof renderMinimap === 'function') renderMinimap();
           if (typeof updateGasVisual === 'function') updateGasVisual();
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         } else if (name === 'finish') {
@@ -7768,7 +7770,14 @@
       }
 
       let minimapBase = null;
-      function renderMinimap() {
+      let minimapCtx = null;
+      let minimapMetrics = null;
+      const MINIMAP_REDRAW_INTERVAL_MS = 80;
+      let lastMinimapRenderMs = -Infinity;
+      let lastMinimapStateKey = '';
+
+      function resizeMinimapCanvas() {
+        if (!minimapCanvas) return null;
         const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
         const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
@@ -7778,7 +7787,50 @@
         const targetH = Math.max(1, Math.round(cssH * dpr));
         if (minimapCanvas.width !== targetW) minimapCanvas.width = targetW;
         if (minimapCanvas.height !== targetH) minimapCanvas.height = targetH;
-        const ctx = minimapCanvas.getContext('2d'), w = minimapCanvas.width, h = minimapCanvas.height;
+        minimapMetrics = { cssW, cssH, dpr, targetW, targetH };
+        return minimapMetrics;
+      }
+
+      function getMinimapStateKey() {
+        const myMapCar = renderCars.get(myId);
+        const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const weather = raceMeta.weather || lobbyState.weather || 'sunny';
+        const fogMinimap = weather === 'foggy' && !myDead;
+        let deadMask = 0;
+        let idx = 0;
+        for (const car of renderCars.values()) {
+          if (car.eliminated || car.exploded) deadMask |= (1 << idx);
+          idx++;
+        }
+        return `${fogMinimap ? 1 : 0}|${myMapCar ? (myDead ? 2 : 1) : 0}|${renderCars.size}|${deadMask}`;
+      }
+
+      function renderMinimap() {
+        if (typeof resizeMinimapCanvas === 'function') {
+          if (!minimapMetrics || minimapMetrics.targetW <= 0 || minimapMetrics.targetH <= 0) {
+            resizeMinimapCanvas();
+          }
+        } else {
+          const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+          const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+          const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
+          const cssW = (rect && rect.width > 0) ? rect.width : (minimapCanvas.clientWidth > 0 ? minimapCanvas.clientWidth : 136);
+          const cssH = (rect && rect.height > 0) ? rect.height : (minimapCanvas.clientHeight > 0 ? minimapCanvas.clientHeight : 77);
+          const targetW = Math.max(1, Math.round(cssW * dpr));
+          const targetH = Math.max(1, Math.round(cssH * dpr));
+          if (minimapCanvas.width !== targetW) minimapCanvas.width = targetW;
+          if (minimapCanvas.height !== targetH) minimapCanvas.height = targetH;
+        }
+        const ctx = (typeof minimapCtx !== 'undefined')
+          ? (minimapCtx || (minimapCtx = minimapCanvas.getContext('2d')))
+          : minimapCanvas.getContext('2d');
+        const w = minimapCanvas.width, h = minimapCanvas.height;
+        if (typeof lastMinimapRenderMs !== 'undefined') {
+          lastMinimapRenderMs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+        }
+        if (typeof lastMinimapStateKey !== 'undefined' && typeof getMinimapStateKey === 'function') {
+          lastMinimapStateKey = getMinimapStateKey();
+        }
         if (!trackData || !trackData.center || trackData.center.length === 0) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
         if (!minimapBase || minimapBase.track !== trackData || minimapBase.w !== w || minimapBase.h !== h || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H) {
           const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
@@ -7829,6 +7881,21 @@
         ctx.restore();
       }
 
+      function renderMinimapThrottled(now) {
+        const ts = Number.isFinite(now) ? now : ((typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now());
+        const stateKey = getMinimapStateKey();
+        const baseStale = !minimapBase || minimapBase.track !== trackData || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H;
+        const needsMetrics = !minimapMetrics || minimapMetrics.targetW <= 0 || minimapMetrics.targetH <= 0;
+        const stateChanged = stateKey !== lastMinimapStateKey;
+        if (baseStale || needsMetrics || stateChanged || (ts - lastMinimapRenderMs) >= MINIMAP_REDRAW_INTERVAL_MS || ts < lastMinimapRenderMs - 1000) {
+          renderMinimap();
+          lastMinimapRenderMs = ts;
+          lastMinimapStateKey = stateKey;
+          return true;
+        }
+        return false;
+      }
+
       const RACE_CANVAS_MAX_DPR = 2;
       let raceCanvasCssW = 0, raceCanvasCssH = 0, raceCanvasDpr = 1;
 
@@ -7865,6 +7932,7 @@
       function handleRaceViewportResize() {
         if (screens.race.classList.contains('active')) {
           resizeRaceCanvas();
+          resizeMinimapCanvas();
           renderMinimap();
           syncSteeringZoneTop();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
@@ -8201,7 +8269,7 @@
             }
           }
 
-          renderMinimap();
+          renderMinimapThrottled(now);
           updateHUD();
           if (now - debugLastUpdate > 500) {
             statesPerSecond = Math.round(stateMsgCount * 1000 / Math.max(1, now - stateMsgWindowStart));

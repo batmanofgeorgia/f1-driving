@@ -9152,9 +9152,9 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
   assert.equal(previewCanvas.width, 320, '#lobbyTrackCanvas must fall back to 1x when DPR is missing');
   assert.equal(previewCanvas.height, 180);
 
-  // 4. renderMinimap scales #minimapCanvas by Math.min(dpr, 2) and rebuilds minimapBase when backing size changes
-  const renderMinimapMatch = INDEX_HTML.match(/let minimapBase = null;\s*\n\s*function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(renderMinimapMatch, 'renderMinimap must exist');
+  // 4. resizeMinimapCanvas + renderMinimap scale #minimapCanvas by Math.min(dpr, 2) and rebuild minimapBase when backing size changes
+  const renderMinimapMatch = INDEX_HTML.match(/let minimapBase = null;[\s\S]*?function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderMinimapMatch, 'renderMinimap block must exist');
   let baseBuildCount = 0;
   let minimapCssW = 136, minimapCssH = 77;
   const noopCtx = {
@@ -9188,7 +9188,7 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
       }
     }
   };
-  vm.runInNewContext(`${renderMinimapMatch[0]}; this.renderMinimap = renderMinimap;`, minimapSb);
+  vm.runInNewContext(`${renderMinimapMatch[0]}; this.resizeMinimapCanvas = resizeMinimapCanvas; this.renderMinimap = renderMinimap;`, minimapSb);
   minimapSb.renderMinimap();
   assert.equal(mockMinimap.width, 272, '#minimapCanvas width must scale by capped 2x DPR (136 * 2)');
   assert.equal(mockMinimap.height, 154, '#minimapCanvas height must scale by capped 2x DPR (77 * 2)');
@@ -9196,6 +9196,7 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
   minimapSb.renderMinimap();
   assert.equal(baseBuildCount, 1, 'minimapBase must be reused when track and backing size are unchanged');
   minimapCssW = 112; minimapCssH = 63;
+  minimapSb.resizeMinimapCanvas();
   minimapSb.renderMinimap();
   assert.equal(mockMinimap.width, 224, '#minimapCanvas must update backing width on layout resize');
   assert.equal(mockMinimap.height, 126);
@@ -12390,3 +12391,177 @@ test('PROP-31 [a11y]: Shared syncCycleButtonState helper, polite throttle announ
   );
 });
 
+
+// PROP-31 [perf]: Minimap caches layout metrics & 2D context, throttles renderLoop to 10-15 Hz, and bypasses throttle on discrete events
+test('PROP-31 [perf]: Minimap caches metrics/context on resize, throttles renderLoop to 10-15 Hz, and bypasses throttle on discrete events', () => {
+  const vm = require('node:vm');
+
+  // 1. Wiring checks: showScreen('race') and handleRaceViewportResize refresh metrics + redraw; renderLoop uses renderMinimapThrottled(now)
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\(name, focusTarget\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(
+    showScreenMatch[0].includes("resizeMinimapCanvas()") && showScreenMatch[0].includes("renderMinimap()"),
+    "showScreen('race') must measure minimap metrics via resizeMinimapCanvas() and redraw immediately"
+  );
+
+  const resizeMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeMatch, 'handleRaceViewportResize must exist');
+  assert.ok(
+    resizeMatch[0].includes('resizeMinimapCanvas();') && resizeMatch[0].includes('renderMinimap();'),
+    'handleRaceViewportResize must call resizeMinimapCanvas() and renderMinimap()'
+  );
+
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  assert.ok(
+    renderLoopMatch[0].includes('renderMinimapThrottled(now);') && !/\brenderMinimap\(\);/.test(renderLoopMatch[0]),
+    'renderLoop must call renderMinimapThrottled(now) instead of unconditional renderMinimap()'
+  );
+
+  // 2. Extract full minimap block and simulate a 60 FPS race loop
+  const minimapBlockMatch = INDEX_HTML.match(/let minimapBase = null;[\s\S]*?function renderMinimapThrottled\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(minimapBlockMatch, 'Minimap caching and throttling block must exist');
+
+  let rectCalls = 0;
+  let getCtxCalls = 0;
+  let drawImageCalls = 0;
+  let baseBuildCount = 0;
+  let cssW = 136, cssH = 77;
+  let perfNow = 1000;
+
+  const mainCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {},
+    drawImage: () => { drawImageCalls++; },
+    save: () => {}, restore: () => {}, scale: () => {}, translate: () => {}, rotate: () => {},
+    beginPath: () => {}, moveTo: () => {}, lineTo: () => {}, closePath: () => {},
+    stroke: () => {}, arc: () => {}, fill: () => {}
+  };
+  const baseCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {},
+    moveTo: () => {}, lineTo: () => {}, closePath: () => {}, stroke: () => {},
+    arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 160,
+    height: 90,
+    getBoundingClientRect() { rectCalls++; return { width: cssW, height: cssH }; },
+    getContext(type) { assert.equal(type, '2d'); getCtxCalls++; return mainCtx; }
+  };
+
+  const trackA = { center: [{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 400, y: 400 }] };
+  const trackB = { center: [{ x: 150, y: 150 }, { x: 500, y: 150 }, { x: 500, y: 450 }] };
+  const cars = new Map([
+    ['p1', { id: 'p1', x: 200, y: 200, color: '#e11d2e', eliminated: false, exploded: false }],
+    ['r1', { id: 'r1', x: 250, y: 200, color: '#3b82f6', eliminated: false, exploded: false }],
+  ]);
+
+  const sb = {
+    window: { devicePixelRatio: 2 },
+    performance: { now: () => perfNow },
+    minimapCanvas: mockMinimap,
+    trackData: trackA,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars: cars,
+    myId: 'p1',
+    raceMeta: { weather: 'sunny' },
+    lobbyState: { weather: 'sunny' },
+    document: {
+      createElement: () => {
+        baseBuildCount++;
+        return { width: 0, height: 0, getContext: () => baseCtx };
+      }
+    }
+  };
+  vm.runInNewContext(
+    `${minimapBlockMatch[0]};
+     this.resizeMinimapCanvas = resizeMinimapCanvas;
+     this.renderMinimap = renderMinimap;
+     this.renderMinimapThrottled = renderMinimapThrottled;`,
+    sb
+  );
+
+  // Race entry: measure metrics + initial draw
+  sb.resizeMinimapCanvas();
+  sb.renderMinimap();
+  assert.equal(rectCalls, 1, 'Race entry should measure minimapCanvas once');
+  assert.equal(getCtxCalls, 1, 'Initial render should acquire 2D context once');
+  assert.equal(drawImageCalls, 1, 'Race entry should draw minimap immediately');
+
+  // Steady-state 1-second 60 FPS loop (60 frames, dt = 16.667 ms)
+  const rectBeforeLoop = rectCalls;
+  const ctxBeforeLoop = getCtxCalls;
+  const blitsBeforeLoop = drawImageCalls;
+  let t = perfNow + 16.667;
+  for (let i = 0; i < 60; i++) {
+    perfNow = t;
+    cars.get('p1').x += 2;
+    cars.get('r1').x += 2;
+    sb.renderMinimapThrottled(t);
+    t += 16.667;
+  }
+  const loopRectCalls = rectCalls - rectBeforeLoop;
+  const loopCtxCalls = getCtxCalls - ctxBeforeLoop;
+  const loopBlits = drawImageCalls - blitsBeforeLoop;
+  assert.equal(loopRectCalls, 0, 'Steady-state 60 FPS frames must make 0 getBoundingClientRect() calls');
+  assert.equal(loopCtxCalls, 0, 'Steady-state 60 FPS frames must make 0 getContext("2d") calls');
+  assert.ok(
+    loopBlits >= 10 && loopBlits <= 15,
+    `Expected 10-15 minimap redraws in 1s at 60 FPS, got ${loopBlits}`
+  );
+
+  // 3. Discrete event bypasses without waiting for throttle interval:
+  // Ensure we just drew so we are inside the throttle window (+5 ms)
+  t += 100;
+  perfNow = t;
+  sb.renderMinimapThrottled(t);
+  const blitsAfterSync = drawImageCalls;
+
+  // 3a. Fog toggle bypasses throttle immediately
+  t += 5;
+  perfNow = t;
+  sb.raceMeta.weather = 'foggy';
+  assert.equal(sb.renderMinimapThrottled(t), true, 'Fog toggle must bypass throttle immediately');
+  assert.equal(drawImageCalls, blitsAfterSync + 1);
+
+  // 3b. Car elimination bypasses throttle immediately
+  t += 5;
+  perfNow = t;
+  cars.get('p1').eliminated = true;
+  assert.equal(sb.renderMinimapThrottled(t), true, 'Car elimination must bypass throttle immediately');
+  assert.equal(drawImageCalls, blitsAfterSync + 2);
+
+  // 3c. Track change bypasses throttle and rebuilds minimapBase immediately
+  t += 5;
+  perfNow = t;
+  sb.trackData = trackB;
+  assert.equal(sb.renderMinimapThrottled(t), true, 'Track update must bypass throttle immediately');
+  assert.equal(baseBuildCount, 2, 'Track update must rebuild minimapBase');
+  assert.equal(drawImageCalls, blitsAfterSync + 3);
+
+  // 3d. World-size change bypasses throttle and rebuilds minimapBase immediately
+  t += 5;
+  perfNow = t;
+  sb.WORLD_W = 2400;
+  assert.equal(sb.renderMinimapThrottled(t), true, 'World-size change must bypass throttle immediately');
+  assert.equal(baseBuildCount, 3, 'World-size change must rebuild minimapBase');
+  assert.equal(drawImageCalls, blitsAfterSync + 4);
+
+  // 3e. Viewport/orientation resize updates backing dimensions and redraws immediately
+  t += 5;
+  perfNow = t;
+  cssW = 112;
+  cssH = 63;
+  sb.resizeMinimapCanvas();
+  sb.renderMinimap();
+  assert.equal(mockMinimap.width, 224, 'Resize must update minimap backing width');
+  assert.equal(mockMinimap.height, 126, 'Resize must update minimap backing height');
+  assert.equal(baseBuildCount, 4, 'Resize must rebuild minimapBase for new backing size');
+  assert.equal(drawImageCalls, blitsAfterSync + 5);
+  assert.equal(rectCalls, 2, 'getBoundingClientRect() should only have been called on race entry and resize');
+});
