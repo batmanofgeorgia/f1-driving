@@ -13536,7 +13536,8 @@ test('PROP-31 [perf]: Auth deduplication, single-hop RLS reads, public gallery c
           return { ok: true };
         }
         return {};
-      }
+      },
+      $: () => null
     };
 
     vm.runInNewContext(
