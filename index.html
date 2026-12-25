@@ -2879,14 +2879,41 @@
         if (typeof applySoundPref === 'function') applySoundPref(false);
         applySoundPreset();
         stripAuthHash();
-        try { appConfig = await apiFetch('/api/config'); } catch {}
+        const searchParams = new URLSearchParams(window.location.search);
+        const hasOAuthParams = Boolean(searchParams.get('code') || searchParams.get('state') || searchParams.get('error'));
+        let initialToken = authToken;
+        if (!initialToken && !hasOAuthParams) {
+          try { initialToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+        }
+        const configPromise = apiFetch('/api/config');
+        let profilePromise = null;
+        if (!hasOAuthParams && initialToken) {
+          profilePromise = apiFetch('/api/profile', {
+            headers: { Authorization: `Bearer ${initialToken}` }
+          }).then(
+            (prof) => ({ ok: true, prof }),
+            (err) => ({ ok: false, err })
+          );
+        }
+        try { appConfig = await configPromise; } catch {}
         const callbackStatus = await handleOAuthCallback();
         if (!authToken && callbackStatus !== 'error') {
-          try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+          if (initialToken) {
+            authToken = initialToken;
+          } else {
+            try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+          }
         }
         if (appConfig.authEnabled && authToken) {
           try {
-            const prof = await apiFetch('/api/profile');
+            let prof;
+            if (profilePromise && authToken === initialToken) {
+              const result = await profilePromise;
+              if (!result.ok) throw result.err;
+              prof = result.prof;
+            } else {
+              prof = await apiFetch('/api/profile');
+            }
             authUser = prof;
             if (prof.display_name) playerNameInput.value = prof.display_name;
             if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) myCarModel = prof.car_model;
@@ -2928,14 +2955,17 @@
       }
 
       let lobbyStatusInFlight = false;
+      let lobbyStatusLastFetchedAt = 0;
+      const LOBBY_STATUS_COOLDOWN_MS = 2000;
       async function loadLobbyStatus() {
         const pill = $('lobbyStatusPill');
         if (!pill || lobbyStatusInFlight) return;
         lobbyStatusInFlight = true;
         try {
-          const res = await fetch('/api/lobby-status', { cache: 'no-store' });
+          const res = await fetch('/api/lobby-status', { cache: 'no-cache' });
           if (!res.ok) return;
           const data = await res.json();
+          lobbyStatusLastFetchedAt = Date.now();
           const formatted = formatLobbyStatus(data);
           if (!formatted) return;
           const dot = mkEl('span', 'lobby-status-dot');
@@ -3958,13 +3988,15 @@
         openSocket(true);
       }
       function refreshJoinLobbyStatusIfActive() {
-        if (screens.join && screens.join.classList.contains('active') && !document.hidden) {
-          loadLobbyStatus();
-        }
+        if (!screens.join || !screens.join.classList.contains('active') || document.hidden) return;
+        if (Date.now() - lobbyStatusLastFetchedAt < LOBBY_STATUS_COOLDOWN_MS) return;
+        loadLobbyStatus();
       }
       window.addEventListener('pageshow', recoverConnectionIfNeeded);
       window.addEventListener('online', recoverConnectionIfNeeded);
-      window.addEventListener('pageshow', refreshJoinLobbyStatusIfActive);
+      window.addEventListener('pageshow', (e) => {
+        if (e && e.persisted) refreshJoinLobbyStatusIfActive();
+      });
       window.addEventListener('online', refreshJoinLobbyStatusIfActive);
       window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {

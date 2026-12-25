@@ -2601,6 +2601,15 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
   const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };
+  const CONFIG_CACHE_CONTROL = 'public, max-age=300, must-revalidate';
+  const configBody = JSON.stringify({
+    authEnabled: sb.enabled,
+    supabaseUrl: sb.enabled ? sb.url : '',
+    supabaseAnonKey: sb.enabled ? sb.anonKey : '',
+    carModels: CAR_MODELS,
+    biomes: VALID_BIOMES
+  });
+  const configEtag = `"${crypto.createHash('sha256').update(configBody).digest('hex').slice(0, 24)}"`;
 
   async function handleApi(req, res, urlPath) {
     const method = req.method || 'GET';
@@ -2608,13 +2617,21 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (urlPath === '/api/config' && method === 'GET') {
-      return sendJson(req, res, 200, {
-        authEnabled: sb.enabled,
-        supabaseUrl: sb.enabled ? sb.url : '',
-        supabaseAnonKey: sb.enabled ? sb.anonKey : '',
-        carModels: CAR_MODELS,
-        biomes: VALID_BIOMES
-      });
+      if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], configEtag)) {
+        res.writeHead(304, withSecurityHeaders(req, {
+          ETag: configEtag,
+          'Cache-Control': CONFIG_CACHE_CONTROL
+        }));
+        res.end();
+        return;
+      }
+      res.writeHead(200, withSecurityHeaders(req, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': CONFIG_CACHE_CONTROL,
+        ETag: configEtag
+      }));
+      res.end(configBody);
+      return;
     }
 
     if (urlPath === '/api/lobby-status' && method === 'GET') {
@@ -2626,7 +2643,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const phase = st.gamePhase;
       const hasTrack = Boolean(st.trackData);
       const canJoin = phase === 'lobby' && humanCount < maxPlayers;
-      return sendJson(req, res, 200, {
+      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}`;
+      const etag = `"ls-${crypto.createHash('sha256').update(statusKey).digest('hex').slice(0, 16)}"`;
+      if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
+        res.writeHead(304, withSecurityHeaders(req, {
+          ETag: etag,
+          'Cache-Control': 'no-cache'
+        }));
+        res.end();
+        return;
+      }
+      const body = JSON.stringify({
         phase,
         humanCount,
         totalPlayers,
@@ -2634,6 +2661,13 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         hasTrack,
         canJoin
       });
+      res.writeHead(200, withSecurityHeaders(req, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        ETag: etag
+      }));
+      res.end(body);
+      return;
     }
 
     if (!sb.enabled) {
