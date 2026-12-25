@@ -1536,6 +1536,8 @@
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
+      const WORLD_BLIT_MARGIN = 2;
+      const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
       let offTrackVignetteCache = null, offTrackVignetteAlpha = 0;
       const LAP_TOAST_DURATION_MS = 1800;
       const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
@@ -7453,14 +7455,9 @@
           ctx.drawImage(skidLayerCanvas, 0, 0);
           return;
         }
-        const sx = Math.max(0, Math.floor(camC.x - hw));
-        const sy = Math.max(0, Math.floor(camC.y - hh));
-        const ex = Math.min(WORLD_W, Math.ceil(camC.x + hw));
-        const ey = Math.min(WORLD_H, Math.ceil(camC.y + hh));
-        const sw = ex - sx;
-        const sh = ey - sy;
-        if (sw > 0 && sh > 0) {
-          ctx.drawImage(skidLayerCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+        const rect = computeClampedWorldRect(camC.x, camC.y, hw, hh, WORLD_W, WORLD_H, worldBlitRectOut);
+        if (rect.sw > 0 && rect.sh > 0) {
+          ctx.drawImage(skidLayerCanvas, rect.sx, rect.sy, rect.sw, rect.sh, rect.sx, rect.sy, rect.sw, rect.sh);
         }
       }
 
@@ -8065,6 +8062,42 @@
         return Math.atan2(ty, tx);
       }
 
+      function computeClampedWorldRect(cx, cy, halfW, halfH, worldW, worldH, out) {
+        const target = out || worldBlitRectOut;
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(halfW) || !Number.isFinite(halfH) || halfW <= 0 || halfH <= 0 || !Number.isFinite(worldW) || !Number.isFinite(worldH) || worldW <= 0 || worldH <= 0) {
+          target.sx = 0;
+          target.sy = 0;
+          target.sw = 0;
+          target.sh = 0;
+          return target;
+        }
+        const sx = Math.max(0, Math.min(worldW, Math.floor(cx - halfW)));
+        const sy = Math.max(0, Math.min(worldH, Math.floor(cy - halfH)));
+        const ex = Math.max(0, Math.min(worldW, Math.ceil(cx + halfW)));
+        const ey = Math.max(0, Math.min(worldH, Math.ceil(cy + halfH)));
+        target.sx = sx;
+        target.sy = sy;
+        target.sw = Math.max(0, ex - sx);
+        target.sh = Math.max(0, ey - sy);
+        return target;
+      }
+
+      function computeCameraBlitRect(cullX, cullY, cw, ch, camZ, shake, worldW, worldH, out) {
+        const target = out || worldBlitRectOut;
+        if (!Number.isFinite(camZ) || camZ <= 0 || !Number.isFinite(cw) || cw <= 0 || !Number.isFinite(ch) || ch <= 0) {
+          target.sx = 0;
+          target.sy = 0;
+          target.sw = 0;
+          target.sh = 0;
+          return target;
+        }
+        const shakePadX = (shake && Number.isFinite(shake.x)) ? Math.abs(shake.x) / camZ : 0;
+        const shakePadY = (shake && Number.isFinite(shake.y)) ? Math.abs(shake.y) / camZ : 0;
+        const halfW = cw / (2 * camZ) + shakePadX + WORLD_BLIT_MARGIN;
+        const halfH = ch / (2 * camZ) + shakePadY + WORLD_BLIT_MARGIN;
+        return computeClampedWorldRect(cullX, cullY, halfW, halfH, worldW, worldH, target);
+      }
+
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
         const isPortrait = ch > cw;
         const isCompactLandscape = !isPortrait && ch <= 500;
@@ -8238,11 +8271,22 @@
           const cullX = hasSpectate ? spectateX : camCenterX;
           const cullY = hasSpectate ? spectateY : (camCenterY + (camZ > 0 ? portraitBiasPx / camZ : 0));
           const camC = hasCam ? { x: cullX, y: cullY } : null;
-          const hw = hasCam ? cw / 2 / camZ + 60 : 1e9, hh = hasCam ? ch / 2 / camZ + 60 : 1e9;
+          const shakePadX = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.x)) ? Math.abs(camShakeOut.x) / camZ : 0;
+          const shakePadY = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.y)) ? Math.abs(camShakeOut.y) / camZ : 0;
+          const hw = hasCam ? cw / 2 / camZ + shakePadX + 60 : 1e9, hh = hasCam ? ch / 2 / camZ + shakePadY + 60 : 1e9;
           if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
             for (const car of renderCars.values()) paintSkidMark(car);
           }
-          if (bakedWorldCanvas) ctx.drawImage(bakedWorldCanvas, 0, 0);
+          if (bakedWorldCanvas) {
+            if (camC) {
+              const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
+              if (blitRect.sw > 0 && blitRect.sh > 0) {
+                ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+              }
+            } else {
+              ctx.drawImage(bakedWorldCanvas, 0, 0);
+            }
+          }
           renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);

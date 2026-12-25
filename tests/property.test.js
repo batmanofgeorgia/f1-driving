@@ -4219,6 +4219,8 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
 
   const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
+  const clampRectMatch = INDEX_HTML.match(/function computeClampedWorldRect\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(clampRectMatch, 'computeClampedWorldRect must exist');
 
   // 2. Execute extracted functions in a vm sandbox with mock offscreen canvas & throwing bakedWorldCanvas trap
   let bakedMutated = false;
@@ -4274,7 +4276,9 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
     }
   };
   vm.runInNewContext(
-    `${ringDeclMatch[0]}
+    `const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
+     ${clampRectMatch[0]}
+     ${ringDeclMatch[0]}
      ${paintMatch[0]}
      ${renderMatch[0]}
      this.paintSkidMark = paintSkidMark;
@@ -4433,7 +4437,7 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);\s*\n\s*renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
+    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?if \(bakedWorldCanvas\)[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh\);[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);[\s\S]*?renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -12615,4 +12619,152 @@ test('PROP-31 [perf]: Minimap caches metrics/context on resize, throttles render
   assert.equal(baseBuildCount, 4, 'Resize must rebuild minimapBase for new backing size');
   assert.equal(drawImageCalls, blitsAfterSync + 5);
   assert.equal(rectCalls, 2, 'getBoundingClientRect() should only have been called on race entry and resize');
+});
+
+// PROP-31 (perf): Cropped world canvas blit to clamped shake-safe camera viewport
+test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile viewports, max shake, out-of-bounds cameras, and renderLoop avoids uncropped blits', () => {
+  const vm = require('node:vm');
+
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `${name} must exist in index.html`);
+    return m[0];
+  };
+
+  const marginMatch = INDEX_HTML.match(/const WORLD_BLIT_MARGIN\s*=\s*(\d+);/);
+  assert.ok(marginMatch, 'WORLD_BLIT_MARGIN constant must exist in index.html');
+  assert.ok(Number(marginMatch[1]) >= 2, `WORLD_BLIT_MARGIN must be at least 2 world units, got ${marginMatch[1]}`);
+  assert.ok(INDEX_HTML.includes('const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };'), 'Reused scratch object worldBlitRectOut must be declared');
+
+  const sandbox = { Math, Number };
+  vm.runInNewContext(
+    `const WORLD_BLIT_MARGIN = ${Number(marginMatch[1])};
+     const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
+     ${extractFn('computeCameraViewSpan')}
+     ${extractFn('computeCameraZoom')}
+     ${extractFn('computePortraitBiasPx')}
+     ${extractFn('computeClampedWorldRect')}
+     ${extractFn('computeCameraBlitRect')}
+     this.computeCameraViewSpan = computeCameraViewSpan;
+     this.computeCameraZoom = computeCameraZoom;
+     this.computePortraitBiasPx = computePortraitBiasPx;
+     this.computeClampedWorldRect = computeClampedWorldRect;
+     this.computeCameraBlitRect = computeCameraBlitRect;
+     this.worldBlitRectOut = worldBlitRectOut;`,
+    sandbox
+  );
+
+  const maps = [
+    { name: 'standard', w: 1600, h: 900 },
+    { name: 'large', w: 2400, h: 1350 },
+  ];
+  const mobileViewports = [
+    { name: 'portrait-390x844', cw: 390, ch: 844 },
+    { name: 'portrait-375x667', cw: 375, ch: 667 },
+    { name: 'landscape-844x390', cw: 844, ch: 390 },
+  ];
+  const weathers = ['sunny', 'rain', 'foggy'];
+  const CAM_SHAKE_MAX_PX = 10;
+  const maxShakeCases = [
+    { x: 0, y: 0 },
+    { x: CAM_SHAKE_MAX_PX, y: CAM_SHAKE_MAX_PX },
+    { x: -CAM_SHAKE_MAX_PX, y: CAM_SHAKE_MAX_PX },
+    { x: CAM_SHAKE_MAX_PX, y: -CAM_SHAKE_MAX_PX },
+    { x: -CAM_SHAKE_MAX_PX, y: -CAM_SHAKE_MAX_PX },
+  ];
+
+  // 1. Mobile viewports x map sizes x weathers: significant pixel savings + integer clamped bounds + zero-GC reuse
+  const out = { sx: 0, sy: 0, sw: 0, sh: 0 };
+  let minSavings = 1;
+  let maxSavings = 0;
+  for (const map of maps) {
+    const fullArea = map.w * map.h;
+    for (const vp of mobileViewports) {
+      for (const weather of weathers) {
+        const viewSpan = sandbox.computeCameraViewSpan(vp.cw, vp.ch, weather, false);
+        const camZ = sandbox.computeCameraZoom(vp.cw, vp.ch, viewSpan);
+        const bias = sandbox.computePortraitBiasPx(vp.cw, vp.ch);
+        const cullX = map.w * 0.5;
+        const cullY = map.h * 0.5 + bias / camZ;
+
+        const rect = sandbox.computeCameraBlitRect(cullX, cullY, vp.cw, vp.ch, camZ, { x: 0, y: 0 }, map.w, map.h, out);
+        assert.equal(rect, out, 'computeCameraBlitRect must reuse the provided scratch object');
+        assert.ok(Number.isInteger(rect.sx) && Number.isInteger(rect.sy) && Number.isInteger(rect.sw) && Number.isInteger(rect.sh), 'Blit rect coordinates must be integers');
+        assert.ok(rect.sx >= 0 && rect.sx <= map.w && rect.sy >= 0 && rect.sy <= map.h, 'sx/sy must clamp within [0, WORLD_W] x [0, WORLD_H]');
+        assert.ok(rect.sw > 0 && rect.sh > 0 && rect.sx + rect.sw <= map.w && rect.sy + rect.sh <= map.h, 'sx+sw and sy+sh must stay within world bounds');
+
+        const savings = 1 - (rect.sw * rect.sh) / fullArea;
+        if (savings < minSavings) minSavings = savings;
+        if (savings > maxSavings) maxSavings = savings;
+        assert.ok(
+          savings >= 0.351,
+          `Expected >=35.1% blitted pixel reduction on ${map.name} ${vp.name} (${weather}), got ${(savings * 100).toFixed(1)}%`
+        );
+      }
+    }
+  }
+  assert.ok(maxSavings >= 0.85, `Expected >=85.0% peak blitted pixel reduction on mobile foggy/large viewports, got ${(maxSavings * 100).toFixed(1)}%`);
+
+  // 2. Maximum camera shake (CAM_SHAKE_MAX_PX = 10) at normal race zoom and low spectator zoom: zero exposed edge seams
+  const zoomsToCheck = [0.15, 0.25, 0.45, 0.92, 1.6];
+  for (const map of maps) {
+    for (const vp of mobileViewports) {
+      for (const camZ of zoomsToCheck) {
+        const centers = [
+          { x: map.w * 0.5, y: map.h * 0.5 },
+          { x: 120, y: 120 },
+          { x: map.w - 120, y: map.h - 120 },
+        ];
+        for (const c of centers) {
+          for (const shake of maxShakeCases) {
+            const rect = sandbox.computeCameraBlitRect(c.x, c.y, vp.cw, vp.ch, camZ, shake, map.w, map.h, out);
+            // Exact visible world bounds mapped from screen [0, cw] x [0, ch] with ctx.translate(shake.x, shake.y)
+            const visMinX = Math.max(0, Math.min(map.w, c.x + (0 - vp.cw / 2 - shake.x) / camZ));
+            const visMaxX = Math.max(0, Math.min(map.w, c.x + (vp.cw - vp.cw / 2 - shake.x) / camZ));
+            const visMinY = Math.max(0, Math.min(map.h, c.y + (0 - vp.ch / 2 - shake.y) / camZ));
+            const visMaxY = Math.max(0, Math.min(map.h, c.y + (vp.ch - vp.ch / 2 - shake.y) / camZ));
+            if (visMaxX > visMinX && visMaxY > visMinY) {
+              assert.ok(rect.sx <= visMinX, `Left edge clipped under shake (${shake.x},${shake.y}) at zoom ${camZ}: sx=${rect.sx} > visMinX=${visMinX}`);
+              assert.ok(rect.sx + rect.sw >= visMaxX, `Right edge clipped under shake (${shake.x},${shake.y}) at zoom ${camZ}: ex=${rect.sx + rect.sw} < visMaxX=${visMaxX}`);
+              assert.ok(rect.sy <= visMinY, `Top edge clipped under shake (${shake.x},${shake.y}) at zoom ${camZ}: sy=${rect.sy} > visMinY=${visMinY}`);
+              assert.ok(rect.sy + rect.sh >= visMaxY, `Bottom edge clipped under shake (${shake.x},${shake.y}) at zoom ${camZ}: ey=${rect.sy + rect.sh} < visMaxY=${visMaxY}`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Out-of-bounds camera positions and degenerate inputs safely clamp and yield empty rects (no IndexSizeError)
+  for (const map of maps) {
+    for (const [cx, cy] of [[-5000, -5000], [map.w + 5000, map.h + 5000], [map.w + 2000, map.h * 0.5], [-2000, map.h * 0.5]]) {
+      const r = sandbox.computeCameraBlitRect(cx, cy, 390, 844, 0.9, { x: 10, y: -10 }, map.w, map.h, out);
+      assert.ok(r.sx >= 0 && r.sx <= map.w && r.sy >= 0 && r.sy <= map.h, 'Out-of-bounds sx/sy must remain clamped');
+      assert.ok(r.sw === 0 || r.sh === 0, `Out-of-bounds camera (${cx},${cy}) must produce zero-area rect, got ${r.sw}x${r.sh}`);
+    }
+    for (const badArgs of [
+      [800, 450, 390, 844, 0, null],
+      [800, 450, 390, 844, -1, null],
+      [800, 450, 0, 844, 1, null],
+      [800, 450, 390, 0, 1, null],
+      [NaN, 450, 390, 844, 1, null],
+    ]) {
+      const r = sandbox.computeCameraBlitRect(...badArgs, map.w, map.h, out);
+      assert.equal(r.sw, 0, 'Degenerate inputs must produce sw === 0');
+      assert.equal(r.sh, 0, 'Degenerate inputs must produce sh === 0');
+    }
+  }
+
+  // 4. Regression guard: renderLoop must crop bakedWorldCanvas when camC is non-null, keep fallback when null, and share computeClampedWorldRect with renderSkidMarks
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  const rl = renderLoopMatch[0];
+  assert.ok(!/if \(bakedWorldCanvas\)\s*ctx\.drawImage\(bakedWorldCanvas, 0, 0\);/.test(rl), 'renderLoop must not revert to an unconditional uncropped bakedWorldCanvas blit');
+  assert.ok(rl.includes('computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut)'), 'renderLoop must compute cropped world blit rect into reused worldBlitRectOut');
+  assert.ok(rl.includes('if (blitRect.sw > 0 && blitRect.sh > 0)'), 'renderLoop must guard 9-arg bakedWorldCanvas drawImage against empty rects');
+  assert.ok(rl.includes('ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);'), 'renderLoop must use 9-arg cropped drawImage for bakedWorldCanvas');
+  assert.ok(rl.includes('ctx.drawImage(bakedWorldCanvas, 0, 0);'), 'renderLoop must preserve full-canvas fallback when camC is null');
+
+  const skidMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(skidMatch && skidMatch[0].includes('computeClampedWorldRect('), 'renderSkidMarks must reuse computeClampedWorldRect');
 });
