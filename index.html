@@ -683,13 +683,17 @@
             <summary class="settings-details-summary">
               <span class="settings-details-heading">
                 <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
               </span>
               <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
               </svg>
             </summary>
             <div class="settings-details-body">
+              <label class="checkbox-row">
+                <input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>
+                <span>Zvuk závodu (motor a efekty)</span>
+              </label>
               <div>
                 <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
                 <div class="segmented-group" role="group" aria-labelledby="guestSoundPresetTitle">
@@ -817,13 +821,17 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
             </svg>
           </summary>
           <div class="settings-details-body">
+            <label class="checkbox-row">
+              <input type="checkbox" id="soundToggleHost" class="sound-toggle-input" checked>
+              <span>Zvuk závodu (motor a efekty)</span>
+            </label>
             <div>
               <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostSoundPresetTitle">
@@ -2187,7 +2195,7 @@
       const Haptics = createHapticsManager({
         isReducedMotion: () => prefersReducedMotion,
         isSoundOn: () => soundOn,
-        isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state !== 'suspended'),
+        isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state === 'running'),
         onVisual: emitTactileVisual,
         onAudio: emitTactileAudio,
         onClearVisuals: clearTactileVisuals,
@@ -2264,10 +2272,13 @@
         if (!targets.length) return;
         let curSound = 'f1';
         try { if (typeof soundPreset === 'string') curSound = soundPreset; } catch {}
+        let curSoundOn = true;
+        try { if (typeof soundOn === 'boolean') curSoundOn = soundOn; } catch {}
         const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
+        const soundPart = curSoundOn ? `Zvuk: ZAP (${soundLabel})` : 'Zvuk: VYP';
         let curHand = 'left';
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
-        const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
+        const parts = [soundPart, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
         let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
         try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
         if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
@@ -2609,7 +2620,11 @@
           const raw = localStorage.getItem(GUEST_PREFS_KEY);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
-          return parsed && typeof parsed === 'object' ? parsed : null;
+          if (!parsed || typeof parsed !== 'object') return null;
+          return {
+            ...parsed,
+            sound_enabled: typeof parsed.sound_enabled === 'boolean' ? parsed.sound_enabled : true
+          };
         } catch {
           return null;
         }
@@ -2617,11 +2632,14 @@
 
       function writeLocalPrefs() {
         const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+        let sound_enabled = true;
+        try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
         try {
           localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
             display_name,
             car_model: myCarModel,
-            sound_preset: soundPreset
+            sound_preset: soundPreset,
+            sound_enabled
           }));
         } catch {}
       }
@@ -2649,7 +2667,11 @@
           if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESETS[localPrefs.sound_preset]) {
             soundPreset = localPrefs.sound_preset;
           }
+          if (typeof localPrefs.sound_enabled === 'boolean') {
+            try { if (typeof soundOn === 'boolean') soundOn = localPrefs.sound_enabled; } catch {}
+          }
         }
+        if (typeof applySoundPref === 'function') applySoundPref(false);
         applySoundPreset();
         stripAuthHash();
         try { appConfig = await apiFetch('/api/config'); } catch {}
@@ -3067,9 +3089,66 @@
         document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === soundPreset));
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
       }
+      let audioGestureResumeArmed = false;
+      const AUDIO_RESUME_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
+      function clearAudioGestureResume() {
+        if (!audioGestureResumeArmed) return;
+        audioGestureResumeArmed = false;
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          AUDIO_RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, onAudioResumeGesture, true));
+        }
+      }
+      function onAudioResumeGesture() {
+        clearAudioGestureResume();
+        if (!soundOn || !audioCtx) return;
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.then === 'function') {
+              p.then(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+              }).catch(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+              });
+            }
+          } catch {
+            if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+          }
+        }
+      }
+      function armAudioGestureResume() {
+        if (audioGestureResumeArmed || !soundOn || !audioCtx || audioCtx.state === 'running') return;
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+        audioGestureResumeArmed = true;
+        AUDIO_RESUME_EVENTS.forEach(ev => window.addEventListener(ev, onAudioResumeGesture, { capture: true, passive: true }));
+      }
       function ensureAudio() {
+        if (!soundOn) return;
         if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.then === 'function') {
+              p.then(() => {
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+              }).catch(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+              });
+            }
+          } catch {
+            if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+              armAudioGestureResume();
+            }
+          }
+        } else if (audioCtx.state === 'running' && typeof clearAudioGestureResume === 'function') {
+          clearAudioGestureResume();
+        }
         if (!engineOscs && audioCtx) {
           const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1;
           engineShaper = audioCtx.createWaveShaper(); engineShaper.curve = makeDistortionCurve(p.dist);
@@ -3162,12 +3241,38 @@
       }
       function handleAudioLifecycle(hidden) {
         if (hidden) {
+          if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
           stopSoundPresetPreview();
           if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
-            audioCtx.suspend().catch(() => {});
+            try {
+              const p = audioCtx.suspend();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch {}
           }
-        } else if (soundOn && audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-          audioCtx.resume().catch(() => {});
+        } else if (soundOn && audioCtx) {
+          if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+            try {
+              const p = audioCtx.resume();
+              if (p && typeof p.then === 'function') {
+                p.then(() => {
+                  if (audioCtx && audioCtx.state === 'running') {
+                    if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                  } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    armAudioGestureResume();
+                  }
+                }).catch(() => {
+                  if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    armAudioGestureResume();
+                  }
+                });
+              }
+            } catch {
+              if (typeof armAudioGestureResume === 'function') armAudioGestureResume();
+            }
+          }
+          if (audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+            armAudioGestureResume();
+          }
         }
       }
       function addCameraTrauma(amount) {
@@ -3413,17 +3518,41 @@
         if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
       });
 
+      function applySoundPref(persist = false, { unlock = false, announce = false } = {}) {
+        soundOn = Boolean(soundOn);
+        if (soundToggleBtn) {
+          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
+          soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
+        }
+        document.querySelectorAll('.sound-toggle-input').forEach(cb => {
+          cb.checked = soundOn;
+        });
+        if (!soundOn) {
+          if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+          stopSoundPresetPreview();
+          if (audioCtx) {
+            if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+          }
+        } else if (unlock) {
+          ensureAudio();
+        }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (persist && typeof writeLocalPrefs === 'function') writeLocalPrefs();
+        if (announce && typeof announceStatus === 'function') {
+          announceStatus(soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP', 'polite', { repeat: true });
+        }
+      }
+      document.querySelectorAll('.sound-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
+        soundOn = Boolean(e.target.checked);
+        applySoundPref(true, { unlock: soundOn, announce: true });
+      }));
       soundToggleBtn.addEventListener('click', () => {
         soundOn = !soundOn;
-        const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
-        if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
-        soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
-        if (!soundOn && audioCtx) {
-          stopSoundPresetPreview();
-          if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
-          if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
-        }
+        applySoundPref(true, { unlock: soundOn, announce: true });
       });
+      applySoundPref(false);
       autoGasBtn.addEventListener('click', () => {
         cycleControlMode();
         ensureAudio();

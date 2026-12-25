@@ -3386,15 +3386,20 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     '#soundToggleBtn must keep fixed accessible name "Zvuk" with an aria-hidden visual state span and aria-pressed="true"'
   );
   const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  const applySoundPrefMatch = INDEX_HTML.match(/function applySoundPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(
     soundClickMatch &&
     !soundClickMatch[0].includes('soundToggleBtn.blur()') &&
     !soundClickMatch[0].includes('soundToggleBtn.textContent') &&
-    soundClickMatch[0].includes("soundToggleBtn.querySelector('.hud-toggle-state')") &&
-    soundClickMatch[0].includes("': ZAP'") &&
-    soundClickMatch[0].includes("': VYP'") &&
-    soundClickMatch[0].includes("soundToggleBtn.setAttribute('aria-pressed', String(soundOn))"),
-    '#soundToggleBtn click handler must preserve focus (no blur()), update only .hud-toggle-state text, and sync aria-pressed'
+    soundClickMatch[0].includes('applySoundPref(') &&
+    applySoundPrefMatch &&
+    !applySoundPrefMatch[0].includes('soundToggleBtn.blur()') &&
+    !applySoundPrefMatch[0].includes('soundToggleBtn.textContent') &&
+    applySoundPrefMatch[0].includes("soundToggleBtn.querySelector('.hud-toggle-state')") &&
+    applySoundPrefMatch[0].includes("': ZAP'") &&
+    applySoundPrefMatch[0].includes("': VYP'") &&
+    applySoundPrefMatch[0].includes("soundToggleBtn.setAttribute('aria-pressed', String(soundOn))"),
+    '#soundToggleBtn click handler and applySoundPref must preserve focus (no blur()), update only .hud-toggle-state text, and sync aria-pressed'
   );
 
   assert.ok(
@@ -10942,6 +10947,262 @@ test('PROP-31 [lobby]: AI difficulty pill, hostEditingTrack broadcast & resets, 
   eng2.clearQualTimer();
   eng2.clearAllReconnectTimers();
   eng2.clearAllUnjoinedTimers();
+});
+
+// PROP-31 (audio/mute): Persisted mute preference, synced lobby/HUD toggles, iOS interrupted AudioContext gesture resume, and Haptics isAudioActive
+test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPref, iOS interrupted audio resume & Haptics isAudioActive', async () => {
+  const vm = require('node:vm');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  // 1. Lobby markup: #soundToggleGuest and #soundToggleHost exist inside personal prefs above engine sound presets
+  const guestPrefsMatch = INDEX_HTML.match(/<details id="guestPersonalPrefsDetails"[\s\S]*?<\/details>/);
+  const hostPrefsMatch = INDEX_HTML.match(/<details id="personalPrefsDetails"[\s\S]*?<\/details>/);
+  assert.ok(guestPrefsMatch, '#guestPersonalPrefsDetails must exist');
+  assert.ok(hostPrefsMatch, '#personalPrefsDetails must exist');
+  assert.ok(
+    /<input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="guestSoundPresetTitle"/.test(guestPrefsMatch[0]),
+    '#soundToggleGuest must appear above #guestSoundPresetTitle with Czech label'
+  );
+  assert.ok(
+    /<input type="checkbox" id="soundToggleHost" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="hostSoundPresetTitle"/.test(hostPrefsMatch[0]),
+    '#soundToggleHost must appear above #hostSoundPresetTitle with Czech label'
+  );
+
+  // 2. Haptics isAudioActive checks audioCtx.state === 'running' (returns false for interrupted and suspended)
+  assert.ok(
+    /isAudioActive:\s*\(\)\s*=>\s*Boolean\(soundOn\s*&&\s*audioCtx\s*&&\s*audioCtx\.state\s*===\s*'running'\)/.test(INDEX_HTML),
+    'Haptics isAudioActive must check audioCtx.state === "running"'
+  );
+
+  // 3. Local persistence of sound_enabled in f1DrivingGuestPrefsV11 (backward-compatible default true, excluded from /api/profile)
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'Auth/profile block must exist');
+
+  function makeAuthSandbox({ localInit = {}, authEnabled = false, profileResp = null, initialSoundOn = true } = {}) {
+    const store = new Map(Object.entries(localInit));
+    const profilePuts = [];
+    const elems = {
+      googleLoginBtn: { style: {}, addEventListener() {} },
+      logoutBtn: { style: {}, addEventListener() {} },
+      authStatusRow: { style: {} },
+      authStatusText: { textContent: '' }
+    };
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(String(k), String(v)); },
+        removeItem: (k) => { store.delete(k); }
+      },
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      window: { location: { href: 'http://127.0.0.1/', origin: 'http://127.0.0.1', pathname: '/', search: '', hash: '' }, history: { replaceState() {} }, crypto: globalThis.crypto },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elems[id] || { style: {}, addEventListener() {} },
+      appConfig: { authEnabled, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: authEnabled ? 'tok-123' : null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, apollo: { id: 'apollo' } },
+      SOUND_PRESETS: { f1: {}, v8: {}, electro: {} },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      soundOn: initialSoundOn,
+      trackPointsCache: new Map(),
+      applySoundPrefCalls: 0,
+      applySoundPref() { sandbox.applySoundPrefCalls++; },
+      applySoundPreset() {},
+      fetch: async (url, opts = {}) => {
+        if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled, supabaseUrl: '', supabaseAnonKey: '' }) };
+        if (url === '/api/profile' && opts.method === 'PUT') {
+          profilePuts.push(JSON.parse(opts.body));
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        if (url === '/api/profile') return { ok: true, status: 200, json: async () => profileResp || {} };
+        return { ok: true, status: 200, json: async () => ({}) };
+      }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(
+      `${authBlockMatch[0]}\nthis.__api = { readLocalPrefs, writeLocalPrefs, saveProfilePrefs, initConfigAndAuth, getSoundOn: () => soundOn, setSoundOn: (v) => { soundOn = v; } };`,
+      sandbox
+    );
+    return { sandbox, api: sandbox.__api, store, profilePuts };
+  }
+
+  // 3a. Legacy record without sound_enabled defaults to true
+  const legacy = makeAuthSandbox({
+    localInit: { f1DrivingGuestPrefsV11: JSON.stringify({ display_name: 'Legacy', car_model: 'apollo', sound_preset: 'v8' }) }
+  });
+  assert.equal(legacy.api.readLocalPrefs().sound_enabled, true, 'Legacy prefs without sound_enabled must default to true');
+  await legacy.api.initConfigAndAuth();
+  assert.equal(legacy.api.getSoundOn(), true);
+
+  // 3b. Persisting sound_enabled: false survives reload and stays excluded from /api/profile PUT
+  const muted = makeAuthSandbox({ authEnabled: true, profileResp: { display_name: 'Cloud', car_model: 'f1', sound_preset: 'electro' } });
+  muted.api.setSoundOn(false);
+  await muted.api.saveProfilePrefs();
+  const savedRaw = JSON.parse(muted.store.get('f1DrivingGuestPrefsV11'));
+  assert.equal(savedRaw.sound_enabled, false, 'writeLocalPrefs must persist sound_enabled: false');
+  assert.equal(muted.profilePuts.length, 1);
+  assert.equal('sound_enabled' in muted.profilePuts[0], false, '/api/profile PUT must not include sound_enabled');
+
+  const reloadedMuted = makeAuthSandbox({
+    localInit: Object.fromEntries(muted.store.entries()),
+    authEnabled: true,
+    profileResp: { display_name: 'Cloud', car_model: 'f1', sound_preset: 'electro' }
+  });
+  await reloadedMuted.api.initConfigAndAuth();
+  assert.equal(reloadedMuted.api.getSoundOn(), false, 'Reloaded session must restore device-local sound_enabled: false even when authenticated');
+  assert.ok(reloadedMuted.sandbox.applySoundPrefCalls >= 1, 'initConfigAndAuth must call applySoundPref(false)');
+
+  // 4. applySoundPref syncs #soundToggleBtn, lobby checkboxes, updatePersonalPrefsSummary, silences gains on mute, and calls ensureAudio on unmute
+  const stateSpan = { textContent: ': ZAP' };
+  const btnAttrs = {};
+  const checkboxes = [{ checked: true }, { checked: true }];
+  const summaryEls = {
+    personalPrefsSummary: { textContent: '' },
+    guestPersonalPrefsSummary: { textContent: '' }
+  };
+  let ensureAudioCalls = 0, stopPreviewCalls = 0, writePrefsCalls = 0, clearGestureCalls = 0;
+  const engineTargets = [], rainTargets = [];
+  const prefSandbox = {
+    soundOn: false,
+    soundPreset: 'f1',
+    handLayout: 'left',
+    hapticsEnabled: true,
+    controlMode: 'manual',
+    autoGasEnabled: false,
+    SOUND_PRESET_LABELS: { f1: 'F1', v8: 'V8', electro: 'Elektro' },
+    CONTROL_MODE_LABELS: { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' },
+    $: (id) => summaryEls[id] || null,
+    soundToggleBtn: {
+      querySelector: (sel) => (sel === '.hud-toggle-state' ? stateSpan : null),
+      setAttribute: (k, v) => { btnAttrs[k] = v; }
+    },
+    document: { querySelectorAll: (sel) => (sel === '.sound-toggle-input' ? checkboxes : []) },
+    audioCtx: { currentTime: 42 },
+    engineGain: { gain: { setTargetAtTime: (...args) => engineTargets.push(args) } },
+    rainGain: { gain: { setTargetAtTime: (...args) => rainTargets.push(args) } },
+    clearAudioGestureResume: () => { clearGestureCalls++; },
+    stopSoundPresetPreview: () => { stopPreviewCalls++; },
+    ensureAudio: () => { ensureAudioCalls++; },
+    writeLocalPrefs: () => { writePrefsCalls++; },
+    announceStatus: () => {}
+  };
+  vm.runInNewContext(
+    `${extractFn('updatePersonalPrefsSummary')}\n${extractFn('applySoundPref')}\nthis.applySoundPref = applySoundPref;`,
+    prefSandbox
+  );
+  prefSandbox.applySoundPref(true, { unlock: false });
+  assert.equal(stateSpan.textContent, ': VYP');
+  assert.equal(btnAttrs['aria-pressed'], 'false');
+  assert.deepEqual(checkboxes.map(c => c.checked), [false, false]);
+  assert.equal(stopPreviewCalls, 1);
+  assert.equal(clearGestureCalls, 1);
+  assert.equal(engineTargets.length, 1);
+  assert.equal(engineTargets[0][0], 0);
+  assert.equal(rainTargets.length, 1);
+  assert.equal(rainTargets[0][0], 0);
+  assert.equal(writePrefsCalls, 1);
+  assert.equal(ensureAudioCalls, 0);
+  assert.ok(summaryEls.personalPrefsSummary.textContent.startsWith('Zvuk: VYP · '), 'Muted summary must show Zvuk: VYP');
+  assert.equal(summaryEls.guestPersonalPrefsSummary.textContent, summaryEls.personalPrefsSummary.textContent);
+
+  // Unmuting calls ensureAudio and updates summary to Zvuk: ZAP (F1)
+  prefSandbox.soundOn = true;
+  prefSandbox.applySoundPref(true, { unlock: true });
+  assert.equal(stateSpan.textContent, ': ZAP');
+  assert.equal(btnAttrs['aria-pressed'], 'true');
+  assert.deepEqual(checkboxes.map(c => c.checked), [true, true]);
+  assert.equal(ensureAudioCalls, 1, 'Unmuting must call ensureAudio()');
+  assert.ok(summaryEls.personalPrefsSummary.textContent.startsWith('Zvuk: ZAP (F1) · '), 'Unmuted summary must show Zvuk: ZAP (F1)');
+
+  // 5. ensureAudio skips creation/resume when muted, and resumes both suspended and interrupted when unmuted
+  let ctxCreated = 0, ensureResumes = 0;
+  const ensureSandbox = {
+    soundOn: false,
+    soundPreset: 'f1',
+    SOUND_PRESETS: { f1: { dist: 0, w: ['sine', 'sine', 'sine'] } },
+    audioCtx: null,
+    engineOscs: {},
+    window: {
+      AudioContext: function () {
+        ctxCreated++;
+        return { state: 'interrupted', resume: () => { ensureResumes++; this.state = 'running'; return Promise.resolve(); } };
+      }
+    }
+  };
+  vm.runInNewContext(`${extractFn('ensureAudio')}\nthis.ensureAudio = ensureAudio;`, ensureSandbox);
+  ensureSandbox.ensureAudio();
+  assert.equal(ctxCreated, 0, 'ensureAudio must not create AudioContext when soundOn is false');
+  ensureSandbox.soundOn = true;
+  ensureSandbox.ensureAudio();
+  assert.equal(ctxCreated, 1, 'ensureAudio must create AudioContext when soundOn is true');
+  assert.equal(ensureResumes, 1, 'ensureAudio must resume interrupted AudioContext');
+
+  // 6. handleAudioLifecycle resumes suspended & interrupted states and arms one-time pointerdown/touchstart/keydown gesture listener when blocked
+  const windowListeners = new Map();
+  let blockedResumeAttempts = 0;
+  let allowResume = false;
+  const iosSandbox = {
+    soundOn: true,
+    audioGestureResumeArmed: false,
+    AUDIO_RESUME_EVENTS: ['pointerdown', 'touchstart', 'keydown'],
+    stopSoundPresetPreview: () => {},
+    window: {
+      addEventListener(ev, fn) {
+        if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+        windowListeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (windowListeners.has(ev)) windowListeners.get(ev).delete(fn);
+      }
+    },
+    audioCtx: {
+      state: 'interrupted',
+      suspend: () => Promise.resolve(),
+      resume: () => {
+        blockedResumeAttempts++;
+        if (allowResume) {
+          iosSandbox.audioCtx.state = 'running';
+          return Promise.resolve();
+        }
+        return Promise.reject(new Error('NotAllowedError'));
+      }
+    }
+  };
+  vm.runInNewContext(
+    `${extractFn('clearAudioGestureResume')}\n${extractFn('onAudioResumeGesture')}\n${extractFn('armAudioGestureResume')}\n${extractFn('handleAudioLifecycle')}\nthis.handleAudioLifecycle = handleAudioLifecycle;`,
+    iosSandbox
+  );
+  iosSandbox.handleAudioLifecycle(false);
+  await new Promise(r => setImmediate(r));
+  assert.equal(blockedResumeAttempts, 1, 'Foregrounding from interrupted state must attempt audioCtx.resume()');
+  assert.equal(iosSandbox.audioGestureResumeArmed, true, 'Blocked resume must arm one-time gesture listener');
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    assert.equal(windowListeners.get(ev)?.size, 1, `Gesture listener must be armed on ${ev}`);
+  }
+  // Next user touchstart resumes audioCtx and cleans up all gesture listeners
+  allowResume = true;
+  const touchFn = Array.from(windowListeners.get('touchstart'))[0];
+  touchFn();
+  await new Promise(r => setImmediate(r));
+  assert.equal(iosSandbox.audioCtx.state, 'running', 'User touch gesture must resume interrupted AudioContext');
+  assert.equal(iosSandbox.audioGestureResumeArmed, false, 'Gesture listener must disarm after firing');
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    assert.equal(windowListeners.get(ev)?.size || 0, 0, `Gesture listener must be removed from ${ev}`);
+  }
 });
 
 
