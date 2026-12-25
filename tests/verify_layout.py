@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844), (667, 375), (844, 390)]
-RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (844, 390)]
+RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (667, 375), (844, 390)]
 
 SAMPLE_RACERS = [
     ("MaxV (Formula 1)", "#ef4444", "01:12.45", "#f5c518",
@@ -327,20 +327,28 @@ def setup_race_hud(page, show_off_warn: bool, exit_confirming: bool):
             const lbList = document.querySelector('#leaderboard .lb-list');
             lbList.replaceChildren();
             const entries = [
-                ['1. MaxV', '#ef4444'],
-                ['2. Verstappen', '#3b82f6'],
-                ['3. Hamilton', '#22c55e'],
-                ['4. Leclerc', '#eab308'],
+                ['1. HostPlayer (ty)', 'K2', '#ef4444'],
+                ['2. [BOT] Verstappen', 'K2', '#3b82f6'],
+                ['3. [BOT] Hamilton', 'K1', '#22c55e'],
+                ['4. [BOT] Leclerc', 'DOJEL', '#eab308'],
+                ['5. [BOT] Norris', 'VYŘAZEN', '#a855f7'],
+                ['6. [BOT] Piastri', 'VYBOUCHL', '#06b6d4'],
+                ['7. [BOT] Russell', 'K1', '#f97316'],
+                ['8. [BOT] Alonso', 'K1', '#ec4899'],
             ];
-            for (const [label, color] of entries) {
+            for (const [name, status, color] of entries) {
                 const li = document.createElement('li');
                 li.className = 'lb-row';
                 const dot = document.createElement('span');
                 dot.className = 'lb-dot';
                 dot.style.backgroundColor = color;
-                const txt = document.createElement('span');
-                txt.textContent = label;
-                li.append(dot, txt);
+                const nameEl = document.createElement('span');
+                nameEl.className = 'lb-name';
+                nameEl.textContent = name;
+                const statusEl = document.createElement('span');
+                statusEl.className = 'lb-status';
+                statusEl.textContent = status;
+                li.append(dot, nameEl, statusEl);
                 lbList.appendChild(li);
             }
         }""",
@@ -378,6 +386,27 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 const hudTop = document.querySelector('.hud-top');
                 const hudBar = document.querySelector('.hud-bar');
                 const steeringZone = document.getElementById('steeringZone');
+                const lbEl = document.getElementById('leaderboard');
+                const lbRect = lbEl.getBoundingClientRect();
+                const lbRows = Array.from(lbEl.querySelectorAll('.lb-row')).map(row => {
+                    const nameEl = row.querySelector('.lb-name');
+                    const statusEl = row.querySelector('.lb-status');
+                    const nR = nameEl ? nameEl.getBoundingClientRect() : null;
+                    const sR = statusEl ? statusEl.getBoundingClientRect() : null;
+                    return {
+                        hasName: Boolean(nameEl),
+                        hasStatus: Boolean(statusEl),
+                        nameOverflowStyle: nameEl ? getComputedStyle(nameEl).textOverflow : '',
+                        nameRight: nR ? nR.right : 0,
+                        statusLeft: sR ? sR.left : 0,
+                        statusRight: sR ? sR.right : 0,
+                        statusScrollW: statusEl ? statusEl.scrollWidth : 0,
+                        statusClientW: statusEl ? statusEl.clientWidth : 0,
+                        statusText: statusEl ? statusEl.textContent : '',
+                        lbLeft: lbRect.left,
+                        lbRight: lbRect.right,
+                    };
+                });
                 const hudItems = Array.from(hudBar.children).map(el => {
                     const r = el.getBoundingClientRect();
                     return { id: el.id || el.className, top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
@@ -388,6 +417,7 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                     hudTopZ: parseInt(getComputedStyle(hudTop).zIndex, 10),
                     hudTopPointerEvents: getComputedStyle(hudTop).pointerEvents,
                     steeringZoneZ: parseInt(getComputedStyle(steeringZone).zIndex, 10),
+                    lbRows,
                     hudSepCount: hudBar.querySelectorAll('.hud-sep').length,
                     hudBarScrollWidth: hudBar.scrollWidth,
                     hudBarClientWidth: hudBar.clientWidth,
@@ -473,6 +503,27 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                         f"Overlap between #{a_name} and #{b_name} ({ox:.1f}x{oy:.1f}px) "
                         f"at {vw}x{vh} [{state_name}]"
                     )
+
+            assert len(metrics["lbRows"]) == 8, f"Expected 8 leaderboard rows at {vw}x{vh}, got {len(metrics['lbRows'])}"
+            for idx, row in enumerate(metrics["lbRows"]):
+                assert row["hasName"] and row["hasStatus"], (
+                    f"Leaderboard row {idx} missing .lb-name or .lb-status at {vw}x{vh}"
+                )
+                assert row["nameOverflowStyle"] == "ellipsis", (
+                    f"Leaderboard row {idx} .lb-name text-overflow={row['nameOverflowStyle']!r} != 'ellipsis' at {vw}x{vh}"
+                )
+                assert row["statusScrollW"] <= row["statusClientW"] + 0.5, (
+                    f"Leaderboard row {idx} .lb-status ({row['statusText']!r}) clipped at {vw}x{vh}: "
+                    f"scrollW={row['statusScrollW']} > clientW={row['statusClientW']}"
+                )
+                assert row["statusRight"] <= row["lbRight"] + 0.5 and row["statusLeft"] >= row["lbLeft"] - 0.5, (
+                    f"Leaderboard row {idx} .lb-status ({row['statusText']!r}) outside #leaderboard at {vw}x{vh}: "
+                    f"[{row['statusLeft']:.1f}, {row['statusRight']:.1f}] vs [{row['lbLeft']:.1f}, {row['lbRight']:.1f}]"
+                )
+                assert row["nameRight"] <= row["statusLeft"] + 0.5, (
+                    f"Leaderboard row {idx} .lb-name overlaps .lb-status at {vw}x{vh}: "
+                    f"{row['nameRight']:.1f} > {row['statusLeft']:.1f}"
+                )
 
             if screenshot_dir and state_name == "exit_confirm" and (vw, vh) in ((360, 640), (390, 844), (640, 360), (844, 390)):
                 page.screenshot(path=os.path.join(screenshot_dir, f"race-hud-{vw}x{vh}.png"))
