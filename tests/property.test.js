@@ -4581,7 +4581,7 @@ test('PROP-26 [mobile]: Safe-area insets, dynamic viewport heights, touch locks,
   assert.ok(/height\s*:\s*100%\s*;[\s\S]*height\s*:\s*100dvh\b/.test(raceHudGridRule), '.race-hud-grid must declare height: 100dvh with 100% fallback');
 
   const steeringZoneRule = styleBlock.match(/#steeringZone\s*\{[^}]*\}/)[0];
-  assert.ok(/grid-row\s*:\s*3\b/.test(steeringZoneRule) && /height\s*:\s*100%/.test(steeringZoneRule), '#steeringZone must be constrained to lower grid row 3 with height: 100%');
+  assert.ok(/position\s*:\s*fixed\b/.test(steeringZoneRule) && /top\s*:\s*var\(--steering-zone-top\)/.test(steeringZoneRule) && /bottom\s*:\s*0\b/.test(steeringZoneRule), '#steeringZone must be a fixed touch backdrop from var(--steering-zone-top) to bottom: 0');
   assert.ok(/touch-action\s*:\s*none\b/.test(steeringZoneRule), '#steeringZone must keep touch-action: none');
 
   // 4. Touch callout lock and touch-action: manipulation on tap controls
@@ -9969,14 +9969,14 @@ test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, colla
   assert.ok(INDEX_HTML.includes('`připravena, ${Math.round(trackData.length)} m`'), 'trackStatusLabel must format track length without nested parentheses');
 });
 
-// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell eliminates collisions across portrait and compact landscape
-test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center band, and lower #steeringZone with safe-area tokens', () => {
+// PROP-30 [mobile hud grid]: Responsive CSS Grid race HUD shell with decoupled #steeringZone backdrop and centered landscape countdown band
+test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns and centered band while #steeringZone is a fixed backdrop below .hud-bar', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
   const raceHtmlMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
   assert.ok(raceHtmlMatch, '#raceScreen markup must exist');
   const raceHtml = raceHtmlMatch[0];
 
-  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), .hud-center-band (#startLights + #countdownBanner), and #steeringZone
+  // 1. Markup: .race-hud-grid wraps .hud-top, .hud-right-stack (#minimapCanvas + #leaderboard), and .hud-center-band (#startLights + #countdownBanner); #steeringZone sits outside .race-hud-grid inside #raceScreen
   const gridMatch = raceHtml.match(/<div class="race-hud-grid">[\s\S]*?<\/div>\s*\n\s*<svg id="steeringWheel"/);
   assert.ok(gridMatch, '#raceScreen must wrap HUD regions inside .race-hud-grid');
   const gridHtml = gridMatch[0];
@@ -9987,11 +9987,12 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
     'id="leaderboard"',
     'class="hud-center-band"',
     'id="startLights"',
-    'id="countdownBanner"',
-    'id="steeringZone"'
+    'id="countdownBanner"'
   ]) {
     assert.ok(gridHtml.includes(snippet), `.race-hud-grid must contain ${snippet}`);
   }
+  assert.ok(!gridHtml.includes('id="steeringZone"'), '#steeringZone must be decoupled from .race-hud-grid so leaderboard growth cannot shrink touch area');
+  assert.ok(raceHtml.includes('<div id="steeringZone" aria-hidden="true"></div>'), '#steeringZone must exist inside #raceScreen');
 
   // 2. CSS: .race-hud-grid is a fixed pointer-events: none CSS Grid with shared custom properties on #raceScreen
   const gridRule = styleBlock.match(/\n\s*\.race-hud-grid\s*\{[^}]*\}/)[0];
@@ -10000,18 +10001,23 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns, center 
   assert.ok(/pointer-events:\s*none/.test(gridRule), '.race-hud-grid must use pointer-events: none');
   assert.ok(!/z-index\s*:/.test(gridRule), '.race-hud-grid must not trap child z-index layers in a lower stacking context');
 
-  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is constrained to grid-row: 3
+  // 3. Layering: .hud-top (35) > #gasPedal (32) > #steeringZone (30), and #steeringZone is a fixed backdrop positioned via --steering-zone-top
   const hudTopRule = styleBlock.match(/\n\s*\.hud-top\s*\{[^}]*\}/)[0];
   const szRule = styleBlock.match(/\n\s*#steeringZone\s*\{[^}]*\}/)[0];
   const hudTopZ = Number(hudTopRule.match(/z-index:\s*(\d+)/)[1]);
   const szZ = Number(szRule.match(/z-index:\s*(\d+)/)[1]);
   assert.ok(hudTopZ > szZ, `.hud-top z-index (${hudTopZ}) must exceed #steeringZone (${szZ})`);
-  assert.ok(/grid-row:\s*3/.test(szRule) && /height:\s*100%/.test(szRule), '#steeringZone must sit in grid-row: 3 with height: 100%');
+  assert.ok(/position:\s*fixed/.test(szRule) && /top:\s*var\(--steering-zone-top\)/.test(szRule) && /bottom:\s*0/.test(szRule), '#steeringZone must be position: fixed from var(--steering-zone-top) to bottom: 0');
+  assert.ok(!/grid-row\s*:/.test(szRule), '#steeringZone must not be placed in a grid-row');
 
-  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and .hud-center-band in grid-column: 1
+  // 4. Compact landscape places .hud-right-stack in grid-row: 1 / 3 and spans .hud-center-band across full width (grid-column: 1 / -1)
   const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/)[0];
   assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
-  assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must place .hud-center-band in grid-column: 1; grid-row: 2');
+  assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must span .hud-center-band across grid-column: 1 / -1; grid-row: 2');
+
+  // 5. positionFloatingWheel computes safe top clamp from .hud-bar bottom edge
+  const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(posFnMatch && posFnMatch[0].includes('getHudBarBottom()') && posFnMatch[0].includes('safeTop'), 'positionFloatingWheel must compute safeTop from getHudBarBottom()');
 });
 
 // PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring

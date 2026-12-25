@@ -213,7 +213,7 @@
     @media (max-width: 600px) and (orientation: portrait) {
       .orientation-hint:not(.dismissed) { display: flex; }
     }
-    #raceScreen { padding: 0; overflow: hidden; --hud-right-col: 152px; --hud-gap: 8px; --hud-pad-top: calc(8px + env(safe-area-inset-top, 0px)); --hud-pad-right: calc(8px + env(safe-area-inset-right, 0px)); --hud-pad-bottom: env(safe-area-inset-bottom, 0px); --hud-pad-left: calc(8px + env(safe-area-inset-left, 0px)); }
+    #raceScreen { padding: 0; overflow: hidden; --hud-right-col: 152px; --hud-gap: 8px; --hud-pad-top: calc(8px + env(safe-area-inset-top, 0px)); --hud-pad-right: calc(8px + env(safe-area-inset-right, 0px)); --hud-pad-bottom: env(safe-area-inset-bottom, 0px); --hud-pad-left: calc(8px + env(safe-area-inset-left, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 38px); }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
     .race-hud-grid { position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) var(--hud-right-col); grid-template-rows: auto auto minmax(0, 1fr); gap: var(--hud-gap); padding: var(--hud-pad-top) var(--hud-pad-right) var(--hud-pad-bottom) var(--hud-pad-left); pointer-events: none; }
     .hud-top { grid-column: 1; grid-row: 1; align-self: start; justify-self: start; position: relative; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
@@ -297,8 +297,8 @@
     #countdownBanner { position: relative; font-size: clamp(40px, 12vmin, 64px); line-height: 1.05; font-weight: 900; color: #f5c518; text-shadow: 0 6px 22px rgba(0, 0, 0, 0.9); pointer-events: none; z-index: 25; display: none; }
     #countdownBanner.tactile-go { padding: 6px 20px; border-radius: 14px; border: 3px solid #22c55e; background: rgba(9, 13, 22, 0.8); box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.55); }
     #finishScreen.tactile-finish > .card { border-color: #f5c518; box-shadow: 0 0 0 3px rgba(245, 197, 24, 0.68), 0 18px 40px rgba(0, 0, 0, 0.72); }
-    #steeringZone { grid-column: 1 / -1; grid-row: 3; align-self: stretch; justify-self: start; position: relative; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; height: 100%; min-height: 0; margin-left: calc(-1 * var(--hud-pad-left)); margin-bottom: calc(-1 * var(--hud-pad-bottom)); z-index: 30; pointer-events: auto; touch-action: none; }
-    #raceScreen.auto-gas-active #steeringZone { width: 100vw; max-width: 100vw; margin-right: calc(-1 * var(--hud-pad-right)); }
+    #steeringZone { position: fixed; top: var(--steering-zone-top); left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; z-index: 30; pointer-events: auto; touch-action: none; }
+    #raceScreen.auto-gas-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
     #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
     #steeringWheel.held { opacity: 0.95; }
     #steeringWheel #wheelFeedbackRing { transition: opacity 0.12s ease, stroke 0.12s ease; }
@@ -322,13 +322,13 @@
     #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #cbd5e1; letter-spacing: 0.9px; }
     #gasPedal.coast-mode.coasting { background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.coast-mode.coasting::before { content: "▼ VOLNOBĚH"; content: "▼ VOLNOBĚH" / ""; color: #fef3c7; }
-    #raceScreen.controls-swapped #steeringZone { justify-self: end; left: auto; right: 0; margin-left: 0; margin-right: calc(-1 * var(--hud-pad-right)); }
-    #raceScreen.controls-swapped.auto-gas-active #steeringZone { width: 100vw; max-width: 100vw; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
+    #raceScreen.controls-swapped #steeringZone { left: auto; right: 0; }
+    #raceScreen.controls-swapped.auto-gas-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
     #raceScreen.controls-swapped #steeringWheel { left: auto; right: var(--wheel-right); }
     #raceScreen.controls-swapped #gasPedal { right: auto; left: var(--gas-left); }
     #raceScreen.one-thumb-active #gasPedal { display: none; }
-    #raceScreen.one-thumb-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
-    #raceScreen.one-thumb-active.controls-swapped #steeringZone { justify-self: start; margin-left: calc(-1 * var(--hud-pad-left)); margin-right: calc(-1 * var(--hud-pad-right)); }
+    #raceScreen.one-thumb-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
+    #raceScreen.one-thumb-active.controls-swapped #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
     .finish-checkered-divider { width: 112px; height: 6px; margin: 8px auto 12px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
     .results-list { display: flex; flex-direction: column; gap: 12px; margin: 14px 0; }
     .result-row { position: relative; overflow: hidden; background: #070e1d; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
@@ -439,12 +439,12 @@
       #joinScreen label { font-size: 12px; margin-bottom: 3px; }
       #joinScreen input[type="text"] { margin-bottom: 6px; }
       #joinScreen .portrait-bottom-action { margin-top: 0; }
-      #raceScreen { --hud-right-col: 138px; --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); }
+      #raceScreen { --hud-right-col: 138px; --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 32px); }
       .hud-top { gap: 3px; }
       .hud-bar { padding: 4px 8px; font-size: 11.5px; gap: 6px; }
       .hud-bar > :not(:first-child) { padding-left: 6px; }
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
-      .hud-center-band { grid-column: 1; grid-row: 2; gap: 4px; }
+      .hud-center-band { grid-column: 1 / -1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
       .race-menu-popover { flex-direction: row; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 16px); min-width: 0; }
       .race-menu-popover .hud-sound-btn,
@@ -914,6 +914,7 @@
   <section id="raceScreen" class="screen" tabindex="-1">
     <h1 class="sr-only">F1 Driving - Závod</h1>
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
+    <div id="steeringZone" aria-hidden="true"></div>
     <div class="race-hud-grid">
       <div class="hud-top">
         <div class="hud-bar">
@@ -945,7 +946,6 @@
         <div id="startLights"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
         <div id="countdownBanner"></div>
       </div>
-      <div id="steeringZone" aria-hidden="true"></div>
     </div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
@@ -1174,8 +1174,9 @@
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
           if (hudWrongWay) hudWrongWay.style.display = 'none';
-        } else if (typeof stopSoundPresetPreview === 'function') {
-          stopSoundPresetPreview();
+        } else {
+          if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
+          if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
         if (name !== 'draw') {
           drawCanvasFocused = false;
@@ -5538,16 +5539,50 @@
         const height = (vv && Number.isFinite(vv.height) && vv.height > 0) ? vv.height : window.innerHeight;
         return { width, height };
       }
+      function getHudBarBottom() {
+        const bar = (screens && screens.race && typeof screens.race.querySelector === 'function')
+          ? screens.race.querySelector('.hud-bar')
+          : (typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector('#raceScreen .hud-bar') : null);
+        if (!bar || typeof bar.getBoundingClientRect !== 'function') return 0;
+        const rect = bar.getBoundingClientRect();
+        return (Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
+      }
+      function syncSteeringZoneTop() {
+        if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
+        const hudBottom = getHudBarBottom();
+        if (hudBottom > 0) {
+          screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
+        }
+      }
+      if (typeof ResizeObserver === 'function' && screens.race) {
+        const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
+        if (hudBarObserveTarget) {
+          const hudBarResizeObserver = new ResizeObserver(() => syncSteeringZoneTop());
+          hudBarResizeObserver.observe(hudBarObserveTarget);
+        }
+      }
       function positionFloatingWheel(cx, cy) {
         const wheelRect = steeringWheel.getBoundingClientRect();
         if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
         const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
         const half = wheelSize / 2, margin = 8;
         const { width: viewW, height: viewH } = getActiveViewportSize();
+        const hudBottom = getHudBarBottom();
+        const safeTop = Math.max(margin, hudBottom + margin);
+        const oneThumbActive = Boolean(screens && screens.race && screens.race.classList.contains('one-thumb-active'));
+        let cueOffset = 30;
+        let cueHalfW = 96;
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && typeof wheelModeCue.getBoundingClientRect === 'function') {
+          const cueRect = wheelModeCue.getBoundingClientRect();
+          if (Number.isFinite(cueRect.height) && cueRect.height > 0) cueOffset = Math.ceil(cueRect.height) + 6;
+          if (Number.isFinite(cueRect.width) && cueRect.width > 0) cueHalfW = Math.max(60, cueRect.width / 2);
+        }
+        const minWheelTop = oneThumbActive ? (safeTop + cueOffset) : safeTop;
+        const minY = minWheelTop + half;
         const maxX = Math.max(half + margin, viewW - half - margin);
-        const maxY = Math.max(half + margin, viewH - half - margin);
+        const maxY = Math.max(minY, viewH - half - margin);
         const clampedX = Math.min(maxX, Math.max(half + margin, cx));
-        const clampedY = Math.min(maxY, Math.max(half + margin, cy));
+        const clampedY = Math.min(maxY, Math.max(minY, cy));
         const leftPx = Number((clampedX - half).toFixed(1));
         const topPx = Number((clampedY - half).toFixed(1));
         steeringWheel.style.left = `${leftPx.toFixed(1)}px`;
@@ -5555,8 +5590,10 @@
         steeringWheel.style.top = `${topPx.toFixed(1)}px`;
         steeringWheel.style.bottom = 'auto';
         if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
-          const cueTop = Math.max(8, clampedY - half - 30);
-          const cueCenterX = Math.min(viewW - 96, Math.max(96, clampedX));
+          const cueTop = Math.max(safeTop, topPx - cueOffset);
+          const cueMinX = Math.min(viewW / 2, cueHalfW + margin);
+          const cueMaxX = Math.max(viewW / 2, viewW - cueHalfW - margin);
+          const cueCenterX = Math.min(cueMaxX, Math.max(cueMinX, clampedX));
           wheelModeCue.style.left = `${cueCenterX.toFixed(1)}px`;
           wheelModeCue.style.right = 'auto';
           wheelModeCue.style.top = `${cueTop.toFixed(1)}px`;
@@ -6738,6 +6775,7 @@
         if (screens.race.classList.contains('active')) {
           resizeRaceCanvas();
           renderMinimap();
+          syncSteeringZoneTop();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
             const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
             steeringOriginX = origin.x;
