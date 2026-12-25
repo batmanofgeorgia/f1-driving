@@ -7,8 +7,10 @@
     "start": "node server.js",
     "test": "node --test tests/property.test.js",
     "test:ui": "playwright test",
+    "test:layout": "python3 tests/verify_layout.py",
     "prove": "python3 tests/prove_invariants.py",
-    "bench": "node tests/bench.js"
+    "bench": "node tests/bench.js",
+    "bench:fog": "python3 tests/bench_fog.py"
   },
   "dependencies": {
     "ws": "^8.18.0"

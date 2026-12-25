@@ -1058,7 +1058,7 @@
         <div class="draw-side-rail">
           <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
             <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
-            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
+            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1,0×" disabled>1,0×</button>
             <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
             <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
           </div>
@@ -3413,6 +3413,23 @@
         restoreQrFocus = false;
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+      qrModal.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || !(qrModal.open || qrModal.classList.contains('open'))) return;
+        const focusables = Array.from(qrModal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+          .filter((el) => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !qrModal.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !qrModal.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
@@ -4867,7 +4884,7 @@
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
           resetZoomBtn.disabled = !zoomed;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1,0×` : `Přiblížení ${label}`);
         }
         if (drawZoomResetChip) {
           const chipFocusHeld = !zoomed && document.activeElement === drawZoomResetChip;

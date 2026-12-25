@@ -1,0 +1,34 @@
+{
+  "f1-syntax-check": {
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/syntax-check.mjs",
+        "timeout": 10
+      }
+    ]
+  },
+  "f1-safety-warnings": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/guard-warn.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "f1-stop-test-warn": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop-test-warn.mjs",
+        "timeout": 45
+      }
+    ]
+  }
+}
