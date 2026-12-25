@@ -10376,3 +10376,130 @@ test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .contr
   assert.deepEqual({ ...cgScrolls[0] }, { block: 'nearest', behavior: 'auto' });
 });
 
+
+// PROP-31 (mobile race menu): Safe-band anchoring for #raceMenuPopover and coordinated #wheelModeCue hide/pulse
+test('PROP-31 [mobile race menu]: #raceMenuPopover anchors in safe band and coordinates #wheelModeCue hide & reduced-motion-safe highlight pulse', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. CSS rules: race-menu-open hides .wheel-mode-cue, portrait clears wheel+cue band, landscape uses bounded two-row grid, reduced-motion disables pulse
+  assert.ok(
+    /#raceScreen\.race-menu-open\s+\.wheel-mode-cue\s*\{[^}]*opacity:\s*0[^}]*visibility:\s*hidden/.test(styleBlock),
+    'race-menu-open must hide .wheel-mode-cue with opacity: 0 and visibility: hidden'
+  );
+  assert.ok(
+    /@keyframes\s+wheelModeCuePulse\s*\{/.test(styleBlock) &&
+    /\.wheel-mode-cue\.cue-highlight\s*\{[^}]*animation:\s*wheelModeCuePulse/.test(styleBlock),
+    'CSS must define wheelModeCuePulse keyframes and .wheel-mode-cue.cue-highlight animation'
+  );
+  const portraitBlocks = styleBlock.match(/@media\s*\(max-width:\s*600px\)\s+and\s+\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g) || [];
+  assert.ok(
+    portraitBlocks.some(b => /\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(max\(var\(--gas-h\),\s*var\(--wheel-size\)\s*\+\s*38px\)\s*\+\s*12px\)/.test(b)),
+    'Portrait .race-menu-popover must clear both #gasPedal and #wheelModeCue above #steeringWheel'
+  );
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s+and\s+\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(
+    landscapeBlock &&
+    /\.race-menu-popover\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(3,\s*auto\)[^}]*max-width:\s*calc\(100vw\s*-\s*2\s*\*\s*max\(/.test(landscapeBlock[0]),
+    'Compact landscape .race-menu-popover must use a centered two-row grid bounded to the horizontal safe gap'
+  );
+  const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(
+    reducedMotionBlock && reducedMotionBlock[0].includes('.wheel-mode-cue.cue-highlight'),
+    'prefers-reduced-motion must disable .wheel-mode-cue.cue-highlight animation'
+  );
+
+  // 2. VM behavioral test: openRaceMenu / closeRaceMenu toggle race-menu-open and trigger cue-highlight only when closing in one_thumb mode without reduced motion
+  const menuFnsMatch = INDEX_HTML.match(/let wheelModeCuePulseTimer = null;[\s\S]*?function openRaceMenu\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(menuFnsMatch, 'triggerWheelModeCueHighlight, closeRaceMenu, and openRaceMenu must exist');
+
+  const raceClasses = new Set(['active', 'one-thumb-active']);
+  const cueClasses = new Set();
+  const btnAttrs = {};
+  let resetCalls = 0;
+  let focusCalls = 0;
+  let reducedMotion = false;
+  const timers = [];
+
+  const sb = {
+    raceMenuOpen: false,
+    controlMode: 'one_thumb',
+    raceMenuPopover: { hidden: true },
+    raceMenuBtn: {
+      setAttribute(k, v) { btnAttrs[k] = v; },
+      focus() { focusCalls += 1; }
+    },
+    screens: {
+      race: {
+        classList: {
+          add(c) { raceClasses.add(c); },
+          remove(c) { raceClasses.delete(c); },
+          contains(c) { return raceClasses.has(c); }
+        }
+      }
+    },
+    wheelModeCue: {
+      offsetWidth: 120,
+      classList: {
+        add(c) { cueClasses.add(c); },
+        remove(c) { cueClasses.delete(c); },
+        contains(c) { return cueClasses.has(c); }
+      }
+    },
+    window: {
+      matchMedia(q) {
+        return { matches: q === '(prefers-reduced-motion: reduce)' && reducedMotion };
+      }
+    },
+    setTimeout(fn, ms) { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id; },
+    clearTimeout(id) { const t = timers.find(x => x.id === id); if (t) t.cleared = true; },
+    resetHudExitConfirm() { resetCalls += 1; },
+    isElementFocusable() { return true; }
+  };
+
+  vm.runInNewContext(
+    `${menuFnsMatch[0]}; this.openRaceMenu = openRaceMenu; this.closeRaceMenu = closeRaceMenu;`,
+    sb
+  );
+
+  // Opening menu adds race-menu-open and clears any highlight class
+  cueClasses.add('cue-highlight');
+  sb.openRaceMenu();
+  assert.equal(sb.raceMenuOpen, true);
+  assert.equal(sb.raceMenuPopover.hidden, false);
+  assert.equal(btnAttrs['aria-expanded'], 'true');
+  assert.equal(raceClasses.has('race-menu-open'), true, 'openRaceMenu must add race-menu-open to #raceScreen');
+  assert.equal(cueClasses.has('cue-highlight'), false, 'openRaceMenu must clear cue-highlight');
+
+  // Closing menu in one_thumb mode removes race-menu-open, restores focus when requested, and triggers cue-highlight
+  sb.closeRaceMenu(true);
+  assert.equal(sb.raceMenuOpen, false);
+  assert.equal(sb.raceMenuPopover.hidden, true);
+  assert.equal(btnAttrs['aria-expanded'], 'false');
+  assert.equal(raceClasses.has('race-menu-open'), false, 'closeRaceMenu must remove race-menu-open from #raceScreen');
+  assert.equal(resetCalls, 1);
+  assert.equal(focusCalls, 1);
+  assert.equal(cueClasses.has('cue-highlight'), true, 'closeRaceMenu in one_thumb mode must trigger cue-highlight');
+
+  // Timer callback removes cue-highlight after pulse duration
+  const activeTimer = timers.find(t => !t.cleared);
+  assert.ok(activeTimer && activeTimer.ms >= 600, 'cue-highlight must schedule cleanup timer');
+  activeTimer.fn();
+  assert.equal(cueClasses.has('cue-highlight'), false, 'cleanup timer must remove cue-highlight');
+
+  // Closing menu under prefers-reduced-motion: reduce skips cue-highlight
+  reducedMotion = true;
+  sb.openRaceMenu();
+  sb.closeRaceMenu(false);
+  assert.equal(raceClasses.has('race-menu-open'), false);
+  assert.equal(cueClasses.has('cue-highlight'), false, 'reduced motion must suppress cue-highlight');
+
+  // Closing menu in manual mode skips cue-highlight
+  reducedMotion = false;
+  sb.controlMode = 'manual';
+  sb.openRaceMenu();
+  sb.closeRaceMenu(false);
+  assert.equal(cueClasses.has('cue-highlight'), false, 'manual mode must not trigger cue-highlight');
+});
+
+
