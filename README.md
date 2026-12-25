@@ -24,7 +24,7 @@
 
 Lokální i online multiplayerová závodní hra Formule 1 pro 1 až 8 hráčů (nebo 1 hráče + až 7 AI botů). Hra nepotřebuje žádný účet ani přihlášení.
 
-Verzi v10 poznáte v lobby podle nápisu „v10 – bleskové jádro, pozvánka jedním klepnutím a ověřená fyzika" a tlačítka pro pozvání kamarádů. Pokud tento nápis nevidíte, neběží tato verze, ale starý server nebo cachovaná stránka v Chromu, viz Řešení problémů níže.
+Aktuální verzi v11 poznáte podle výpisu serveru „F1 Driving v11 server běží!“ a v lobby podle přepínače 3 záložek (`Závod` / `Nastavení` / `Tratě`), výběru 8 modelů aut, 3 biomů a vestavěného QR kódu. Pokud je nevidíte, běží starý server nebo cachovaná stránka v Chromu, viz Řešení problémů níže.
 
 ## Hraní online (Cloud Run)
 
@@ -71,7 +71,7 @@ Tento zip má složku `f1-driving/`, uvnitř jsou soubory `server.js`, `index.ht
 
 - `npm error ENOENT` u `package.json` nebo `Cannot find module server.js` znamená, že příkaz neběží ve složce se `server.js`. Zkontrolujte řádek v Termuxu a příkazem `cd f1-driving` přejděte do správné složky, pak `npm install` a `node server.js` zopakujte.
 - Server musí běžet po celou dobu hry. Termux nezavírejte, jen přepněte do Chromu.
-- **Otevírá se stará verze hry:** nejčastěji běží ještě starý server na portu 3000. Nový server se pak vůbec nespustí, protože port je obsazený, a prohlížeč dál ukazuje starou hru. Postup: v Termuxu zastavte všechny staré servery příkazem `pkill node`, pak v jedné relaci spusťte `node server.js` a zkontrolujte, že výpis začíná „F1 Driving v2 server běží!". Teprve pak otevřete hru v Chromu. Pokud výpis v2 nevidíte, nový server neběží.
+- **Otevírá se stará verze hry:** nejčastěji běží ještě starý server na portu 3000. Nový server se pak vůbec nespustí, protože port je obsazený, a prohlížeč dál ukazuje starou hru. Postup: v Termuxu zastavte všechny staré servery příkazem `pkill node`, pak v jedné relaci spusťte `node server.js` a zkontrolujte, že výpis začíná „F1 Driving v11 server běží!“. Teprve pak otevřete hru v Chromu. Pokud výpis v11 nevidíte, nový server neběží.
 - **Chrome ukazuje starou stránku i po spuštění nového serveru:** otevřete hru v anonymním okně Chromu (nová anonymní karta), nebo v Chromu vymažte mezipaměť: Nastavení > Ochrana soukromí > Vymazat údaje o prohlížení > Obrázky a soubory v mezipaměti. Server od v2 posílá hlavičku no-store, aby se stará verze už neukládala do mezipaměti.
 - **Více kopií hry v telefonu:** server na portu 3000 může běžet jen jeden. Pokud máte složky `f1-driving`, `faze2` i jiné kopie, spusťte vždy jen jeden server, a to z té složky, kterou chcete hrát. Smazání složky za běhu server nezastaví, server už má soubory načtené a dál obsluhuje starou verzi.
 

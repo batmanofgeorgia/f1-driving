@@ -41,6 +41,8 @@ gcloud run deploy f1-driving \
   --set-env-vars="SUPABASE_URL=https://<TVUJ-PROJEKT>.supabase.co,SUPABASE_ANON_KEY=<ANON_KEY>"
 ```
 
+*(Při dalším nasazení bez změny Supabase údajů parametr `--set-env-vars` vynechej, případně použij `--update-env-vars`, aby se stávající proměnné nepřepsaly.)*
+
 ## 4. Push na GitHub
 
 ```bash
@@ -49,4 +51,4 @@ git commit -m "v11: 30Hz sync, reconnect, 8 car models, 3 biomes, slipstream, F1
 git push origin main
 ```
 
-GitHub Actions (`.github/workflows`) automaticky spustí `npm ci`, všech 13 testovacích sad (`npm test`) a formální důkazy (`npm run prove`).
+GitHub Actions (`.github/workflows/verify.yml`) automaticky spustí `npm ci`, kompletní sadu property a regresních testů (`npm test`, 95+ testů), formální důkazy v Z3 (`npm run prove`), výkonnostní benchmark (`npm run bench`) a UI + WCAG 2.2 AA audit (`npm run test:ui`).
