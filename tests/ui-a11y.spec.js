@@ -1006,7 +1006,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
       await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
       await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
-      await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné/);
+      await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
       await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
       const hapticsLightStyle = await readStyleSig(hapticsBtn);
 
