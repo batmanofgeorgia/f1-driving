@@ -5931,7 +5931,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
     const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= 68;
     let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
     if (crossesSelf) reason = 'Trať kříží sama sebe';
-    else if (tooClose) reason = 'Překryv silnice (< 96)';
+    else if (tooClose) reason = 'Překryv silnice (< 96 m)';
     return {
       ok: false, empty: false, drawing: true, length: totalLen, reason,
       crossesSelf, tooClose, tooShort: totalLen < 700,
