@@ -395,11 +395,11 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   while (cleaned.length > 3 && (cleaned[cleaned.length - 1].x - cleaned[0].x) ** 2 + (cleaned[cleaned.length - 1].y - cleaned[0].y) ** 2 < 25) {
     cleaned.pop();
   }
-  if (cleaned.length < 4) return { ok: false, errors: ['Trať je příliš krátká (minimum je 700 jednotek).'] };
+  if (cleaned.length < 4) return { ok: false, errors: ['Trať je příliš krátká (minimum je 700 m).'] };
 
   const resampled = resampleClosedLoop(cleaned, TRACK_N);
   if (resampled.points.length !== TRACK_N || resampled.length < 100) {
-    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(resampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
+    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(resampled.length)} m, minimum je ${MIN_TRACK_LENGTH} m).`] };
   }
 
   let sx = new Float64Array(TRACK_N), sy = new Float64Array(TRACK_N);
@@ -421,7 +421,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   for (let i = 0; i < TRACK_N; i++) smoothPts[i] = { x: sx[i], y: sy[i] };
   const finalResampled = resampleClosedLoop(smoothPts, TRACK_N);
   if (finalResampled.points.length !== TRACK_N || finalResampled.length < 1e-3) {
-    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(finalResampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
+    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(finalResampled.length)} m, minimum je ${MIN_TRACK_LENGTH} m).`] };
   }
   const center = finalResampled.points, totalLength = finalResampled.length;
   const arcAt = new Float64Array(TRACK_N + 1);
@@ -432,7 +432,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
 
   const errors = [];
   if (totalLength < MIN_TRACK_LENGTH) {
-    errors.push(`Trať je příliš krátká (${Math.round(totalLength)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`);
+    errors.push(`Trať je příliš krátká (${Math.round(totalLength)} m, minimum je ${MIN_TRACK_LENGTH} m).`);
   }
 
   let crossesSelf = false, tooClose = false;
@@ -491,8 +491,8 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
     }
   }
 
-  if (crossesSelf) errors.push('Trať kříží sama sebe. Nakreslete okruh bez křížení.');
-  if (tooClose) errors.push(`Části trati jsou příliš blízko u sebe (překryv silnice, minimum je ${MIN_SELF_DIST} jednotek).`);
+  if (crossesSelf) errors.push('Trať kříží sama sebe. Nakresli okruh bez křížení.');
+  if (tooClose) errors.push(`Části trati jsou příliš blízko u sebe (překryv silnice, minimum je ${MIN_SELF_DIST} m).`);
   if (errors.length > 0) return { ok: false, errors };
 
   const left = new Array(TRACK_N), right = new Array(TRACK_N), tangents = new Array(TRACK_N), roundedCenter = new Array(TRACK_N);
@@ -553,8 +553,9 @@ function createGameEngine(options) {
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
-  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
-  let gamePhase = 'lobby', trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
+  const QUAL_PAUSE_MS = 6000;
+  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null, qualPauseEndAt = 0;
+  let gamePhase = 'lobby', hostEditingTrack = false, trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
@@ -593,6 +594,7 @@ function createGameEngine(options) {
 
   function clearQualTimer() {
     if (qualTimer) { clearTimeout(qualTimer); qualTimer = null; }
+    qualPauseEndAt = 0;
   }
 
   function clearAllReconnectTimers() {
@@ -843,7 +845,7 @@ function createGameEngine(options) {
         disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
       })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), hostEditingTrack, phase: gamePhase
     });
   }
 
@@ -953,21 +955,24 @@ function createGameEngine(options) {
       lapTimes: c.lapTimes.map(t => Math.round(t * 100) / 100)
     }));
     setGamePhase('qualPause');
+    clearQualTimer();
+    qualPauseEndAt = Date.now() + QUAL_PAUSE_MS;
     broadcast({
       type: 'qualFinish',
-      results: lastQualResults
+      results: lastQualResults,
+      pauseMs: QUAL_PAUSE_MS
     });
     broadcastLobby();
-    clearQualTimer();
     qualTimer = setTimeout(() => {
       qualTimer = null;
+      qualPauseEndAt = 0;
       if (gamePhase !== 'qualPause') return;
       if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
       broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
-    }, 6000);
+    }, QUAL_PAUSE_MS);
   }
 
   function checkRaceEndConditions() {
@@ -1404,10 +1409,11 @@ function createGameEngine(options) {
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
       clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
-      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
+      setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
       return;
     }
     if (wasHost) {
+      hostEditingTrack = false;
       for (const p of players) p.isHost = false;
       const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
       newHost.isHost = true;
@@ -1488,7 +1494,7 @@ function createGameEngine(options) {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
-          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připojte se znovu.' });
+          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připoj se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
@@ -1513,14 +1519,15 @@ function createGameEngine(options) {
         if (gamePhase === 'finish') {
           sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, reconnected: true });
         } else if (gamePhase === 'qualPause') {
-          sendTo(ws, { type: 'qualFinish', results: lastQualResults, reconnected: true });
+          const remainingMs = qualPauseEndAt > 0 ? Math.max(0, qualPauseEndAt - Date.now()) : QUAL_PAUSE_MS;
+          sendTo(ws, { type: 'qualFinish', results: lastQualResults, pauseMs: remainingMs, reconnected: true });
         }
         return;
       }
 
       if (msg.type === 'join') {
         if (joinedPlayer) return;
-        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkejte prosím na další hru.' }); return; }
+        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkej na další hru.' }); return; }
         const humanPlayers = players.filter(p => !p.isBot);
         if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
@@ -1548,7 +1555,7 @@ function createGameEngine(options) {
         return;
       }
 
-      if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíte připojit do lobby.' }); return; }
+      if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíš připojit do lobby.' }); return; }
       if (msg.type === 'input') {
         if (typeof msg.heading === 'number' && Number.isFinite(msg.heading)) joinedPlayer.inputHeading = normalizeAngle(msg.heading);
         joinedPlayer.inputGas = Boolean(msg.gas);
@@ -1565,6 +1572,7 @@ function createGameEngine(options) {
         const departing = joinedPlayer;
         joinedPlayer = null;
         departing.ws = null;
+        if (departing.isHost) hostEditingTrack = false;
         removeDisconnectedPlayer(departing);
         clearUnjoinedTimer();
         if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -1574,7 +1582,7 @@ function createGameEngine(options) {
       }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1584,6 +1592,8 @@ function createGameEngine(options) {
         syncBots(); broadcastLobby();
       } else if (msg.type === 'botDifficulty' && VALID_BOT_DIFFICULTIES.includes(msg.difficulty)) {
         botDifficulty = msg.difficulty; syncBots(); broadcastLobby();
+      } else if (msg.type === 'editingTrack') {
+        hostEditingTrack = Boolean(msg.editing); broadcastLobby();
       } else if (msg.type === 'mode' && VALID_MODES.includes(msg.mode)) {
         gameMode = msg.mode; broadcastLobby();
       } else if (msg.type === 'speed' && VALID_SPEEDS.includes(msg.speed)) {
@@ -1628,7 +1638,7 @@ function createGameEngine(options) {
         broadcastLobby();
       } else if (msg.type === 'presetTrack') {
         if (!drawLimiter.take()) {
-          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
         if (!isValidPresetKey(msg.preset)) {
@@ -1650,12 +1660,13 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Přednastavený okruh se nepodařilo načíst.'] });
           return;
         }
+        hostEditingTrack = false;
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
       } else if (msg.type === 'draw') {
         if (!drawLimiter.take()) {
-          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
         const prevTrack = trackData;
@@ -1677,9 +1688,10 @@ function createGameEngine(options) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
           console.error('Failed to validate or index drawn track:', err);
-          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkus ji nakreslit znovu.'] });
           return;
         }
+        hostEditingTrack = false;
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
@@ -1688,6 +1700,7 @@ function createGameEngine(options) {
         if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
         if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
         if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
+        hostEditingTrack = false;
         isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
         qualifyingOrder = null; setGamePhase('countdown');
         setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
@@ -1703,6 +1716,7 @@ function createGameEngine(options) {
       joinedPlayer.ws = null;
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
+      if (joinedPlayer.isHost) hostEditingTrack = false;
       refreshOpenWs();
       if (!inActiveRace) broadcastLobby();
       const target = joinedPlayer;
@@ -1722,7 +1736,7 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
@@ -2636,10 +2650,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
       if (urlPath === '/api/tracks' && method === 'POST') {
         const user = await sb.verifyUser(token);
-        if (!user) return sendJson(req, res, 401, { error: 'Pro uložení tratě se přihlaste přes Google.' });
+        if (!user) return sendJson(req, res, 401, { error: 'Pro uložení tratě se přihlas přes Google.' });
         const body = await readJsonBody(req, 256 * 1024);
         const name = Array.from(String(body.name || '').trim()).slice(0, 30).join('');
-        if (!name) return sendJson(req, res, 400, { error: 'Zadejte název tratě.' });
+        if (!name) return sendJson(req, res, 400, { error: 'Zadej název tratě.' });
         const ms = isValidMapSize(body.map_size) ? body.map_size : 'standard';
         const biome = VALID_BIOMES.includes(body.biome) ? body.biome : 'europe';
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
