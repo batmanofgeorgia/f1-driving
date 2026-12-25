@@ -2278,7 +2278,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 21, 'All 21 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 23, 'All 23 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -3820,7 +3820,7 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     assert.equal(res.ok, false, `Collapsed track must fail validation on ${mapSize}`);
     assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
     assert.ok(
-      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} m`)),
       `Expected MIN_TRACK_LENGTH error message, got: ${JSON.stringify(res.errors)}`
     );
   }
@@ -3884,7 +3884,7 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
     const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
     assert.ok(
-      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} m`)),
       `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
     );
     assert.equal(app.engine.getState().trackData, prevTrack);
@@ -7401,12 +7401,28 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?<h2 class="section-title" id="guestHapticsTitle">Vibrace \(jen pro tebe\)<\/h2>[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest 3-state Vibrace segmented control must exist inside .guest-only in #tabRace'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host haptics checkbox must exist in #tabSettings'
+    /<div id="tabSettings"[\s\S]*?<div id="hapticsToggleHost">[\s\S]*?<h2 class="section-title" id="hostHapticsTitle">Vibrace \(jen pro tebe\)<\/h2>[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host 3-state Vibrace segmented control must exist in #tabSettings'
+  );
+  assert.ok(!INDEX_HTML.includes('iOS náhrada'), 'Lobby haptics UI must not expose platform jargon "iOS náhrada"');
+  assert.ok(!INDEX_HTML.includes('class="haptics-toggle-input"'), 'Legacy 2-state haptics checkboxes must be replaced by 3-state .haptics-mode-btn buttons');
+  assert.ok(INDEX_HTML.includes("parts.push('Vibrace: Plné')") && INDEX_HTML.includes("parts.push('Vibrace: Jemné')"), 'updatePersonalPrefsSummary must display Vibrace: Plné / Vibrace: Jemné');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!INDEX_HTML.includes('jednotek') && !serverSrc.includes('jednotek'), 'No raw "jednotek" unit strings may remain in index.html or server.js');
+  assert.ok(
+    INDEX_HTML.includes('`Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`') && !INDEX_HTML.includes('`Překryv silnice (< ${DRAW_MIN_SELF_DIST})`'),
+    'Client self-overlap validation messages must include meter unit "m"'
+  );
+  const formalVykaniRe = /\b(?:Připojte|Počkejte|musíte|Zkuste|zkuste|Nakreslete|přihlaste|Zadejte)\b/;
+  assert.ok(!formalVykaniRe.test(INDEX_HTML), 'index.html must use informal Czech tykání instead of formal vykání');
+  assert.ok(!formalVykaniRe.test(serverSrc), 'server.js must use informal Czech tykání instead of formal vykání');
+  assert.ok(
+    /<button\s+id="hudExitBtn"[^>]*>Zpět do lobby<\/button>/.test(INDEX_HTML) && INDEX_HTML.includes("getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít')"),
+    '#hudExitBtn and hudExitConfirm must use "Zpět do lobby" for host'
   );
   assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
 
@@ -9344,19 +9360,15 @@ test('PROP-29 [ux]: Grouped host rules, collapsed personal prefs details, horizo
     '@media (max-width: 440px) must render .car-grid as a single-row horizontal scroll strip'
   );
 
-  // 4. #tabTracks surfaces "Vestavěné okruhy F1" presets and gates cloud tracks behind authEnabled without env var leaks
+  // 4. #tabTracks omits duplicate #lobbyPresetsSection and gates cloud tracks behind authEnabled without env var leaks
   const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
   assert.ok(tabTracksMatch, '#tabTracks section must exist');
   const tabTracksHtml = tabTracksMatch[0];
-  assert.ok(tabTracksHtml.includes('Vestavěné okruhy F1'), '#tabTracks must include "Vestavěné okruhy F1" heading');
-  for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
-    assert.ok(
-      new RegExp(`class="[^"]*lobby-preset-btn[^"]*"[^>]*data-preset="${preset}"`).test(tabTracksHtml),
-      `#tabTracks must include one-tap preset button for ${preset}`
-    );
-  }
+  assert.ok(!tabTracksHtml.includes('id="lobbyPresetsSection"'), '#tabTracks must omit duplicate #lobbyPresetsSection');
+  assert.ok(!tabTracksHtml.includes('data-preset='), '#tabTracks must not duplicate F1 preset buttons');
   assert.ok(tabTracksHtml.includes('id="cloudTracksSection"'), '#tabTracks must wrap cloud save & lists in #cloudTracksSection');
   assert.ok(tabTracksHtml.includes('id="cloudTracksOfflineNote"'), '#tabTracks must include plain-language #cloudTracksOfflineNote');
+  assert.ok(tabTracksHtml.includes('v záložce Závod'), '#cloudTracksOfflineNote must direct host to presets in the Race tab');
   assert.ok(!INDEX_HTML.includes('SUPABASE_URL') && !INDEX_HTML.includes('SUPABASE_ANON_KEY'), 'index.html must not expose raw SUPABASE_URL / SUPABASE_ANON_KEY env vars');
 });
 
@@ -9468,8 +9480,8 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
   assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
   assert.ok(
-    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant: L<\/button>/.test(INDEX_HTML),
-    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant: L"
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant vlevo<\/button>/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant vlevo"
   );
   assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
 
@@ -9479,7 +9491,7 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(applyFn, "applyHandLayoutPref must exist");
   assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
   assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
-  assert.ok(applyFn[0].includes("'Volant: P'") && applyFn[0].includes("'Volant: L'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("'Volant vpravo'") && applyFn[0].includes("'Volant vlevo'"), "applyHandLayoutPref must update #handLayoutBtn label");
   assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
 
   const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
@@ -10198,6 +10210,165 @@ test('PROP-30 [a11y]: isInteractiveControl, isSingleCharacterDrivingKey, Space g
   );
 });
 
+// PROP-31: Consolidated lobby presets (#lobbyPresetRow only), presetTrack save routing for unmodified presets, and compact single-row mobile editor preset strip
+test('PROP-31 [ux]: Single lobby preset selector, presetTrack save routing in editor, and horizontal scrollable portrait preset strip', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. #tabTracks omits #lobbyPresetsSection and its legacy click handler is removed
+  const tabTracksMatch = INDEX_HTML.match(/<div id="tabTracks"[\s\S]*?(?=\n\s*<footer id="hostLobbyControls")/);
+  assert.ok(tabTracksMatch, '#tabTracks must exist');
+  assert.ok(!tabTracksMatch[0].includes('id="lobbyPresetsSection"'), '#tabTracks must not render #lobbyPresetsSection');
+  assert.ok(!INDEX_HTML.includes('#lobbyPresetsSection'), 'index.html must remove all #lobbyPresetsSection references and handlers');
+  assert.ok(tabTracksMatch[0].includes('v záložce Závod'), '#cloudTracksOfflineNote must point to presets in the Race tab');
+
+  // 2. #lobbyPresetRow remains the sole lobby preset bar synced via data-lobby-preset
+  const lobbyPresetBtnMatches = INDEX_HTML.match(/class="[^"]*\blobby-preset-btn\b[^"]*"/g) || [];
+  assert.equal(lobbyPresetBtnMatches.length, 4, 'Only the 4 #lobbyPresetRow buttons should use .lobby-preset-btn');
+
+  // 3. saveTrackBtn sends presetTrack when activePresetKey is set, and draw when activePresetKey is null
+  const saveHandlerMatch = INDEX_HTML.match(/saveTrackBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(saveHandlerMatch, 'saveTrackBtn click handler must exist');
+  const sent = [];
+  let clickCb = null;
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    ws: { readyState: 1 },
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    rawDrawPoints: [{ x: 100, y: 100 }, { x: 200, y: 100 }],
+    activePresetKey: 'monza',
+    drawValidation: null,
+    pendingTrackSave: false,
+    drawError: {},
+    validateDrawTrack: () => ({ ok: true }),
+    syncDrawControls: () => {},
+    showBannerError: () => {},
+    recoverConnectionIfNeeded: () => {},
+    sendMsg: (m) => sent.push({ ...m }),
+    saveTrackBtn: { addEventListener: (_ev, fn) => { clickCb = fn; } },
+  };
+  vm.runInNewContext(saveHandlerMatch[0], sandbox);
+  assert.equal(typeof clickCb, 'function', 'saveTrackBtn click listener must register');
+
+  clickCb();
+  assert.equal(sandbox.pendingTrackSave, true, 'saveTrackBtn must set pendingTrackSave');
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], { type: 'presetTrack', preset: 'monza' }, 'Unmodified preset save must send presetTrack');
+
+  sent.length = 0;
+  sandbox.pendingTrackSave = false;
+  sandbox.activePresetKey = null;
+  clickCb();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].type, 'draw', 'Modified/custom track save must send draw');
+  assert.equal(Array.isArray(sent[0].raw), true, 'draw payload must include raw points');
+
+  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a single horizontal scrollable pill strip
+  const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
+  const mobileCss = mobileMediaMatch[0];
+  assert.ok(
+    /\.preset-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-row as a single-row horizontal scrollable flex strip'
+  );
+  assert.ok(
+    /\.preset-row\s+\.preset-track-btn\s*\{[^}]*min-height:\s*44px;[^}]*border-radius:\s*999px;[^}]*white-space:\s*nowrap;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-track-btn as compact single-line 44px pills'
+  );
+  const drawToolbarMatch = INDEX_HTML.match(/<div class="draw-bottom-toolbar">[\s\S]*?<\/div>\s*<\/div>/);
+  assert.ok(drawToolbarMatch, '.draw-bottom-toolbar must exist');
+  assert.ok(!drawToolbarMatch[0].includes('width:100%'), '.draw-bottom-toolbar .preset-track-btn must not set inline width:100%');
+});
+
+// PROP-31 (mobile ux): Auto-scroll opened personal preferences, single-line control-mode buttons, and compact landscape dock
+test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .control-mode-btn, and compact landscape .lobby-bottom-dock', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  // 1. CSS: single-line .control-mode-btn rules and weighted 3-column grid for host & guest
+  assert.ok(
+    /#autoGasToggleHost\s+\.segmented-group,\s*#autoGasToggleGuest\s+\.segmented-group\s*\{[^}]*grid-template-columns:/.test(styleBlock),
+    'Host and guest control-mode segmented groups must define weighted columns'
+  );
+  assert.ok(
+    /\.seg-btn\.control-mode-btn\s*\{[^}]*white-space:\s*nowrap/.test(styleBlock),
+    '.seg-btn.control-mode-btn must prevent wrapping with white-space: nowrap'
+  );
+
+  // 2. CSS: compact horizontal .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px)
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(landscapeMatch, 'Landscape compact media query must exist');
+  assert.ok(
+    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*row/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock must lay out #hostTabsBar and #hostLobbyControls in a single horizontal row'
+  );
+  assert.ok(
+    /\.lobby-bottom-dock\s*>\s*\.sticky-footer\s*\{[^}]*padding:\s*0/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock > .sticky-footer must remove redundant vertical padding'
+  );
+
+  // 3. JS: toggle listeners bound to both #personalPrefsDetails and #guestPersonalPrefsDetails
+  assert.ok(
+    /\[\$\('personalPrefsDetails'\),\s*\$\('guestPersonalPrefsDetails'\)\][\s\S]*?addEventListener\('toggle'/.test(INDEX_HTML),
+    'Both #personalPrefsDetails and #guestPersonalPrefsDetails must bind toggle listeners'
+  );
+
+  // 4. JS: scrollPrefsDetailsIntoView behavior (closed skip, smooth default, reduced-motion auto, tall-details fallback)
+  const fnMatch = INDEX_HTML.match(/function scrollPrefsDetailsIntoView\(detailsEl\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'scrollPrefsDetailsIntoView(detailsEl) must exist');
+
+  const lobbyActive = {
+    classList: { contains: (c) => c === 'active' },
+    getBoundingClientRect: () => ({ height: 640 }),
+  };
+  const sandbox = {
+    screens: { lobby: lobbyActive },
+    $: () => lobbyActive,
+    prefersReducedMotion: false,
+    reducedMotionQuery: { matches: false },
+    getComputedStyle: () => ({ scrollPaddingBottom: '140px' }),
+  };
+  vm.runInNewContext(`${fnMatch[0]}\nthis.scrollPrefsDetailsIntoView = scrollPrefsDetailsIntoView;`, sandbox);
+
+  const makeDetails = (open, height, controlGroup) => {
+    const scrolls = [];
+    return {
+      open,
+      scrolls,
+      getBoundingClientRect: () => ({ height }),
+      querySelector: () => controlGroup || null,
+      scrollIntoView: (opts) => scrolls.push(opts),
+    };
+  };
+
+  // Closed disclosure does not scroll
+  const closedDetails = makeDetails(false, 380);
+  sandbox.scrollPrefsDetailsIntoView(closedDetails);
+  assert.equal(closedDetails.scrolls.length, 0, 'Closing disclosure must not scroll');
+
+  // Open disclosure on portrait uses smooth scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  const openDetails = makeDetails(true, 400);
+  sandbox.scrollPrefsDetailsIntoView(openDetails);
+  assert.deepEqual({ ...openDetails.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+
+  // Reduced motion uses instant ('auto') scroll
+  sandbox.prefersReducedMotion = true;
+  sandbox.scrollPrefsDetailsIntoView(openDetails);
+  assert.deepEqual({ ...openDetails.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  // When details height exceeds available scrollport above scroll-padding-bottom, falls back to visible control group
+  const cgScrolls = [];
+  const controlGroup = {
+    getBoundingClientRect: () => ({ height: 120 }),
+    scrollIntoView: (opts) => cgScrolls.push(opts),
+  };
+  const tallDetails = makeDetails(true, 540, controlGroup);
+  sandbox.scrollPrefsDetailsIntoView(tallDetails);
+  assert.equal(tallDetails.scrolls.length, 0);
+  assert.deepEqual({ ...cgScrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
 // PROP-31 [perf]: Minimap caches layout metrics & 2D context, throttles renderLoop to 10-15 Hz, and bypasses throttle on discrete events
 test('PROP-31 [perf]: Minimap caches metrics/context on resize, throttles renderLoop to 10-15 Hz, and bypasses throttle on discrete events', () => {
   const vm = require('node:vm');
@@ -10371,5 +10542,3 @@ test('PROP-31 [perf]: Minimap caches metrics/context on resize, throttles render
   assert.equal(drawImageCalls, blitsAfterSync + 5);
   assert.equal(rectCalls, 2, 'getBoundingClientRect() should only have been called on race entry and resize');
 });
-
-
