@@ -3403,8 +3403,9 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   );
 
   assert.ok(
-    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"\s+data-control-mode="manual"[^>]*>Plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: Manuální<\/span><\/button>/.test(INDEX_HTML),
-    '#autoGasBtn must keep fixed base label "Plyn" with an aria-hidden visual state span and aria-pressed="false"'
+    /<button\s+id="autoGasBtn"\s+type="button"\s+class="hud-sound-btn"\s+data-state="manual"\s+data-control-mode="manual"[^>]*>Plyn<span\s+class="hud-toggle-state"\s+aria-hidden="true">: Manuální<\/span><\/button>/.test(INDEX_HTML) &&
+    !/<button\s+id="autoGasBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
+    '#autoGasBtn must omit aria-pressed, declare data-state="manual" and data-control-mode="manual", and keep fixed base label "Plyn" with an aria-hidden visual state span'
   );
   const hudSoundBtnRule = styleBlock.match(/(?:^|\n)\s*\.hud-sound-btn\s*\{[^}]*\}/)[0];
   assert.ok(
@@ -3416,20 +3417,23 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(
     applyAutoGasMatch &&
     !applyAutoGasMatch[0].includes('autoGasBtn.textContent') &&
-    applyAutoGasMatch[0].includes("autoGasBtn.querySelector('.hud-toggle-state')") &&
+    !applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed'") &&
+    applyAutoGasMatch[0].includes('syncCycleButtonState(autoGasBtn') &&
     applyAutoGasMatch[0].includes("'Manuální'") &&
     applyAutoGasMatch[0].includes("'Auto-plyn'") &&
     applyAutoGasMatch[0].includes("'Jedním palcem'") &&
-    applyAutoGasMatch[0].includes("autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'))"),
-    'applyAutoGasPref must update only .hud-toggle-state text for all 3 modes and sync #autoGasBtn aria-pressed'
+    applyAutoGasMatch[0].includes("stateAttr: 'data-control-mode'"),
+    'applyAutoGasPref must update #autoGasBtn via syncCycleButtonState for all 3 modes without binary aria-pressed'
   );
   const autoGasClickMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(
     autoGasClickMatch &&
     autoGasClickMatch[0].includes('ensureAudio()') &&
     autoGasClickMatch[0].includes('applyAutoGasPref(true)') &&
+    autoGasClickMatch[0].includes("announceStatus(announcement, 'polite', { repeat: true })") &&
+    autoGasClickMatch[0].includes('one_thumb') &&
     !autoGasClickMatch[0].includes('autoGasBtn.blur()'),
-    '#autoGasBtn click handler must call ensureAudio() and applyAutoGasPref(true) without calling blur()'
+    '#autoGasBtn click handler must call ensureAudio(), applyAutoGasPref(true), and polite announceStatus (with one_thumb cue) without calling blur()'
   );
   assert.ok(
     /function isInteractiveControl\(target\)/.test(INDEX_HTML) &&
@@ -7218,8 +7222,9 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
   // 1. Raw vibrate(pattern) wrapper is replaced and HUD button markup/ARIA/focus/Space-guards are present
   assert.ok(!/function\s+vibrate\s*\(/.test(INDEX_HTML), 'Raw vibrate(pattern) wrapper must be replaced by centralized Haptics manager');
   assert.ok(
-    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML),
-    '#hapticsToggleBtn must be a semantic button in .hud-bar with Czech default label and aria-pressed'
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+data-state="full"\s+data-haptics-mode="full"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML) &&
+    !/<button\s+id="hapticsToggleBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
+    '#hapticsToggleBtn must be a semantic cycle button with Czech default label, data-state/data-haptics-mode, and no aria-pressed'
   );
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
   assert.ok(
@@ -7534,11 +7539,12 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
 
   // 1. HUD & lobby Czech haptics toggle controls, ARIA, localStorage try/catch, focus-visible, Space guard
   assert.ok(
-    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="true"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML),
-    '#hapticsToggleBtn must exist in .hud-bar with semantic button markup and Czech default label'
+    /<button\s+id="hapticsToggleBtn"\s+type="button"\s+class="hud-sound-btn"\s+data-state="full"\s+data-haptics-mode="full"[^>]*>Vibrace: Plné<\/button>/.test(INDEX_HTML) &&
+    !/<button\s+id="hapticsToggleBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
+    '#hapticsToggleBtn must exist with semantic cycle-button markup, Czech default label, and no aria-pressed'
   );
   assert.ok(INDEX_HTML.includes("Vypnuto") && INDEX_HTML.includes("Jemné") && INDEX_HTML.includes("Plné"), '#hapticsToggleBtn must cycle through Czech presets Plné, Jemné, Vypnuto');
-  assert.ok(INDEX_HTML.includes("hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled))"), 'syncHapticsToggleUI must sync #hapticsToggleBtn aria-pressed');
+  assert.ok(INDEX_HTML.includes("syncCycleButtonState(hapticsToggleBtn"), 'syncHapticsToggleUI must sync #hapticsToggleBtn via syncCycleButtonState');
   assert.ok(/try\s*\{\s*if\s*\(storage\s*&&\s*typeof storage\.setItem === 'function'\)\s*storage\.setItem\(storageKey,\s*mode\)/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
   assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
   assert.ok(
@@ -8835,8 +8841,9 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
 
   // 4. Behavioral VM test: auto-gas coast hold (pointer + keyboard), release, manual toggle, and phase exit
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const cycleHelperMatch = INDEX_HTML.match(/function syncCycleButtonState\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
+  assert.ok(gasHelpersMatch && cycleHelperMatch && applyMatch, 'gas helpers, syncCycleButtonState, and applyAutoGasPref must exist');
 
   const raceClasses = new Set(['active']);
   const pedalClasses = new Set();
@@ -8854,7 +8861,7 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
         }
       }
     },
-    autoGasBtn: { textContent: '', stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { autoGasBtnAttrs[k] = v; } },
+    autoGasBtn: { textContent: '', stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { autoGasBtnAttrs[k] = v; }, removeAttribute(k) { delete autoGasBtnAttrs[k]; } },
     serverState: { phase: 'race' },
     autoGasEnabled: true,
     gasPressed: false,
@@ -8869,7 +8876,7 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
     resetSteeringInput: () => {}
   };
   vm.runInNewContext(
-    `${gasHelpersMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    `${gasHelpersMatch[0]}; ${cycleHelperMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
     sb
   );
 
@@ -9443,8 +9450,9 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
 
   // 4. Behavioral VM check: applyAutoGasPref syncs #autoGasBtn (single in-race toggle) and toggles .auto-gas-active
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const cycleHelperMatch = INDEX_HTML.match(/function syncCycleButtonState\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   const applyMatch = INDEX_HTML.match(/function applyAutoGasPref\(persist = false\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(gasHelpersMatch && applyMatch, 'gas helpers and applyAutoGasPref must exist');
+  assert.ok(gasHelpersMatch && cycleHelperMatch && applyMatch, 'gas helpers, syncCycleButtonState, and applyAutoGasPref must exist');
 
   const raceClasses = new Set(['active']);
   const pedalClasses = new Set();
@@ -9461,7 +9469,7 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
         }
       }
     },
-    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { topBtnAttrs[k] = v; } },
+    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { topBtnAttrs[k] = v; }, removeAttribute(k) { delete topBtnAttrs[k]; } },
     serverState: { phase: 'race' },
     autoGasEnabled: true,
     gasPressed: false,
@@ -9476,19 +9484,23 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
     resetSteeringInput: () => {}
   };
   vm.runInNewContext(
-    `${gasHelpersMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref;`,
+    `${gasHelpersMatch[0]}; ${cycleHelperMatch[0]}; ${applyMatch[0]}; this.applyAutoGasPref = applyAutoGasPref;`,
     sb
   );
 
   sb.applyAutoGasPref(false);
   assert.equal(sb.autoGasBtn.stateEl.textContent, ': Auto-plyn');
-  assert.equal(topBtnAttrs['aria-pressed'], 'true');
+  assert.equal(topBtnAttrs['aria-pressed'], undefined);
+  assert.equal(topBtnAttrs['data-state'], 'auto_gas');
+  assert.equal(topBtnAttrs['data-control-mode'], 'auto_gas');
   assert.equal(raceClasses.has('auto-gas-active'), true);
 
   sb.autoGasEnabled = false;
   sb.applyAutoGasPref(false);
   assert.equal(sb.autoGasBtn.stateEl.textContent, ': Manuální');
-  assert.equal(topBtnAttrs['aria-pressed'], 'false');
+  assert.equal(topBtnAttrs['aria-pressed'], undefined);
+  assert.equal(topBtnAttrs['data-state'], 'manual');
+  assert.equal(topBtnAttrs['data-control-mode'], 'manual');
   assert.equal(raceClasses.has('auto-gas-active'), false);
 });
 
@@ -9649,8 +9661,9 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
   assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
   assert.ok(
-    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant vlevo<\/button>/.test(INDEX_HTML),
-    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant vlevo"
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+data-state="left"[^>]*>Volant vlevo<\/button>/.test(INDEX_HTML) &&
+    !/<button\s+id="handLayoutBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with data-state='left', default Volant vlevo, and no aria-pressed"
   );
   assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
 
@@ -9660,7 +9673,7 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(applyFn, "applyHandLayoutPref must exist");
   assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
   assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
-  assert.ok(applyFn[0].includes("'Volant vpravo'") && applyFn[0].includes("'Volant vlevo'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("'Volant vpravo'") && applyFn[0].includes("'Volant vlevo'") && applyFn[0].includes("syncCycleButtonState(handLayoutBtn"), "applyHandLayoutPref must update #handLayoutBtn via syncCycleButtonState");
   assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
 
   const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
@@ -9979,7 +9992,7 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
         }
       }
     },
-    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { btnAttrs[k] = v; } },
+    autoGasBtn: { stateEl: { textContent: '' }, querySelector(sel) { return sel === '.hud-toggle-state' ? this.stateEl : null; }, setAttribute(k, v) { btnAttrs[k] = v; }, removeAttribute(k) { delete btnAttrs[k]; } },
     steeringWheel: { classList: { toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); } } },
     wheelModeCue: { textContent: '', classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } } },
     gasPedal: { hidden: false, textContent: 'PLYN', classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } }, setAttribute() {} },
@@ -9995,8 +10008,10 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
     keysDown: { left: false, right: false, up: false },
     resetSteeringInput() { sb.steeringPointerId = null; sb.oneThumbThrottleActive = false; sb.oneThumbCoastSteering = false; sb.updateGasVisual(); }
   };
+  const cycleHelperMatch = INDEX_HTML.match(/function syncCycleButtonState\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(cycleHelperMatch, 'syncCycleButtonState must exist');
   vm.runInNewContext(
-    `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
+    `${gasHelpersMatch[0]}; ${cycleHelperMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
     sb
   );
 
@@ -10008,6 +10023,8 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   assert.equal(raceClasses.has('auto-gas-active'), false);
   assert.equal(sb.gasPedal.hidden, true, '#gasPedal must be hidden in one_thumb mode');
   assert.equal(sb.autoGasBtn.stateEl.textContent, ': Jedním palcem');
+  assert.equal(btnAttrs['aria-pressed'], undefined);
+  assert.equal(btnAttrs['data-state'], 'one_thumb');
   assert.equal(btnAttrs['data-control-mode'], 'one_thumb');
   assert.equal(storage.f1DrivingControlModeV1, 'one_thumb');
 
@@ -11590,4 +11607,78 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.equal(activeIntervals.size, 1, 'Input loop must resume on new race');
 });
 
+
+
+// PROP-31 (a11y): Shared syncCycleButtonState helper, polite throttle announcements, and complete forced-colors rules for #raceMenuPopover
+test('PROP-31 [a11y]: Shared syncCycleButtonState helper, polite throttle announcements, and complete forced-colors rules for #raceMenuPopover', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. VM test for syncCycleButtonState
+  const cycleHelperMatch = INDEX_HTML.match(/function syncCycleButtonState\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(cycleHelperMatch, 'syncCycleButtonState must exist in index.html');
+  const sandbox = {};
+  vm.runInNewContext(`${cycleHelperMatch[0]}; this.syncCycleButtonState = syncCycleButtonState;`, sandbox);
+
+  const attrs1 = { 'aria-pressed': 'true' };
+  const span1 = { textContent: ': Manuální' };
+  const btn1 = {
+    textContent: 'Plyn',
+    querySelector(sel) { return sel === '.hud-toggle-state' ? span1 : null; },
+    setAttribute(k, v) { attrs1[k] = v; },
+    removeAttribute(k) { delete attrs1[k]; }
+  };
+  sandbox.syncCycleButtonState(btn1, {
+    state: 'one_thumb',
+    stateAttr: 'data-control-mode',
+    stateText: ': Jedním palcem',
+    ariaLabel: 'Plyn: Jedním palcem — přepnout režim plynu'
+  });
+  assert.equal(attrs1['aria-pressed'], undefined, 'syncCycleButtonState must remove aria-pressed');
+  assert.equal(attrs1['data-state'], 'one_thumb');
+  assert.equal(attrs1['data-control-mode'], 'one_thumb');
+  assert.equal(attrs1['aria-label'], 'Plyn: Jedním palcem — přepnout režim plynu');
+  assert.equal(span1.textContent, ': Jedním palcem');
+  assert.equal(btn1.textContent, 'Plyn', 'Base button textContent must remain untouched when .hud-toggle-state exists');
+
+  const attrs2 = { 'aria-pressed': 'false' };
+  const btn2 = {
+    textContent: 'Volant vlevo',
+    querySelector() { return null; },
+    setAttribute(k, v) { attrs2[k] = v; },
+    removeAttribute(k) { delete attrs2[k]; }
+  };
+  sandbox.syncCycleButtonState(btn2, {
+    state: 'right',
+    text: 'Volant vpravo',
+    ariaLabel: 'Volant vpravo — přepnout stranu'
+  });
+  assert.equal(attrs2['aria-pressed'], undefined, 'syncCycleButtonState must remove aria-pressed on plain text buttons');
+  assert.equal(attrs2['data-state'], 'right');
+  assert.equal(attrs2['aria-label'], 'Volant vpravo — přepnout stranu');
+  assert.equal(btn2.textContent, 'Volant vpravo');
+
+  // 2. Complete @media (forced-colors: active) rules for all 4 popover buttons and distinct secondary active borders
+  const fcMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
+  assert.ok(fcMatch, 'Stylesheet must include @media (forced-colors: active)');
+  const fcBlock = fcMatch[1];
+  for (const sel of [
+    '#soundToggleBtn[aria-pressed="false"]',
+    '#soundToggleBtn[aria-pressed="true"]',
+    '#autoGasBtn[data-control-mode="manual"]',
+    '#autoGasBtn[data-control-mode="auto_gas"]',
+    '#autoGasBtn[data-control-mode="one_thumb"]',
+    '#hapticsToggleBtn[data-haptics-mode="off"]',
+    '#hapticsToggleBtn[data-haptics-mode="full"]',
+    '#hapticsToggleBtn[data-haptics-mode="light"]',
+    '#handLayoutBtn[data-state="left"]',
+    '#handLayoutBtn[data-state="right"]'
+  ]) {
+    assert.ok(fcBlock.includes(sel), `@media (forced-colors: active) must explicitly style ${sel}`);
+  }
+  assert.ok(
+    /#autoGasBtn\[data-control-mode="one_thumb"\][\s\S]*?#hapticsToggleBtn\[data-haptics-mode="light"\][\s\S]*?border:\s*3px\s+(?:dashed|double)\s+HighlightText/.test(fcBlock),
+    '@media (forced-colors: active) must distinguish secondary active modes (one_thumb and light) with a dashed or double HighlightText border'
+  );
+});
 
