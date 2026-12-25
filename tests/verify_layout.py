@@ -378,12 +378,20 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 const hudTop = document.querySelector('.hud-top');
                 const hudBar = document.querySelector('.hud-bar');
                 const steeringZone = document.getElementById('steeringZone');
+                const hudItems = Array.from(hudBar.children).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { id: el.id || el.className, top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
+                });
                 return {
                     vw: window.innerWidth,
                     vh: window.innerHeight,
                     hudTopZ: parseInt(getComputedStyle(hudTop).zIndex, 10),
                     hudTopPointerEvents: getComputedStyle(hudTop).pointerEvents,
                     steeringZoneZ: parseInt(getComputedStyle(steeringZone).zIndex, 10),
+                    hudSepCount: hudBar.querySelectorAll('.hud-sep').length,
+                    hudBarScrollWidth: hudBar.scrollWidth,
+                    hudBarClientWidth: hudBar.clientWidth,
+                    hudItems,
                     rects: {
                         hudTop: rectOf(hudTop),
                         hudBar: rectOf(hudBar),
@@ -408,8 +416,28 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
             assert metrics["hudTopPointerEvents"] == "none", (
                 f".hud-top pointer-events must be 'none', got {metrics['hudTopPointerEvents']!r}"
             )
+            assert metrics["hudSepCount"] == 0, (
+                f".hud-bar must contain zero .hud-sep elements, found {metrics['hudSepCount']}"
+            )
 
             rects = metrics["rects"]
+            if vw <= 600 and vh > vw:
+                assert rects["hudBar"]["height"] < 30.0, (
+                    f"Portrait .hud-bar wrapped to height={rects['hudBar']['height']:.1f}px (>= 30px) "
+                    f"at {vw}x{vh} [{state_name}]: items={metrics['hudItems']}"
+                )
+                assert len(metrics["hudItems"]) == 4, (
+                    f"Expected 4 telemetry items in .hud-bar, got {len(metrics['hudItems'])}"
+                )
+                top_spread = max(it["top"] for it in metrics["hudItems"]) - min(it["top"] for it in metrics["hudItems"])
+                assert top_spread <= 3.0, (
+                    f"Portrait .hud-bar items are not on a single row (top spread={top_spread:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]: {metrics['hudItems']}"
+                )
+                assert metrics["hudBarScrollWidth"] <= metrics["hudBarClientWidth"] + 1, (
+                    f"Portrait .hud-bar overflowed horizontally ({metrics['hudBarScrollWidth']} > {metrics['hudBarClientWidth']}) "
+                    f"at {vw}x{vh} [{state_name}]"
+                )
             pairs = [
                 ("hudTop", "leaderboard"),
                 ("hudTop", "minimapCanvas"),
@@ -455,6 +483,49 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 f"startLights.top={rects['startLights']['top']:.1f}, "
                 f"steeringZone.top={rects['steeringZone']['top']:.1f}"
             )
+
+        if vw <= 600 and vh > vw:
+            setup_race_hud(page, True, False)
+            for pos_text in ("P8/8", "Sólo"):
+                long_metrics = page.evaluate(
+                    """(posText) => {
+                        document.getElementById('hudPos').textContent = posText;
+                        document.getElementById('hudLap').textContent = 'Kolo 10/10';
+                        document.getElementById('hudLapTime').textContent = '1:59.9';
+                        document.getElementById('hudSpeed').textContent = '200 km/h';
+                        const hudBar = document.querySelector('.hud-bar');
+                        const barRect = hudBar.getBoundingClientRect();
+                        const mapRect = document.getElementById('minimapCanvas').getBoundingClientRect();
+                        const items = Array.from(hudBar.children).map(el => {
+                            const r = el.getBoundingClientRect();
+                            return { id: el.id || el.className, top: r.top, bottom: r.bottom, right: r.right };
+                        });
+                        return {
+                            sepCount: hudBar.querySelectorAll('.hud-sep').length,
+                            bar: { left: barRect.left, top: barRect.top, right: barRect.right, bottom: barRect.bottom, width: barRect.width, height: barRect.height },
+                            minimap: { left: mapRect.left, top: mapRect.top, right: mapRect.right, bottom: mapRect.bottom },
+                            scrollWidth: hudBar.scrollWidth,
+                            clientWidth: hudBar.clientWidth,
+                            items,
+                        };
+                    }""",
+                    pos_text,
+                )
+                assert long_metrics["sepCount"] == 0, f"Found .hud-sep elements: {long_metrics['sepCount']}"
+                assert long_metrics["bar"]["height"] < 30.0, (
+                    f"Portrait .hud-bar wrapped with long values ({pos_text}) at {vw}x{vh}: "
+                    f"height={long_metrics['bar']['height']:.1f}px, items={long_metrics['items']}"
+                )
+                ox, oy = rect_overlap(long_metrics["bar"], long_metrics["minimap"])
+                assert ox == 0.0 or oy == 0.0, (
+                    f"Portrait .hud-bar overlaps #minimapCanvas with long values ({pos_text}) at {vw}x{vh}: "
+                    f"{long_metrics['bar']} vs {long_metrics['minimap']}"
+                )
+                assert long_metrics["scrollWidth"] <= long_metrics["clientWidth"] + 1, (
+                    f"Portrait .hud-bar overflowed with long values ({pos_text}) at {vw}x{vh}: "
+                    f"{long_metrics['scrollWidth']} > {long_metrics['clientWidth']}"
+                )
+            print(f"PASS raceScreen HUD portrait long-values {vw}x{vh}: single-row, zero .hud-sep, no minimap overlap")
 
         ctx.close()
 

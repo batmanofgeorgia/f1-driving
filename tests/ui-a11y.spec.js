@@ -713,7 +713,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 2. Enter on #hudExitBtn also arms confirmation cleanly
         await hudExitBtn.focus();
@@ -724,7 +724,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 3. Space and Enter on #soundToggleBtn toggle aria-pressed without pressing #gasPedal
         await soundToggleBtn.focus();
@@ -943,13 +943,13 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       // 4. #handLayoutBtn omits aria-pressed, toggles left -> right with distinct forced-colors styles
       await expect(handBtn).not.toHaveAttribute('aria-pressed');
       await expect(handBtn).toHaveAttribute('data-state', 'left');
-      await expect(handBtn).toHaveAttribute('aria-label', /Volant: L/);
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vlevo/);
       const handLeftStyle = await readStyleSig(handBtn);
 
       await handBtn.click();
       await expect(handBtn).not.toHaveAttribute('aria-pressed');
       await expect(handBtn).toHaveAttribute('data-state', 'right');
-      await expect(handBtn).toHaveAttribute('aria-label', /Volant: P/);
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vpravo/);
       const handRightStyle = await readStyleSig(handBtn);
 
       expect(JSON.stringify(handLeftStyle)).not.toBe(JSON.stringify(handRightStyle));
