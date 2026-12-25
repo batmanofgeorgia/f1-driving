@@ -6773,7 +6773,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.ok(INDEX_HTML.includes('wasMyCarWrongWay') && INDEX_HTML.includes('lastWrongWayCueAt'), 'Wrong-way state flags must be tracked alongside wasMyCarOff');
   assert.match(INDEX_HTML, /function resetRaceFeelState\(\)\s*\{[\s\S]*?wasMyCarWrongWay = false;[\s\S]*?lastWrongWayCueAt = 0;/, 'resetRaceFeelState must reset wrong-way cue state');
   assert.match(INDEX_HTML, /if \(showWrongWay\)\s*\{[\s\S]*?!wasMyCarWrongWay \|\| \(hudNow - lastWrongWayCueAt\) >= WRONG_WAY_CUE_INTERVAL_MS[\s\S]*?playTone\([\s\S]*?triggerTactileFeedback\('wrongWay'/, 'updateHUD must trigger throttled playTone and wrongWay tactile feedback');
-  assert.match(INDEX_HTML, /if \(!isDeadSpectator && offTrackNearest && offTrackNearest\.dist > 80 && focusCar\)[\s\S]*?\} else if \(!isDeadSpectator && focusCar && focusCar\.wrongWay[\s\S]*?computeTrackForwardAngle\(trackData\.center, focusCar\.x, focusCar\.y\)[\s\S]*?computeClampedOffTrackArrow\(/, 'renderLoop must draw clamped wrong-way turnaround arrow while giving off-track arrow priority when dist > 80');
+  assert.match(INDEX_HTML, /if \(!isSpectating && offTrackNearest && offTrackNearest\.dist > 80 && focusCar\)[\s\S]*?\} else if \(!isSpectating && focusCar && focusCar\.wrongWay[\s\S]*?computeTrackForwardAngle\(trackData\.center, focusCar\.x, focusCar\.y\)[\s\S]*?computeClampedOffTrackArrow\(/, 'renderLoop must draw clamped wrong-way turnaround arrow while giving off-track arrow priority when dist > 80');
 
   const fwdFnMatch = INDEX_HTML.match(/function computeTrackForwardAngle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(fwdFnMatch, 'computeTrackForwardAngle must exist in index.html');

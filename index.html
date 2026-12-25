@@ -7879,7 +7879,7 @@
             ctx.textAlign = 'center'; ctx.lineWidth = 4;
             ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
             ctx.strokeText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
-          } else if (!isDeadSpectator && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
+          } else if (!isSpectating && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
             const fwdAng = computeTrackForwardAngle(trackData.center, focusCar.x, focusCar.y);
             if (fwdAng !== null) {
               const turnTxt = 'OTOČ SE';
