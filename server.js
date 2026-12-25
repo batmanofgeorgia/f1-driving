@@ -32,6 +32,8 @@ const TOTAL_LAPS = 3;
 const TICK_HZ = 60;
 const BROADCAST_HZ = 30;
 const DT = 1 / TICK_HZ;
+const TICK_MS = 1000 / TICK_HZ;
+const TICKS_PER_BROADCAST = Math.max(1, Math.round(TICK_HZ / BROADCAST_HZ));
 const MAX_SPEED = 376;
 const OFF_SPEED = 260;
 const ACCEL = 380;
@@ -232,7 +234,139 @@ function resampleClosedLoop(pts, N) {
   return { points: out, length: totalLen };
 }
 
-// Exact Voronoi-pruned 16x16 spatial index (O(1) single-array lookup on >85% of world cells)
+// Reusable scratch buffers for synchronous buildTrackSpatialIndex() calls
+const _spatialDists = new Float64Array(TRACK_N);
+const _spatialTmp = new Uint16Array(TRACK_N);
+const _spatialDoms = new Int16Array(5);
+const _spatialPolyX0 = new Float64Array(128), _spatialPolyY0 = new Float64Array(128);
+const _spatialPolyX1 = new Float64Array(128), _spatialPolyY1 = new Float64Array(128);
+let _spatialCStart = new Uint32Array(256), _spatialCBuf = new Uint16Array(16384);
+let _spatialMStart = new Uint32Array(256), _spatialMList = new Uint16Array(4096), _spatialMRoad = new Uint8Array(256);
+
+// Exact Voronoi pruning for rare high-candidate (>12) cells (e.g. near concave centers of curvature)
+function refineRareSpatialCell(cellList, base, count, x0, y0, cx, cy) {
+  const x1 = x0 + 16, y1 = y0 + 16;
+  let dLen = 0;
+  for (let ci = 0; ci < 4; ci++) {
+    const qpx = (ci & 1) ? x1 : x0, qpy = (ci & 2) ? y1 : y0;
+    let bSq = Infinity, bIdx = cellList[base];
+    for (let i = 0; i < count; i++) {
+      const idx = cellList[base + i], dx = qpx - cx[idx], dy = qpy - cy[idx], dSq = dx * dx + dy * dy;
+      if (dSq < bSq) { bSq = dSq; bIdx = idx; }
+    }
+    let dup = false;
+    for (let di = 0; di < dLen; di++) if (_spatialDoms[di] === bIdx) { dup = true; break; }
+    if (!dup) _spatialDoms[dLen++] = bIdx;
+  }
+  let wIdx = base;
+  for (let i = 0; i < count; i++) {
+    const idx = cellList[base + i], bxk = cx[idx], byk = cy[idx];
+    let dom = false;
+    for (let di = 0; di < dLen; di++) {
+      const dIdx = _spatialDoms[di];
+      if (dIdx === idx) { dom = false; break; }
+      const qax = cx[dIdx], qay = cy[dIdx];
+      const wx = qax >= bxk ? x0 : x1, wy = qay >= byk ? y0 : y1;
+      const dbx = wx - bxk, dby = wy - byk, dax = wx - qax, day = wy - qay;
+      if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dom = true; break; }
+    }
+    if (!dom) cellList[wIdx++] = idx;
+  }
+  count = wIdx - base;
+  if (count <= 12) return count > 0 ? count : 1;
+
+  // Exact Sutherland-Hodgman half-plane polygon clipping against [x0, x1] x [y0, y1]
+  wIdx = base;
+  for (let i = 0; i < count; i++) {
+    const bIdx = cellList[base + i];
+    const bx = cx[bIdx], by = cy[bIdx], bNorm = bx * bx + by * by;
+    let px = _spatialPolyX0, py = _spatialPolyY0, nx = _spatialPolyX1, ny = _spatialPolyY1;
+    px[0] = x0; py[0] = y0; px[1] = x1; py[1] = y0; px[2] = x1; py[2] = y1; px[3] = x0; py[3] = y1;
+    let n = 4;
+    for (let j = 0; j < count && n > 0; j++) {
+      if (j === i) continue;
+      const aIdx = cellList[base + j], ax = cx[aIdx], ay = cy[aIdx];
+      const coefX = 2 * (ax - bx), coefY = 2 * (ay - by);
+      const rhs = (ax * ax + ay * ay) - bNorm + 1e-7;
+      let outN = 0, prevX = px[n - 1], prevY = py[n - 1];
+      let prevD = coefX * prevX + coefY * prevY - rhs;
+      for (let v = 0; v < n; v++) {
+        const curX = px[v], curY = py[v];
+        const curD = coefX * curX + coefY * curY - rhs;
+        if (curD <= 0) {
+          if (prevD > 0) {
+            const t = prevD / (prevD - curD);
+            nx[outN] = prevX + t * (curX - prevX); ny[outN] = prevY + t * (curY - prevY); outN++;
+          }
+          nx[outN] = curX; ny[outN] = curY; outN++;
+        } else if (prevD <= 0) {
+          const t = prevD / (prevD - curD);
+          nx[outN] = prevX + t * (curX - prevX); ny[outN] = prevY + t * (curY - prevY); outN++;
+        }
+        prevX = curX; prevY = curY; prevD = curD;
+      }
+      n = outN;
+      const tmpX = px; px = nx; nx = tmpX;
+      const tmpY = py; py = ny; ny = tmpY;
+    }
+    if (n > 0) cellList[wIdx++] = bIdx;
+  }
+  return wIdx > base ? wIdx - base : 1;
+}
+
+// Exact cell-center distance to candidate track segments against 1-Lipschitz INNER/OUTER thresholds
+function evalCellRoadStateEdge(px, py, single, cellList, s, e, cx, cy, segDx, segDy, segInvLenSq, innerThreshSq, outerThreshSq) {
+  if (single >= 0) {
+    const prevI = single === 0 ? TRACK_N - 1 : single - 1;
+    let ax0 = cx[prevI], ay0 = cy[prevI], dx0 = segDx[prevI], dy0 = segDy[prevI], inv0 = segInvLenSq[prevI];
+    let t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+    if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+    const ex0 = px - (ax0 + t0 * dx0), ey0 = py - (ay0 + t0 * dy0);
+    const dPrevSq = ex0 * ex0 + ey0 * ey0;
+
+    ax0 = cx[single]; ay0 = cy[single]; dx0 = segDx[single]; dy0 = segDy[single]; inv0 = segInvLenSq[single];
+    t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+    if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+    const ex1 = px - (ax0 + t0 * dx0), ey1 = py - (ay0 + t0 * dy0);
+    const dNextSq = ex1 * ex1 + ey1 * ey1;
+
+    const exactCenterSq = dPrevSq < dNextSq ? dPrevSq : dNextSq;
+    if (exactCenterSq <= innerThreshSq) return 1;
+    if (exactCenterSq > outerThreshSq) return 2;
+    return 0;
+  }
+  let minSegSq = Infinity, maxSegSq = 0;
+  let lastNextIdx = -2, lastNextSq = 0;
+  for (let k = s; k < e; k++) {
+    const idx = cellList[k];
+    const prevI = idx === 0 ? TRACK_N - 1 : idx - 1;
+    let dPrevSq;
+    if (prevI === lastNextIdx) {
+      dPrevSq = lastNextSq;
+    } else {
+      const ax0 = cx[prevI], ay0 = cy[prevI], dx0 = segDx[prevI], dy0 = segDy[prevI], inv0 = segInvLenSq[prevI];
+      let t0 = inv0 === 0 ? 0 : ((px - ax0) * dx0 + (py - ay0) * dy0) * inv0;
+      if (t0 < 0) t0 = 0; else if (t0 > 1) t0 = 1;
+      const ex0 = px - (ax0 + t0 * dx0), ey0 = py - (ay0 + t0 * dy0);
+      dPrevSq = ex0 * ex0 + ey0 * ey0;
+    }
+    const ax1 = cx[idx], ay1 = cy[idx], dx1 = segDx[idx], dy1 = segDy[idx], inv1 = segInvLenSq[idx];
+    let t1 = inv1 === 0 ? 0 : ((px - ax1) * dx1 + (py - ay1) * dy1) * inv1;
+    if (t1 < 0) t1 = 0; else if (t1 > 1) t1 = 1;
+    const ex1 = px - (ax1 + t1 * dx1), ey1 = py - (ay1 + t1 * dy1);
+    const dNextSq = ex1 * ex1 + ey1 * ey1;
+    lastNextIdx = idx; lastNextSq = dNextSq;
+
+    const dIdxSq = dPrevSq < dNextSq ? dPrevSq : dNextSq;
+    if (dIdxSq < minSegSq) minSegSq = dIdxSq;
+    if (dIdxSq > maxSegSq) maxSegSq = dIdxSq;
+  }
+  if (maxSegSq <= innerThreshSq) return 1;
+  if (minSegSq > outerThreshSq) return 2;
+  return 0;
+}
+
+// Exact Voronoi-pruned 16x16 spatial index in strict row-major layout with triangle-inequality pruning & cellRoadState
 function buildTrackSpatialIndex(track, worldW, worldH) {
   const center = track.center, tangents = track.tangents;
   const cx = new Float64Array(TRACK_N), cy = new Float64Array(TRACK_N);
@@ -243,125 +377,258 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
     cx[i] = center[i].x; cy[i] = center[i].y;
     tx[i] = tangents[i].tx; ty[i] = tangents[i].ty; tang[i] = tangents[i].angle;
   }
+  let maxSegLenSq = 0;
   for (let i = 0; i < TRACK_N; i++) {
     const j = (i + 1) % TRACK_N;
     const dx = cx[j] - cx[i], dy = cy[j] - cy[i], lSq = dx * dx + dy * dy;
     segDx[i] = dx; segDy[i] = dy; segInvLenSq[i] = lSq > 0 ? 1 / lSq : 0;
+    if (lSq > maxSegLenSq) maxSegLenSq = lSq;
     const a0 = tang[i], a1 = tang[(i + 7) % TRACK_N], a2 = tang[(i + 15) % TRACK_N], a3 = tang[(i + 25) % TRACK_N];
     maxCurveAt[i] = Math.max(Math.abs(normalizeAngle(a1 - a0)), Math.abs(normalizeAngle(a2 - a1)) * 0.9, Math.abs(normalizeAngle(a3 - a2)) * 0.7);
   }
 
-  const R_FINE = 8 * Math.SQRT2, TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
+  const R_FINE = 8 * Math.SQRT2;
+  const TWO_R_FINE = 2 * R_FINE + 1e-6;
+  const TWO_R_MED = 32 * Math.SQRT2 + 1e-6;
+  const TWO_R_COARSE = 128 * Math.SQRT2 + 1e-6;
   const INNER_THRESH = ROAD_HALF - R_FINE - 1e-6;
   const INNER_THRESH_SQ = INNER_THRESH > 0 ? INNER_THRESH * INNER_THRESH : -1;
   const OUTER_THRESH = ROAD_HALF + R_FINE + 1e-6;
   const OUTER_THRESH_SQ = OUTER_THRESH * OUTER_THRESH;
+  const maxSegHalf = Math.sqrt(maxSegLenSq) * 0.5;
+  const fastOffThresh = OUTER_THRESH + maxSegHalf + 1e-6;
+  const fastOffThreshSq = fastOffThresh * fastOffThresh;
+  const fastOff2Thresh = ROAD_HALF + 16 * Math.SQRT2 + maxSegHalf + 1e-6;
+  const fastOff2ThreshSq = fastOff2Thresh * fastOff2Thresh;
+
   const cols = (worldW >> 4) + 1, rows = (worldH >> 4) + 1;
-  const vCols = cols + 1;
-  const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
   const numCells = cols * rows;
+  const cCols = Math.ceil(cols / 8), cRows = Math.ceil(rows / 8);
+  const mCols = Math.ceil(cols / 2), mRows = Math.ceil(rows / 2);
+  const gridMaxX = cols * 16, gridMaxY = rows * 16;
+
   const cellFast = new Uint16Array(numCells);
-  const cellSingle = new Int16Array(numCells).fill(-1);
+  const cellSingle = new Int16Array(numCells);
+  const cellRoadState = new Uint8Array(numCells);
   const cellStart = new Uint32Array(numCells + 1);
-  const vertCache = new Int16Array(vCols * (rows + 1)).fill(-2);
-  const doms = new Int16Array(5);
-  const coarseBuf = new Uint16Array(TRACK_N), coarseDists = new Float64Array(TRACK_N);
-  let flatCap = numCells * 3, flatLen = 0;
+  let flatCap = numCells * 5, flatLen = 0;
   let cellList = new Uint16Array(flatCap);
 
-  function nearestInCoarse(px, py, cCount) {
-    let best = 0, bestSq = Infinity, secondSq = Infinity;
-    for (let k = 0; k < cCount; k++) {
-      const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
-      if (dSq < bestSq) { secondSq = bestSq; bestSq = dSq; best = idx; }
-      else if (dSq < secondSq) secondSq = dSq;
-    }
-    return secondSq - bestSq > 1e-7 ? best : -1;
-  }
-
-  for (let cbY = 0; cbY < cRows; cbY++) {
-    for (let cbX = 0; cbX < cCols; cbX++) {
-      const bx = Math.min(worldW, (cbX * 8 + 4) * 16), by = Math.min(worldH, (cbY * 8 + 4) * 16);
-      let minCoarseSq = Infinity;
+  // Level 0: 8x8 coarse blocks (128x128 px) with triangle-inequality + center/4-corner dominance
+  if (_spatialCStart.length <= cCols * cRows) _spatialCStart = new Uint32Array(cCols * cRows + 1);
+  let cLen = 0;
+  for (let cy8 = 0; cy8 < cRows; cy8++) {
+    const y0_8 = cy8 * 128, y1_8 = Math.min(gridMaxY, y0_8 + 128), by = (y0_8 + y1_8) * 0.5;
+    for (let cx8 = 0; cx8 < cCols; cx8++) {
+      _spatialCStart[cy8 * cCols + cx8] = cLen;
+      const x0_8 = cx8 * 128, x1_8 = Math.min(gridMaxX, x0_8 + 128), bx = (x0_8 + x1_8) * 0.5;
+      let minSq = Infinity, bestI = 0;
       for (let i = 0; i < TRACK_N; i++) {
         const dx = bx - cx[i], dy = by - cy[i], dSq = dx * dx + dy * dy;
-        coarseDists[i] = dSq;
-        if (dSq < minCoarseSq) minCoarseSq = dSq;
+        _spatialDists[i] = dSq;
+        if (dSq < minSq) { minSq = dSq; bestI = i; }
       }
-      let cCount = 0;
-      const cutoff = Math.sqrt(minCoarseSq) + TWO_R_COARSE;
-      const cutoffSq = cutoff * cutoff;
-      for (let i = 0; i < TRACK_N; i++) if (coarseDists[i] <= cutoffSq) coarseBuf[cCount++] = i;
-
-      const fyStart = cbY * 8, fxStart = cbX * 8;
-      const fyEnd = Math.min(rows, fyStart + 8), fxEnd = Math.min(cols, fxStart + 8);
-      for (let vy = fyStart; vy <= fyEnd; vy++) {
-        const vRow = vy * vCols, pyV = vy * 16;
-        for (let vx = fxStart; vx <= fxEnd; vx++) {
-          const vi = vRow + vx;
-          if (vertCache[vi] === -2) vertCache[vi] = nearestInCoarse(vx * 16, pyV, cCount);
+      const cut = Math.sqrt(minSq) + TWO_R_COARSE, cutSq = cut * cut;
+      const ax = cx[bestI], ay = cy[bestI];
+      let tLen = 0;
+      for (let i = 0; i < TRACK_N; i++) {
+        if (_spatialDists[i] > cutSq) continue;
+        if (i !== bestI) {
+          const bxk = cx[i], byk = cy[i];
+          const wx = ax >= bxk ? x0_8 : x1_8, wy = ay >= byk ? y0_8 : y1_8;
+          const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+          if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+        }
+        _spatialTmp[tLen++] = i;
+      }
+      if (cLen + tLen > _spatialCBuf.length) {
+        const grown = new Uint16Array(_spatialCBuf.length * 2);
+        grown.set(_spatialCBuf); _spatialCBuf = grown;
+      }
+      if (tLen <= 8) {
+        for (let i = 0; i < tLen; i++) _spatialCBuf[cLen++] = _spatialTmp[i];
+      } else {
+        let dLen = 0;
+        for (let ci = 0; ci < 4; ci++) {
+          const qx = (ci & 1) ? x1_8 : x0_8, qy = (ci & 2) ? y1_8 : y0_8;
+          let bSq = Infinity, bIdx = _spatialTmp[0];
+          for (let i = 0; i < tLen; i++) {
+            const idx = _spatialTmp[i], dx = qx - cx[idx], dy = qy - cy[idx], dSq = dx * dx + dy * dy;
+            if (dSq < bSq) { bSq = dSq; bIdx = idx; }
+          }
+          let dup = false;
+          for (let di = 0; di < dLen; di++) if (_spatialDoms[di] === bIdx) { dup = true; break; }
+          if (!dup) _spatialDoms[dLen++] = bIdx;
+        }
+        for (let i = 0; i < tLen; i++) {
+          const idx = _spatialTmp[i], bxk = cx[idx], byk = cy[idx];
+          let dom = false;
+          for (let di = 0; di < dLen; di++) {
+            const dIdx = _spatialDoms[di];
+            if (dIdx === idx) { dom = false; break; }
+            const qax = cx[dIdx], qay = cy[dIdx];
+            const wx = qax >= bxk ? x0_8 : x1_8, wy = qay >= byk ? y0_8 : y1_8;
+            const dbx = wx - bxk, dby = wy - byk, dax = wx - qax, day = wy - qay;
+            if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dom = true; break; }
+          }
+          if (!dom) _spatialCBuf[cLen++] = idx;
         }
       }
-      for (let fy = fyStart; fy < fyEnd; fy++) {
-        const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
-        const vRow0 = fy * vCols, vRow1 = vRow0 + vCols;
-        for (let fx = fxStart; fx < fxEnd; fx++) {
-          const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
-          const cellIdx = fy * cols + fx;
-          cellStart[cellIdx] = flatLen;
-          const v00 = vertCache[vRow0 + fx], v10 = vertCache[vRow0 + fx + 1];
-          const v01 = vertCache[vRow1 + fx], v11 = vertCache[vRow1 + fx + 1];
-          let single = -1;
-          if (v00 >= 0 && v10 === v00 && v01 === v00 && v11 === v00) {
-            single = v00;
+    }
+  }
+  _spatialCStart[cCols * cRows] = cLen;
+
+  if (_spatialMStart.length <= mCols) {
+    _spatialMStart = new Uint32Array(mCols + 1);
+    _spatialMRoad = new Uint8Array(mCols);
+  }
+
+  // Level 1 & 2: Stream 2x2 medium-block rows (32x32 px) and emit fine 16x16 cells in strict row-major order
+  for (let my = 0; my < mRows; my++) {
+    let mLen = 0;
+    const y0_2 = my * 32, y1_2 = Math.min(gridMaxY, y0_2 + 32), by2 = (y0_2 + y1_2) * 0.5;
+    const cy8 = my >> 2;
+    for (let mx = 0; mx < mCols; mx++) {
+      _spatialMStart[mx] = mLen;
+      const x0_2 = mx * 32, x1_2 = Math.min(gridMaxX, x0_2 + 32), bx2 = (x0_2 + x1_2) * 0.5;
+      const cbIdx = cy8 * cCols + (mx >> 2);
+      const cs = _spatialCStart[cbIdx], ce = _spatialCStart[cbIdx + 1];
+      if (ce - cs === 1) {
+        if (mLen + 1 > _spatialMList.length) {
+          const grown = new Uint16Array(_spatialMList.length * 2);
+          grown.set(_spatialMList); _spatialMList = grown;
+        }
+        const idx = _spatialCBuf[cs];
+        _spatialMList[mLen++] = idx;
+        const dx = bx2 - cx[idx], dy = by2 - cy[idx];
+        _spatialMRoad[mx] = (dx * dx + dy * dy > fastOff2ThreshSq) ? 2 : 0;
+        continue;
+      }
+      let minSq = Infinity, bestI = _spatialCBuf[cs];
+      for (let k = cs; k < ce; k++) {
+        const idx = _spatialCBuf[k], dx = bx2 - cx[idx], dy = by2 - cy[idx], dSq = dx * dx + dy * dy;
+        _spatialDists[k - cs] = dSq;
+        if (dSq < minSq) { minSq = dSq; bestI = idx; }
+      }
+      _spatialMRoad[mx] = minSq > fastOff2ThreshSq ? 2 : 0;
+      const cut = Math.sqrt(minSq) + TWO_R_MED, cutSq = cut * cut;
+      if (mLen + (ce - cs) > _spatialMList.length) {
+        const grown = new Uint16Array(_spatialMList.length * 2);
+        grown.set(_spatialMList); _spatialMList = grown;
+      }
+      const ax = cx[bestI], ay = cy[bestI];
+      for (let k = cs; k < ce; k++) {
+        if (_spatialDists[k - cs] > cutSq) continue;
+        const idx = _spatialCBuf[k];
+        if (idx !== bestI) {
+          const bxk = cx[idx], byk = cy[idx];
+          const wx = ax >= bxk ? x0_2 : x1_2, wy = ay >= byk ? y0_2 : y1_2;
+          const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+          if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+        }
+        _spatialMList[mLen++] = idx;
+      }
+    }
+    _spatialMStart[mCols] = mLen;
+
+    const fyEnd = Math.min(rows, my * 2 + 2);
+    for (let fy = my * 2; fy < fyEnd; fy++) {
+      const y0 = fy * 16, y1 = y0 + 16, py = y0 + 8;
+      const rowOff = fy * cols;
+      for (let fx = 0; fx < cols; fx++) {
+        const x0 = fx * 16, x1 = x0 + 16, px = x0 + 8;
+        const cellIdx = rowOff + fx;
+        cellStart[cellIdx] = flatLen;
+        const mx = fx >> 1;
+        const ms = _spatialMStart[mx], me = _spatialMStart[mx + 1];
+        const mCnt = me - ms;
+        const mR = _spatialMRoad[mx];
+
+        if (mR === 2 && mCnt <= 6) {
+          if (mCnt === 1) {
+            const single = _spatialMList[ms];
             cellSingle[cellIdx] = single;
+            cellRoadState[cellIdx] = 2;
+            cellFast[cellIdx] = (2 << 9) | single;
           } else {
-            let domLen = 0;
-            if (v00 >= 0) doms[domLen++] = v00;
-            if (v10 >= 0 && v10 !== v00) doms[domLen++] = v10;
-            if (v01 >= 0 && v01 !== v00 && v01 !== v10) doms[domLen++] = v01;
-            if (v11 >= 0 && v11 !== v00 && v11 !== v10 && v11 !== v01) doms[domLen++] = v11;
-            if (domLen === 0) {
-              let domC = coarseBuf[0], bestCenterSq = Infinity;
-              for (let k = 0; k < cCount; k++) {
-                const idx = coarseBuf[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
-                if (dSq < bestCenterSq) { bestCenterSq = dSq; domC = idx; }
-              }
-              doms[domLen++] = domC;
-            }
-            if (flatLen + cCount > flatCap) {
+            if (flatLen + mCnt > flatCap) {
               flatCap *= 2;
               const grown = new Uint16Array(flatCap);
               grown.set(cellList); cellList = grown;
             }
-            for (let k = 0; k < cCount; k++) {
-              const idx = coarseBuf[k], bxk = cx[idx], byk = cy[idx];
-              let dominated = false;
-              for (let di = 0; di < domLen; di++) {
-                const dIdx = doms[di];
-                if (dIdx === idx) break;
-                const ax = cx[dIdx], ay = cy[dIdx], wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
-                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
-                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) { dominated = true; break; }
-              }
-              if (!dominated) cellList[flatLen++] = idx;
-            }
-            if (flatLen - cellStart[cellIdx] === 1) {
-              single = cellList[cellStart[cellIdx]];
-              cellSingle[cellIdx] = single;
-            }
+            for (let k = ms; k < me; k++) cellList[flatLen++] = _spatialMList[k];
+            cellSingle[cellIdx] = -1;
+            cellRoadState[cellIdx] = 2;
           }
+          continue;
+        }
 
-          if (single >= 0) {
-            const prevI = single === 0 ? TRACK_N - 1 : single - 1;
-            const d0x = px - cx[single], d0y = py - cy[single], d0Sq = d0x * d0x + d0y * d0y;
-            const dPrevSq = distPointToSegmentSq(px, py, cx[prevI], cy[prevI], cx[single], cy[single]);
-            const nextI = single === TRACK_N - 1 ? 0 : single + 1;
-            const dNextSq = distPointToSegmentSq(px, py, cx[single], cy[single], cx[nextI], cy[nextI]);
-            const exactCenterSq = d0Sq < dPrevSq ? (d0Sq < dNextSq ? d0Sq : dNextSq) : (dPrevSq < dNextSq ? dPrevSq : dNextSq);
-            if (exactCenterSq <= INNER_THRESH_SQ) cellFast[cellIdx] = (1 << 9) | single;
-            else if (exactCenterSq > OUTER_THRESH_SQ) cellFast[cellIdx] = (2 << 9) | single;
+        let single = -1, minSq = Infinity, maxCandSq = 0;
+        if (mCnt === 1) {
+          single = _spatialMList[ms];
+          cellSingle[cellIdx] = single;
+          const dx = px - cx[single], dy = py - cy[single];
+          minSq = dx * dx + dy * dy; maxCandSq = minSq;
+        } else {
+          let bestI = _spatialMList[ms];
+          for (let k = ms; k < me; k++) {
+            const idx = _spatialMList[k], dx = px - cx[idx], dy = py - cy[idx], dSq = dx * dx + dy * dy;
+            _spatialDists[k - ms] = dSq;
+            if (dSq < minSq) { minSq = dSq; bestI = idx; }
           }
+          const cut = Math.sqrt(minSq) + TWO_R_FINE, cutSq = cut * cut;
+          if (flatLen + mCnt > flatCap) {
+            flatCap *= 2;
+            const grown = new Uint16Array(flatCap);
+            grown.set(cellList); cellList = grown;
+          }
+          if (mCnt <= 6) {
+            for (let k = ms; k < me; k++) {
+              const dSq = _spatialDists[k - ms];
+              if (dSq <= cutSq) {
+                cellList[flatLen++] = _spatialMList[k];
+                if (dSq > maxCandSq) maxCandSq = dSq;
+              }
+            }
+          } else {
+            const ax = cx[bestI], ay = cy[bestI];
+            for (let k = ms; k < me; k++) {
+              const dSq = _spatialDists[k - ms];
+              if (dSq > cutSq) continue;
+              const idx = _spatialMList[k];
+              if (idx !== bestI) {
+                const bxk = cx[idx], byk = cy[idx];
+                const wx = ax >= bxk ? x0 : x1, wy = ay >= byk ? y0 : y1;
+                const dbx = wx - bxk, dby = wy - byk, dax = wx - ax, day = wy - ay;
+                if (dbx * dbx + dby * dby > dax * dax + day * day + 1e-7) continue;
+              }
+              cellList[flatLen++] = idx;
+              if (dSq > maxCandSq) maxCandSq = dSq;
+            }
+          }
+          let count = flatLen - cellStart[cellIdx];
+          if (count > 12) {
+            count = refineRareSpatialCell(cellList, cellStart[cellIdx], count, x0, y0, cx, cy);
+            flatLen = cellStart[cellIdx] + count;
+          }
+          if (count === 1) {
+            single = cellList[cellStart[cellIdx]];
+            cellSingle[cellIdx] = single;
+            flatLen = cellStart[cellIdx];
+          } else {
+            cellSingle[cellIdx] = -1;
+          }
+        }
+
+        let roadState = mR;
+        if (roadState === 0) {
+          if (minSq > fastOffThreshSq) roadState = 2;
+          else if (maxCandSq <= INNER_THRESH_SQ) roadState = 1;
+          else roadState = evalCellRoadStateEdge(px, py, single, cellList, cellStart[cellIdx], flatLen, cx, cy, segDx, segDy, segInvLenSq, INNER_THRESH_SQ, OUTER_THRESH_SQ);
+        }
+        cellRoadState[cellIdx] = roadState;
+        if (single >= 0 && roadState !== 0) {
+          cellFast[cellIdx] = (roadState << 9) | single;
         }
       }
     }
@@ -369,7 +636,7 @@ function buildTrackSpatialIndex(track, worldW, worldH) {
   cellStart[numCells] = flatLen;
   track._spatial = {
     cx, cy, segDx, segDy, segInvLenSq, tx, ty, tang, maxCurveAt,
-    cols, rows, cellFast, cellSingle, cellStart, cellList: cellList.subarray(0, flatLen)
+    cols, rows, cellFast, cellSingle, cellRoadState, cellStart, cellList: cellList.subarray(0, flatLen)
   };
 }
 
@@ -506,6 +773,31 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   return { ok: true, track: { center: roundedCenter, left, right, tangents, length: Math.round(totalLength * 10) / 10 } };
 }
 
+const PRESET_TRACK_CACHE = new Map();
+
+function getCachedPresetTrack(presetKey, sizeKey) {
+  if (!isValidPresetKey(presetKey) || !isValidMapSize(sizeKey)) {
+    return { ok: false, errors: ['Neznámý přednastavený okruh.'] };
+  }
+  const cacheKey = `${presetKey}:${sizeKey}`;
+  const cached = PRESET_TRACK_CACHE.get(cacheKey);
+  if (cached) return { ok: true, track: cached };
+  const { w, h } = MAP_SIZES[sizeKey];
+  const built = buildAndValidateTrackForWorld(buildPresetTrackPoints(presetKey, w, h), w, h);
+  if (built.ok) {
+    Object.freeze(built.track.center);
+    Object.freeze(built.track.left);
+    Object.freeze(built.track.right);
+    Object.freeze(built.track.tangents);
+    PRESET_TRACK_CACHE.set(cacheKey, built.track);
+  }
+  return built;
+}
+
+function clearPresetTrackCache() {
+  PRESET_TRACK_CACHE.clear();
+}
+
 function compareCars(a, b) {
   if (a.finished !== b.finished) return a.finished ? -1 : 1;
   if (a.finished) return (a.elapsed - b.elapsed) || (a.id - b.id);
@@ -551,8 +843,9 @@ function createGameEngine(options) {
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
-  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
-  let gamePhase = 'lobby', trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
+  const QUAL_PAUSE_MS = 6000;
+  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null, qualPauseEndAt = 0;
+  let gamePhase = 'lobby', hostEditingTrack = false, trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
@@ -591,6 +884,7 @@ function createGameEngine(options) {
 
   function clearQualTimer() {
     if (qualTimer) { clearTimeout(qualTimer); qualTimer = null; }
+    qualPauseEndAt = 0;
   }
 
   function clearAllReconnectTimers() {
@@ -618,10 +912,9 @@ function createGameEngine(options) {
   }
 
   {
-    const initialPreset = buildAndValidateTrackForWorld(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH), worldW, worldH);
+    const initialPreset = getCachedPresetTrack(DEFAULT_PRESET_KEY, mapSize);
     if (initialPreset.ok) {
       trackData = initialPreset.track;
-      ensureSpatial();
     } else {
       activeTrackSource = null;
     }
@@ -687,6 +980,11 @@ function createGameEngine(options) {
       }
     }
     c.trackIdx = bestIdx;
+    const roadState = sp.cellRoadState[cellIdx];
+    if (roadState !== 0) {
+      c.off = roadState === 2;
+      return;
+    }
     if (bestDistSq <= ROAD_HALF_SQ) { c.off = false; return; }
     const prevIdx = bestIdx === 0 ? 359 : bestIdx - 1;
     if (fastSegDistSq(sp, prevIdx, x, y) <= ROAD_HALF_SQ) { c.off = false; return; }
@@ -841,7 +1139,7 @@ function createGameEngine(options) {
         disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
       })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), hostEditingTrack, phase: gamePhase
     });
   }
 
@@ -951,21 +1249,24 @@ function createGameEngine(options) {
       lapTimes: c.lapTimes.map(t => Math.round(t * 100) / 100)
     }));
     setGamePhase('qualPause');
+    clearQualTimer();
+    qualPauseEndAt = Date.now() + QUAL_PAUSE_MS;
     broadcast({
       type: 'qualFinish',
-      results: lastQualResults
+      results: lastQualResults,
+      pauseMs: QUAL_PAUSE_MS
     });
     broadcastLobby();
-    clearQualTimer();
     qualTimer = setTimeout(() => {
       qualTimer = null;
+      qualPauseEndAt = 0;
       if (gamePhase !== 'qualPause') return;
       if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
       broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
-    }, 6000);
+    }, QUAL_PAUSE_MS);
   }
 
   function checkRaceEndConditions() {
@@ -1402,10 +1703,11 @@ function createGameEngine(options) {
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
       clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
-      setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
+      setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
       return;
     }
     if (wasHost) {
+      hostEditingTrack = false;
       for (const p of players) p.isHost = false;
       const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
       newHost.isHost = true;
@@ -1511,7 +1813,8 @@ function createGameEngine(options) {
         if (gamePhase === 'finish') {
           sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, reconnected: true });
         } else if (gamePhase === 'qualPause') {
-          sendTo(ws, { type: 'qualFinish', results: lastQualResults, reconnected: true });
+          const remainingMs = qualPauseEndAt > 0 ? Math.max(0, qualPauseEndAt - Date.now()) : QUAL_PAUSE_MS;
+          sendTo(ws, { type: 'qualFinish', results: lastQualResults, pauseMs: remainingMs, reconnected: true });
         }
         return;
       }
@@ -1563,6 +1866,7 @@ function createGameEngine(options) {
         const departing = joinedPlayer;
         joinedPlayer = null;
         departing.ws = null;
+        if (departing.isHost) hostEditingTrack = false;
         removeDisconnectedPlayer(departing);
         clearUnjoinedTimer();
         if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
@@ -1572,7 +1876,7 @@ function createGameEngine(options) {
       }
       if (!joinedPlayer.isHost) return;
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -1582,6 +1886,8 @@ function createGameEngine(options) {
         syncBots(); broadcastLobby();
       } else if (msg.type === 'botDifficulty' && VALID_BOT_DIFFICULTIES.includes(msg.difficulty)) {
         botDifficulty = msg.difficulty; syncBots(); broadcastLobby();
+      } else if (msg.type === 'editingTrack') {
+        hostEditingTrack = Boolean(msg.editing); broadcastLobby();
       } else if (msg.type === 'mode' && VALID_MODES.includes(msg.mode)) {
         gameMode = msg.mode; broadcastLobby();
       } else if (msg.type === 'speed' && VALID_SPEEDS.includes(msg.speed)) {
@@ -1593,31 +1899,54 @@ function createGameEngine(options) {
       } else if (msg.type === 'qualifying') {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
-        mapSize = msg.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h;
-        let rebuilt = null;
-        if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
-          rebuilt = buildAndValidateTrack(buildPresetTrackPoints(activeTrackSource.key, worldW, worldH));
-        } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
-          const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
-          rebuilt = buildAndValidateTrack(scaledPoints);
+        if (msg.mapSize === mapSize) return;
+        if (!drawLimiter.take()) {
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
+          return;
         }
-        if (rebuilt && rebuilt.ok) {
-          trackData = rebuilt.track;
-          ensureSpatial();
-        } else {
-          const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
-          const fallback = buildAndValidateTrack(buildPresetTrackPoints(DEFAULT_PRESET_KEY, worldW, worldH));
-          if (fallback.ok) {
-            trackData = fallback.track;
-            activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
-            ensureSpatial();
+        const prevMapSize = mapSize;
+        const prevWorldW = worldW;
+        const prevWorldH = worldH;
+        const prevTrack = trackData;
+        const prevTrackSource = activeTrackSource;
+        let showCustomFallbackInfo = false;
+        try {
+          mapSize = msg.mapSize;
+          worldW = MAP_SIZES[mapSize].w;
+          worldH = MAP_SIZES[mapSize].h;
+          let rebuilt = null;
+          if (activeTrackSource && activeTrackSource.type === 'preset' && isValidPresetKey(activeTrackSource.key)) {
+            rebuilt = getCachedPresetTrack(activeTrackSource.key, mapSize);
+          } else if (activeTrackSource && activeTrackSource.type === 'custom' && Array.isArray(activeTrackSource.normalized) && activeTrackSource.normalized.length >= 3) {
+            const scaledPoints = activeTrackSource.normalized.map(p => ({ x: p.x * worldW, y: p.y * worldH }));
+            rebuilt = buildAndValidateTrack(scaledPoints);
+          }
+          if (rebuilt && rebuilt.ok) {
+            trackData = rebuilt.track;
           } else {
-            trackData = null;
-            activeTrackSource = null;
+            const wasCustom = Boolean(activeTrackSource && activeTrackSource.type === 'custom');
+            const fallback = getCachedPresetTrack(DEFAULT_PRESET_KEY, mapSize);
+            if (fallback.ok) {
+              trackData = fallback.track;
+              activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY };
+            } else {
+              trackData = null;
+              activeTrackSource = null;
+            }
+            if (wasCustom) showCustomFallbackInfo = true;
           }
-          if (wasCustom) {
-            sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
-          }
+        } catch (err) {
+          mapSize = prevMapSize;
+          worldW = prevWorldW;
+          worldH = prevWorldH;
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+          console.error('Failed to resize map track:', err);
+          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo upravit pro novou velikost mapy.'] });
+          return;
+        }
+        if (showCustomFallbackInfo) {
+          sendTo(ws, { type: 'lobbyInfo', message: 'Vlastní trať se pro novou velikost mapy nevešla, byl načten výchozí okruh Monza.' });
         }
         if (trackData) {
           refreshOpenWs();
@@ -1636,11 +1965,10 @@ function createGameEngine(options) {
         const prevTrack = trackData;
         const prevTrackSource = activeTrackSource;
         try {
-          const v = buildAndValidateTrack(buildPresetTrackPoints(msg.preset, worldW, worldH));
+          const v = getCachedPresetTrack(msg.preset, mapSize);
           if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
           trackData = v.track;
           activeTrackSource = { type: 'preset', key: msg.preset };
-          ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
@@ -1648,6 +1976,7 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Přednastavený okruh se nepodařilo načíst.'] });
           return;
         }
+        hostEditingTrack = false;
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
@@ -1670,7 +1999,6 @@ function createGameEngine(options) {
           }
           trackData = v.track;
           activeTrackSource = { type: 'custom', normalized };
-          ensureSpatial();
         } catch (err) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
@@ -1678,6 +2006,7 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkus ji nakreslit znovu.'] });
           return;
         }
+        hostEditingTrack = false;
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
@@ -1686,6 +2015,7 @@ function createGameEngine(options) {
         if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
         if (players.length === 1 && gameMode !== 'time') return sendTo(ws, { type: 'error', message: 'Při 1 vozidle je možná jen Časovka. Přidej AI boty nebo zvol Časovku.' });
         if (!trackData) return sendTo(ws, { type: 'error', message: 'Před startem závodu musí hostitel nakreslit trať.' });
+        hostEditingTrack = false;
         isQualifyingRace = Boolean(qualifyingEnabled) && players.length >= 2;
         qualifyingOrder = null; setGamePhase('countdown');
         setupRaceStart(null); broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
@@ -1701,6 +2031,7 @@ function createGameEngine(options) {
       joinedPlayer.ws = null;
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
+      if (joinedPlayer.isHost) hostEditingTrack = false;
       refreshOpenWs();
       if (!inActiveRace) broadcastLobby();
       const target = joinedPlayer;
@@ -1720,7 +2051,7 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
@@ -1750,6 +2081,7 @@ const DEFAULT_JWKS_CACHE_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
+const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
 
 function normalizeSupabaseUser(id, email, userMetadata) {
   const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
@@ -1859,6 +2191,8 @@ function createSupabaseClient(env = process.env, options = {}) {
 
   // Bounded short-TTL cache keyed by SHA-256 hash of bearer token (never stores raw tokens)
   const fallbackCache = new Map();
+  // In-flight remote auth verification deduplication map keyed by SHA-256 tokenHash
+  const verifyInflight = new Map();
 
   function getCachedFallbackUser(tokenHash) {
     const entry = fallbackCache.get(tokenHash);
@@ -1934,19 +2268,33 @@ function createSupabaseClient(env = process.env, options = {}) {
     const cached = getCachedFallbackUser(tokenHash);
     if (cached) return cached;
 
-    try {
-      const res = await fetch(`${url}/auth/v1/user`, {
-        headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
-      });
-      if (!res.ok) return null;
-      const user = await res.json();
-      if (!user || !user.id) return null;
-      const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
-      setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
-      return normalized;
-    } catch {
-      return null;
+    const existing = verifyInflight.get(tokenHash);
+    if (existing) {
+      const user = await existing;
+      return user ? { ...user } : null;
     }
+
+    const promise = (async () => {
+      try {
+        const res = await fetch(`${url}/auth/v1/user`, {
+          headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
+        });
+        if (!res.ok) return null;
+        const user = await res.json();
+        if (!user || !user.id) return null;
+        const normalized = normalizeSupabaseUser(user.id, user.email, user.user_metadata);
+        setCachedFallbackUser(tokenHash, normalized, maxExpiresAt);
+        return normalized;
+      } catch {
+        return null;
+      } finally {
+        verifyInflight.delete(tokenHash);
+      }
+    })();
+
+    verifyInflight.set(tokenHash, promise);
+    const user = await promise;
+    return user ? { ...user } : null;
   }
 
   function validateJwtClaims(payload) {
@@ -1973,7 +2321,7 @@ function createSupabaseClient(env = process.env, options = {}) {
     return true;
   }
 
-  async function verifyUser(bearerToken) {
+  async function verifyUser(bearerToken, { allowRlsPassThrough = false } = {}) {
     if (!enabled || typeof bearerToken !== 'string' || !bearerToken) return null;
     if (bearerToken.length > 16384) return null;
 
@@ -2000,6 +2348,16 @@ function createSupabaseClient(env = process.env, options = {}) {
       return null;
     }
 
+    // For RLS-enforced read routes when local HS256 secret is unset, decode UUID sub locally
+    // so PostgREST validates the JWT & RLS in a single round-trip without calling /auth/v1/user.
+    if (alg === 'HS256' && !jwtSecret && allowRlsPassThrough) {
+      const sub = decodeJwtSub(bearerToken);
+      if (sub) {
+        return normalizeSupabaseUser(sub, payload.email, payload.user_metadata);
+      }
+      return verifyUserRemote(bearerToken, typeof payload.exp === 'number' ? payload.exp * 1000 : undefined);
+    }
+
     if (!validateJwtClaims(payload)) {
       return null;
     }
@@ -2023,8 +2381,15 @@ function createSupabaseClient(env = process.env, options = {}) {
       const kid = typeof header.kid === 'string' && header.kid ? header.kid : null;
       let keys = await loadJwks(false);
 
-      // If JWKS is completely unavailable (no keys loaded), fall back to cached /auth/v1/user
+      // If JWKS is completely unavailable (no keys loaded), pass through to PostgREST RLS on read routes
+      // or fall back to cached /auth/v1/user on write routes.
       if (!keys || keys.length === 0) {
+        if (allowRlsPassThrough) {
+          const sub = decodeJwtSub(bearerToken);
+          if (sub) {
+            return normalizeSupabaseUser(sub, payload.email, payload.user_metadata);
+          }
+        }
         return verifyUserRemote(bearerToken, payload.exp * 1000);
       }
 
@@ -2237,9 +2602,78 @@ function buildHtmlCsp(htmlCache, sb) {
   ].join('; ');
 }
 
-function sendJson(req, res, status, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(status, withSecurityHeaders(req, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }));
+function negotiateJsonEncoding(req) {
+  const raw = req && req.headers ? req.headers['accept-encoding'] : '';
+  const ae = Array.isArray(raw) ? raw.join(',') : (typeof raw === 'string' ? raw : '');
+  if (!ae) return 'identity';
+  let brQ = 0;
+  let gzipQ = 0;
+  for (const part of ae.split(',')) {
+    const [encRaw, ...params] = part.trim().toLowerCase().split(';');
+    const enc = encRaw.trim();
+    if (enc !== 'br' && enc !== 'gzip') continue;
+    let q = 1;
+    for (const p of params) {
+      const m = p.trim().match(/^q\s*=\s*([0-9.]+)$/);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed)) q = parsed;
+      }
+    }
+    if (enc === 'br' && q > brQ) brQ = q;
+    if (enc === 'gzip' && q > gzipQ) gzipQ = q;
+  }
+  if (brQ > 0 && brQ >= gzipQ) return 'br';
+  if (gzipQ > 0) return 'gzip';
+  return 'identity';
+}
+
+function sendJson(req, res, status, obj, options = {}) {
+  const isError = status >= 400;
+  const cacheControl = !isError && typeof options.cacheControl === 'string' && options.cacheControl
+    ? options.cacheControl
+    : 'no-store';
+  const useEtag = !isError && Boolean(options.etag);
+  const allowCompress = options.compress !== false;
+  const encoding = allowCompress ? negotiateJsonEncoding(req) : 'identity';
+  const rawBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+  const vary = 'Accept-Encoding';
+
+  let etag = null;
+  if (useEtag) {
+    const digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
+    etag = `"${digest}-${encoding}"`;
+    if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
+      res.writeHead(304, withSecurityHeaders(req, {
+        'Cache-Control': cacheControl,
+        ETag: etag,
+        Vary: vary
+      }));
+      res.end();
+      return;
+    }
+  }
+
+  let body = rawBuf;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': cacheControl,
+    Vary: vary
+  };
+  if (etag) headers.ETag = etag;
+  if (encoding === 'br') {
+    body = zlib.brotliCompressSync(rawBuf, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+      }
+    });
+    headers['Content-Encoding'] = 'br';
+  } else if (encoding === 'gzip') {
+    body = zlib.gzipSync(rawBuf, { level: 6 });
+    headers['Content-Encoding'] = 'gzip';
+  }
+  res.writeHead(status, withSecurityHeaders(req, headers));
   res.end(body);
 }
 
@@ -2460,28 +2894,55 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
   let closed = false;
-  let physTimer = null;
-  let bcastTimer = null;
+  let gameTimer = null;
+  let gameLoopActive = false;
+  let nextTickAt = 0;
+  let ticksSinceBroadcast = 0;
   let pingTimer = null;
+  const MAX_CATCHUP_TICKS = 4;
 
-  function startGameTimers() {
-    if (closed) return;
-    if (!physTimer) {
-      physTimer = setInterval(() => engine.stepPhysics(), 1000 / TICK_HZ);
-      physTimer.unref();
-    }
-    if (!bcastTimer) {
-      bcastTimer = setInterval(() => {
+  function scheduleNextGameTick() {
+    if (closed || !gameLoopActive) return;
+    const delay = Math.max(1, Math.ceil(nextTickAt - performance.now()));
+    gameTimer = setTimeout(runGameTick, delay);
+    gameTimer.unref();
+  }
+
+  function runGameTick() {
+    gameTimer = null;
+    if (closed || !gameLoopActive) return;
+    let steps = 0;
+    while (performance.now() >= nextTickAt && steps < MAX_CATCHUP_TICKS) {
+      engine.stepPhysics();
+      if (closed || !gameLoopActive) return;
+      ticksSinceBroadcast++;
+      nextTickAt += TICK_MS;
+      steps++;
+      if (ticksSinceBroadcast >= TICKS_PER_BROADCAST) {
+        ticksSinceBroadcast = 0;
         const ph = engine.getPhase();
         if (ph === 'countdown' || ph === 'race') engine.broadcastState();
-      }, 1000 / BROADCAST_HZ);
-      bcastTimer.unref();
+      }
     }
+    if (steps === MAX_CATCHUP_TICKS && performance.now() >= nextTickAt) {
+      nextTickAt = performance.now() + TICK_MS;
+    }
+    scheduleNextGameTick();
+  }
+
+  function startGameTimers() {
+    if (closed || gameLoopActive) return;
+    gameLoopActive = true;
+    ticksSinceBroadcast = 0;
+    nextTickAt = performance.now() + TICK_MS;
+    scheduleNextGameTick();
   }
 
   function stopGameTimers() {
-    if (physTimer) { clearInterval(physTimer); physTimer = null; }
-    if (bcastTimer) { clearInterval(bcastTimer); bcastTimer = null; }
+    gameLoopActive = false;
+    ticksSinceBroadcast = 0;
+    nextTickAt = 0;
+    if (gameTimer) { clearTimeout(gameTimer); gameTimer = null; }
   }
 
   function syncGameTimers(phase) {
@@ -2494,6 +2955,46 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
   const sb = createSupabaseClient(env);
+  const publicTracksCacheTtlMs = Number.isFinite(opts.publicTracksCacheTtlMs) && opts.publicTracksCacheTtlMs >= 0
+    ? opts.publicTracksCacheTtlMs
+    : DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS;
+  let publicTracksCache = null;
+  let publicTracksInflight = null;
+  let publicTracksCacheVersion = 0;
+
+  function invalidatePublicTracksCache() {
+    publicTracksCacheVersion++;
+    publicTracksCache = null;
+    publicTracksInflight = null;
+  }
+
+  async function getPublicTracksCached(trackMetaSelect) {
+    const now = Date.now();
+    if (publicTracksCacheTtlMs > 0 && publicTracksCache && now < publicTracksCache.expiresAt) {
+      return publicTracksCache.tracks;
+    }
+    if (publicTracksInflight) {
+      return publicTracksInflight;
+    }
+    const version = publicTracksCacheVersion;
+    const publicTracksQuery = `tracks?is_public=eq.true&select=${trackMetaSelect}&order=created_at.desc&limit=50`;
+    const promise = (async () => {
+      try {
+        const rows = await sb.rest(publicTracksQuery, { token: undefined });
+        const list = Array.isArray(rows) ? rows : [];
+        if (publicTracksCacheTtlMs > 0 && publicTracksCacheVersion === version) {
+          publicTracksCache = { tracks: list, expiresAt: Date.now() + publicTracksCacheTtlMs };
+        }
+        return list;
+      } finally {
+        if (publicTracksInflight === promise) {
+          publicTracksInflight = null;
+        }
+      }
+    })();
+    publicTracksInflight = promise;
+    return promise;
+  }
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -2513,6 +3014,15 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
   const BASE_H = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' };
   const BR_H = { ...BASE_H, 'Content-Encoding': 'br' }, GZ_H = { ...BASE_H, 'Content-Encoding': 'gzip' };
+  const CONFIG_CACHE_CONTROL = 'public, max-age=300, must-revalidate';
+  const configBody = JSON.stringify({
+    authEnabled: sb.enabled,
+    supabaseUrl: sb.enabled ? sb.url : '',
+    supabaseAnonKey: sb.enabled ? sb.anonKey : '',
+    carModels: CAR_MODELS,
+    biomes: VALID_BIOMES
+  });
+  const configEtag = `"${crypto.createHash('sha256').update(configBody).digest('hex').slice(0, 24)}"`;
 
   async function handleApi(req, res, urlPath) {
     const method = req.method || 'GET';
@@ -2520,13 +3030,21 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (urlPath === '/api/config' && method === 'GET') {
-      return sendJson(req, res, 200, {
-        authEnabled: sb.enabled,
-        supabaseUrl: sb.enabled ? sb.url : '',
-        supabaseAnonKey: sb.enabled ? sb.anonKey : '',
-        carModels: CAR_MODELS,
-        biomes: VALID_BIOMES
-      });
+      if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], configEtag)) {
+        res.writeHead(304, withSecurityHeaders(req, {
+          ETag: configEtag,
+          'Cache-Control': CONFIG_CACHE_CONTROL
+        }));
+        res.end();
+        return;
+      }
+      res.writeHead(200, withSecurityHeaders(req, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': CONFIG_CACHE_CONTROL,
+        ETag: configEtag
+      }));
+      res.end(configBody);
+      return;
     }
 
     if (urlPath === '/api/lobby-status' && method === 'GET') {
@@ -2538,7 +3056,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const phase = st.gamePhase;
       const hasTrack = Boolean(st.trackData);
       const canJoin = phase === 'lobby' && humanCount < maxPlayers;
-      return sendJson(req, res, 200, {
+      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}`;
+      const etag = `"ls-${crypto.createHash('sha256').update(statusKey).digest('hex').slice(0, 16)}"`;
+      if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
+        res.writeHead(304, withSecurityHeaders(req, {
+          ETag: etag,
+          'Cache-Control': 'no-cache'
+        }));
+        res.end();
+        return;
+      }
+      const body = JSON.stringify({
         phase,
         humanCount,
         totalPlayers,
@@ -2546,6 +3074,13 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         hasTrack,
         canJoin
       });
+      res.writeHead(200, withSecurityHeaders(req, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        ETag: etag
+      }));
+      res.end(body);
+      return;
     }
 
     if (!sb.enabled) {
@@ -2554,7 +3089,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
     try {
       if (urlPath === '/api/profile') {
-        const user = await sb.verifyUser(token);
+        const user = await sb.verifyUser(token, { allowRlsPassThrough: method === 'GET' });
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'GET') {
           const rows = await sb.rest(`profiles?id=eq.${encodeURIComponent(user.id)}&select=display_name,car_model,sound_preset`, { token });
@@ -2580,29 +3115,29 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
 
       if (urlPath === '/api/tracks' && method === 'GET') {
-        const publicTracksQuery = `tracks?is_public=eq.true&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`;
+        const tracksSendOpts = { cacheControl: 'private, no-cache', etag: true };
         if (!token) {
-          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
-          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const jwtSub = decodeJwtSub(token);
         if (jwtSub) {
           const [publicTracks, myTracks] = await Promise.all([
-            sb.rest(publicTracksQuery, { token }),
+            getPublicTracksCached(TRACK_META_SELECT),
             sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
           ]);
-          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
         }
         const user = await sb.verifyUser(token);
         if (!user) {
-          const publicTracks = await sb.rest(publicTracksQuery, { token: undefined });
-          return sendJson(req, res, 200, { myTracks: [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const [publicTracks, myTracks] = await Promise.all([
-          sb.rest(publicTracksQuery, { token }),
+          getPublicTracksCached(TRACK_META_SELECT),
           sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
         ]);
-        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks: Array.isArray(publicTracks) ? publicTracks : [] });
+        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
@@ -2631,6 +3166,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             is_public: Boolean(body.is_public)
           }
         });
+        invalidatePublicTracksCache();
         return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
       }
 
@@ -2638,7 +3174,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (trackIdMatch) {
         const id = trackIdMatch[1];
         if (method === 'GET') {
-          const user = token ? await sb.verifyUser(token) : null;
+          const user = token ? await sb.verifyUser(token, { allowRlsPassThrough: true }) : null;
           const filter = user
             ? `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`
             : `id=eq.${encodeURIComponent(id)}&is_public=eq.true`;
@@ -2647,7 +3183,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          return sendJson(req, res, 200, { track });
+          const trackCacheControl = track.is_public
+            ? 'public, max-age=300, stale-while-revalidate=60'
+            : 'no-store';
+          return sendJson(req, res, 200, { track }, { cacheControl: trackCacheControl, etag: true });
         }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
@@ -2660,12 +3199,14 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
+          invalidatePublicTracksCache();
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
         }
         if (method === 'DELETE') {
           await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
+          invalidatePublicTracksCache();
           return sendJson(req, res, 200, { ok: true });
         }
       }
@@ -2841,13 +3382,13 @@ if (require.main === module) {
 
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
-  TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
+  TICK_HZ, BROADCAST_HZ, DT, TICK_MS, TICKS_PER_BROADCAST, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
   RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
-  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints,
+  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
