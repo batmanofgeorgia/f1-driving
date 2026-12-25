@@ -10410,7 +10410,7 @@ test('PROP-31 [mobile race menu]: #raceMenuPopover anchors in safe band and coor
   );
 
   // 2. VM behavioral test: openRaceMenu / closeRaceMenu toggle race-menu-open and trigger cue-highlight only when closing in one_thumb mode without reduced motion
-  const menuFnsMatch = INDEX_HTML.match(/let wheelModeCuePulseTimer = null;[\s\S]*?function openRaceMenu\(\)\s*\{[\s\S]*?\n      \}/);
+  const menuFnsMatch = INDEX_HTML.match(/let wheelModeCuePulseTimer = null;[\s\S]*?function openRaceMenu\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(menuFnsMatch, 'triggerWheelModeCueHighlight, closeRaceMenu, and openRaceMenu must exist');
 
   const raceClasses = new Set(['active', 'one-thumb-active']);
