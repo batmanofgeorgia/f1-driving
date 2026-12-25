@@ -10281,3 +10281,92 @@ test('PROP-31 [ux]: Single lobby preset selector, presetTrack save routing in ed
 });
 
 
+
+// PROP-31 (mobile ux): Auto-scroll opened personal preferences, single-line control-mode buttons, and compact landscape dock
+test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .control-mode-btn, and compact landscape .lobby-bottom-dock', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  // 1. CSS: single-line .control-mode-btn rules and weighted 3-column grid for host & guest
+  assert.ok(
+    /#autoGasToggleHost\s+\.segmented-group,\s*#autoGasToggleGuest\s+\.segmented-group\s*\{[^}]*grid-template-columns:/.test(styleBlock),
+    'Host and guest control-mode segmented groups must define weighted columns'
+  );
+  assert.ok(
+    /\.seg-btn\.control-mode-btn\s*\{[^}]*white-space:\s*nowrap/.test(styleBlock),
+    '.seg-btn.control-mode-btn must prevent wrapping with white-space: nowrap'
+  );
+
+  // 2. CSS: compact horizontal .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px)
+  const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(landscapeMatch, 'Landscape compact media query must exist');
+  assert.ok(
+    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*row/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock must lay out #hostTabsBar and #hostLobbyControls in a single horizontal row'
+  );
+  assert.ok(
+    /\.lobby-bottom-dock\s*>\s*\.sticky-footer\s*\{[^}]*padding:\s*0/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock > .sticky-footer must remove redundant vertical padding'
+  );
+
+  // 3. JS: toggle listeners bound to both #personalPrefsDetails and #guestPersonalPrefsDetails
+  assert.ok(
+    /\[\$\('personalPrefsDetails'\),\s*\$\('guestPersonalPrefsDetails'\)\][\s\S]*?addEventListener\('toggle'/.test(INDEX_HTML),
+    'Both #personalPrefsDetails and #guestPersonalPrefsDetails must bind toggle listeners'
+  );
+
+  // 4. JS: scrollPrefsDetailsIntoView behavior (closed skip, smooth default, reduced-motion auto, tall-details fallback)
+  const fnMatch = INDEX_HTML.match(/function scrollPrefsDetailsIntoView\(detailsEl\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'scrollPrefsDetailsIntoView(detailsEl) must exist');
+
+  const lobbyActive = {
+    classList: { contains: (c) => c === 'active' },
+    getBoundingClientRect: () => ({ height: 640 }),
+  };
+  const sandbox = {
+    screens: { lobby: lobbyActive },
+    $: () => lobbyActive,
+    prefersReducedMotion: false,
+    reducedMotionQuery: { matches: false },
+    getComputedStyle: () => ({ scrollPaddingBottom: '140px' }),
+  };
+  vm.runInNewContext(`${fnMatch[0]}\nthis.scrollPrefsDetailsIntoView = scrollPrefsDetailsIntoView;`, sandbox);
+
+  const makeDetails = (open, height, controlGroup) => {
+    const scrolls = [];
+    return {
+      open,
+      scrolls,
+      getBoundingClientRect: () => ({ height }),
+      querySelector: () => controlGroup || null,
+      scrollIntoView: (opts) => scrolls.push(opts),
+    };
+  };
+
+  // Closed disclosure does not scroll
+  const closedDetails = makeDetails(false, 380);
+  sandbox.scrollPrefsDetailsIntoView(closedDetails);
+  assert.equal(closedDetails.scrolls.length, 0, 'Closing disclosure must not scroll');
+
+  // Open disclosure on portrait uses smooth scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  const openDetails = makeDetails(true, 400);
+  sandbox.scrollPrefsDetailsIntoView(openDetails);
+  assert.deepEqual({ ...openDetails.scrolls[0] }, { block: 'nearest', behavior: 'smooth' });
+
+  // Reduced motion uses instant ('auto') scroll
+  sandbox.prefersReducedMotion = true;
+  sandbox.scrollPrefsDetailsIntoView(openDetails);
+  assert.deepEqual({ ...openDetails.scrolls[1] }, { block: 'nearest', behavior: 'auto' });
+
+  // When details height exceeds available scrollport above scroll-padding-bottom, falls back to visible control group
+  const cgScrolls = [];
+  const controlGroup = {
+    getBoundingClientRect: () => ({ height: 120 }),
+    scrollIntoView: (opts) => cgScrolls.push(opts),
+  };
+  const tallDetails = makeDetails(true, 540, controlGroup);
+  sandbox.scrollPrefsDetailsIntoView(tallDetails);
+  assert.equal(tallDetails.scrolls.length, 0);
+  assert.deepEqual({ ...cgScrolls[0] }, { block: 'nearest', behavior: 'auto' });
+});
+
