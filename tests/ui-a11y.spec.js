@@ -698,28 +698,34 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await enterRace(page, server.baseUrl, wasdEnabled);
 
         const hudExitBtn = page.locator('#hudExitBtn');
+        const confirmModal = page.locator('#confirmActionModal');
+        const confirmCancelBtn = page.locator('#confirmCancelBtn');
         const soundToggleBtn = page.locator('#soundToggleBtn');
         const autoGasBtn = page.locator('#autoGasBtn');
         const gasPedal = page.locator('#gasPedal');
 
-        // 1. Space on #hudExitBtn arms confirmation instead of activating #gasPedal
+        // 1. Space on #hudExitBtn opens confirmation dialog instead of activating #gasPedal
         await hudExitBtn.focus();
         await page.keyboard.press('Space');
-        await expect(hudExitBtn).toHaveText('Potvrdit?');
-        await expect(hudExitBtn).toHaveClass(/confirming/);
+        await expect(confirmModal).toBeVisible();
+        await expect(confirmCancelBtn).toBeFocused();
         await expect(gasPedal).not.toHaveClass(/pressed/);
         await page.keyboard.press('Escape');
+        await expect(confirmModal).toBeHidden();
         if (await hudExitBtn.isHidden()) {
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
         await expect(hudExitBtn).toHaveText('Lobby');
 
-        // 2. Enter on #hudExitBtn also arms confirmation cleanly
+        // 2. Enter on #hudExitBtn also opens confirmation dialog cleanly
         await hudExitBtn.focus();
         await page.keyboard.press('Enter');
-        await expect(hudExitBtn).toHaveText('Potvrdit?');
+        await expect(confirmModal).toBeVisible();
+        await expect(confirmCancelBtn).toBeFocused();
+        await expect(gasPedal).not.toHaveClass(/pressed/);
         await page.keyboard.press('Escape');
+        await expect(confirmModal).toBeHidden();
         if (await hudExitBtn.isHidden()) {
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();

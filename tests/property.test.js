@@ -5265,7 +5265,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
-  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearTrackConfirm'), 'Missing guarded drawing state variables');
+  assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('openConfirmDialog'), 'Missing guarded drawing state variables and confirmation dialog');
 
   // 1b. Portrait orientation hint dismissal must move focus before hiding #orientationHint and announce politely
   const hintBlockStart = INDEX_HTML.indexOf('if (dismissHintBtn && orientationHint) {');
@@ -6640,8 +6640,8 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
   assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
-  assert.ok(INDEX_HTML.includes("hudExitConfirm = createInlineConfirm({") && INDEX_HTML.includes("armedText: 'Potvrdit?'"), '#hudExitBtn must arm Potvrdit? via shared untimed inline confirmation helper');
-  assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Inline confirmations must not use auto-expiring timers');
+  assert.ok(INDEX_HTML.includes('openConfirmDialog({'), '#hudExitBtn must open shared native confirmation dialog');
+  assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Confirmations must not use auto-expiring timers');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
   assert.ok(INDEX_HTML.includes('if (ws !== sock || intentionalLeave) return;'), 'Intentional guest leave must suppress auto-reconnect');
 });
@@ -8754,6 +8754,57 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   assert.equal(sb.gasPointerIds.size, 0, 'Phase exit clears pointer holds');
 });
 
+// PROP-29 (a11y): Shared native <dialog id="confirmActionModal"> replaces timed inline confirmations on #clearTrackBtn and #hudExitBtn
+test('PROP-29 [a11y]: Shared native confirmation dialog eliminates timeouts, manages focus, announces outcomes, and supports forced-colors', () => {
+  const mainHtml = INDEX_HTML.match(/<main>[\s\S]*?<\/main>/)[0];
+  assert.ok(!mainHtml.includes('id="confirmActionModal"'), '#confirmActionModal must be a sibling outside <main>');
+  assert.ok(
+    INDEX_HTML.includes('<dialog id="confirmActionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalBody">'),
+    '#confirmActionModal must be a native <dialog> with aria-labelledby and aria-describedby'
+  );
+  assert.ok(INDEX_HTML.includes('id="confirmModalTitle"'), '#confirmActionModal must have #confirmModalTitle');
+  assert.ok(INDEX_HTML.includes('id="confirmModalBody"'), '#confirmActionModal must have #confirmModalBody');
+  assert.ok(INDEX_HTML.includes('id="confirmCancelBtn"'), '#confirmActionModal must have #confirmCancelBtn');
+  assert.ok(INDEX_HTML.includes('id="confirmAcceptBtn"'), '#confirmActionModal must have #confirmAcceptBtn');
+
+  // No timed two-click confirmation state or timers remain
+  for (const removed of ['hudExitArmed', 'hudExitTimer', 'resetHudExitConfirm', 'clearConfirmPending', 'clearConfirmTimer', 'cancelClearConfirm']) {
+    assert.ok(!INDEX_HTML.includes(removed), `Legacy timed confirmation symbol "${removed}" must be removed`);
+  }
+
+  // Native showModal + .open fallback, safe initial focus on Zrušit, Escape/cancel + close + backdrop click
+  assert.ok(INDEX_HTML.includes('confirmActionModal.showModal()'), 'openConfirmDialog must call confirmActionModal.showModal()');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.classList.add('open')"), 'openConfirmDialog must retain .open fallback class');
+  assert.ok(INDEX_HTML.includes('confirmCancelBtn.focus()'), 'openConfirmDialog must focus safe Zrušit button');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.addEventListener('cancel'"), '#confirmActionModal must handle native cancel event');
+  assert.ok(INDEX_HTML.includes("confirmActionModal.addEventListener('close'"), '#confirmActionModal must handle native close event');
+
+  // Screen transition closes open confirmation dialog automatically
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.ok(showScreenMatch[0].includes('closeConfirmDialog({ restoreFocus: false, announceCancel: false })'), 'showScreen must close #confirmActionModal on screen transition');
+
+  // Czech copy & polite status announcements
+  assert.ok(INDEX_HTML.includes("title: 'Vymazat trať?'"), '#clearTrackBtn must open dialog with Czech title Vymazat trať?');
+  assert.ok(INDEX_HTML.includes("announceStatus('Trať byla vymazána.'"), 'Confirming track clear must announce via announceStatus');
+  assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Vymazání tratě zrušeno.'"), 'Cancelling track clear must announce via announceStatus');
+  assert.ok(INDEX_HTML.includes("hostExit ? 'Vrátit se do lobby?' : 'Odejít ze závodu?'"), '#hudExitBtn must use role-appropriate Czech titles');
+  assert.ok(INDEX_HTML.includes("cancelStatusMessage: 'Odchod ze závodu zrušen.'"), 'Cancelling race exit must announce via announceStatus');
+
+  // Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
+  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
+  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
+
+  // Forced-colors active rules
+  const forcedMatch = INDEX_HTML.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch, '@media (forced-colors: active) block must exist');
+  const forcedBlock = forcedMatch[0];
+  assert.ok(/\.btn-confirm-danger\s*\{[^}]*Highlight/.test(forcedBlock), '@media (forced-colors: active) must style .btn-confirm-danger with Highlight');
+  assert.ok(forcedBlock.includes('.hud-exit-btn:focus-visible'), '@media (forced-colors: active) must include .hud-exit-btn:focus-visible');
+  assert.ok(forcedBlock.includes('#hudExitBtn:focus-visible'), '@media (forced-colors: active) must include #hudExitBtn:focus-visible');
+  assert.ok(forcedBlock.includes('#confirmActionModal button:focus-visible'), '@media (forced-colors: active) must include #confirmActionModal button:focus-visible');
+});
+
 // PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity
 test('PROP-28 [perf]: GET /api/tracks runs parallel PostgREST queries via JWT sub (1 RTT), overlaps opaque fallback (2 RTT), and preserves parity', async () => {
   const OWNER_UUID = '11111111-1111-4111-8111-111111111111';
@@ -9106,118 +9157,6 @@ test('PROP-29 [onboarding]: Preloaded Monza, default 3 bots, presetTrack validat
   assert.ok(INDEX_HTML.includes("syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset"), 'updateLobbyUI must sync .lobby-preset-btn aria-pressed to lobbyState.activePreset');
   assert.ok(INDEX_HTML.includes("type: 'presetTrack', preset: b.dataset.lobbyPreset"), 'Inline preset buttons must send presetTrack WS messages');
   assert.ok(INDEX_HTML.includes("msg.type === 'lobbyInfo'"), 'Client must handle lobbyInfo WS messages');
-});
-
-// PROP-29: Shared untimed inline confirmation helper with polite status announcements, Escape/blur/outside cancel, Space exemption, and forced-colors CSS
-test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announcements, Space exemption, and forced-colors styles', () => {
-  const vm = require('node:vm');
-  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
-
-  // 1. No confirmation timers remain
-  assert.ok(!INDEX_HTML.includes('clearConfirmTimer'), 'clearConfirmTimer must be removed');
-  assert.ok(!INDEX_HTML.includes('hudExitTimer'), 'hudExitTimer must be removed');
-
-  // 2. Generalized interactive control guard exempts all buttons (including #hudExitBtn) from single-character keys in keydown and keyup
-  const interactiveGuardMatches = INDEX_HTML.match(/\(isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)\)\s*&&\s*isSingleCharacterDrivingKey\(e\)/g) || [];
-  assert.equal(interactiveGuardMatches.length, 2, 'Both keydown and keyup race handlers must guard interactive controls from single-character driving keys');
-
-  // 3. Forced-colors CSS covers confirmation states and #hudExitBtn focus-visible
-  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
-  assert.ok(forcedMatch, 'Stylesheet must include @media (forced-colors: active)');
-  const forcedBlock = forcedMatch[0];
-  assert.match(forcedBlock, /\.btn-confirm-danger[\s\S]*?\.hud-exit-btn\.confirming\s*\{[^}]*forced-color-adjust:\s*none;[^}]*background:\s*Highlight[^}]*color:\s*HighlightText[^}]*border:\s*3px solid HighlightText/s, '@media (forced-colors: active) must style .btn-confirm-danger and .hud-exit-btn.confirming with Highlight/HighlightText and 3px border');
-  assert.ok(forcedBlock.includes('.hud-exit-btn:focus-visible') && forcedBlock.includes('#hudExitBtn:focus-visible'), '@media (forced-colors: active) must include .hud-exit-btn:focus-visible and #hudExitBtn:focus-visible');
-
-  // 4. Execute createInlineConfirm in a vm sandbox to verify untimed arm, confirm, Escape, blur, outside pointerdown, and announcements
-  const helperMatch = INDEX_HTML.match(/function createInlineConfirm\(config\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(helperMatch, 'createInlineConfirm helper must exist in index.html');
-
-  const announced = [];
-  const winListeners = {};
-  const docListeners = {};
-  const btnListeners = {};
-  const classSet = new Set();
-  const attrs = new Map();
-  const fakeButton = {
-    textContent: 'Vymazat',
-    classList: {
-      add: (c) => classSet.add(c),
-      remove: (c) => classSet.delete(c),
-      contains: (c) => classSet.has(c)
-    },
-    setAttribute: (k, v) => attrs.set(k, v),
-    removeAttribute: (k) => attrs.delete(k),
-    contains: (node) => node === fakeButton,
-    addEventListener: (ev, fn) => { (btnListeners[ev] ||= []).push(fn); }
-  };
-  const sandbox = {
-    announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); return true; },
-    window: { addEventListener: (ev, fn) => { (winListeners[ev] ||= []).push(fn); } },
-    document: { addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); } }
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(`${helperMatch[0]}; globalThis.createInlineConfirm = createInlineConfirm;`, sandbox);
-
-  let confirmCount = 0;
-  let allowArm = true;
-  const ctrl = sandbox.createInlineConfirm({
-    button: fakeButton,
-    armedClass: 'btn-confirm-danger',
-    armedText: 'Potvrdit?',
-    getDefaultText: () => 'Vymazat',
-    getDefaultAriaLabel: () => null,
-    getArmedAriaLabel: () => 'Potvrdit vymazání tratě',
-    getArmAnnouncement: () => 'Arm prompt',
-    getCancelAnnouncement: () => 'Cancel prompt',
-    canArm: () => allowArm,
-    onConfirm: () => { confirmCount++; }
-  });
-
-  // First click arms & announces politely with repeat: true
-  btnListeners.click.forEach(fn => fn());
-  assert.equal(ctrl.isArmed(), true);
-  assert.equal(fakeButton.textContent, 'Potvrdit?');
-  assert.equal(classSet.has('btn-confirm-danger'), true);
-  assert.equal(attrs.get('aria-label'), 'Potvrdit vymazání tratě');
-  assert.equal(announced[announced.length - 1].msg, 'Arm prompt');
-  assert.equal(announced[announced.length - 1].politeness, 'polite');
-  assert.equal(announced[announced.length - 1].opts.repeat, true);
-
-  // Escape cancels & announces cancellation
-  let escapePrevented = false;
-  winListeners.keydown.forEach(fn => fn({ key: 'Escape', preventDefault: () => { escapePrevented = true; } }));
-  assert.equal(escapePrevented, true);
-  assert.equal(ctrl.isArmed(), false);
-  assert.equal(fakeButton.textContent, 'Vymazat');
-  assert.equal(classSet.has('btn-confirm-danger'), false);
-  assert.equal(attrs.has('aria-label'), false);
-  assert.equal(announced[announced.length - 1].msg, 'Cancel prompt');
-  assert.equal(announced[announced.length - 1].politeness, 'polite');
-  assert.equal(announced[announced.length - 1].opts.repeat, true);
-
-  // Arm then blur cancels & announces cancellation
-  btnListeners.click.forEach(fn => fn());
-  assert.equal(ctrl.isArmed(), true);
-  btnListeners.blur.forEach(fn => fn());
-  assert.equal(ctrl.isArmed(), false);
-  assert.equal(announced[announced.length - 1].msg, 'Cancel prompt');
-
-  // Arm then outside pointerdown cancels & announces; subsequent blur does NOT double-announce
-  const countBeforeOutside = announced.length;
-  btnListeners.click.forEach(fn => fn());
-  docListeners.pointerdown.forEach(fn => fn({ target: {} }));
-  assert.equal(ctrl.isArmed(), false);
-  assert.equal(announced.length, countBeforeOutside + 2);
-  btnListeners.blur.forEach(fn => fn());
-  assert.equal(announced.length, countBeforeOutside + 2, 'Blur after outside pointerdown must not double-announce');
-
-  // Arm then second click confirms without cancellation announcement
-  const countBeforeConfirm = announced.length;
-  btnListeners.click.forEach(fn => fn());
-  btnListeners.click.forEach(fn => fn());
-  assert.equal(ctrl.isArmed(), false);
-  assert.equal(confirmCount, 1);
-  assert.equal(announced.length, countBeforeConfirm + 1, 'Confirming must not emit cancellation announcement');
 });
 
 // PROP-29 (mobile ergonomics): Auto-plyn preserves hand layout, removes duplicate #autoGasLowerBtn pill, and clarifies Lobby copy

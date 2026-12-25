@@ -149,6 +149,11 @@
     .modal-backdrop[open], .modal-backdrop.open { display: flex; }
     .modal-backdrop::backdrop { background: rgba(2, 6, 23, 0.82); backdrop-filter: blur(1px); }
     .modal-box { background: #0f172a; border: 1px solid #475569; border-radius: 14px; padding: 16px; width: 100%; max-width: 320px; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior-y: contain; text-align: center; box-shadow: 0 20px 40px rgba(0, 0, 0, 0.8); }
+    .confirm-modal-box { background: #1a2234; border: 1px solid #475569; border-radius: 16px; padding: 22px 20px 20px; max-width: 330px; }
+    .confirm-modal-title { font-size: 20px; font-weight: 800; color: #f5c518; line-height: 1.25; letter-spacing: -0.2px; margin-bottom: 10px; }
+    .confirm-modal-body { font-size: 14.5px; line-height: 1.45; color: #cbd5e1; margin-bottom: 20px; }
+    .confirm-modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .confirm-modal-actions .btn { min-height: 46px; padding: 10px; font-size: 14.5px; line-height: 1.2; }
     #qrContainer { background: #ffffff; padding: 10px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; max-width: 100%; margin: 10px auto; }
     #qrContainer svg { display: block; width: min(200px, 56vw, 42vh); width: min(200px, 56vw, 42dvh); height: auto; max-width: 100%; max-height: 42vh; max-height: 42dvh; aspect-ratio: 1 / 1; }
     #drawScreen { padding: calc(10px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) calc(10px + env(safe-area-inset-left, 0px)); justify-content: flex-start; }
@@ -205,7 +210,7 @@
     .draw-kbd-hint { color: #cbd5e1; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
-    .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
+    .btn-confirm-danger { background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
     @media (max-width: 600px) and (orientation: portrait) {
       .orientation-hint:not(.dismissed) { display: flex; }
     }
@@ -230,7 +235,6 @@
     #handLayoutBtn[aria-pressed="true"] { background: #1e3a8a; border-color: #60a5fa; color: #f8fafc; }
     .hud-exit-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 6px 10px; background: #1e293b; border: 1px solid rgba(255, 255, 255, 0.28); color: #f8fafc; border-radius: var(--radius-hud-sm); font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
     .hud-exit-btn:hover { background: #334155; }
-    .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .race-quick-menu { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
     .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); backdrop-filter: blur(4px); white-space: nowrap; }
     .race-menu-pill:hover { background: rgba(30, 41, 59, 0.94); border-color: #f5c518; }
@@ -244,6 +248,7 @@
     #inviteBtn:focus-visible,
     #qrBtn:focus-visible,
     #qrModal button:focus-visible,
+    #confirmActionModal button:focus-visible,
     .tab-btn:focus-visible,
     .car-card:focus-visible,
     .seg-btn:focus-visible,
@@ -507,8 +512,7 @@
       #gasPedal.coast-mode.coasting::before { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
-      .btn-confirm-danger,
-      .hud-exit-btn.confirming { forced-color-adjust: none; background: Highlight !important; background-image: none !important; color: HighlightText !important; border: 3px solid HighlightText !important; box-shadow: none; transition: none; }
+      .btn-confirm-danger { forced-color-adjust: none; background: Highlight !important; background-image: none !important; color: HighlightText !important; border: 2px solid HighlightText !important; box-shadow: none; }
       .preset-track-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .draw-zoom-btn { background: ButtonFace; background-image: none; color: ButtonText; border: 1px solid ButtonText; box-shadow: none; }
       .draw-mode-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
@@ -520,6 +524,7 @@
       #inviteBtn:focus-visible,
       #qrBtn:focus-visible,
       #qrModal button:focus-visible,
+      #confirmActionModal button:focus-visible,
       #closeQrBtn:focus-visible,
       .tab-btn:focus-visible,
       .car-card:focus-visible,
@@ -1001,6 +1006,17 @@
     </div>
   </dialog>
 
+  <dialog id="confirmActionModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" aria-describedby="confirmModalBody">
+    <div class="modal-box confirm-modal-box">
+      <h2 id="confirmModalTitle" class="confirm-modal-title"></h2>
+      <p id="confirmModalBody" class="confirm-modal-body"></p>
+      <div class="confirm-modal-actions">
+        <button id="confirmCancelBtn" type="button" class="btn btn-secondary">Zrušit</button>
+        <button id="confirmAcceptBtn" type="button" class="btn btn-confirm-danger">Potvrdit</button>
+      </div>
+    </div>
+  </dialog>
+
   <script>
     (function () {
       'use strict';
@@ -1127,6 +1143,73 @@
           restoreQrFocus = false;
         }
       }
+      const confirmActionModal = $('confirmActionModal');
+      const confirmModalTitle = $('confirmModalTitle');
+      const confirmModalBody = $('confirmModalBody');
+      const confirmCancelBtn = $('confirmCancelBtn');
+      const confirmAcceptBtn = $('confirmAcceptBtn');
+      let confirmDialogState = null;
+      function isConfirmDialogOpen() {
+        return Boolean(confirmActionModal && (confirmActionModal.open || confirmActionModal.classList.contains('open')));
+      }
+      function finalizeConfirmDialogClose() {
+        const state = confirmDialogState;
+        confirmDialogState = null;
+        if (confirmActionModal) confirmActionModal.classList.remove('open');
+        if (state && state.restoreFocus && isElementFocusable(state.triggerEl)) {
+          state.triggerEl.focus();
+        }
+      }
+      function closeConfirmDialog(options = {}) {
+        const { restoreFocus = true, announceCancel = false } = options || {};
+        if (!confirmActionModal || (!isConfirmDialogOpen() && !confirmDialogState)) return;
+        const state = confirmDialogState;
+        if (state) {
+          state.restoreFocus = restoreFocus;
+          if (announceCancel && !state.settled && state.cancelStatusMessage) {
+            state.settled = true;
+            if (typeof announceStatus === 'function') {
+              announceStatus(state.cancelStatusMessage, 'polite', { repeat: true });
+            }
+          }
+        }
+        confirmActionModal.classList.remove('open');
+        if (typeof confirmActionModal.close === 'function' && confirmActionModal.open) {
+          confirmActionModal.close();
+        }
+        finalizeConfirmDialogClose();
+      }
+      function openConfirmDialog(options = {}) {
+        if (!confirmActionModal) return;
+        const {
+          title = '',
+          body = '',
+          confirmLabel = 'Potvrdit',
+          cancelLabel = 'Zrušit',
+          triggerEl = document.activeElement,
+          onConfirm = null,
+          cancelStatusMessage = ''
+        } = options || {};
+        if (isConfirmDialogOpen() || confirmDialogState) {
+          closeConfirmDialog({ restoreFocus: false, announceCancel: false });
+        }
+        if (confirmModalTitle) confirmModalTitle.textContent = title;
+        if (confirmModalBody) confirmModalBody.textContent = body;
+        if (confirmCancelBtn) confirmCancelBtn.textContent = cancelLabel;
+        if (confirmAcceptBtn) confirmAcceptBtn.textContent = confirmLabel;
+        confirmDialogState = {
+          onConfirm,
+          triggerEl,
+          cancelStatusMessage,
+          restoreFocus: true,
+          settled: false
+        };
+        confirmActionModal.classList.add('open');
+        if (typeof confirmActionModal.showModal === 'function' && !confirmActionModal.open) {
+          confirmActionModal.showModal();
+        }
+        if (confirmCancelBtn) confirmCancelBtn.focus();
+      }
       function isElementFocusable(el) {
         if (!el || !el.isConnected || el.disabled) return false;
         const style = window.getComputedStyle(el);
@@ -1144,7 +1227,10 @@
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
-        if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
+        if (isConfirmDialogOpen()) {
+          closeConfirmDialog({ restoreFocus: false, announceCancel: false });
+        }
+        if (typeof syncHudExitButton === 'function') syncHudExitButton();
         if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name === 'join' || name === 'lobby' || name === 'finish') {
           serverState = null;
@@ -1166,7 +1252,6 @@
         if (name !== 'draw') {
           drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
-          if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
@@ -1290,7 +1375,6 @@
       let authToken = null, authUser = null;
       let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
-      let hudExitConfirm = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -1310,7 +1394,6 @@
       const DRAW_UNDO_MAX = 25;
       const DRAW_TRACK_N = 360, DRAW_MIN_TRACK_LENGTH = 700, DRAW_MIN_SELF_DIST = 96, DRAW_MIN_SELF_DIST_SQ = DRAW_MIN_SELF_DIST * DRAW_MIN_SELF_DIST, DRAW_MAX_RAW_POINTS = 5000;
       let drawUndoStack = [];
-      let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
@@ -1506,73 +1589,6 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
-      }
-
-      function createInlineConfirm(config) {
-        const button = config && config.button;
-        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
-        let armed = false;
-
-        function applyDefaultState() {
-          button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
-          if (config.armedClass) button.classList.remove(config.armedClass);
-          const defaultAria = typeof config.getDefaultAriaLabel === 'function' ? config.getDefaultAriaLabel() : null;
-          if (defaultAria) button.setAttribute('aria-label', defaultAria);
-          else button.removeAttribute('aria-label');
-        }
-
-        function reset(announce = false) {
-          const wasArmed = armed;
-          armed = false;
-          applyDefaultState();
-          if (wasArmed && announce) {
-            const msg = typeof config.getCancelAnnouncement === 'function' ? config.getCancelAnnouncement() : '';
-            if (msg) announceStatus(msg, 'polite', { repeat: true });
-          }
-        }
-
-        function arm() {
-          armed = true;
-          button.textContent = typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?');
-          if (config.armedClass) button.classList.add(config.armedClass);
-          const armedAria = typeof config.getArmedAriaLabel === 'function' ? config.getArmedAriaLabel() : null;
-          if (armedAria) button.setAttribute('aria-label', armedAria);
-          const msg = typeof config.getArmAnnouncement === 'function' ? config.getArmAnnouncement() : '';
-          if (msg) announceStatus(msg, 'polite', { repeat: true });
-        }
-
-        button.addEventListener('click', () => {
-          if (!armed) {
-            if (typeof config.canArm === 'function' && !config.canArm()) return;
-            arm();
-            return;
-          }
-          reset(false);
-          if (typeof config.onConfirm === 'function') config.onConfirm();
-        });
-
-        button.addEventListener('blur', () => {
-          if (armed) reset(true);
-        });
-
-        window.addEventListener('keydown', (e) => {
-          if (armed && e.key === 'Escape') {
-            e.preventDefault();
-            reset(true);
-          }
-        });
-
-        document.addEventListener('pointerdown', (e) => {
-          if (armed && e.target && !button.contains(e.target)) {
-            reset(true);
-          }
-        }, true);
-
-        return {
-          isArmed: () => armed,
-          reset,
-          cancel: () => reset(true)
-        };
       }
 
       function syncFinishStatusAnnouncement() {
@@ -2889,6 +2905,41 @@
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
 
+      if (confirmCancelBtn) {
+        confirmCancelBtn.addEventListener('click', () => {
+          closeConfirmDialog({ restoreFocus: true, announceCancel: true });
+        });
+      }
+      if (confirmAcceptBtn) {
+        confirmAcceptBtn.addEventListener('click', () => {
+          const state = confirmDialogState;
+          if (state) state.settled = true;
+          const onConfirm = state && typeof state.onConfirm === 'function' ? state.onConfirm : null;
+          closeConfirmDialog({ restoreFocus: false, announceCancel: false });
+          if (onConfirm) onConfirm();
+        });
+      }
+      if (confirmActionModal) {
+        confirmActionModal.addEventListener('cancel', (e) => {
+          e.preventDefault();
+          closeConfirmDialog({ restoreFocus: true, announceCancel: true });
+        });
+        confirmActionModal.addEventListener('close', () => {
+          finalizeConfirmDialogClose();
+        });
+        confirmActionModal.addEventListener('click', (e) => {
+          if (e.target === confirmActionModal) {
+            closeConfirmDialog({ restoreFocus: true, announceCancel: true });
+          }
+        });
+      }
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && confirmActionModal && confirmActionModal.classList.contains('open') && !confirmActionModal.open) {
+          e.preventDefault();
+          closeConfirmDialog({ restoreFocus: true, announceCancel: true });
+        }
+      });
+
       // WebAudio synthesizer
       const SOUND_PRESETS = {
         f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
@@ -3162,7 +3213,6 @@
         raceMenuOpen = false;
         if (raceMenuPopover) raceMenuPopover.hidden = true;
         if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'false');
-        resetHudExitConfirm();
         if (restoreFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) raceMenuBtn.focus();
       }
       function openRaceMenu() {
@@ -3182,7 +3232,7 @@
         });
       }
       document.addEventListener('pointerdown', (e) => {
-        if (!raceMenuOpen) return;
+        if (!raceMenuOpen || isConfirmDialogOpen()) return;
         if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
       });
 
@@ -3217,52 +3267,59 @@
         });
       }
 
-      function resetHudExitConfirm(announce = false) {
-        if (hudExitConfirm) hudExitConfirm.reset(announce);
-      }
-      hudExitConfirm = createInlineConfirm({
-        button: hudExitBtn,
-        armedClass: 'confirming',
-        armedText: 'Potvrdit?',
-        getDefaultText: () => (isHost ? 'Lobby' : 'Odejít'),
-        getDefaultAriaLabel: () => (isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu'),
-        getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
-        getArmAnnouncement: () => (isHost
-          ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
-          : 'Potvrď odchod ze závodu dalším stiskem, nebo zruš klávesou Escape.'),
-        getCancelAnnouncement: () => (isHost ? 'Návrat do lobby zrušen.' : 'Odchod ze závodu zrušen.'),
-        onConfirm: () => {
-          Haptics.stop();
-          if (isHost) {
-            sendMsg({ type: 'toLobby' });
-          } else {
-            intentionalLeave = true;
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
-            reconnectAttempts = 0;
-            sendMsg({ type: 'leave' });
-            sessionToken = null;
-            myId = null;
-            isHost = false;
-            lobbyState.biome = null;
-            raceMeta.biome = null;
-            knownCars.clear();
-            lastStateQual = null;
-            serverState = null;
-            renderCars.clear();
-            updateEngineSound(0, false, false);
-            updateRainSound('sunny', false);
-            $('hudReconnect').style.display = 'none';
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-            const sockToClose = ws;
-            ws = null;
-            if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
-              sockToClose.close(1000, 'Player left');
-            }
-            showBannerError(joinError, '');
-            showScreen('join');
-          }
+      function syncHudExitButton() {
+        if (hudExitBtn) {
+          hudExitBtn.textContent = isHost ? 'Lobby' : 'Odejít';
+          hudExitBtn.setAttribute('aria-label', isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu');
         }
+      }
+      hudExitBtn.addEventListener('click', () => {
+        if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
+        const hostExit = isHost;
+        openConfirmDialog({
+          title: hostExit ? 'Vrátit se do lobby?' : 'Odejít ze závodu?',
+          body: hostExit
+            ? 'Opravdu chceš ukončit závod a vrátit všechny hráče do lobby?'
+            : 'Opravdu chceš opustit probíhající závod?',
+          confirmLabel: hostExit ? 'Vrátit do lobby' : 'Odejít ze závodu',
+          cancelLabel: 'Zrušit',
+          triggerEl: hudExitBtn,
+          cancelStatusMessage: 'Odchod ze závodu zrušen.',
+          onConfirm: () => {
+            Haptics.stop();
+            if (isHost) {
+              announceStatus('Návrat do lobby.', 'polite', { repeat: true });
+              sendMsg({ type: 'toLobby' });
+            } else {
+              announceStatus('Odchod ze závodu.', 'polite', { repeat: true });
+              intentionalLeave = true;
+              clearTimeout(reconnectTimer);
+              reconnectTimer = null;
+              reconnectAttempts = 0;
+              sendMsg({ type: 'leave' });
+              sessionToken = null;
+              myId = null;
+              isHost = false;
+              lobbyState.biome = null;
+              raceMeta.biome = null;
+              knownCars.clear();
+              lastStateQual = null;
+              serverState = null;
+              renderCars.clear();
+              updateEngineSound(0, false, false);
+              updateRainSound('sunny', false);
+              $('hudReconnect').style.display = 'none';
+              announceStatus('', 'assertive', { key: 'hudReconnect' });
+              const sockToClose = ws;
+              ws = null;
+              if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
+                sockToClose.close(1000, 'Player left');
+              }
+              showBannerError(joinError, '');
+              showScreen('join');
+            }
+          }
+        });
       });
 
       // WebSocket + Auto-Reconnect
@@ -3548,7 +3605,7 @@
             if (typeof clampDrawCursor === 'function') clampDrawCursor();
             if (!msg.hasTrack) {
               trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
-              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
+              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
@@ -3862,7 +3919,7 @@
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
-        if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
+        syncHudExitButton();
       }
 
       const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
@@ -3912,7 +3969,6 @@
       openDrawBtn.addEventListener('click', () => {
         if (isHost) {
           showBannerError(drawError, '');
-          cancelClearConfirm();
           drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
           restoreDrawDraftIfNeeded();
@@ -4043,10 +4099,6 @@
         if (top && top.length === 0 && snap.length === 0) return;
         drawUndoStack.push(snap);
         if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
-      }
-
-      function cancelClearConfirm(announce = false) {
-        if (clearTrackConfirm) clearTrackConfirm.reset(announce);
       }
 
       function getDrawViewportMetrics() {
@@ -4481,7 +4533,6 @@
 
       presetTrackBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-          cancelClearConfirm();
           pushDrawUndo(rawDrawPoints);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
           drawBackdropSuppressed = false;
@@ -4550,7 +4601,6 @@
         }
 
         if (isPlace) {
-          cancelClearConfirm();
           setActivePreset(null);
           showBannerError(drawError, '');
           if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
@@ -4571,7 +4621,6 @@
 
         if (isUndoKey) {
           if (rawDrawPoints.length === 0) return;
-          cancelClearConfirm();
           setActivePreset(null);
           showBannerError(drawError, '');
           pushDrawUndo(rawDrawPoints);
@@ -4598,7 +4647,6 @@
             setDrawInteractionMode('draw');
             return;
           }
-          cancelClearConfirm();
           if (drawZoom <= 1.01) {
             stepDrawZoom(1.5 - drawZoom, false);
           }
@@ -4706,7 +4754,6 @@
         }
 
         if (drawInteractionMode === 'pan') {
-          cancelClearConfirm();
           isSinglePanningDraw = true;
           drawPanPointerId = e.pointerId;
           drawPanStart = {
@@ -4720,7 +4767,6 @@
         }
 
         // First pointer down: stage as pendingDraw until drag threshold is crossed
-        cancelClearConfirm();
         drawPointerId = e.pointerId;
         pendingDraw = {
           pointerId: e.pointerId,
@@ -4862,7 +4908,6 @@
       if (undoTrackBtn) {
         undoTrackBtn.addEventListener('click', () => {
           if (drawUndoStack.length === 0) return;
-          cancelClearConfirm();
           rawDrawPoints = drawUndoStack.pop();
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
@@ -4873,31 +4918,34 @@
         });
       }
 
-      clearTrackConfirm = createInlineConfirm({
-        button: clearTrackBtn,
-        armedClass: 'btn-confirm-danger',
-        armedText: 'Potvrdit?',
-        getDefaultText: () => 'Vymazat',
-        getDefaultAriaLabel: () => null,
-        getArmedAriaLabel: () => 'Potvrdit vymazání tratě',
-        getArmAnnouncement: () => 'Potvrď vymazání tratě dalším stiskem, nebo zruš klávesou Escape.',
-        getCancelAnnouncement: () => 'Vymazání tratě zrušeno.',
-        canArm: () => rawDrawPoints.length > 0,
-        onConfirm: () => {
-          pushDrawUndo(rawDrawPoints);
-          rawDrawPoints = [];
-          drawBackdropSuppressed = true;
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
-          setActivePreset(null);
-          clearDrawDraft();
-          showBannerError(drawError, '');
-          refreshDrawValidationAndUI();
-          updateDrawKeyboardStatus('Trať vymazána');
-        }
+      clearTrackBtn.addEventListener('click', () => {
+        if (rawDrawPoints.length === 0) return;
+        openConfirmDialog({
+          title: 'Vymazat trať?',
+          body: 'Opravdu chceš vymazat nakreslenou trať?',
+          confirmLabel: 'Vymazat trať',
+          cancelLabel: 'Zrušit',
+          triggerEl: clearTrackBtn,
+          cancelStatusMessage: 'Vymazání tratě zrušeno.',
+          onConfirm: () => {
+            pushDrawUndo(rawDrawPoints);
+            rawDrawPoints = [];
+            drawBackdropSuppressed = true;
+            isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
+            setActivePreset(null);
+            clearDrawDraft();
+            showBannerError(drawError, '');
+            refreshDrawValidationAndUI();
+            if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus('Trať vymazána');
+            announceStatus('Trať byla vymazána.', 'polite', { repeat: true });
+            if (undoTrackBtn && isElementFocusable(undoTrackBtn)) {
+              undoTrackBtn.focus();
+            }
+          }
+        });
       });
 
       $('cancelDrawBtn').addEventListener('click', () => {
-        cancelClearConfirm();
         showScreen('lobby', openDrawBtn);
       });
 
@@ -5574,6 +5622,7 @@
         return Boolean(
           screens.race &&
           screens.race.classList.contains('active') &&
+          !(typeof isConfirmDialogOpen === 'function' && isConfirmDialogOpen()) &&
           serverState &&
           (serverState.phase === 'countdown' || serverState.phase === 'race')
         );
@@ -5716,6 +5765,7 @@
 
       window.addEventListener('keydown', (e) => {
         if (!screens.race.classList.contains('active')) return;
+        if (isConfirmDialogOpen()) return;
         if (e.key === 'Escape' && raceMenuOpen) {
           e.preventDefault();
           closeRaceMenu(true);
@@ -5735,7 +5785,7 @@
         const action = getDrivingAction(e);
         if (!action) return;
         const interactiveSingleChar = (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e);
-        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !isTextInputFocused(document.activeElement) && !interactiveSingleChar) {
+        if (screens.race.classList.contains('active') && !isConfirmDialogOpen() && !isTextInputFocused(e.target) && !isTextInputFocused(document.activeElement) && !interactiveSingleChar) {
           e.preventDefault();
         }
         if (action === 'left' && keysDown.left) keysDown.left = false;
