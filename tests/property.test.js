@@ -9987,11 +9987,13 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
     controlMode: 'manual',
     autoGasEnabled: false,
     steeringPointerId: null,
+    oneThumbThrottleActive: false,
+    oneThumbCoastSteering: false,
     gasPressed: false,
     gasButtonKeyHeld: false,
     gasPointerIds: new Set(),
     keysDown: { left: false, right: false, up: false },
-    resetSteeringInput() { sb.steeringPointerId = null; sb.updateGasVisual(); }
+    resetSteeringInput() { sb.steeringPointerId = null; sb.oneThumbThrottleActive = false; sb.oneThumbCoastSteering = false; sb.updateGasVisual(); }
   };
   vm.runInNewContext(
     `${gasHelpersMatch[0]}; ${cycleAndApplyMatch[0]}; this.cycleControlMode = cycleControlMode; this.applyAutoGasPref = applyAutoGasPref; this.updateGasVisual = updateGasVisual; this.clearDrivingInputs = clearDrivingInputs;`,
@@ -10009,17 +10011,36 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   assert.equal(btnAttrs['data-control-mode'], 'one_thumb');
   assert.equal(storage.f1DrivingControlModeV1, 'one_thumb');
 
-  // Lifted thumb -> coasting (gasPressed = false)
+  // Lifted thumb -> idle coast (gasPressed = false)
   assert.equal(sb.gasPressed, false, 'Lifted thumb in one_thumb mode must coast (gas: false)');
   assert.equal(wheelClasses.has('throttle-active'), false);
+  assert.equal(wheelClasses.has('coast-steering'), false);
   assert.equal(wheelClasses.has('coast-idle'), true);
   assert.ok(sb.wheelModeCue.textContent.includes('VOLNOBĚH'));
 
-  // Touching #steeringZone -> throttle active (gasPressed = true)
+  // Touching inside deadzone -> still coasting (gasPressed = false)
   sb.steeringPointerId = 42;
+  sb.oneThumbThrottleActive = false;
+  sb.oneThumbCoastSteering = false;
   sb.updateGasVisual();
-  assert.equal(sb.gasPressed, true, 'Holding #steeringZone in one_thumb mode must engage throttle (gas: true)');
+  assert.equal(sb.gasPressed, false, 'Holding inside deadzone in one_thumb mode must keep gas: false');
+  assert.equal(wheelClasses.has('coast-idle'), true);
+
+  // Dragging in middle coast ring -> coast steering (gasPressed = false, coast-steering = true)
+  sb.oneThumbCoastSteering = true;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Steering inside inner coast ring must keep gas: false');
+  assert.equal(wheelClasses.has('coast-steering'), true);
+  assert.equal(cueClasses.has('coast-steering'), true);
+  assert.equal(sb.wheelModeCue.textContent, 'VOLNOBĚH · BLÍZKO STŘEDU');
+
+  // Pushing into outer throttle ring -> throttle active (gasPressed = true)
+  sb.oneThumbThrottleActive = true;
+  sb.oneThumbCoastSteering = false;
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, true, 'Pushing thumb into outer ring in one_thumb mode must engage throttle (gas: true)');
   assert.equal(wheelClasses.has('throttle-active'), true);
+  assert.equal(wheelClasses.has('coast-steering'), false);
   assert.equal(cueClasses.has('throttle-active'), true);
   assert.ok(sb.wheelModeCue.textContent.includes('PLYN'));
 
@@ -11205,4 +11226,159 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
   }
 });
 
+
+
+// PROP-31 (one-thumb radial coast ring & first-race compass cue)
+test('PROP-31 [one-thumb coast & cue]: 3-zone radial coasting with hysteresis, #wheelCoastRing, non-blocking #wheelCompassCue, and updated lobby hints', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+
+  // 1. SVG & CSS for #wheelCoastRing and #wheelCompassCue
+  assert.ok(INDEX_HTML.includes('id="wheelCoastRing"'), '#steeringWheel SVG must include #wheelCoastRing');
+  assert.ok(INDEX_HTML.includes('id="wheelCompassCue"'), '#raceScreen must include #wheelCompassCue');
+  assert.ok(INDEX_HTML.includes('Táhni ve směru jízdy'), '#wheelCompassCue must show Czech hint "Táhni ve směru jízdy"');
+  assert.ok(/\.wheel-compass-cue\s*\{[^}]*pointer-events:\s*none/.test(styleBlock), '.wheel-compass-cue must have pointer-events: none');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\s+#wheelCoastRing\s*\{[^}]*opacity:/.test(styleBlock), 'one-thumb-active must reveal #wheelCoastRing');
+  assert.ok(/#raceScreen\.one-thumb-active\s+#steeringWheel\.coast-steering\s+#wheelCoastRing/.test(styleBlock), 'coast-steering must highlight #wheelCoastRing');
+  const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedMatch && forcedMatch[0].includes('#wheelCoastRing') && forcedMatch[0].includes('.wheel-compass-hint'), 'forced-colors must style #wheelCoastRing and .wheel-compass-hint');
+
+  // 2. Updated .control-mode-hint in both host and guest panels explains 360° steering and radial coast ring
+  const guestHint = INDEX_HTML.match(/id="autoGasToggleGuest"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  const hostHint = INDEX_HTML.match(/id="autoGasToggleHost"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  for (const [label, match] of [['Guest', guestHint], ['Host', hostHint]]) {
+    assert.ok(match, `${label} .control-mode-hint must exist`);
+    assert.ok(/360°/.test(match[1]) && /směru jízdy/i.test(match[1]), `${label} hint must explain 360-degree drag-to-point steering`);
+    assert.ok(/středu/i.test(match[1]) && /volnoběh/i.test(match[1]) && /okraji/i.test(match[1]), `${label} hint must explain one-thumb inner coast ring vs outer throttle ring`);
+  }
+
+  // 3. Behavioral VM check: 3 concentric zones, radial hysteresis, continuous coast<->throttle transitions, and first-race cue dismissal + localStorage
+  const steeringHelpersMatch = INDEX_HTML.match(/function getOneThumbCoastRadiusPx\(wheelSize\)\s*\{[\s\S]*?function updateSteeringFromClientPoint\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(steeringHelpersMatch && gasHelpersMatch, 'one-thumb coast helpers, onboarding cue helpers, and gas helpers must exist');
+
+  const storage = {};
+  const raceClasses = new Set(['active']);
+  const wheelClasses = new Set();
+  const cueClasses = new Set();
+  const compassClasses = new Set();
+  let nubX = 0, nubY = 0;
+
+  const sb = {
+    STEERING_DEADZONE_PX: 10,
+    STEERING_DEADZONE_SQ: 100,
+    STEERING_NUB_MAX_SVG: 54,
+    ONE_THUMB_COAST_RING_SVG_R: 44,
+    ONE_THUMB_HYSTERESIS_PX: 4,
+    STEERING_CUE_SEEN_KEY: 'f1DrivingSteeringCueSeenV1',
+    navigator: { maxTouchPoints: 5 },
+    window: { matchMedia: () => ({ matches: true }) },
+    localStorage: {
+      getItem(k) { return Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null; },
+      setItem(k, v) { storage[k] = String(v); }
+    },
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    serverState: { phase: 'race' },
+    controlMode: 'one_thumb',
+    autoGasEnabled: false,
+    steeringPointerId: 7,
+    steeringOriginX: 100,
+    steeringOriginY: 200,
+    steeringHeading: 0,
+    cachedWheelSize: 115.2, // 360x640 portrait wheel size
+    oneThumbThrottleActive: false,
+    oneThumbCoastSteering: false,
+    steeringCueSeen: false,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    steeringZone: {},
+    steeringWheel: {
+      style: {},
+      classList: {
+        remove(...cls) { cls.forEach((c) => wheelClasses.delete(c)); },
+        toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); }
+      }
+    },
+    wheelModeCue: {
+      style: {},
+      textContent: '',
+      classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } }
+    },
+    wheelCompassCue: {
+      style: {},
+      classList: {
+        add(c) { compassClasses.add(c); },
+        remove(c) { compassClasses.delete(c); },
+        toggle(c, force) { if (force) compassClasses.add(c); else compassClasses.delete(c); }
+      }
+    },
+    gasPedal: { classList: { toggle() {} }, setAttribute() {} },
+    updateWheelVisual() {},
+    setThumbNubOffset(x, y) { nubX = x; nubY = y; }
+  };
+
+  vm.runInNewContext(
+    `${steeringHelpersMatch[0]}; ${gasHelpersMatch[0]}; this.getOneThumbCoastRadiusPx = getOneThumbCoastRadiusPx; this.resolveOneThumbThrottle = resolveOneThumbThrottle; this.syncSteeringOnboardingCue = syncSteeringOnboardingCue; this.updateSteeringFromClientPoint = updateSteeringFromClientPoint; this.resetSteeringInput = resetSteeringInput; this.updateGasVisual = updateGasVisual;`,
+    sb
+  );
+
+  // First-race compass cue appears on touch device before first drag
+  sb.syncSteeringOnboardingCue();
+  assert.equal(compassClasses.has('visible'), true, 'First-race compass cue must be visible on touch device before first drag');
+  assert.equal(storage.f1DrivingSteeringCueSeenV1, undefined, 'Seen flag must not be written before first drag');
+
+  // Inside 10px deadzone: heading stays 0, gas stays false, cue remains visible
+  sb.updateSteeringFromClientPoint(106, 200);
+  assert.equal(sb.steeringHeading, 0, 'Movement within 10px deadzone must not mutate heading');
+  assert.equal(sb.gasPressed, false, 'Deadzone hold must keep gas: false');
+  assert.equal(compassClasses.has('visible'), true, 'Deadzone movement must not dismiss first-race cue');
+
+  // Middle coast ring (dist = 22px, boundary ~31.68px): heading updates, gas stays false, cue dismisses & persists
+  sb.updateSteeringFromClientPoint(100, 222);
+  assert.ok(Math.abs(sb.steeringHeading - Math.PI / 2) < 0.01, 'Coast ring drag must update steeringHeading');
+  assert.equal(sb.gasPressed, false, 'Coast ring drag must keep gas: false');
+  assert.equal(wheelClasses.has('coast-steering'), true);
+  assert.equal(sb.wheelModeCue.textContent, 'VOLNOBĚH · BLÍZKO STŘEDU');
+  assert.equal(compassClasses.has('visible'), false, 'First valid drag past deadzone must dismiss compass cue');
+  assert.equal(storage.f1DrivingSteeringCueSeenV1, '1', 'Dismissal must persist f1DrivingSteeringCueSeenV1 in localStorage');
+
+  // Subsequent race does not re-show cue once seen
+  sb.syncSteeringOnboardingCue();
+  assert.equal(compassClasses.has('visible'), false, 'Compass cue must stay hidden on subsequent races');
+
+  // Steer to a different angle while still in inner coast ring (dist = 24px): heading changes while gas stays false
+  sb.updateSteeringFromClientPoint(76, 200);
+  assert.ok(Math.abs(sb.steeringHeading - Math.PI) < 0.01, 'Heading must continue updating freely inside inner coast ring');
+  assert.equal(sb.gasPressed, false, 'gas must remain false across inner coast ring steering');
+
+  // Hysteresis check near boundary (~31.68px, enter >= 35.68px, exit <= 27.68px)
+  const boundary = sb.getOneThumbCoastRadiusPx(115.2);
+  assert.equal(sb.resolveOneThumbThrottle(boundary + 2, false, 115.2), false, 'Small tremor slightly past nominal boundary must not engage throttle prematurely');
+  assert.equal(sb.resolveOneThumbThrottle(boundary + 5, false, 115.2), true, 'Pushing past enter hysteresis threshold must engage throttle');
+  assert.equal(sb.resolveOneThumbThrottle(boundary - 2, true, 115.2), true, 'Small tremor slightly inside nominal boundary must not drop throttle prematurely');
+  assert.equal(sb.resolveOneThumbThrottle(boundary - 5, true, 115.2), false, 'Pulling past exit hysteresis threshold must return to coast');
+
+  // Push outward into outer throttle ring (dist = 46px) without pointer release
+  sb.updateSteeringFromClientPoint(146, 200);
+  assert.equal(sb.gasPressed, true, 'Pushing thumb into outer ring must flip gas to true');
+  assert.equal(wheelClasses.has('throttle-active'), true);
+  assert.equal(sb.wheelModeCue.textContent, 'PLYN · STŘED = VOLNOBĚH');
+  assert.ok(Math.hypot(nubX, nubY) > 44, 'Thumb nub must visually extend outside the r=44 coast ring in throttle state');
+
+  // Pull smoothly back into coast ring (dist = 20px) without pointer release
+  sb.updateSteeringFromClientPoint(100, 180);
+  assert.equal(sb.gasPressed, false, 'Pulling thumb back into coast ring must flip gas back to false');
+  assert.ok(Math.abs(sb.steeringHeading + Math.PI / 2) < 0.01, 'Heading must update when pulling back into coast ring');
+  assert.equal(wheelClasses.has('coast-steering'), true);
+
+  // Pointer release resets cleanly to idle coast
+  sb.resetSteeringInput();
+  assert.equal(sb.steeringPointerId, null);
+  assert.equal(sb.gasPressed, false);
+  assert.equal(wheelClasses.has('coast-idle'), true);
+  assert.equal(wheelClasses.has('coast-steering'), false);
+  assert.equal(wheelClasses.has('throttle-active'), false);
+});
 

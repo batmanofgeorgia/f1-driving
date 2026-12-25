@@ -324,9 +324,14 @@
     #steeringWheel.held { opacity: 0.95; }
     #steeringWheel #wheelFeedbackRing { transition: opacity 0.12s ease, stroke 0.12s ease; }
     #steeringWheel #wheelThrottleRing { transition: opacity 0.1s ease, stroke 0.1s ease; }
+    #steeringWheel #wheelCoastRing { opacity: 0; transition: opacity 0.12s ease, stroke 0.12s ease, fill 0.12s ease; }
     #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: #f59e0b; opacity: 0.92; filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55)); }
     #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: #22c55e; opacity: 1; filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.85)); }
+    #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { opacity: 0.78; stroke: #ffb95f; fill: rgba(255, 185, 95, 0.08); }
+    #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { opacity: 1; stroke: #ffb95f; fill: rgba(255, 185, 95, 0.16); filter: drop-shadow(0 0 8px rgba(255, 185, 95, 0.65)); }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelCoastRing { opacity: 0.42; stroke: rgba(255, 185, 95, 0.72); fill: rgba(255, 185, 95, 0.04); filter: none; }
     .wheel-mode-cue { display: none; position: fixed; left: var(--wheel-left); bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 8px); align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(245, 158, 11, 0.85); color: #fde68a; font-size: 11px; font-weight: 800; letter-spacing: 0.35px; line-height: 1.2; pointer-events: none; z-index: 31; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); white-space: nowrap; opacity: 1; visibility: visible; transition: opacity 0.14s ease, visibility 0s linear 0s; }
+    .wheel-mode-cue.coast-steering { background: rgba(24, 17, 8, 0.92); border-color: #ffb95f; color: #ffddb8; box-shadow: 0 0 14px rgba(255, 185, 95, 0.38), 0 4px 14px rgba(0, 0, 0, 0.6); }
     .wheel-mode-cue.throttle-active { background: rgba(10, 36, 24, 0.92); border-color: #22c55e; color: #dcfce7; }
     #raceScreen.one-thumb-active .wheel-mode-cue { display: inline-flex; }
     #raceScreen.one-thumb-active.controls-swapped .wheel-mode-cue { left: auto; right: var(--wheel-right); }
@@ -337,6 +342,18 @@
       100% { scale: 1; box-shadow: 0 0 0 0 rgba(245, 197, 24, 0), 0 4px 14px rgba(0, 0, 0, 0.6); }
     }
     .wheel-mode-cue.cue-highlight { animation: wheelModeCuePulse 0.65s ease-out; }
+    .wheel-compass-cue { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); pointer-events: none; z-index: 31; opacity: 0; visibility: hidden; transition: opacity 0.28s ease, visibility 0.28s ease; }
+    .wheel-compass-cue.visible { opacity: 1; visibility: visible; }
+    .wheel-compass-cue.dismissed { opacity: 0; visibility: hidden; }
+    #raceScreen.controls-swapped .wheel-compass-cue { left: auto; right: var(--wheel-right); }
+    .wheel-compass-arrow { position: absolute; width: 16px; height: 16px; color: rgba(241, 245, 249, 0.72); filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85)); pointer-events: none; }
+    .wheel-compass-arrow.arrow-n { top: -11px; left: 50%; transform: translateX(-50%); }
+    .wheel-compass-arrow.arrow-e { right: -11px; top: 50%; transform: translateY(-50%); }
+    .wheel-compass-arrow.arrow-s { bottom: -10px; left: 50%; transform: translateX(-50%); }
+    .wheel-compass-arrow.arrow-w { left: -11px; top: 50%; transform: translateY(-50%); }
+    .wheel-compass-hint { position: absolute; left: 0; bottom: calc(100% + 14px); display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(226, 232, 240, 0.28); color: #f1f5f9; font-size: 11px; font-weight: 700; letter-spacing: 0.2px; line-height: 1.25; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55); }
+    #raceScreen.one-thumb-active .wheel-compass-hint { bottom: calc(100% + 38px); }
+    #raceScreen.controls-swapped .wheel-compass-hint { left: auto; right: 0; }
     #steeringWheel.tactile-kerb #wheelFeedbackRing { stroke: #f59e0b; opacity: 0.92; }
     #steeringWheel.tactile-slipstream #wheelFeedbackRing { stroke: #38bdf8; opacity: 0.92; }
     #steeringWheel.tactile-lap #wheelFeedbackRing { stroke: #22c55e; opacity: 0.92; }
@@ -491,6 +508,13 @@
       #countdownBanner { font-size: clamp(28px, 11vh, 44px); font-size: clamp(28px, 11dvh, 44px); }
       #gasPedal { border-radius: var(--radius-hud-md); font-size: clamp(15px, 4.5vmin, 20px); }
       .wheel-mode-cue { bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 6px); font-size: 10px; padding: 3px 8px; }
+      .wheel-compass-arrow { width: 14px; height: 14px; }
+      .wheel-compass-arrow.arrow-n { top: -9px; }
+      .wheel-compass-arrow.arrow-e { right: -9px; }
+      .wheel-compass-arrow.arrow-s { bottom: -8px; }
+      .wheel-compass-arrow.arrow-w { left: -9px; }
+      .wheel-compass-hint { bottom: calc(100% + 12px); font-size: 10px; padding: 2px 8px; }
+      #raceScreen.one-thumb-active .wheel-compass-hint { bottom: calc(100% + 32px); }
       #finishScreen.active { padding-bottom: 0; }
       #finishScreen > .card { margin: 0; min-height: calc(100dvh - 14px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
       #finishScreen .portrait-bottom-action { margin-top: auto; position: sticky; bottom: 0; background: #0f172a; margin-left: -18px; margin-right: -18px; margin-bottom: -18px; padding: 10px 18px calc(10px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
@@ -563,9 +587,14 @@
       #autoGasBtn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: CanvasText; opacity: 1; filter: none; }
       #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: Highlight; opacity: 1; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { stroke: CanvasText; fill: none; opacity: 1; filter: none; }
+      #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { stroke: Highlight; fill: none; opacity: 1; filter: none; }
       .wheel-mode-cue { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .wheel-mode-cue.coast-steering { background: Canvas; color: CanvasText; border: 2px dashed Highlight; box-shadow: none; }
       .wheel-mode-cue.throttle-active { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       .wheel-mode-cue.cue-highlight { animation: none; border-color: Highlight; box-shadow: none; }
+      .wheel-compass-arrow { color: CanvasText; filter: none; }
+      .wheel-compass-hint { background: Canvas; color: CanvasText; border: 1.5px solid CanvasText; box-shadow: none; }
       #gasPedal.pressed::before { color: HighlightText; }
       #gasPedal.coast-mode { background: ButtonFace; background-image: none; color: ButtonText; border: 3px dashed ButtonText; box-shadow: none; }
       #gasPedal.coast-mode::before { color: ButtonText; }
@@ -709,7 +738,7 @@
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
                 </div>
-                <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+                <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
               </div>
               <div id="hapticsToggleGuest">
                 <h2 class="section-title" id="guestHapticsTitle">Vibrace (jen pro tebe)</h2>
@@ -847,7 +876,7 @@
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
               </div>
-              <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+              <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
             </div>
             <div id="hapticsToggleHost">
               <h2 class="section-title" id="hostHapticsTitle">Vibrace (jen pro tebe)</h2>
@@ -1035,6 +1064,7 @@
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
+      <circle id="wheelCoastRing" cx="80" cy="80" r="44" fill="rgba(255,185,95,0.08)" stroke="#ffb95f" stroke-width="2.5" stroke-dasharray="6 4" opacity="0"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
       <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
       <circle cx="80" cy="80" r="6" fill="#334155"/>
@@ -1047,7 +1077,14 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
-    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
+    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · TÁHNI VEN = PLYN</div>
+    <div id="wheelCompassCue" class="wheel-compass-cue" aria-hidden="true">
+      <svg class="wheel-compass-arrow arrow-n" viewBox="0 0 16 16" fill="none"><path d="M3.5 10.5L8 6l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-e" viewBox="0 0 16 16" fill="none"><path d="M5.5 3.5L10 8l-4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-s" viewBox="0 0 16 16" fill="none"><path d="M3.5 5.5L8 10l4.5-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-w" viewBox="0 0 16 16" fill="none"><path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="wheel-compass-hint">Táhni ve směru jízdy</span>
+    </div>
     <div id="raceQuickMenu" class="race-quick-menu">
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
@@ -1240,6 +1277,7 @@
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
           if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
           if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
           if (typeof Haptics !== 'undefined') Haptics.stop();
@@ -1280,6 +1318,7 @@
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
           resizeRaceCanvas();
           if (typeof updateGasVisual === 'function') updateGasVisual();
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         } else if (name === 'finish') {
           screens.finish.scrollTop = 0;
         }
@@ -1503,7 +1542,9 @@
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
-      const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 42;
+      const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 54;
+      const ONE_THUMB_COAST_RING_SVG_R = 44, ONE_THUMB_HYSTERESIS_PX = 4;
+      const STEERING_CUE_SEEN_KEY = 'f1DrivingSteeringCueSeenV1';
       const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
       const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
       const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
@@ -1511,7 +1552,11 @@
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
       let steeringOriginX = null, steeringOriginY = null;
+      let oneThumbThrottleActive = false, oneThumbCoastSteering = false, steeringCueSeen = false;
       let cachedWheelSize = 140;
+      try {
+        steeringCueSeen = localStorage.getItem(STEERING_CUE_SEEN_KEY) === '1';
+      } catch {}
       try {
         const storedControlMode = localStorage.getItem(CONTROL_MODE_KEY);
         if (storedControlMode === 'manual' || storedControlMode === 'auto_gas' || storedControlMode === 'one_thumb') {
@@ -1537,7 +1582,7 @@
       const hostLobbyControls = $('hostLobbyControls'), guestLobbyNotice = $('guestLobbyNotice'), lobbyExitBtn = $('lobbyExitBtn');
       const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
-      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), gasPedal = $('gasPedal');
+      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
@@ -4047,6 +4092,7 @@
               updateWheelVisual();
             }
           }
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
           if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('startGo'); }
 
           pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
@@ -5953,13 +5999,58 @@
           wheelModeCue.style.bottom = 'auto';
           wheelModeCue.style.transform = 'translateX(-50%)';
         }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
+          wheelCompassCue.style.left = `${leftPx.toFixed(1)}px`;
+          wheelCompassCue.style.right = 'auto';
+          wheelCompassCue.style.top = `${topPx.toFixed(1)}px`;
+          wheelCompassCue.style.bottom = 'auto';
+        }
         return { x: leftPx + half, y: topPx + half };
+      }
+      function getOneThumbCoastRadiusPx(wheelSize) {
+        const size = (Number.isFinite(wheelSize) && wheelSize > 0) ? wheelSize : 140;
+        const svgR = typeof ONE_THUMB_COAST_RING_SVG_R === 'number' ? ONE_THUMB_COAST_RING_SVG_R : 44;
+        return Math.max(STEERING_DEADZONE_PX + 12, (svgR / 160) * size);
+      }
+      function resolveOneThumbThrottle(dist, prevThrottleActive, wheelSize) {
+        if (!Number.isFinite(dist) || dist <= STEERING_DEADZONE_PX) return false;
+        const boundary = getOneThumbCoastRadiusPx(wheelSize);
+        const hyst = typeof ONE_THUMB_HYSTERESIS_PX === 'number' ? ONE_THUMB_HYSTERESIS_PX : 4;
+        return prevThrottleActive ? (dist > (boundary - hyst)) : (dist >= (boundary + hyst));
+      }
+      function isTouchSteeringDevice() {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) return true;
+          if (typeof window !== 'undefined' && 'ontouchstart' in window) return true;
+          if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) return true;
+        } catch {}
+        return false;
+      }
+      function syncSteeringOnboardingCue() {
+        if (typeof wheelCompassCue === 'undefined' || !wheelCompassCue || !wheelCompassCue.classList) return;
+        const raceScreenActive = Boolean(screens.race && screens.race.classList.contains('active'));
+        const phaseReady = !serverState || serverState.phase === 'countdown' || serverState.phase === 'race';
+        const shouldShow = raceScreenActive && phaseReady && !steeringCueSeen && isTouchSteeringDevice();
+        wheelCompassCue.classList.toggle('visible', shouldShow);
+        wheelCompassCue.classList.toggle('dismissed', Boolean(steeringCueSeen));
+      }
+      function dismissSteeringOnboardingCue() {
+        if (!steeringCueSeen) {
+          steeringCueSeen = true;
+          try { localStorage.setItem(STEERING_CUE_SEEN_KEY, '1'); } catch {}
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.classList) {
+          wheelCompassCue.classList.remove('visible');
+          wheelCompassCue.classList.add('dismissed');
+        }
       }
       function resetSteeringInput() {
         const activePointerId = steeringPointerId;
         steeringPointerId = null;
         steeringOriginX = null;
         steeringOriginY = null;
+        oneThumbThrottleActive = false;
+        oneThumbCoastSteering = false;
         steeringWheel.classList.remove('held');
         steeringWheel.style.left = '';
         steeringWheel.style.right = '';
@@ -5971,6 +6062,12 @@
           wheelModeCue.style.top = '';
           wheelModeCue.style.bottom = '';
           wheelModeCue.style.transform = '';
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
+          wheelCompassCue.style.left = '';
+          wheelCompassCue.style.right = '';
+          wheelCompassCue.style.top = '';
+          wheelCompassCue.style.bottom = '';
         }
         setThumbNubOffset(0, 0);
         if (activePointerId !== null && typeof steeringZone.releasePointerCapture === 'function') {
@@ -5988,22 +6085,39 @@
         const distSq = dx * dx + dy * dy;
         if (distSq <= STEERING_DEADZONE_SQ) {
           setThumbNubOffset(0, 0);
+          if (controlMode === 'one_thumb' && (oneThumbThrottleActive || oneThumbCoastSteering)) {
+            oneThumbThrottleActive = false;
+            oneThumbCoastSteering = false;
+            if (typeof updateGasVisual === 'function') updateGasVisual();
+          }
           return;
         }
         const dist = Math.sqrt(distSq);
         steeringHeading = Math.atan2(dy, dx);
         updateWheelVisual();
+        if (typeof dismissSteeringOnboardingCue === 'function') dismissSteeringOnboardingCue();
         const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
         const svgScale = 160 / wheelSize;
         const maxClientDist = STEERING_NUB_MAX_SVG / svgScale;
         const clampedDist = Math.min(dist, maxClientDist);
         setThumbNubOffset((dx / dist) * clampedDist * svgScale, (dy / dist) * clampedDist * svgScale);
+        if (controlMode === 'one_thumb') {
+          const nextThrottle = resolveOneThumbThrottle(dist, oneThumbThrottleActive, wheelSize);
+          const nextCoastSteering = !nextThrottle;
+          if (nextThrottle !== oneThumbThrottleActive || nextCoastSteering !== oneThumbCoastSteering) {
+            oneThumbThrottleActive = nextThrottle;
+            oneThumbCoastSteering = nextCoastSteering;
+            if (typeof updateGasVisual === 'function') updateGasVisual();
+          }
+        }
       }
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
+        oneThumbThrottleActive = false;
+        oneThumbCoastSteering = false;
         steeringWheel.classList.add('held');
         const origin = positionFloatingWheel(e.clientX, e.clientY);
         steeringOriginX = origin.x;
@@ -6040,26 +6154,40 @@
           : (autoGasEnabled ? 'auto_gas' : 'manual');
         if (mode === 'one_thumb') {
           const steeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
-          gasPressed = raceActive && (steeringHeld || keysDown.up);
+          const radialThrottle = steeringHeld && typeof oneThumbThrottleActive !== 'undefined' && Boolean(oneThumbThrottleActive);
+          const radialCoastSteering = steeringHeld && !radialThrottle && typeof oneThumbCoastSteering !== 'undefined' && Boolean(oneThumbCoastSteering);
+          gasPressed = raceActive && (radialThrottle || keysDown.up);
+          const coastSteeringVisual = !gasPressed && radialCoastSteering;
+          const coastIdleVisual = !gasPressed && !coastSteeringVisual;
           gasPedal.classList.toggle('coast-mode', false);
           gasPedal.classList.toggle('coasting', false);
           gasPedal.classList.toggle('pressed', false);
           if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
             steeringWheel.classList.toggle('throttle-active', gasPressed);
-            steeringWheel.classList.toggle('coast-idle', !gasPressed);
+            steeringWheel.classList.toggle('coast-steering', coastSteeringVisual);
+            steeringWheel.classList.toggle('coast-idle', coastIdleVisual);
           }
           if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
-            if (wheelModeCue.classList) wheelModeCue.classList.toggle('throttle-active', gasPressed);
-            const cueText = gasPressed ? 'PLYN · PUSŤ = VOLNOBĚH' : 'VOLNOBĚH · DRŽ = PLYN';
+            if (wheelModeCue.classList) {
+              wheelModeCue.classList.toggle('throttle-active', gasPressed);
+              wheelModeCue.classList.toggle('coast-steering', coastSteeringVisual);
+            }
+            const cueText = gasPressed
+              ? 'PLYN · STŘED = VOLNOBĚH'
+              : (coastSteeringVisual ? 'VOLNOBĚH · BLÍZKO STŘEDU' : 'VOLNOBĚH · TÁHNI VEN = PLYN');
             if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
           }
         } else {
+          if (typeof oneThumbThrottleActive !== 'undefined') oneThumbThrottleActive = false;
+          if (typeof oneThumbCoastSteering !== 'undefined') oneThumbCoastSteering = false;
           if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
             steeringWheel.classList.toggle('throttle-active', false);
+            steeringWheel.classList.toggle('coast-steering', false);
             steeringWheel.classList.toggle('coast-idle', false);
           }
           if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
             wheelModeCue.classList.toggle('throttle-active', false);
+            wheelModeCue.classList.toggle('coast-steering', false);
           }
           if (mode === 'auto_gas') {
             const coastActive = raceActive && pedalHeld;
