@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIEWPORTS = [(360, 640), (390, 844), (667, 375), (844, 390)]
-RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (844, 390)]
+RACE_HUD_VIEWPORTS = [(360, 640), (390, 844), (414, 896), (640, 360), (667, 375), (844, 390)]
 
 SAMPLE_RACERS = [
     ("MaxV (Formula 1)", "#ef4444", "01:12.45", "#f5c518",
@@ -327,20 +327,28 @@ def setup_race_hud(page, show_off_warn: bool, exit_confirming: bool):
             const lbList = document.querySelector('#leaderboard .lb-list');
             lbList.replaceChildren();
             const entries = [
-                ['1. MaxV', '#ef4444'],
-                ['2. Verstappen', '#3b82f6'],
-                ['3. Hamilton', '#22c55e'],
-                ['4. Leclerc', '#eab308'],
+                ['1. HostPlayer (ty)', 'K2', '#ef4444'],
+                ['2. [BOT] Verstappen', 'K2', '#3b82f6'],
+                ['3. [BOT] Hamilton', 'K1', '#22c55e'],
+                ['4. [BOT] Leclerc', 'DOJEL', '#eab308'],
+                ['5. [BOT] Norris', 'VYŘAZEN', '#a855f7'],
+                ['6. [BOT] Piastri', 'VYBOUCHL', '#06b6d4'],
+                ['7. [BOT] Russell', 'K1', '#f97316'],
+                ['8. [BOT] Alonso', 'K1', '#ec4899'],
             ];
-            for (const [label, color] of entries) {
+            for (const [name, status, color] of entries) {
                 const li = document.createElement('li');
                 li.className = 'lb-row';
                 const dot = document.createElement('span');
                 dot.className = 'lb-dot';
                 dot.style.backgroundColor = color;
-                const txt = document.createElement('span');
-                txt.textContent = label;
-                li.append(dot, txt);
+                const nameEl = document.createElement('span');
+                nameEl.className = 'lb-name';
+                nameEl.textContent = name;
+                const statusEl = document.createElement('span');
+                statusEl.className = 'lb-status';
+                statusEl.textContent = status;
+                li.append(dot, nameEl, statusEl);
                 lbList.appendChild(li);
             }
         }""",
@@ -378,12 +386,42 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 const hudTop = document.querySelector('.hud-top');
                 const hudBar = document.querySelector('.hud-bar');
                 const steeringZone = document.getElementById('steeringZone');
+                const lbEl = document.getElementById('leaderboard');
+                const lbRect = lbEl.getBoundingClientRect();
+                const lbRows = Array.from(lbEl.querySelectorAll('.lb-row')).map(row => {
+                    const nameEl = row.querySelector('.lb-name');
+                    const statusEl = row.querySelector('.lb-status');
+                    const nR = nameEl ? nameEl.getBoundingClientRect() : null;
+                    const sR = statusEl ? statusEl.getBoundingClientRect() : null;
+                    return {
+                        hasName: Boolean(nameEl),
+                        hasStatus: Boolean(statusEl),
+                        nameOverflowStyle: nameEl ? getComputedStyle(nameEl).textOverflow : '',
+                        nameRight: nR ? nR.right : 0,
+                        statusLeft: sR ? sR.left : 0,
+                        statusRight: sR ? sR.right : 0,
+                        statusScrollW: statusEl ? statusEl.scrollWidth : 0,
+                        statusClientW: statusEl ? statusEl.clientWidth : 0,
+                        statusText: statusEl ? statusEl.textContent : '',
+                        lbLeft: lbRect.left,
+                        lbRight: lbRect.right,
+                    };
+                });
+                const hudItems = Array.from(hudBar.children).map(el => {
+                    const r = el.getBoundingClientRect();
+                    return { id: el.id || el.className, top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
+                });
                 return {
                     vw: window.innerWidth,
                     vh: window.innerHeight,
                     hudTopZ: parseInt(getComputedStyle(hudTop).zIndex, 10),
                     hudTopPointerEvents: getComputedStyle(hudTop).pointerEvents,
                     steeringZoneZ: parseInt(getComputedStyle(steeringZone).zIndex, 10),
+                    lbRows,
+                    hudSepCount: hudBar.querySelectorAll('.hud-sep').length,
+                    hudBarScrollWidth: hudBar.scrollWidth,
+                    hudBarClientWidth: hudBar.clientWidth,
+                    hudItems,
                     rects: {
                         hudTop: rectOf(hudTop),
                         hudBar: rectOf(hudBar),
@@ -408,8 +446,28 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
             assert metrics["hudTopPointerEvents"] == "none", (
                 f".hud-top pointer-events must be 'none', got {metrics['hudTopPointerEvents']!r}"
             )
+            assert metrics["hudSepCount"] == 0, (
+                f".hud-bar must contain zero .hud-sep elements, found {metrics['hudSepCount']}"
+            )
 
             rects = metrics["rects"]
+            if vw <= 600 and vh > vw:
+                assert rects["hudBar"]["height"] < 30.0, (
+                    f"Portrait .hud-bar wrapped to height={rects['hudBar']['height']:.1f}px (>= 30px) "
+                    f"at {vw}x{vh} [{state_name}]: items={metrics['hudItems']}"
+                )
+                assert len(metrics["hudItems"]) == 4, (
+                    f"Expected 4 telemetry items in .hud-bar, got {len(metrics['hudItems'])}"
+                )
+                top_spread = max(it["top"] for it in metrics["hudItems"]) - min(it["top"] for it in metrics["hudItems"])
+                assert top_spread <= 3.0, (
+                    f"Portrait .hud-bar items are not on a single row (top spread={top_spread:.1f}px) "
+                    f"at {vw}x{vh} [{state_name}]: {metrics['hudItems']}"
+                )
+                assert metrics["hudBarScrollWidth"] <= metrics["hudBarClientWidth"] + 1, (
+                    f"Portrait .hud-bar overflowed horizontally ({metrics['hudBarScrollWidth']} > {metrics['hudBarClientWidth']}) "
+                    f"at {vw}x{vh} [{state_name}]"
+                )
             pairs = [
                 ("hudTop", "leaderboard"),
                 ("hudTop", "minimapCanvas"),
@@ -446,6 +504,27 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                         f"at {vw}x{vh} [{state_name}]"
                     )
 
+            assert len(metrics["lbRows"]) == 8, f"Expected 8 leaderboard rows at {vw}x{vh}, got {len(metrics['lbRows'])}"
+            for idx, row in enumerate(metrics["lbRows"]):
+                assert row["hasName"] and row["hasStatus"], (
+                    f"Leaderboard row {idx} missing .lb-name or .lb-status at {vw}x{vh}"
+                )
+                assert row["nameOverflowStyle"] == "ellipsis", (
+                    f"Leaderboard row {idx} .lb-name text-overflow={row['nameOverflowStyle']!r} != 'ellipsis' at {vw}x{vh}"
+                )
+                assert row["statusScrollW"] <= row["statusClientW"] + 0.5, (
+                    f"Leaderboard row {idx} .lb-status ({row['statusText']!r}) clipped at {vw}x{vh}: "
+                    f"scrollW={row['statusScrollW']} > clientW={row['statusClientW']}"
+                )
+                assert row["statusRight"] <= row["lbRight"] + 0.5 and row["statusLeft"] >= row["lbLeft"] - 0.5, (
+                    f"Leaderboard row {idx} .lb-status ({row['statusText']!r}) outside #leaderboard at {vw}x{vh}: "
+                    f"[{row['statusLeft']:.1f}, {row['statusRight']:.1f}] vs [{row['lbLeft']:.1f}, {row['lbRight']:.1f}]"
+                )
+                assert row["nameRight"] <= row["statusLeft"] + 0.5, (
+                    f"Leaderboard row {idx} .lb-name overlaps .lb-status at {vw}x{vh}: "
+                    f"{row['nameRight']:.1f} > {row['statusLeft']:.1f}"
+                )
+
             if screenshot_dir and state_name == "exit_confirm" and (vw, vh) in ((360, 640), (390, 844), (640, 360), (844, 390)):
                 page.screenshot(path=os.path.join(screenshot_dir, f"race-hud-{vw}x{vh}.png"))
 
@@ -455,6 +534,49 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 f"startLights.top={rects['startLights']['top']:.1f}, "
                 f"steeringZone.top={rects['steeringZone']['top']:.1f}"
             )
+
+        if vw <= 600 and vh > vw:
+            setup_race_hud(page, True, False)
+            for pos_text in ("P8/8", "Sólo"):
+                long_metrics = page.evaluate(
+                    """(posText) => {
+                        document.getElementById('hudPos').textContent = posText;
+                        document.getElementById('hudLap').textContent = 'Kolo 10/10';
+                        document.getElementById('hudLapTime').textContent = '1:59.9';
+                        document.getElementById('hudSpeed').textContent = '200 km/h';
+                        const hudBar = document.querySelector('.hud-bar');
+                        const barRect = hudBar.getBoundingClientRect();
+                        const mapRect = document.getElementById('minimapCanvas').getBoundingClientRect();
+                        const items = Array.from(hudBar.children).map(el => {
+                            const r = el.getBoundingClientRect();
+                            return { id: el.id || el.className, top: r.top, bottom: r.bottom, right: r.right };
+                        });
+                        return {
+                            sepCount: hudBar.querySelectorAll('.hud-sep').length,
+                            bar: { left: barRect.left, top: barRect.top, right: barRect.right, bottom: barRect.bottom, width: barRect.width, height: barRect.height },
+                            minimap: { left: mapRect.left, top: mapRect.top, right: mapRect.right, bottom: mapRect.bottom },
+                            scrollWidth: hudBar.scrollWidth,
+                            clientWidth: hudBar.clientWidth,
+                            items,
+                        };
+                    }""",
+                    pos_text,
+                )
+                assert long_metrics["sepCount"] == 0, f"Found .hud-sep elements: {long_metrics['sepCount']}"
+                assert long_metrics["bar"]["height"] < 30.0, (
+                    f"Portrait .hud-bar wrapped with long values ({pos_text}) at {vw}x{vh}: "
+                    f"height={long_metrics['bar']['height']:.1f}px, items={long_metrics['items']}"
+                )
+                ox, oy = rect_overlap(long_metrics["bar"], long_metrics["minimap"])
+                assert ox == 0.0 or oy == 0.0, (
+                    f"Portrait .hud-bar overlaps #minimapCanvas with long values ({pos_text}) at {vw}x{vh}: "
+                    f"{long_metrics['bar']} vs {long_metrics['minimap']}"
+                )
+                assert long_metrics["scrollWidth"] <= long_metrics["clientWidth"] + 1, (
+                    f"Portrait .hud-bar overflowed with long values ({pos_text}) at {vw}x{vh}: "
+                    f"{long_metrics['scrollWidth']} > {long_metrics['clientWidth']}"
+                )
+            print(f"PASS raceScreen HUD portrait long-values {vw}x{vh}: single-row, zero .hud-sep, no minimap overlap")
 
         ctx.close()
 
