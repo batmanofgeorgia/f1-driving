@@ -11895,6 +11895,7 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
     stopSoundPresetPreview: () => { stopPreviewCalls++; },
     ensureAudio: () => { ensureAudioCalls++; },
     writeLocalPrefs: () => { writePrefsCalls++; },
+    getHapticsCopy: () => ({ fullLabel: 'Vibrace: Plné' }),
     announceStatus: () => {}
   };
   vm.runInNewContext(
