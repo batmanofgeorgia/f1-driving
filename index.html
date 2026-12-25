@@ -610,7 +610,7 @@
             <summary class="settings-details-summary">
               <span class="settings-details-heading">
                 <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
               </span>
               <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -634,10 +634,14 @@
                 </div>
                 <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
               </div>
-              <label class="checkbox-row">
-                <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
-                <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-              </label>
+              <div id="hapticsToggleGuest">
+                <h2 class="section-title" id="guestHapticsTitle">Vibrace (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestHapticsTitle">
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+                </div>
+              </div>
               <div>
                 <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
                 <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -740,7 +744,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -764,10 +768,14 @@
               </div>
               <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
             </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
-              <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-            </label>
+            <div id="hapticsToggleHost">
+              <h2 class="section-title" id="hostHapticsTitle">Vibrace (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostHapticsTitle">
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+              </div>
+            </div>
             <div>
               <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -970,8 +978,8 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
         <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
-        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
+        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
       </div>
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
     </div>
@@ -2069,8 +2077,13 @@
         const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
         const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
         hapticsEnabled = m !== 'off';
-        document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-          cb.checked = hapticsEnabled;
+        document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.hapticsMode === m;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
         });
         const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
           ? Haptics.isVisualEnabled()
@@ -2167,7 +2180,10 @@
         let curHand = 'left';
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
         const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
-        if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
+        let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
+        try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
+        if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
+        else if (curHapticsMode === 'light') parts.push('Vibrace: Jemné');
         const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
         parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
         const text = parts.join(' · ');
@@ -2254,18 +2270,28 @@
       }));
       applyAutoGasPref(false);
 
-      function applyHapticsPref(persist = false, announce = false) {
+      function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
+        let nextMode = null;
+        let persist = false;
+        let announce = false;
+        if (typeof modeOrPersist === 'string') {
+          nextMode = modeOrPersist;
+          persist = Boolean(persistOrAnnounce);
+          announce = Boolean(announceArg);
+        } else {
+          persist = Boolean(modeOrPersist);
+          announce = Boolean(persistOrAnnounce);
+        }
         if (typeof Haptics !== 'undefined') {
-          if (persist) {
+          if (nextMode) {
+            Haptics.setMode(nextMode, persist);
+          } else if (persist) {
             Haptics.setEnabled(hapticsEnabled, true);
           } else {
             syncHapticsToggleUI(Haptics.getMode());
           }
         } else {
-          document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-            cb.checked = hapticsEnabled;
-          });
-          if (!hapticsEnabled) clearTactileVisuals();
+          syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
         }
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (announce) {
@@ -2273,9 +2299,11 @@
           announceStatus(`Vibrace: ${label}`, 'polite', { repeat: true });
         }
       }
-      document.querySelectorAll('.haptics-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
-        hapticsEnabled = Boolean(e.target.checked);
-        applyHapticsPref(true, true);
+      document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.hapticsMode;
+        if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
+          applyHapticsPref(nextMode, true, true);
+        }
       }));
       applyHapticsPref(false);
 
@@ -2290,7 +2318,7 @@
           setPressedState(b, b.dataset.handLayout === handLayout);
         });
         if (handLayoutBtn) {
-          const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+          const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
           handLayoutBtn.textContent = handLabel;
           handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
           handLayoutBtn.setAttribute('aria-pressed', String(isRight));
@@ -3224,8 +3252,8 @@
         button: hudExitBtn,
         armedClass: 'confirming',
         armedText: 'Potvrdit?',
-        getDefaultText: () => (isHost ? 'Lobby' : 'Odejít'),
-        getDefaultAriaLabel: () => (isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu'),
+        getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít'),
+        getDefaultAriaLabel: () => (isHost ? 'Zpět do lobby' : 'Odejít ze závodu'),
         getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
         getArmAnnouncement: () => (isHost
           ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
@@ -3513,7 +3541,7 @@
         } else if (msg.type === 'error') {
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -4301,7 +4329,7 @@
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
           let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
-          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
           return {
             ok: false, empty: false, drawing: true, length: totalLen, reason,
             crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
@@ -4430,7 +4458,7 @@
         const ok = !tooShort && !crossesSelf && !tooClose;
         let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
         if (crossesSelf) reason = 'Trať kříží sama sebe';
-        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
         else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
 
         return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
@@ -4909,7 +4937,7 @@
         }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           recoverConnectionIfNeeded();
-          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
         }
         pendingTrackSave = true;
         sendMsg({ type: 'draw', raw: rawDrawPoints });
