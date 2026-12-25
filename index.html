@@ -221,7 +221,8 @@
     .hud-right-stack { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; width: var(--hud-right-col); display: flex; flex-direction: column; align-items: flex-end; gap: var(--hud-gap); pointer-events: none; z-index: 20; }
     .hud-center-band { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; pointer-events: none; z-index: 25; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
-    .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
+    .hud-bar > * { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .hud-bar > :not(:first-child) { border-left: 1px solid rgba(255, 255, 255, 0.2); padding-left: 8px; }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
@@ -385,7 +386,8 @@
       .preset-row { grid-template-columns: repeat(2, 1fr); }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
-      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar > :not(:first-child) { border-left: none; padding-left: 0; }
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 399px) {
@@ -394,7 +396,8 @@
     @media (max-width: 600px) and (orientation: portrait) {
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       .hud-top { gap: 4px; }
-      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar > :not(:first-child) { border-left: none; padding-left: 0; }
       .hud-speed-track { display: none; }
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
@@ -428,6 +431,7 @@
       #raceScreen { --hud-right-col: 138px; --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); }
       .hud-top { gap: 3px; }
       .hud-bar { padding: 4px 8px; font-size: 11.5px; gap: 6px; }
+      .hud-bar > :not(:first-child) { padding-left: 6px; }
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
       .hud-center-band { grid-column: 1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
@@ -611,7 +615,7 @@
             <summary class="settings-details-summary">
               <span class="settings-details-heading">
                 <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
               </span>
               <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -635,10 +639,14 @@
                 </div>
                 <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
               </div>
-              <label class="checkbox-row">
-                <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
-                <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-              </label>
+              <div id="hapticsToggleGuest">
+                <h2 class="section-title" id="guestHapticsTitle">Vibrace (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestHapticsTitle">
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+                </div>
+              </div>
               <div>
                 <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
                 <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -741,7 +749,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -765,10 +773,14 @@
               </div>
               <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
             </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
-              <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-            </label>
+            <div id="hapticsToggleHost">
+              <h2 class="section-title" id="hostHapticsTitle">Vibrace (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostHapticsTitle">
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+              </div>
+            </div>
             <div>
               <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -905,11 +917,8 @@
       <div class="hud-top">
         <div class="hud-bar">
           <span id="hudPos">P1/1</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span id="hudLap">Kolo 1/3</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span id="hudLapTime">0:00.0</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span class="hud-speed-wrap">
             <span id="hudSpeed">0 km/h</span>
             <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
@@ -974,8 +983,8 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
         <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
-        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
+        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
       </div>
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
     </div>
@@ -2084,8 +2093,13 @@
         const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
         const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
         hapticsEnabled = m !== 'off';
-        document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-          cb.checked = hapticsEnabled;
+        document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.hapticsMode === m;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
         });
         const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
           ? Haptics.isVisualEnabled()
@@ -2182,7 +2196,10 @@
         let curHand = 'left';
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
         const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
-        if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
+        let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
+        try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
+        if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
+        else if (curHapticsMode === 'light') parts.push('Vibrace: Jemné');
         const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
         parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
         const text = parts.join(' · ');
@@ -2269,18 +2286,28 @@
       }));
       applyAutoGasPref(false);
 
-      function applyHapticsPref(persist = false, announce = false) {
+      function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
+        let nextMode = null;
+        let persist = false;
+        let announce = false;
+        if (typeof modeOrPersist === 'string') {
+          nextMode = modeOrPersist;
+          persist = Boolean(persistOrAnnounce);
+          announce = Boolean(announceArg);
+        } else {
+          persist = Boolean(modeOrPersist);
+          announce = Boolean(persistOrAnnounce);
+        }
         if (typeof Haptics !== 'undefined') {
-          if (persist) {
+          if (nextMode) {
+            Haptics.setMode(nextMode, persist);
+          } else if (persist) {
             Haptics.setEnabled(hapticsEnabled, true);
           } else {
             syncHapticsToggleUI(Haptics.getMode());
           }
         } else {
-          document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-            cb.checked = hapticsEnabled;
-          });
-          if (!hapticsEnabled) clearTactileVisuals();
+          syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
         }
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (announce) {
@@ -2288,9 +2315,11 @@
           announceStatus(`Vibrace: ${label}`, 'polite', { repeat: true });
         }
       }
-      document.querySelectorAll('.haptics-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
-        hapticsEnabled = Boolean(e.target.checked);
-        applyHapticsPref(true, true);
+      document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.hapticsMode;
+        if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
+          applyHapticsPref(nextMode, true, true);
+        }
       }));
       applyHapticsPref(false);
 
@@ -2305,7 +2334,7 @@
           setPressedState(b, b.dataset.handLayout === handLayout);
         });
         if (handLayoutBtn) {
-          const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+          const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
           handLayoutBtn.textContent = handLabel;
           handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
           handLayoutBtn.setAttribute('aria-pressed', String(isRight));
@@ -3268,8 +3297,8 @@
 
       function syncHudExitButton() {
         if (hudExitBtn) {
-          hudExitBtn.textContent = isHost ? 'Lobby' : 'Odejít';
-          hudExitBtn.setAttribute('aria-label', isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu');
+          hudExitBtn.textContent = isHost ? 'Zpět do lobby' : 'Odejít';
+          hudExitBtn.setAttribute('aria-label', isHost ? 'Zpět do lobby' : 'Odejít ze závodu');
         }
       }
       hudExitBtn.addEventListener('click', () => {
@@ -3569,7 +3598,7 @@
         } else if (msg.type === 'error') {
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -4352,7 +4381,7 @@
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
           let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
-          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
           return {
             ok: false, empty: false, drawing: true, length: totalLen, reason,
             crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
@@ -4481,7 +4510,7 @@
         const ok = !tooShort && !crossesSelf && !tooClose;
         let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
         if (crossesSelf) reason = 'Trať kříží sama sebe';
-        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
         else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
 
         return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
@@ -4956,7 +4985,7 @@
         }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           recoverConnectionIfNeeded();
-          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
         }
         pendingTrackSave = true;
         sendMsg({ type: 'draw', raw: rawDrawPoints });
@@ -6278,12 +6307,29 @@
         }
       }
 
-      function drawRealistic3DFormula1Car(ctx, car, weather) {
+      function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false) {
         const modelId = car.carModel || 'f1';
         const carImg = IMG_ASSETS.cars[modelId];
         const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
+        const accentColor = car.color || '#f5c518';
         ctx.save(); ctx.translate(car.x, car.y);
         if (car.eliminated || car.exploded) ctx.globalAlpha = 0.45;
+        if (isOwnCar && !car.eliminated && !car.exploded) {
+          ctx.save();
+          ctx.rotate(car.heading);
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = accentColor;
+          ctx.beginPath(); ctx.ellipse(0, 0, 32, 20.5, 0, 0, TAU); ctx.fill();
+          ctx.globalAlpha = 0.92;
+          ctx.strokeStyle = accentColor;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.ellipse(0, 0, 30.5, 19, 0, 0, TAU); ctx.stroke();
+          ctx.globalAlpha = 0.55;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.0;
+          ctx.beginPath(); ctx.ellipse(0, 0, 28.8, 17.4, 0, 0, TAU); ctx.stroke();
+          ctx.restore();
+        }
         ctx.save();
         ctx.translate(weather === 'sunny' ? 4.5 : 2.5, weather === 'sunny' ? 5.5 : 3.0);
         ctx.rotate(car.heading);
@@ -6339,13 +6385,28 @@
         }
         ctx.restore();
 
-        ctx.font = 'bold 11.5px system-ui, sans-serif'; ctx.textAlign = 'center';
         const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
-        let textW = labelWidthCache.get(label);
-        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(label, textW); }
-        ctx.fillStyle = 'rgba(9,13,22,0.82)'; ctx.beginPath(); ctx.roundRect(-textW / 2 - 5, -29, textW + 10, 16, 4); ctx.fill();
-        ctx.strokeStyle = car.color; ctx.lineWidth = 1.2; ctx.stroke();
-        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : '#fff'; ctx.fillText(label, 0, -17);
+        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
+        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
+        ctx.font = fontSpec; ctx.textAlign = 'center';
+        let textW = labelWidthCache.get(cacheKey);
+        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(cacheKey, textW); }
+        ctx.save();
+        if (!isOwnCar) ctx.globalAlpha *= 0.68;
+        const padX = isOwnCar ? 7 : 5;
+        const boxH = isOwnCar ? 18 : 15;
+        const boxY = isOwnCar ? -32 : -28;
+        ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
+        ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
+        ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
+        if (isOwnCar) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
+        }
+        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
+        ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
+        ctx.restore();
         ctx.restore();
       }
 
@@ -6716,9 +6777,9 @@
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
         const isPortrait = ch > cw;
         const isNarrowPortrait = isPortrait && cw < 500;
-        let viewSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) viewSpan *= isNarrowPortrait ? 0.65 : 0.5;
-        return viewSpan;
+        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
+        if (activeWeather === 'foggy' && !isDeadSpectator) return baseSpan * (isNarrowPortrait ? 0.65 : 0.5);
+        return baseSpan / 1.15;
       }
 
       function computeCameraZoom(cw, ch, viewSpan) {
@@ -6904,12 +6965,20 @@
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
+          let ownCarToDraw = null;
           for (const car of renderCars.values()) {
             if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
             if (activeWeather === 'foggy' && !isDeadSpectator && focusCar && car.id !== focusCar.id) {
               if ((car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq) continue;
             }
-            drawRealistic3DFormula1Car(ctx, car, activeWeather);
+            if (car.id === myId) {
+              ownCarToDraw = car;
+              continue;
+            }
+            drawRealistic3DFormula1Car(ctx, car, activeWeather, false);
+          }
+          if (ownCarToDraw) {
+            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);
           }
           ctx.restore();
 
