@@ -13585,3 +13585,187 @@ test('PROP-31 [perf]: Auth deduplication, single-hop RLS reads, public gallery c
   }
 });
 
+
+// PROP-31 (perf): Vector lobby preview, deferred race asset loading, lazy car cards, draw vector backdrop, and settled biome batch rebake
+test('PROP-31 [perf]: Vector lobby preview defers race assets, lazy-loads car cards, and rebakes at most once per settled biome batch', () => {
+  const vm = require('node:vm');
+  // 1. Lobby entry & UI updates do not eagerly load biome textures/props or car sprites
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  const lobbyBranch = showScreenMatch[0].match(/\} else if \(name === 'lobby'\) \{([\s\S]*?)\} else if \(name === 'draw'\)/);
+  assert.ok(lobbyBranch, 'showScreen lobby branch must exist');
+  assert.equal(lobbyBranch[1].includes('ensureCarSpritesLoaded'), false, 'showScreen(lobby) must not call ensureCarSpritesLoaded');
+  assert.equal(lobbyBranch[1].includes('ensureBiomeAssetsLoaded'), false, 'showScreen(lobby) must not call ensureBiomeAssetsLoaded');
+  assert.equal(lobbyBranch[1].includes('bakeRealistic3DTrack'), false, 'showScreen(lobby) must not call bakeRealistic3DTrack');
+
+  const raceBranch = showScreenMatch[0].match(/\} else if \(name === 'race'\) \{([\s\S]*?)\} else if \(name === 'finish'\)/);
+  assert.ok(raceBranch, 'showScreen race branch must exist');
+  assert.ok(raceBranch[1].includes('ensureCarSpritesLoaded()'), 'showScreen(race) must call ensureCarSpritesLoaded()');
+  assert.ok(raceBranch[1].includes('ensureBiomeAssetsLoaded('), 'showScreen(race) must call ensureBiomeAssetsLoaded(...)');
+  assert.ok(raceBranch[1].includes('ensureTrackBaked('), 'showScreen(race) must call ensureTrackBaked(...)');
+
+  const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateLobbyMatch, 'updateLobbyUI must exist');
+  assert.equal(updateLobbyMatch[0].includes('ensureCarSpritesLoaded'), false, 'updateLobbyUI must not call ensureCarSpritesLoaded');
+
+  // 2. renderCarModelGrid uses loading='lazy'
+  const carGridMatch = INDEX_HTML.match(/function renderCarModelGrid\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(carGridMatch, 'renderCarModelGrid must exist');
+  assert.ok(carGridMatch[0].includes("img.loading = 'lazy';"), 'renderCarModelGrid must set img.loading = lazy');
+  assert.equal(carGridMatch[0].includes("img.loading = 'eager'"), false, 'renderCarModelGrid must not set img.loading = eager');
+
+  // 3. lobby and track handlers do not eagerly load biome assets or bake synchronously when race screen is inactive
+  const lobbyMsgMatch = INDEX_HTML.match(/\} else if \(msg\.type === 'lobby'\) \{([\s\S]*?)\} else if \(msg\.type === 'track'\)/);
+  assert.ok(lobbyMsgMatch, 'lobby message handler must exist');
+  assert.equal(lobbyMsgMatch[1].includes('ensureBiomeAssetsLoaded'), false, 'lobby message handler must not call ensureBiomeAssetsLoaded');
+  assert.equal(lobbyMsgMatch[1].includes('bakeRealistic3DTrack'), false, 'lobby message handler must not call bakeRealistic3DTrack');
+
+  const trackMsgMatch = INDEX_HTML.match(/\} else if \(msg\.type === 'track'\) \{([\s\S]*?)\} else if \(msg\.type === 'trackError'\)/);
+  assert.ok(trackMsgMatch, 'track message handler must exist');
+  assert.equal(trackMsgMatch[1].includes('bakeRealistic3DTrack'), false, 'track message handler must not call bakeRealistic3DTrack directly');
+  assert.ok(
+    /if\s*\(screens\.race\s*&&\s*screens\.race\.classList\.contains\('active'\)\)\s*\{[\s\S]*?ensureBiomeAssetsLoaded\(activeBiome\);[\s\S]*?ensureTrackBaked\(/.test(trackMsgMatch[1]),
+    'track message handler must only load biome assets and bake when race screen is active'
+  );
+
+  // 4. drawTrackPreview renders vector primitives via drawVectorTrack without calling bakeRealistic3DTrack
+  const drawVectorMatch = INDEX_HTML.match(/function drawVectorTrack\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const drawPreviewMatch = INDEX_HTML.match(/function drawTrackPreview\(canvas, td\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(drawVectorMatch, 'drawVectorTrack must exist');
+  assert.ok(drawPreviewMatch, 'drawTrackPreview must exist');
+  assert.equal(drawPreviewMatch[0].includes('bakeRealistic3DTrack'), false, 'drawTrackPreview must not call bakeRealistic3DTrack');
+  assert.equal(drawPreviewMatch[0].includes('bakedWorldCanvas'), false, 'drawTrackPreview must not depend on bakedWorldCanvas');
+
+  let previewBakeCalls = 0;
+  const ctxOps = [];
+  const mockGrad = { addColorStop: () => {} };
+  const mockPreviewCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    createLinearGradient: () => mockGrad,
+    fillRect: (...a) => ctxOps.push(['fillRect', ...a]),
+    save: () => ctxOps.push(['save']),
+    restore: () => ctxOps.push(['restore']),
+    scale: (...a) => ctxOps.push(['scale', ...a]),
+    translate: (...a) => ctxOps.push(['translate', ...a]),
+    rotate: (...a) => ctxOps.push(['rotate', ...a]),
+    beginPath: () => ctxOps.push(['beginPath']),
+    moveTo: () => {},
+    lineTo: () => {},
+    quadraticCurveTo: (...a) => ctxOps.push(['quadraticCurveTo', ...a]),
+    closePath: () => {},
+    fill: () => ctxOps.push(['fill']),
+    stroke: () => ctxOps.push(['stroke'])
+  };
+  const mockAttrs = {};
+  const mockCanvas = {
+    width: 340, height: 191, clientWidth: 340, clientHeight: 191, textContent: '',
+    getBoundingClientRect: () => ({ width: 340, height: 191 }),
+    getContext: () => mockPreviewCtx,
+    setAttribute: (k, v) => { mockAttrs[k] = String(v); }
+  };
+  const sampleCenter = [];
+  const sampleLeft = [];
+  const sampleRight = [];
+  for (let i = 0; i < 40; i++) {
+    const a = (i / 40) * Math.PI * 2;
+    const cx = 800 + Math.cos(a) * 500;
+    const cy = 450 + Math.sin(a) * 280;
+    sampleCenter.push({ x: cx, y: cy });
+    sampleLeft.push({ x: cx - Math.cos(a) * 58, y: cy - Math.sin(a) * 58 });
+    sampleRight.push({ x: cx + Math.cos(a) * 58, y: cy + Math.sin(a) * 58 });
+  }
+  const sampleTrack = { center: sampleCenter, left: sampleLeft, right: sampleRight, length: 2456.4 };
+  const previewSb = {
+    TAU: Math.PI * 2,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    lobbyState: { weather: 'sunny', biome: 'monaco' },
+    bakeRealistic3DTrack: () => { previewBakeCalls++; }
+  };
+  vm.runInNewContext(`${drawVectorMatch[0]}\n${drawPreviewMatch[0]}\nthis.drawTrackPreview = drawTrackPreview;`, previewSb);
+  for (const biome of ['europe', 'desert', 'monaco']) {
+    ctxOps.length = 0;
+    previewSb.lobbyState.biome = biome;
+    previewSb.drawTrackPreview(mockCanvas, sampleTrack);
+    assert.equal(previewBakeCalls, 0, `drawTrackPreview(${biome}) must never call bakeRealistic3DTrack`);
+    assert.ok(ctxOps.some((op) => op[0] === 'stroke'), `drawTrackPreview(${biome}) must stroke vector track primitives`);
+    if (biome === 'monaco') {
+      assert.ok(ctxOps.some((op) => op[0] === 'quadraticCurveTo'), 'drawTrackPreview(monaco) must draw Monaco harbor strip');
+    }
+  }
+  assert.ok(mockAttrs['aria-label'].includes('Monako') && mockAttrs['aria-label'].includes('2456 m'));
+
+  // 5. renderDrawCanvas falls back to drawVectorTrack when bakedWorldCanvas is null
+  const renderDrawMatch = INDEX_HTML.match(/function renderDrawCanvas\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderDrawMatch, 'renderDrawCanvas must exist');
+  assert.ok(
+    renderDrawMatch[0].includes('drawVectorTrack(ctx, trackData,'),
+    'renderDrawCanvas must render drawVectorTrack backdrop when bakedWorldCanvas is null'
+  );
+
+  // 6. scheduleTrackRebake uses settled biome batch tracking (no 50 ms setTimeout) and rebakes at most once
+  const rebakeMatch = INDEX_HTML.match(/function scheduleTrackRebake\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(rebakeMatch, 'scheduleTrackRebake must exist');
+  assert.equal(rebakeMatch[0].includes('setTimeout'), false, 'scheduleTrackRebake must not use a per-image setTimeout timer');
+
+  const assetSectionMatch = INDEX_HTML.match(/const IMG_ASSETS = \{[\s\S]*?function ensureBiomeAssetsLoaded\(biome\) \{[\s\S]*?\n      \}/);
+  assert.ok(assetSectionMatch, 'Asset loader section must exist');
+  const pendingImages = [];
+  class FakeImage {
+    set src(u) {
+      this._src = u;
+      this.complete = false;
+      this.naturalWidth = 0;
+      pendingImages.push(this);
+    }
+    get src() { return this._src; }
+    triggerLoad() {
+      this.complete = true;
+      this.naturalWidth = 64;
+      if (this.onload) this.onload();
+    }
+    triggerError() {
+      if (this.onerror) this.onerror();
+    }
+  }
+  let batchBakeCalls = 0;
+  let raceActive = true;
+  const batchSb = {
+    CAR_MODELS: [{ id: 'f1' }],
+    Image: FakeImage,
+    screens: { race: { classList: { contains: () => raceActive } } },
+    raceMeta: { weather: 'sunny', biome: 'monaco' },
+    lobbyState: { weather: 'sunny', biome: 'monaco' },
+    trackData: sampleTrack,
+    bakedWorldKey: 'sunny|monaco|1600',
+    carSpriteCache: new Map(),
+    bakeRealistic3DTrack: () => { batchBakeCalls++; }
+  };
+  vm.runInNewContext(
+    `${assetSectionMatch[0]}\nthis.ensureBiomeAssetsLoaded = ensureBiomeAssetsLoaded; this.scheduleTrackRebake = scheduleTrackRebake; this.ASSET_LOAD_STATE = ASSET_LOAD_STATE;`,
+    batchSb
+  );
+
+  // Monaco loads 7 assets (2 shared textures + 2 monaco textures + 3 monaco props)
+  batchSb.ensureBiomeAssetsLoaded('monaco');
+  assert.equal(pendingImages.length, 7, 'Monaco biome must request 7 assets');
+  // Simulate staggered arrivals: first 6 load one by one -> 0 rebakes while 7th is still in flight
+  for (let i = 0; i < 6; i++) {
+    pendingImages[i].triggerLoad();
+    assert.equal(batchBakeCalls, 0, `Must not rebake after image ${i + 1}/7 while batch is still in flight`);
+  }
+  // 7th settles (even via onerror) -> exactly 1 rebake
+  pendingImages[6].triggerError();
+  assert.equal(batchBakeCalls, 1, 'Settled Monaco batch with 6 loaded + 1 failed must trigger exactly 1 rebake');
+
+  // Desert batch where ALL assets fail -> 0 additional rebakes
+  pendingImages.length = 0;
+  batchSb.raceMeta.biome = 'desert';
+  batchSb.lobbyState.biome = 'desert';
+  batchSb.ensureBiomeAssetsLoaded('desert');
+  assert.equal(pendingImages.length, 1, 'Desert biome must request only uncached sand.webp after Monaco loaded asphalt, gravel, and palm');
+  for (const img of pendingImages) img.triggerError();
+  assert.equal(batchBakeCalls, 1, 'All-failed biome batch must not trigger a redundant rebake');
+});

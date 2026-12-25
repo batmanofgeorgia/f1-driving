@@ -1246,33 +1246,44 @@
         const inRace = screens.race && screens.race.classList.contains('active');
         return (inRace ? (raceMeta.biome || lobbyState.biome) : lobbyState.biome) || 'europe';
       }
+      function getBiomeAssetUrls(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        const manifest = BIOME_ASSET_MANIFEST[b];
+        const list = [];
+        for (const t of SHARED_TRACK_ASSETS.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of SHARED_TRACK_ASSETS.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        for (const t of manifest.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of manifest.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        return list;
+      }
       function isAssetUsedByBiome(bucket, key, biome) {
         if (bucket !== 'textures' && bucket !== 'props') return false;
         if (SHARED_TRACK_ASSETS[bucket].includes(key)) return true;
         const manifest = BIOME_ASSET_MANIFEST[biome] || BIOME_ASSET_MANIFEST.europe;
         return manifest[bucket].includes(key);
       }
-      let rebakeAssetsTimer = null;
-      const pendingRebakeAssets = [];
-      function scheduleTrackRebake(bucket, key) {
+      let raceAssetBatchBiome = null;
+      let biomeBatchHasLoadedAsset = false;
+      let biomeBatchRegistering = false;
+      function scheduleTrackRebake(bucket, key, didLoad = true) {
         if (!trackData) return;
+        const inRace = Boolean(screens.race && screens.race.classList.contains('active'));
+        const b = inRace ? getActiveBiome() : (raceAssetBatchBiome || getActiveBiome());
         if (bucket && key) {
-          if (!isAssetUsedByBiome(bucket, key, getActiveBiome())) return;
-          pendingRebakeAssets.push([bucket, key]);
+          if (!isAssetUsedByBiome(bucket, key, b)) return;
+          if (didLoad !== false) biomeBatchHasLoadedAsset = true;
         }
-        if (rebakeAssetsTimer) return;
-        rebakeAssetsTimer = setTimeout(() => {
-          rebakeAssetsTimer = null;
-          const queued = pendingRebakeAssets.splice(0);
-          if (!trackData) return;
-          const b = getActiveBiome();
-          if (queued.length > 0 && !queued.some(([bk, k]) => isAssetUsedByBiome(bk, k, b))) return;
-          bakedWorldKey = null;
-          const inRace = screens.race && screens.race.classList.contains('active');
-          const w = (inRace ? (raceMeta.weather || lobbyState.weather) : lobbyState.weather) || 'sunny';
-          bakeRealistic3DTrack(trackData, w, b);
-          if (!inRace && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
-        }, 50);
+        if (biomeBatchRegistering) return;
+        if (!inRace && raceAssetBatchBiome !== b) return;
+        const batchAssets = getBiomeAssetUrls(b);
+        for (let i = 0; i < batchAssets.length; i++) {
+          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return;
+        }
+        if (!biomeBatchHasLoadedAsset) return;
+        biomeBatchHasLoadedAsset = false;
+        bakedWorldKey = null;
+        const w = (raceMeta.weather || lobbyState.weather) || 'sunny';
+        bakeRealistic3DTrack(trackData, w, b);
       }
       function preloadImageAsset(bucket, key, url, triggersRebake) {
         if (ASSET_LOAD_STATE.has(url)) return;
@@ -1283,10 +1294,11 @@
           ASSET_LOAD_STATE.set(url, 'loaded');
           IMG_ASSETS[bucket][key] = img;
           if (bucket === 'cars' && typeof carSpriteCache !== 'undefined') carSpriteCache.clear();
-          if (triggersRebake) scheduleTrackRebake(bucket, key);
+          if (triggersRebake) scheduleTrackRebake(bucket, key, true);
         };
         img.onerror = () => {
           ASSET_LOAD_STATE.delete(url);
+          if (triggersRebake) scheduleTrackRebake(bucket, key, false);
         };
         img.src = url;
       }
@@ -1295,11 +1307,21 @@
       }
       function ensureBiomeAssetsLoaded(biome) {
         const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
-        const manifest = BIOME_ASSET_MANIFEST[b];
-        for (const t of SHARED_TRACK_ASSETS.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
-        for (const p of SHARED_TRACK_ASSETS.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
-        for (const t of manifest.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
-        for (const p of manifest.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
+        if (raceAssetBatchBiome !== b) {
+          raceAssetBatchBiome = b;
+          biomeBatchHasLoadedAsset = false;
+        }
+        const batchAssets = getBiomeAssetUrls(b);
+        biomeBatchRegistering = true;
+        try {
+          for (let i = 0; i < batchAssets.length; i++) {
+            const a = batchAssets[i];
+            preloadImageAsset(a.bucket, a.key, a.url, true);
+          }
+        } finally {
+          biomeBatchRegistering = false;
+        }
+        if (biomeBatchHasLoadedAsset) scheduleTrackRebake();
       }
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
       const MODE_RULE_CAPTIONS = {
@@ -1354,6 +1376,8 @@
         if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name === 'join' || name === 'lobby' || name === 'finish') {
           serverState = null;
+          raceAssetBatchBiome = null;
+          biomeBatchHasLoadedAsset = false;
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
@@ -1388,9 +1412,7 @@
           screens.lobby.scrollTop = 0;
           const lobbyScrollBody = $('lobbyScrollBody');
           if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
-          ensureCarSpritesLoaded();
           renderCarModelGrid();
-          if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
         } else if (name === 'draw') {
           if (typeof clampDrawCursor === 'function') clampDrawCursor();
@@ -1399,7 +1421,10 @@
           if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
         } else if (name === 'race') {
           ensureCarSpritesLoaded();
-          ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
+          const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+          ensureBiomeAssetsLoaded(activeBiome);
+          if (trackData && typeof ensureTrackBaked === 'function') ensureTrackBaked(trackData, activeWeather, activeBiome, false);
           resizeRaceCanvas();
           if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
           if (typeof renderMinimap === 'function') renderMinimap();
@@ -4238,6 +4263,7 @@
           raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
+          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome);
           clearSkidMarks();
           resetRaceFeelState();
@@ -4247,7 +4273,6 @@
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
           if (!lobbyState.biome) lobbyState.biome = 'europe';
-          ensureBiomeAssetsLoaded(lobbyState.biome);
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
@@ -4260,7 +4285,7 @@
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
               trackDataMapSize = lobbyState.mapSize || 'standard';
-              bakeRealistic3DTrack(trackData, lobbyState.weather, lobbyState.biome);
+              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
               drawTrackPreview(lobbyTrackCanvas, trackData);
               renderMinimap();
             }
@@ -4273,7 +4298,7 @@
           const me = (msg.players || []).find(p => p.id === myId);
           if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
-            bakeRealistic3DTrack(trackData, lobbyState.weather, lobbyState.biome);
+            bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
           updateLobbyUI();
@@ -4293,9 +4318,15 @@
           trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
           drawBackdropSuppressed = false;
           showBannerError(drawError, '');
-          if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
           clearSkidMarks();
-          bakeRealistic3DTrack(trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
+          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+          if (screens.race && screens.race.classList.contains('active')) {
+            const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+            const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
+            ensureBiomeAssetsLoaded(activeBiome);
+            ensureTrackBaked(trackData, activeWeather, activeBiome, false);
+          }
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
@@ -4357,7 +4388,11 @@
           stateMsgCount++;
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
-          ensureBiomeAssetsLoaded(activeBiome);
+          const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
+          if (isRacePhase) {
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
+            ensureBiomeAssetsLoaded(activeBiome);
+          }
           const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
@@ -4365,7 +4400,7 @@
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
           }
-          if (trackData) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
+          if (trackData && isRacePhase) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
 
           if ((prevPhase === 'countdown' || prevPhase === 'race') && msg.phase !== 'countdown' && msg.phase !== 'race') {
             clearDrivingInputs();
@@ -4471,7 +4506,7 @@
             const img = document.createElement('img');
             img.src = `/assets/cars/${m.id}.webp`;
             img.alt = '';
-            img.loading = 'eager';
+            img.loading = 'lazy';
             img.decoding = 'async';
             btn.append(img, mkEl('span', '', m.name));
             btn.addEventListener('click', () => {
@@ -4561,7 +4596,6 @@
         syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
 
         if (screens.lobby && screens.lobby.classList.contains('active')) {
-          ensureCarSpritesLoaded();
           renderCarModelGrid();
         }
         trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
@@ -5914,8 +5948,12 @@
         ctx.lineWidth = Math.max(2, 2 / scale);
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
 
-        if (rawDrawPoints.length === 0 && bakedWorldCanvas && !drawBackdropSuppressed) {
-          ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
+        if (rawDrawPoints.length === 0 && !drawBackdropSuppressed) {
+          if (bakedWorldCanvas) {
+            ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
+          } else if (trackData && trackData.center && trackData.center.length >= 3 && typeof drawVectorTrack === 'function') {
+            drawVectorTrack(ctx, trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
+          }
         }
 
         if (rawDrawPoints.length > 0) {
@@ -6410,6 +6448,128 @@
         ctx.restore();
       }
 
+      function drawVectorTrack(ctx, td, weather, biome) {
+        if (!ctx) return;
+        const w = weather || 'sunny', b = biome || 'europe';
+        let bgStops;
+        if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+        else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
+        else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
+        const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+        bgGrad.addColorStop(0, bgStops[0]);
+        bgGrad.addColorStop(0.5, bgStops[1]);
+        bgGrad.addColorStop(1, bgStops[2]);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+        if (b === 'monaco') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
+          ctx.lineTo(WORLD_W, WORLD_H);
+          ctx.lineTo(0, WORLD_H);
+          ctx.closePath();
+          const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
+          seaGrad.addColorStop(0, w === 'rain' ? '#0a3a56' : '#0c4a6e');
+          seaGrad.addColorStop(1, '#082f49');
+          ctx.fillStyle = seaGrad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
+          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          ctx.restore();
+        } else if (b === 'europe') {
+          ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0);
+            ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
+            ctx.closePath(); ctx.fill();
+          }
+        }
+
+        const center = td && td.center;
+        if (!center || center.length < 3) return;
+        const N = center.length;
+        const strokeTrack = (ox, oy, style, width) => {
+          ctx.beginPath();
+          ctx.moveTo(center[0].x + ox, center[0].y + oy);
+          for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
+          ctx.closePath();
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          ctx.stroke();
+        };
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // Outer barrier shadow & runoff shoulder
+        strokeTrack(6, 8, 'rgba(0,0,0,0.45)', (ROAD_HALF + 14) * 2);
+        strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
+        strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
+
+        // Curvature-aware curbs in corners
+        if (td.left && td.right && td.left.length === N && td.right.length === N) {
+          const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
+          const curbB = '#f8fafc';
+          ctx.lineWidth = 10;
+          for (let i = 0; i < N; i++) {
+            const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+            const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+            let da = a2 - a1;
+            while (da > Math.PI) da -= TAU;
+            while (da < -Math.PI) da += TAU;
+            if (Math.abs(da) < 0.11) continue;
+            const next = (i + 1) % N;
+            ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
+            ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+          }
+        }
+
+        // Main asphalt road & racing groove
+        const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
+        strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
+        strokeTrack(0, 0, 'rgba(8,12,20,0.34)', ROAD_HALF * 0.6);
+
+        // White track limits
+        if (td.left && td.right && td.left.length > 2) {
+          ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
+          ctx.lineWidth = 2.6;
+          for (const edge of [td.left, td.right]) {
+            ctx.beginPath();
+            ctx.moveTo(edge[0].x, edge[0].y);
+            for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        }
+
+        // Start/finish checkered line
+        const c0 = center[0], c1 = center[1];
+        const roadWidth = (td.left && td.right && td.left[0] && td.right[0])
+          ? Math.hypot(td.right[0].x - td.left[0].x, td.right[0].y - td.left[0].y)
+          : ROAD_HALF * 2;
+        const cells = 12, cellH = roadWidth / cells;
+        ctx.save();
+        ctx.translate(c0.x, c0.y);
+        ctx.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+        for (let r = 0; r < cells; r++) {
+          for (let c = 0; c < 2; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(-8 + c * 8, -roadWidth / 2 + r * cellH, 8, cellH + 0.5);
+          }
+        }
+        ctx.restore();
+
+        if (b === 'desert') {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        }
+        ctx.restore();
+      }
+
       function drawTrackPreview(canvas, td) {
         const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
@@ -6428,8 +6588,12 @@
           canvas.textContent = emptyLabel;
           return;
         }
-        if (!bakedWorldCanvas) bakeRealistic3DTrack(td, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
-        ctx.drawImage(bakedWorldCanvas, 0, 0, canvas.width, canvas.height);
+        if (typeof drawVectorTrack === 'function') {
+          ctx.save();
+          ctx.scale(canvas.width / WORLD_W, canvas.height / WORLD_H);
+          drawVectorTrack(ctx, td, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
+          ctx.restore();
+        }
         const biomeName = BIOME_NAMES[lobbyState.biome] || 'Evropa';
         const lenPart = Number.isFinite(td.length) ? `, délka ${Math.round(td.length)} m` : '';
         const readyLabel = `Náhled závodní tratě: připravena, biom ${biomeName}${lenPart}`;

@@ -1216,3 +1216,119 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
     }
   });
 });
+
+test.describe('Vector lobby preview & deferred race asset loading', () => {
+  test('lobby entry & biome switching fetch 0 biome assets and staggered race load triggers at most 1 post-load rebake', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    const biomeRequests = [];
+    let staggeredAssetIndex = 0;
+
+    // Count full-world offscreen canvas bakes (1600x900 or 2400x1350) by observing CanvasRenderingContext2D.fillRect on offscreen canvases
+    await page.addInitScript(() => {
+      window.__perfCounters = { fullWorldCanvasCreations: 0, fullWorldBakes: 0 };
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag, opts) {
+        const el = origCreate(tag, opts);
+        if (String(tag).toLowerCase() === 'canvas') {
+          const origGetCtx = el.getContext.bind(el);
+          el.getContext = function (type, ctxOpts) {
+            const ctx = origGetCtx(type, ctxOpts);
+            if (type === '2d' && ctx && !ctx.__bakeHooked) {
+              ctx.__bakeHooked = true;
+              const origFillRect = ctx.fillRect.bind(ctx);
+              ctx.fillRect = function (x, y, w, h) {
+                if (!el.isConnected && ((el.width === 1600 && el.height === 900) || (el.width === 2400 && el.height === 1350))) {
+                  if (x === 0 && y === 0 && w === el.width && h === el.height && !el.__countedThisFrame) {
+                    el.__countedThisFrame = true;
+                    window.__perfCounters.fullWorldBakes++;
+                    queueMicrotask(() => { el.__countedThisFrame = false; });
+                  }
+                }
+                return origFillRect(x, y, w, h);
+              };
+            }
+            return ctx;
+          };
+        }
+        return el;
+      };
+    });
+
+    await page.route('**/assets/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/assets/textures/') || url.includes('/assets/props/')) {
+        biomeRequests.push(url);
+        const delayMs = 100 * (++staggeredAssetIndex);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'PerfTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(150);
+
+      // 1. Lobby entry: 0 biome texture/prop requests & 0 full-world bakes
+      expect(biomeRequests).toEqual([]);
+      const afterLobby = await page.evaluate(() => ({
+        bakes: window.__perfCounters.fullWorldBakes,
+        lazyCount: document.querySelectorAll('#carModelGrid img[loading="lazy"]').length,
+        eagerCount: document.querySelectorAll('#carModelGrid img[loading="eager"]').length,
+        previewAria: document.getElementById('lobbyTrackCanvas').getAttribute('aria-label') || ''
+      }));
+      expect(afterLobby.bakes).toBe(0);
+      expect(afterLobby.lazyCount).toBe(8);
+      expect(afterLobby.eagerCount).toBe(0);
+      expect(afterLobby.previewAria).toContain('připravena');
+
+      // 2. Switch biomes in lobby (Europe -> Desert -> Monaco): 0 biome requests & 0 full-world bakes
+      await page.click('#tabBtnSettings');
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.waitForTimeout(80);
+      await page.click('.biome-btn[data-biome="monaco"]');
+      await page.waitForTimeout(80);
+      expect(biomeRequests).toEqual([]);
+      const afterSwitchBakes = await page.evaluate(() => window.__perfCounters.fullWorldBakes);
+      expect(afterSwitchBakes).toBe(0);
+
+      // 3. Open draw screen: 0 biome requests & 0 full-world bakes
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(80);
+      expect(biomeRequests).toEqual([]);
+      expect(await page.evaluate(() => window.__perfCounters.fullWorldBakes)).toBe(0);
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      // 4. Start race under 100 ms staggered Monaco asset responses (7 assets => ~700 ms total)
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(1100);
+
+      expect(biomeRequests.length).toBe(7);
+      const afterRaceBakes = await page.evaluate(() => window.__perfCounters.fullWorldBakes);
+      // Initial fallback bake (1) + at most 1 post-load settled batch rebake => <= 2 total
+      expect(afterRaceBakes).toBeGreaterThanOrEqual(1);
+      expect(afterRaceBakes).toBeLessThanOrEqual(2);
+    } finally {
+      await closeServer();
+    }
+  });
+});
