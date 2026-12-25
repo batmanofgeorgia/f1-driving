@@ -10823,3 +10823,125 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   assert.equal(renderCalls, 2, 'Hiding #drawError must call renderDrawCanvas()');
 });
 
+
+// PROP-31: AI difficulty pill, hostEditingTrack lobby protocol/resets, and confirmed lobby exit
+test('PROP-31 [lobby]: AI difficulty pill, hostEditingTrack broadcast & resets, and confirmed lobby exit with leaveMultiplayerSession()', () => {
+  const rng = makeRng(3131);
+  const eng = srv.createGameEngine();
+  const hostWs = makeMockSocket(eng);
+  const guestWs = makeMockSocket(eng);
+
+  hostWs.clientSend({ type: 'join', name: 'Host' });
+  guestWs.clientSend({ type: 'join', name: 'Guest' });
+
+  const lastLobby = (sock) => {
+    const lobbies = sock.inbox.filter((m) => m.type === 'lobby');
+    return lobbies[lobbies.length - 1];
+  };
+
+  // 1. Default hostEditingTrack is false and included in broadcastLobby
+  assert.equal(eng.getState().hostEditingTrack, false);
+  assert.equal(lastLobby(guestWs).hostEditingTrack, false);
+
+  // 2. Guest cannot toggle editingTrack (host-only guard)
+  guestWs.inbox.length = 0;
+  guestWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, false, 'Guest editingTrack must be ignored');
+  assert.equal(guestWs.inbox.filter((m) => m.type === 'lobby').length, 0, 'Guest editingTrack must not broadcast lobby');
+
+  // 3. Host can toggle editingTrack true/false in lobby
+  guestWs.inbox.length = 0;
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, true);
+  assert.equal(lastLobby(guestWs).hostEditingTrack, true, 'Guest must receive hostEditingTrack: true');
+
+  guestWs.inbox.length = 0;
+  hostWs.clientSend({ type: 'editingTrack', editing: false });
+  assert.equal(eng.getState().hostEditingTrack, false);
+  assert.equal(lastLobby(guestWs).hostEditingTrack, false, 'Guest must receive hostEditingTrack: false');
+
+  // 4. Resets on presetTrack
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, true);
+  guestWs.inbox.length = 0;
+  hostWs.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  assert.equal(eng.getState().hostEditingTrack, false, 'presetTrack must reset hostEditingTrack');
+  assert.equal(lastLobby(guestWs).hostEditingTrack, false);
+
+  // 5. Resets on draw
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, true);
+  guestWs.inbox.length = 0;
+  hostWs.clientSend({ type: 'draw', raw: makeParametricTrack(rng) });
+  assert.equal(eng.getState().hostEditingTrack, false, 'draw must reset hostEditingTrack');
+  assert.equal(lastLobby(guestWs).hostEditingTrack, false);
+
+  // 6. Resets on start and ignores editingTrack outside lobby phase
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, true);
+  hostWs.clientSend({ type: 'start' });
+  assert.equal(eng.getPhase(), 'countdown');
+  assert.equal(eng.getState().hostEditingTrack, false, 'start must reset hostEditingTrack');
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, false, 'editingTrack must be ignored outside lobby');
+
+  // 7. Resets on toLobby
+  hostWs.clientSend({ type: 'toLobby' });
+  assert.equal(eng.getPhase(), 'lobby');
+  assert.equal(eng.getState().hostEditingTrack, false, 'toLobby must keep hostEditingTrack false');
+
+  // 8. Resets immediately on host disconnect (ws.on('close'))
+  hostWs.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, true);
+  guestWs.inbox.length = 0;
+  hostWs.disconnect();
+  assert.equal(eng.getState().hostEditingTrack, false, 'Host socket close must reset hostEditingTrack immediately');
+  assert.equal(lastLobby(guestWs).hostEditingTrack, false);
+
+  // 9. Resets on host leave + migrates host to remaining connected guest immediately
+  const eng2 = srv.createGameEngine();
+  const h2 = makeMockSocket(eng2);
+  const g2 = makeMockSocket(eng2);
+  h2.clientSend({ type: 'join', name: 'Host2' });
+  g2.clientSend({ type: 'join', name: 'Guest2' });
+  h2.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng2.getState().hostEditingTrack, true);
+  g2.inbox.length = 0;
+  h2.clientSend({ type: 'leave' });
+  assert.equal(eng2.getState().hostEditingTrack, false, 'Host leave must reset hostEditingTrack');
+  assert.equal(lastLobby(g2).hostEditingTrack, false);
+  const remainingHumans = eng2.getState().players.filter((p) => !p.isBot);
+  assert.equal(remainingHumans.length, 1, 'Departing host must be removed immediately with no ghost');
+  assert.equal(remainingHumans[0].isHost, true, 'Remaining guest must be promoted to host');
+
+  // 10. Client markup, BOT_DIFF_NAMES, AI pill, leaveMultiplayerSession(), and #lobbyExitBtn checks
+  assert.ok(
+    /const BOT_DIFF_NAMES\s*=\s*\{\s*easy:\s*'Lehká',\s*medium:\s*'Střední',\s*hard:\s*'Těžká',\s*mixed:\s*'Smíšená'\s*\};/.test(INDEX_HTML),
+    'index.html must define BOT_DIFF_NAMES with Czech labels'
+  );
+  assert.ok(
+    INDEX_HTML.includes('`AI: ${BOT_DIFF_NAMES[lobbyState.botDifficulty] || \'Střední\'}`'),
+    'updateLobbyUI must append AI difficulty pill when currentBotCount > 0'
+  );
+  assert.ok(
+    /<button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít<\/button>/.test(INDEX_HTML),
+    '#lobbyScreen must render #lobbyExitBtn with accessible label'
+  );
+  assert.ok(
+    INDEX_HTML.includes('function leaveMultiplayerSession()') &&
+    INDEX_HTML.includes('lobbyExitConfirm = createInlineConfirm({') &&
+    INDEX_HTML.includes("sendMsg({ type: 'editingTrack', editing: true })") &&
+    INDEX_HTML.includes("sendMsg({ type: 'editingTrack', editing: false })") &&
+    INDEX_HTML.includes("Hostitel právě kreslí trať…"),
+    'index.html must wire leaveMultiplayerSession, lobbyExitConfirm, editingTrack messages, and guest editing notice'
+  );
+
+  eng.clearQualTimer();
+  eng.clearAllReconnectTimers();
+  eng.clearAllUnjoinedTimers();
+  eng2.clearQualTimer();
+  eng2.clearAllReconnectTimers();
+  eng2.clearAllUnjoinedTimers();
+});
+
+
