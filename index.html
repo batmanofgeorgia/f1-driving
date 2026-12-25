@@ -4849,43 +4849,235 @@
         return { points: out, length: totalLen };
       }
 
+      const openStrokeCache = {
+        rawPoints: null,
+        worldW: 0,
+        worldH: 0,
+        count: 0,
+        firstPt: null,
+        firstX: 0,
+        firstY: 0,
+        lastPt: null,
+        lastX: 0,
+        lastY: 0,
+        arcAt: null,
+        badRawSegs: null,
+        crossesSelf: false,
+        tooClose: false,
+        gCols: 0,
+        gRows: 0,
+        head: null,
+        nextNode: null,
+        nodeSeg: null,
+        seen: null,
+        seenStamp: 0,
+        ptr: 0
+      };
+
+      function resetOpenStrokeCache() {
+        openStrokeCache.rawPoints = null;
+        openStrokeCache.worldW = 0;
+        openStrokeCache.worldH = 0;
+        openStrokeCache.count = 0;
+        openStrokeCache.firstPt = null;
+        openStrokeCache.lastPt = null;
+        openStrokeCache.crossesSelf = false;
+        openStrokeCache.tooClose = false;
+        openStrokeCache.ptr = 0;
+      }
+
       function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke) {
         if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+          resetOpenStrokeCache();
           return { ok: false, empty: true, drawing: false, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
         }
 
         if (isOpenStroke) {
           const M = rawPoints.length;
-          const arcAt = new Float64Array(M);
-          for (let i = 1; i < M; i++) {
+          const segCount = Math.max(0, M - 1);
+          const gCols = Math.max(1, (worldW >> 7) + 3);
+          const gRows = Math.max(1, (worldH >> 7) + 3);
+          const gridSize = gCols * gRows;
+          const prevCount = openStrokeCache.count;
+          const canReuse =
+            openStrokeCache.rawPoints === rawPoints &&
+            openStrokeCache.worldW === worldW &&
+            openStrokeCache.worldH === worldH &&
+            prevCount > 0 &&
+            M >= prevCount &&
+            openStrokeCache.firstPt === rawPoints[0] &&
+            openStrokeCache.firstX === rawPoints[0].x &&
+            openStrokeCache.firstY === rawPoints[0].y &&
+            openStrokeCache.lastPt === rawPoints[prevCount - 1] &&
+            openStrokeCache.lastX === rawPoints[prevCount - 1].x &&
+            openStrokeCache.lastY === rawPoints[prevCount - 1].y;
+
+          let startPt;
+          let startSeg;
+          if (!canReuse) {
+            startPt = 0;
+            startSeg = 0;
+            openStrokeCache.rawPoints = rawPoints;
+            openStrokeCache.worldW = worldW;
+            openStrokeCache.worldH = worldH;
+            openStrokeCache.gCols = gCols;
+            openStrokeCache.gRows = gRows;
+            openStrokeCache.crossesSelf = false;
+            openStrokeCache.tooClose = false;
+            openStrokeCache.ptr = 0;
+
+            if (!openStrokeCache.arcAt || openStrokeCache.arcAt.length < M) {
+              let cap = Math.max(256, openStrokeCache.arcAt ? openStrokeCache.arcAt.length : 256);
+              while (cap < M) cap *= 2;
+              openStrokeCache.arcAt = new Float64Array(cap);
+            }
+            if (!openStrokeCache.badRawSegs || openStrokeCache.badRawSegs.length < segCount) {
+              let cap = Math.max(256, openStrokeCache.badRawSegs ? openStrokeCache.badRawSegs.length : 256);
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.badRawSegs = new Uint8Array(cap);
+            } else if (segCount > 0) {
+              openStrokeCache.badRawSegs.fill(0, 0, segCount);
+            }
+            if (!openStrokeCache.seen || openStrokeCache.seen.length < segCount) {
+              let cap = Math.max(256, openStrokeCache.seen ? openStrokeCache.seen.length : 256);
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.seen = new Int32Array(cap);
+            }
+            if (!openStrokeCache.head || openStrokeCache.head.length !== gridSize) {
+              openStrokeCache.head = new Int32Array(gridSize).fill(-1);
+            } else {
+              openStrokeCache.head.fill(-1);
+            }
+            if (!openStrokeCache.nextNode || !openStrokeCache.nodeSeg) {
+              const nodeCap = Math.max(1024, segCount * 4);
+              openStrokeCache.nextNode = new Int32Array(nodeCap);
+              openStrokeCache.nodeSeg = new Int32Array(nodeCap);
+            }
+          } else {
+            startPt = prevCount;
+            startSeg = Math.max(0, prevCount - 1);
+            if (openStrokeCache.arcAt.length < M) {
+              let cap = openStrokeCache.arcAt.length;
+              while (cap < M) cap *= 2;
+              const grown = new Float64Array(cap);
+              grown.set(openStrokeCache.arcAt.subarray(0, prevCount));
+              openStrokeCache.arcAt = grown;
+            }
+            if (openStrokeCache.badRawSegs.length < segCount) {
+              let cap = openStrokeCache.badRawSegs.length;
+              while (cap < segCount) cap *= 2;
+              const grown = new Uint8Array(cap);
+              grown.set(openStrokeCache.badRawSegs.subarray(0, startSeg));
+              openStrokeCache.badRawSegs = grown;
+            } else if (segCount > startSeg) {
+              openStrokeCache.badRawSegs.fill(0, startSeg, segCount);
+            }
+            if (openStrokeCache.seen.length < segCount) {
+              let cap = openStrokeCache.seen.length;
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.seen = new Int32Array(cap);
+            }
+          }
+
+          const arcAt = openStrokeCache.arcAt;
+          if (startPt === 0) {
+            arcAt[0] = 0;
+            startPt = 1;
+          }
+          for (let i = startPt; i < M; i++) {
             arcAt[i] = arcAt[i - 1] + Math.hypot(rawPoints[i].x - rawPoints[i - 1].x, rawPoints[i].y - rawPoints[i - 1].y);
           }
-          const totalLen = arcAt[M - 1];
-          const segCount = Math.max(0, M - 1);
-          const badRawSegs = new Uint8Array(segCount);
+
+          const badRawSegs = openStrokeCache.badRawSegs;
+          const head = openStrokeCache.head;
+          let nextNode = openStrokeCache.nextNode;
+          let nodeSeg = openStrokeCache.nodeSeg;
+          const seen = openStrokeCache.seen;
+          let seenStamp = openStrokeCache.seenStamp;
+          let ptr = openStrokeCache.ptr;
+          let crossesSelf = openStrokeCache.crossesSelf;
+          let tooClose = openStrokeCache.tooClose;
           const minArcSep = Math.max(DRAW_MIN_SELF_DIST * 1.65, 165);
-          let crossesSelf = false, tooClose = false;
-          for (let j = 2; j < segCount; j++) {
+          const maxCol = gCols - 1;
+          const maxRow = gRows - 1;
+
+          for (let j = startSeg; j < segCount; j++) {
             const b1 = rawPoints[j], b2 = rawPoints[j + 1];
-            for (let i = 0; i < j - 1; i++) {
-              const a1 = rawPoints[i], a2 = rawPoints[i + 1];
-              if (drawSegmentsIntersect(a1, a2, b1, b2)) {
-                crossesSelf = true;
-                badRawSegs[i] = 2; badRawSegs[j] = 2;
-              } else if (arcAt[j] - arcAt[i] >= minArcSep) {
-                const dSq = Math.min(
-                  (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
-                  drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
-                  drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
-                );
-                if (dSq < DRAW_MIN_SELF_DIST_SQ) {
-                  tooClose = true;
-                  if (badRawSegs[i] < 1) badRawSegs[i] = 1;
-                  if (badRawSegs[j] < 1) badRawSegs[j] = 1;
+            const minBx = b1.x < b2.x ? b1.x : b2.x, maxBx = b1.x > b2.x ? b1.x : b2.x;
+            const minBy = b1.y < b2.y ? b1.y : b2.y, maxBy = b1.y > b2.y ? b1.y : b2.y;
+
+            if (j >= 2) {
+              seenStamp++;
+              if (seenStamp >= 0x7fffffff) {
+                seen.fill(0);
+                seenStamp = 1;
+              }
+              const qx0 = Math.max(0, Math.min(maxCol, Math.floor(minBx - DRAW_MIN_SELF_DIST) >> 7));
+              const qx1 = Math.max(0, Math.min(maxCol, Math.floor(maxBx + DRAW_MIN_SELF_DIST) >> 7));
+              const qy0 = Math.max(0, Math.min(maxRow, Math.floor(minBy - DRAW_MIN_SELF_DIST) >> 7));
+              const qy1 = Math.max(0, Math.min(maxRow, Math.floor(maxBy + DRAW_MIN_SELF_DIST) >> 7));
+
+              for (let gy = qy0; gy <= qy1; gy++) {
+                const rowOff = gy * gCols;
+                for (let gx = qx0; gx <= qx1; gx++) {
+                  for (let e = head[rowOff + gx]; e !== -1; e = nextNode[e]) {
+                    const i = nodeSeg[e];
+                    if (j - i < 2 || seen[i] === seenStamp) continue;
+                    seen[i] = seenStamp;
+                    const a1 = rawPoints[i], a2 = rawPoints[i + 1];
+                    if (drawSegmentsIntersect(a1, a2, b1, b2)) {
+                      crossesSelf = true;
+                      badRawSegs[i] = 2; badRawSegs[j] = 2;
+                    } else if (arcAt[j] - arcAt[i] >= minArcSep) {
+                      const dSq = Math.min(
+                        (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+                        drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+                        drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+                      );
+                      if (dSq < DRAW_MIN_SELF_DIST_SQ) {
+                        tooClose = true;
+                        if (badRawSegs[i] < 1) badRawSegs[i] = 1;
+                        if (badRawSegs[j] < 1) badRawSegs[j] = 1;
+                      }
+                    }
+                  }
                 }
               }
             }
+
+            const ix0 = Math.max(0, Math.min(maxCol, Math.floor(minBx) >> 7));
+            const ix1 = Math.max(0, Math.min(maxCol, Math.floor(maxBx) >> 7));
+            const iy0 = Math.max(0, Math.min(maxRow, Math.floor(minBy) >> 7));
+            const iy1 = Math.max(0, Math.min(maxRow, Math.floor(maxBy) >> 7));
+            for (let gy = iy0; gy <= iy1; gy++) {
+              const rowOff = gy * gCols;
+              for (let gx = ix0; gx <= ix1; gx++) {
+                const cell = rowOff + gx;
+                if (ptr >= nextNode.length) {
+                  const nodeCap = nextNode.length * 2;
+                  const nextGrown = new Int32Array(nodeCap); nextGrown.set(nextNode); nextNode = nextGrown;
+                  const segGrown = new Int32Array(nodeCap); segGrown.set(nodeSeg); nodeSeg = segGrown;
+                }
+                nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
+              }
+            }
           }
+
+          openStrokeCache.nextNode = nextNode;
+          openStrokeCache.nodeSeg = nodeSeg;
+          openStrokeCache.seenStamp = seenStamp;
+          openStrokeCache.ptr = ptr;
+          openStrokeCache.crossesSelf = crossesSelf;
+          openStrokeCache.tooClose = tooClose;
+          openStrokeCache.count = M;
+          openStrokeCache.firstPt = rawPoints[0];
+          openStrokeCache.firstX = rawPoints[0].x;
+          openStrokeCache.firstY = rawPoints[0].y;
+          openStrokeCache.lastPt = rawPoints[M - 1];
+          openStrokeCache.lastX = rawPoints[M - 1].x;
+          openStrokeCache.lastY = rawPoints[M - 1].y;
+
+          const totalLen = arcAt[M - 1];
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
           let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
@@ -4893,9 +5085,11 @@
           return {
             ok: false, empty: false, drawing: true, length: totalLen, reason,
             crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
-            nearStart, badRawSegs, smoothCenter: null, badSmoothSegs: null
+            nearStart, badRawSegs: badRawSegs.subarray(0, segCount), smoothCenter: null, badSmoothSegs: null
           };
         }
+
+        resetOpenStrokeCache();
 
         if (rawPoints.length < 6) {
           return { ok: false, empty: false, drawing: false, length: 0, reason: 'Příliš málo bodů (nakresli delší smyčku)', crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };

@@ -5866,6 +5866,185 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.equal(shClient.ok, false);
   assert.equal(shClient.tooShort, true);
   assert.equal(shServer.ok, false);
+
+  // 3. Incremental open-stroke validation equivalence against brute-force reference
+  function refDistPointToSegSq(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+    let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+    if (t < 0) t = 0; else if (t > 1) t = 1;
+    const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+    return ex * ex + ey * ey;
+  }
+  function refOnSegment(ax, ay, bx, by, px, py) {
+    return px >= Math.min(ax, bx) - 1e-9 && px <= Math.max(ax, bx) + 1e-9 &&
+           py >= Math.min(ay, by) - 1e-9 && py <= Math.max(ay, by) + 1e-9;
+  }
+  function refSegmentsIntersect(a, b, c, d) {
+    const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y, dx = d.x, dy = d.y;
+    if (Math.max(ax, bx) < Math.min(cx, dx) - 1e-9 || Math.max(cx, dx) < Math.min(ax, bx) - 1e-9 ||
+        Math.max(ay, by) < Math.min(cy, dy) - 1e-9 || Math.max(cy, dy) < Math.min(ay, by) - 1e-9) return false;
+    const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+    const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+    const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+    if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+        ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) return true;
+    return (Math.abs(d1) <= 1e-9 && refOnSegment(cx, cy, dx, dy, ax, ay)) ||
+           (Math.abs(d2) <= 1e-9 && refOnSegment(cx, cy, dx, dy, bx, by)) ||
+           (Math.abs(d3) <= 1e-9 && refOnSegment(ax, ay, bx, by, cx, cy)) ||
+           (Math.abs(d4) <= 1e-9 && refOnSegment(ax, ay, bx, by, dx, dy));
+  }
+  function bruteForceOpenStroke(rawPoints) {
+    const M = rawPoints.length;
+    const arcAt = new Float64Array(M);
+    for (let i = 1; i < M; i++) {
+      arcAt[i] = arcAt[i - 1] + Math.hypot(rawPoints[i].x - rawPoints[i - 1].x, rawPoints[i].y - rawPoints[i - 1].y);
+    }
+    const totalLen = arcAt[M - 1];
+    const segCount = Math.max(0, M - 1);
+    const badRawSegs = new Uint8Array(segCount);
+    const minArcSep = Math.max(96 * 1.65, 165);
+    let crossesSelf = false, tooClose = false;
+    for (let j = 2; j < segCount; j++) {
+      const b1 = rawPoints[j], b2 = rawPoints[j + 1];
+      for (let i = 0; i < j - 1; i++) {
+        const a1 = rawPoints[i], a2 = rawPoints[i + 1];
+        if (refSegmentsIntersect(a1, a2, b1, b2)) {
+          crossesSelf = true;
+          badRawSegs[i] = 2; badRawSegs[j] = 2;
+        } else if (arcAt[j] - arcAt[i] >= minArcSep) {
+          const dSq = Math.min(
+            (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+            refDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+            refDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+          );
+          if (dSq < 96 * 96) {
+            tooClose = true;
+            if (badRawSegs[i] < 1) badRawSegs[i] = 1;
+            if (badRawSegs[j] < 1) badRawSegs[j] = 1;
+          }
+        }
+      }
+    }
+    const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= 68;
+    let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
+    if (crossesSelf) reason = 'Trať kříží sama sebe';
+    else if (tooClose) reason = 'Překryv silnice (< 96 m)';
+    return {
+      ok: false, empty: false, drawing: true, length: totalLen, reason,
+      crossesSelf, tooClose, tooShort: totalLen < 700,
+      nearStart, badRawSegs: Array.from(badRawSegs)
+    };
+  }
+  function assertOpenStrokeMatches(actual, expected, label) {
+    assert.equal(actual.ok, expected.ok, `${label}: ok`);
+    assert.equal(actual.empty, expected.empty, `${label}: empty`);
+    assert.equal(actual.drawing, expected.drawing, `${label}: drawing`);
+    assert.equal(actual.crossesSelf, expected.crossesSelf, `${label}: crossesSelf`);
+    assert.equal(actual.tooClose, expected.tooClose, `${label}: tooClose`);
+    assert.equal(actual.tooShort, expected.tooShort, `${label}: tooShort`);
+    assert.equal(actual.nearStart, expected.nearStart, `${label}: nearStart`);
+    assert.equal(actual.reason, expected.reason, `${label}: reason`);
+    assert.ok(Math.abs(actual.length - expected.length) < 1e-9, `${label}: length ${actual.length} vs ${expected.length}`);
+    assert.deepEqual(Array.from(actual.badRawSegs), expected.badRawSegs, `${label}: badRawSegs`);
+  }
+
+  // 3a. Clean open oval stroke appended point-by-point (including nearStart snap)
+  const cleanFull = [];
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2;
+    cleanFull.push({ x: 800 + Math.cos(a) * 520, y: 450 + Math.sin(a) * 280 });
+  }
+  const cleanLive = [];
+  for (let k = 0; k < cleanFull.length; k++) {
+    cleanLive.push(cleanFull[k]);
+    assertOpenStrokeMatches(validateDrawTrack(cleanLive, 1600, 900, true), bruteForceOpenStroke(cleanLive), `clean@${k + 1}`);
+  }
+
+  // 3b. Self-crossing stroke (figure-8) appended point-by-point (tests segment 0/1 indexing too)
+  const crossLive = [];
+  for (let k = 0; k < fig8.length; k++) {
+    crossLive.push(fig8[k]);
+    assertOpenStrokeMatches(validateDrawTrack(crossLive, 1600, 900, true), bruteForceOpenStroke(crossLive), `crossing@${k + 1}`);
+  }
+  assert.equal(validateDrawTrack(crossLive, 1600, 900, true).crossesSelf, true);
+
+  // 3c. Narrow overlapping corridor (< 96 units, no intersection)
+  const overlapStroke = [
+    { x: 220, y: 400 }, { x: 400, y: 400 }, { x: 600, y: 400 }, { x: 800, y: 400 },
+    { x: 1000, y: 400 }, { x: 1120, y: 430 }, { x: 1000, y: 460 }, { x: 800, y: 460 },
+    { x: 600, y: 460 }, { x: 400, y: 460 }
+  ];
+  const overlapLive = [];
+  for (let k = 0; k < overlapStroke.length; k++) {
+    overlapLive.push(overlapStroke[k]);
+    assertOpenStrokeMatches(validateDrawTrack(overlapLive, 1600, 900, true), bruteForceOpenStroke(overlapLive), `overlap@${k + 1}`);
+  }
+  const overlapFinal = validateDrawTrack(overlapLive, 1600, 900, true);
+  assert.equal(overlapFinal.crossesSelf, false);
+  assert.equal(overlapFinal.tooClose, true);
+
+  // 3d. Pinch-paused stroke (re-validated at same length, resumed, canceled/reset, out-of-bounds, and mutated/shrunk)
+  const pinchLive = [];
+  for (let k = 0; k < 12; k++) {
+    pinchLive.push(cleanFull[k]);
+    assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), `pinch-pre@${k + 1}`);
+  }
+  // Pinch pause: re-validate same array twice without appending
+  assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), 'pinch-pause-1');
+  assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), 'pinch-pause-2');
+  // Resume appending after pinch
+  for (let k = 12; k < 24; k++) {
+    pinchLive.push(cleanFull[k]);
+    assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), `pinch-post@${k + 1}`);
+  }
+  // Shrink (pop) and mutate first point -> cache must detect invalidation and rebuild cleanly
+  pinchLive.pop();
+  pinchLive.pop();
+  assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), 'pinch-shrunk');
+  pinchLive[0] = { x: pinchLive[0].x + 25, y: pinchLive[0].y - 15 };
+  assertOpenStrokeMatches(validateDrawTrack(pinchLive, 1600, 900, true), bruteForceOpenStroke(pinchLive), 'pinch-mutated-first');
+  // Out-of-bounds coordinates crossing outside [0, worldW] x [0, worldH]
+  const oobStroke = [
+    { x: -120, y: -60 }, { x: 1800, y: -60 }, { x: 1800, y: 1050 },
+    { x: -120, y: 1050 }, { x: 800, y: -150 }
+  ];
+  const oobLive = [];
+  for (let k = 0; k < oobStroke.length; k++) {
+    oobLive.push(oobStroke[k]);
+    assertOpenStrokeMatches(validateDrawTrack(oobLive, 1600, 900, true), bruteForceOpenStroke(oobLive), `oob@${k + 1}`);
+  }
+  // Closing/clearing resets cache so a new stroke starts cleanly
+  assert.equal(validateDrawTrack([], 1600, 900, true).empty, true);
+  assert.equal(validateDrawTrack(cleanLive, 1600, 900, false).drawing, false);
+
+  // 4. Regression test: incremental open-stroke appends up to 1,000 points must stay sub-millisecond per move with O(M) scaling
+  const perfPts = [];
+  const moveTimesMs = [];
+  const totalStartMs = performance.now();
+  for (let k = 0; k < 1000; k++) {
+    const a = (k / 1000) * Math.PI * 1.92;
+    perfPts.push({
+      x: 800 + Math.cos(a) * (520 + Math.sin(a * 5) * 45),
+      y: 450 + Math.sin(a) * (280 + Math.cos(a * 3) * 35)
+    });
+    const t0 = performance.now();
+    const res = validateDrawTrack(perfPts, 1600, 900, true);
+    moveTimesMs.push(performance.now() - t0);
+    assert.equal(res.badRawSegs.length, Math.max(0, perfPts.length - 1));
+  }
+  const totalStrokeMs = performance.now() - totalStartMs;
+  const sortedMoves = moveTimesMs.slice().sort((a, b) => a - b);
+  const medianMoveMs = sortedMoves[Math.floor(sortedMoves.length / 2)];
+  const earlySlice = moveTimesMs.slice(100, 300).sort((a, b) => a - b);
+  const lateSlice = moveTimesMs.slice(800, 1000).sort((a, b) => a - b);
+  const earlyMedianMs = earlySlice[Math.floor(earlySlice.length / 2)];
+  const lateMedianMs = lateSlice[Math.floor(lateSlice.length / 2)];
+  assert.ok(medianMoveMs < 1.0, `Expected sub-millisecond median open-stroke move time, got ${medianMoveMs.toFixed(4)} ms`);
+  assert.ok(lateMedianMs < 1.0, `Expected sub-millisecond late move time at M=800..1000, got ${lateMedianMs.toFixed(4)} ms (early=${earlyMedianMs.toFixed(4)} ms)`);
+  assert.ok(totalStrokeMs < 250, `Expected 1,000-point incremental stroke total under 250 ms (was ~7,767 ms O(M^3)), got ${totalStrokeMs.toFixed(2)} ms`);
 });
 
 // PROP-27: Lobby & finish 60s reconnect grace, solo host preservation, visibility/online recovery & draw draft persistence
