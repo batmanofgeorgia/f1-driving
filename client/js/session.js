@@ -758,8 +758,13 @@ export function initSession(boot) {
     const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
     const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
     hapticsEnabled = m !== 'off';
-    document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-      cb.checked = hapticsEnabled;
+    document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
+      const active = btn.dataset && btn.dataset.hapticsMode === m;
+      if (typeof setPressedState === 'function') setPressedState(btn, active);
+      else {
+        if (btn.classList) btn.classList.toggle('selected', active);
+        if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+      }
     });
     const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
       ? Haptics.isVisualEnabled()
@@ -856,7 +861,10 @@ export function initSession(boot) {
     let curHand = 'left';
     try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
     const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
-    if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
+    let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
+    try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
+    if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
+    else if (curHapticsMode === 'light') parts.push('Vibrace: Jemné');
     const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
     parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
     const text = parts.join(' · ');
@@ -942,18 +950,28 @@ export function initSession(boot) {
   }));
   applyAutoGasPref(false);
   
-  function applyHapticsPref(persist = false, announce = false) {
+  function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
+    let nextMode = null;
+    let persist = false;
+    let announce = false;
+    if (typeof modeOrPersist === 'string') {
+      nextMode = modeOrPersist;
+      persist = Boolean(persistOrAnnounce);
+      announce = Boolean(announceArg);
+    } else {
+      persist = Boolean(modeOrPersist);
+      announce = Boolean(persistOrAnnounce);
+    }
     if (typeof Haptics !== 'undefined') {
-      if (persist) {
+      if (nextMode) {
+        Haptics.setMode(nextMode, persist);
+      } else if (persist) {
         Haptics.setEnabled(hapticsEnabled, true);
       } else {
         syncHapticsToggleUI(Haptics.getMode());
       }
     } else {
-      document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-        cb.checked = hapticsEnabled;
-      });
-      if (!hapticsEnabled) clearTactileVisuals();
+      syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
     }
     if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
     if (announce) {
@@ -961,9 +979,11 @@ export function initSession(boot) {
       announceStatus(`Vibrace: ${label}`, 'polite', { repeat: true });
     }
   }
-  document.querySelectorAll('.haptics-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
-    hapticsEnabled = Boolean(e.target.checked);
-    applyHapticsPref(true, true);
+  document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+    const nextMode = btn.dataset.hapticsMode;
+    if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
+      applyHapticsPref(nextMode, true, true);
+    }
   }));
   applyHapticsPref(false);
   
@@ -978,7 +998,7 @@ export function initSession(boot) {
       setPressedState(b, b.dataset.handLayout === handLayout);
     });
     if (handLayoutBtn) {
-      const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+      const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
       handLayoutBtn.textContent = handLabel;
       handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
       handLayoutBtn.setAttribute('aria-pressed', String(isRight));
@@ -1607,8 +1627,8 @@ export function initSession(boot) {
     button: hudExitBtn,
     armedClass: 'confirming',
     armedText: 'Potvrdit?',
-    getDefaultText: () => (isHost ? 'Lobby' : 'Odejít'),
-    getDefaultAriaLabel: () => (isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu'),
+    getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít'),
+    getDefaultAriaLabel: () => (isHost ? 'Zpět do lobby' : 'Odejít ze závodu'),
     getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
     getArmAnnouncement: () => (isHost
       ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
@@ -1864,7 +1884,7 @@ export function initSession(boot) {
     } else if (msg.type === 'error') {
       const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
       if (isExpired) {
-        resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+        resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
         return;
       }
       const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);

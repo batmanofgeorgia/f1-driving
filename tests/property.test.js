@@ -2410,7 +2410,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 21, 'All 21 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 23, 'All 23 section titles must be <h2 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -3956,7 +3956,7 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     assert.equal(res.ok, false, `Collapsed track must fail validation on ${mapSize}`);
     assert.ok(Array.isArray(res.errors) && res.errors.length > 0);
     assert.ok(
-      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      res.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} m`)),
       `Expected MIN_TRACK_LENGTH error message, got: ${JSON.stringify(res.errors)}`
     );
   }
@@ -4020,7 +4020,7 @@ test('PROP-26 [stability]: Smoothing collapse returns clean validation error, sp
     c1.ws.send(JSON.stringify({ type: 'draw', raw: collapsePoints }));
     const errMsg = await waitFor(c1.msgs, m => m.type === 'trackError');
     assert.ok(
-      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} jednotek`)),
+      errMsg.errors.some(e => e.includes(`minimum je ${srv.MIN_TRACK_LENGTH} m`)),
       `Expected short-track trackError, got: ${JSON.stringify(errMsg)}`
     );
     assert.equal(app.engine.getState().trackData, prevTrack);
@@ -7557,12 +7557,28 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest haptics checkbox must exist inside .guest-only in #tabRace'
+    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?<h2 class="section-title" id="guestHapticsTitle">Vibrace \(jen pro tebe\)<\/h2>[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
+    'Guest 3-state Vibrace segmented control must exist inside .guest-only in #tabRace'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host haptics checkbox must exist in #tabSettings'
+    /<div id="tabSettings"[\s\S]*?<div id="hapticsToggleHost">[\s\S]*?<h2 class="section-title" id="hostHapticsTitle">Vibrace \(jen pro tebe\)<\/h2>[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
+    'Host 3-state Vibrace segmented control must exist in #tabSettings'
+  );
+  assert.ok(!INDEX_HTML.includes('iOS náhrada'), 'Lobby haptics UI must not expose platform jargon "iOS náhrada"');
+  assert.ok(!INDEX_HTML.includes('class="haptics-toggle-input"'), 'Legacy 2-state haptics checkboxes must be replaced by 3-state .haptics-mode-btn buttons');
+  assert.ok(INDEX_HTML.includes("parts.push('Vibrace: Plné')") && INDEX_HTML.includes("parts.push('Vibrace: Jemné')"), 'updatePersonalPrefsSummary must display Vibrace: Plné / Vibrace: Jemné');
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.ok(!INDEX_HTML.includes('jednotek') && !serverSrc.includes('jednotek'), 'No raw "jednotek" unit strings may remain in index.html or server.js');
+  assert.ok(
+    INDEX_HTML.includes('`Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`') && !INDEX_HTML.includes('`Překryv silnice (< ${DRAW_MIN_SELF_DIST})`'),
+    'Client self-overlap validation messages must include meter unit "m"'
+  );
+  const formalVykaniRe = /\b(?:Připojte|Počkejte|musíte|Zkuste|zkuste|Nakreslete|přihlaste|Zadejte)\b/;
+  assert.ok(!formalVykaniRe.test(INDEX_HTML), 'index.html must use informal Czech tykání instead of formal vykání');
+  assert.ok(!formalVykaniRe.test(serverSrc), 'server.js must use informal Czech tykání instead of formal vykání');
+  assert.ok(
+    /<button\s+id="hudExitBtn"[^>]*>Zpět do lobby<\/button>/.test(INDEX_HTML) && INDEX_HTML.includes("getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít')"),
+    '#hudExitBtn and hudExitConfirm must use "Zpět do lobby" for host'
   );
   assert.ok(/<circle id="wheelFeedbackRing"/.test(INDEX_HTML), '#steeringWheel SVG must include #wheelFeedbackRing for tactile rim pulses');
 
@@ -9629,8 +9645,8 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
   assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
   assert.ok(
-    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant: L<\/button>/.test(INDEX_HTML),
-    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant: L"
+    /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+aria-pressed="false"[^>]*>Volant vlevo<\/button>/.test(INDEX_HTML),
+    "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with default Volant vlevo"
   );
   assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
 
@@ -9640,7 +9656,7 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(applyFn, "applyHandLayoutPref must exist");
   assert.ok(applyFn[0].includes("screens.race.classList.toggle('controls-swapped', isRight)"), "applyHandLayoutPref must toggle .controls-swapped");
   assert.ok(applyFn[0].includes("screens.race.dataset.hand = handLayout"), "applyHandLayoutPref must sync data-hand attribute");
-  assert.ok(applyFn[0].includes("'Volant: P'") && applyFn[0].includes("'Volant: L'"), "applyHandLayoutPref must update #handLayoutBtn label");
+  assert.ok(applyFn[0].includes("'Volant vpravo'") && applyFn[0].includes("'Volant vlevo'"), "applyHandLayoutPref must update #handLayoutBtn label");
   assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
 
   const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);

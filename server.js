@@ -393,11 +393,11 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   while (cleaned.length > 3 && (cleaned[cleaned.length - 1].x - cleaned[0].x) ** 2 + (cleaned[cleaned.length - 1].y - cleaned[0].y) ** 2 < 25) {
     cleaned.pop();
   }
-  if (cleaned.length < 4) return { ok: false, errors: ['Trať je příliš krátká (minimum je 700 jednotek).'] };
+  if (cleaned.length < 4) return { ok: false, errors: ['Trať je příliš krátká (minimum je 700 m).'] };
 
   const resampled = resampleClosedLoop(cleaned, TRACK_N);
   if (resampled.points.length !== TRACK_N || resampled.length < 100) {
-    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(resampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
+    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(resampled.length)} m, minimum je ${MIN_TRACK_LENGTH} m).`] };
   }
 
   let sx = new Float64Array(TRACK_N), sy = new Float64Array(TRACK_N);
@@ -419,7 +419,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
   for (let i = 0; i < TRACK_N; i++) smoothPts[i] = { x: sx[i], y: sy[i] };
   const finalResampled = resampleClosedLoop(smoothPts, TRACK_N);
   if (finalResampled.points.length !== TRACK_N || finalResampled.length < 1e-3) {
-    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(finalResampled.length)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`] };
+    return { ok: false, errors: [`Trať je příliš krátká (${Math.round(finalResampled.length)} m, minimum je ${MIN_TRACK_LENGTH} m).`] };
   }
   const center = finalResampled.points, totalLength = finalResampled.length;
   const arcAt = new Float64Array(TRACK_N + 1);
@@ -430,7 +430,7 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
 
   const errors = [];
   if (totalLength < MIN_TRACK_LENGTH) {
-    errors.push(`Trať je příliš krátká (${Math.round(totalLength)} jednotek, minimum je ${MIN_TRACK_LENGTH} jednotek).`);
+    errors.push(`Trať je příliš krátká (${Math.round(totalLength)} m, minimum je ${MIN_TRACK_LENGTH} m).`);
   }
 
   let crossesSelf = false, tooClose = false;
@@ -489,8 +489,8 @@ function buildAndValidateTrackForWorld(rawPoints, worldW, worldH) {
     }
   }
 
-  if (crossesSelf) errors.push('Trať kříží sama sebe. Nakreslete okruh bez křížení.');
-  if (tooClose) errors.push(`Části trati jsou příliš blízko u sebe (překryv silnice, minimum je ${MIN_SELF_DIST} jednotek).`);
+  if (crossesSelf) errors.push('Trať kříží sama sebe. Nakresli okruh bez křížení.');
+  if (tooClose) errors.push(`Části trati jsou příliš blízko u sebe (překryv silnice, minimum je ${MIN_SELF_DIST} m).`);
   if (errors.length > 0) return { ok: false, errors };
 
   const left = new Array(TRACK_N), right = new Array(TRACK_N), tangents = new Array(TRACK_N), roundedCenter = new Array(TRACK_N);
@@ -1486,7 +1486,7 @@ function createGameEngine(options) {
         if (joinedPlayer) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
-          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připojte se znovu.' });
+          sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připoj se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
@@ -1518,7 +1518,7 @@ function createGameEngine(options) {
 
       if (msg.type === 'join') {
         if (joinedPlayer) return;
-        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkejte prosím na další hru.' }); return; }
+        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkej na další hru.' }); return; }
         const humanPlayers = players.filter(p => !p.isBot);
         if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
@@ -1546,7 +1546,7 @@ function createGameEngine(options) {
         return;
       }
 
-      if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíte připojit do lobby.' }); return; }
+      if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíš připojit do lobby.' }); return; }
       if (msg.type === 'input') {
         if (typeof msg.heading === 'number' && Number.isFinite(msg.heading)) joinedPlayer.inputHeading = normalizeAngle(msg.heading);
         joinedPlayer.inputGas = Boolean(msg.gas);
@@ -1626,7 +1626,7 @@ function createGameEngine(options) {
         broadcastLobby();
       } else if (msg.type === 'presetTrack') {
         if (!drawLimiter.take()) {
-          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
         if (!isValidPresetKey(msg.preset)) {
@@ -1653,7 +1653,7 @@ function createGameEngine(options) {
         broadcastLobby();
       } else if (msg.type === 'draw') {
         if (!drawLimiter.take()) {
-          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkejte prosím chvíli.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
         const prevTrack = trackData;
@@ -1675,7 +1675,7 @@ function createGameEngine(options) {
           trackData = prevTrack;
           activeTrackSource = prevTrackSource;
           console.error('Failed to validate or index drawn track:', err);
-          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkuste ji nakreslit znovu.'] });
+          sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkus ji nakreslit znovu.'] });
           return;
         }
         refreshOpenWs();
@@ -2648,10 +2648,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
 
       if (urlPath === '/api/tracks' && method === 'POST') {
         const user = await sb.verifyUser(token);
-        if (!user) return sendJson(req, res, 401, { error: 'Pro uložení tratě se přihlaste přes Google.' });
+        if (!user) return sendJson(req, res, 401, { error: 'Pro uložení tratě se přihlas přes Google.' });
         const body = await readJsonBody(req, 256 * 1024);
         const name = Array.from(String(body.name || '').trim()).slice(0, 30).join('');
-        if (!name) return sendJson(req, res, 400, { error: 'Zadejte název tratě.' });
+        if (!name) return sendJson(req, res, 400, { error: 'Zadej název tratě.' });
         const ms = isValidMapSize(body.map_size) ? body.map_size : 'standard';
         const biome = VALID_BIOMES.includes(body.biome) ? body.biome : 'europe';
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);

@@ -452,7 +452,7 @@ if (badRawSegs[j] < 1) badRawSegs[j] = 1;
 const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
 let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
 if (crossesSelf) reason = 'Trať kříží sama sebe';
-else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
 return {
 ok: false, empty: false, drawing: true, length: totalLen, reason,
 crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
@@ -570,7 +570,7 @@ nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
 const ok = !tooShort && !crossesSelf && !tooClose;
 let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
 if (crossesSelf) reason = 'Trať kříží sama sebe';
-else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
 else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
 return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
 }
@@ -992,7 +992,7 @@ return showBannerError(drawError, drawValidation.reason || 'Nejprve nakresli pla
 }
 if (!host.getWs() || host.getWs().readyState !== WebSocket.OPEN) {
 recoverConnectionIfNeeded();
-return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
 }
 host.setPendingTrackSave(true);
 sendMsg({ type: 'draw', raw: rawDrawPoints });
