@@ -95,6 +95,10 @@
     .seg-btn.bot-count-btn { padding: 8px 2px; }
     .seg-btn.bot-count-btn.selected { padding: 6.5px 0.5px; }
     .seg-btn.bot-count-btn.selected::before { content: "✓"; content: "✓" / ""; }
+    #autoGasToggleHost .segmented-group,
+    #autoGasToggleGuest .segmented-group { grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.94fr) minmax(0, 1.16fr); }
+    .seg-btn.control-mode-btn { padding: 10px 4px; font-size: 12px; white-space: nowrap; }
+    .seg-btn.control-mode-btn.selected { padding: 8.5px 2.5px; }
     .seg-btn:disabled { opacity: 0.55; cursor: default; }
     .solo-settings-banner { display: none; align-items: center; justify-content: space-between; gap: 10px; background: rgba(245, 197, 24, 0.11); border: 1px solid rgba(245, 197, 24, 0.52); border-radius: 10px; padding: 8px 10px; }
     .solo-settings-text { font-size: 11.5px; line-height: 1.35; color: #fef3c7; font-weight: 500; }
@@ -216,7 +220,8 @@
     .hud-right-stack { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; width: var(--hud-right-col); display: flex; flex-direction: column; align-items: flex-end; gap: var(--hud-gap); pointer-events: none; z-index: 20; }
     .hud-center-band { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; pointer-events: none; z-index: 25; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
-    .hud-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
+    .hud-bar > * { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .hud-bar > :not(:first-child) { border-left: 1px solid rgba(255, 255, 255, 0.2); padding-left: 8px; }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
     .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
@@ -370,6 +375,10 @@
       #lobbyScreen .tab-pane { gap: 7px; }
       #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
       #lobbyScreen .lobby-bottom-dock > .sticky-footer { margin: 0; padding: 0 0 calc(10px + env(safe-area-inset-bottom, 0px)); }
+      #autoGasToggleHost .segmented-group,
+      #autoGasToggleGuest .segmented-group { gap: 5px; }
+      .seg-btn.control-mode-btn { padding: 10px 3px; font-size: 11px; }
+      .seg-btn.control-mode-btn.selected { padding: 8.5px 1.5px; }
       .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 6px; padding-bottom: 2px; scrollbar-width: none; }
       .car-grid::-webkit-scrollbar { display: none; }
       .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
@@ -377,10 +386,14 @@
       .car-grid .car-card img { width: 56px; height: 28px; }
       .car-grid .car-card canvas { width: 48px; height: 26px; }
       #lobbyTrackCanvas { max-width: 300px; }
-      .preset-row { grid-template-columns: repeat(2, 1fr); }
+      .draw-bottom-toolbar { min-width: 0; }
+      .preset-row { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 8px; padding: 2px; scrollbar-width: none; }
+      .preset-row::-webkit-scrollbar { display: none; }
+      .preset-row .preset-track-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px; white-space: nowrap; scroll-snap-align: start; font-size: 13px; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
-      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar > :not(:first-child) { border-left: none; padding-left: 0; }
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 399px) {
@@ -389,7 +402,8 @@
     @media (max-width: 600px) and (orientation: portrait) {
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       .hud-top { gap: 4px; }
-      .hud-bar { padding: 4px 6px; gap: 4px 6px; font-size: 11px; }
+      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar > :not(:first-child) { border-left: none; padding-left: 0; }
       .hud-speed-track { display: none; }
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
@@ -410,7 +424,12 @@
         --gas-right: calc(clamp(10px, 2.5vmin, 18px) + env(safe-area-inset-right, 0px));
         --gas-bottom: calc(clamp(8px, 2.5vmin, 14px) + env(safe-area-inset-bottom, 0px));
       }
-      .lobby-bottom-dock { position: static; }
+      #lobbyScreen.is-host .lobby-bottom-dock,
+      .lobby-bottom-dock { position: static; flex-direction: row; align-items: center; gap: 8px; padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; }
+      .lobby-bottom-dock .lobby-tabs { flex: 1 1 0; min-width: 0; padding: 2px; gap: 4px; }
+      .lobby-bottom-dock .tab-btn { min-height: var(--touch-min); padding: 6px 8px 4px; font-size: 13px; white-space: nowrap; }
+      .lobby-bottom-dock > .sticky-footer { flex: 1.15 1 0; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
+      .lobby-bottom-dock > .sticky-footer .btn { min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
       #joinScreen .card h1 { font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
@@ -423,6 +442,7 @@
       #raceScreen { --hud-right-col: 138px; --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); }
       .hud-top { gap: 3px; }
       .hud-bar { padding: 4px 8px; font-size: 11.5px; gap: 6px; }
+      .hud-bar > :not(:first-child) { padding-left: 6px; }
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
       .hud-center-band { grid-column: 1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
@@ -606,7 +626,7 @@
             <summary class="settings-details-summary">
               <span class="settings-details-heading">
                 <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
               </span>
               <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -630,10 +650,14 @@
                 </div>
                 <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
               </div>
-              <label class="checkbox-row">
-                <input type="checkbox" id="hapticsToggleGuest" class="haptics-toggle-input" checked>
-                <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-              </label>
+              <div id="hapticsToggleGuest">
+                <h2 class="section-title" id="guestHapticsTitle">Vibrace (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestHapticsTitle">
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                  <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+                </div>
+              </div>
               <div>
                 <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
                 <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -736,7 +760,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Haptika · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -760,10 +784,14 @@
               </div>
               <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
             </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="hapticsToggleHost" class="haptics-toggle-input" checked>
-              <span>Haptika a vizuální pulzy (vibrace / iOS náhrada)</span>
-            </label>
+            <div id="hapticsToggleHost">
+              <h2 class="section-title" id="hostHapticsTitle">Vibrace (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostHapticsTitle">
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
+                <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
+              </div>
+            </div>
             <div>
               <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
@@ -777,18 +805,8 @@
 
       <!-- TAB 3: TRATĚ (host-only) -->
       <div id="tabTracks" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnTracks" hidden>
-        <section id="lobbyPresetsSection" class="settings-panel" aria-labelledby="lobbyPresetsTitle">
-          <h2 class="settings-panel-title" id="lobbyPresetsTitle">Vestavěné okruhy F1</h2>
-          <p class="track-row-sub">Načti hotový okruh jedním klepnutím — hned se zobrazí v záložce Závod.</p>
-          <div class="preset-row" role="group" aria-labelledby="lobbyPresetsTitle">
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monza" style="width:100%;">Monza</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monaco" style="width:100%;">Monako</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
-          </div>
-        </section>
         <div id="cloudTracksOfflineNote" class="offline-note" role="note" hidden style="display:none;">
-          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 výše nebo si nakreslit vlastní trať.
+          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
           <div>
@@ -876,10 +894,10 @@
           </div>
           <div class="draw-bottom-toolbar">
             <div class="preset-row">
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false">Monza</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false">Monako</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false">Silverstone</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false">Red Bull Ring</button>
             </div>
           </div>
           <div class="draw-controls">
@@ -900,11 +918,8 @@
       <div class="hud-top">
         <div class="hud-bar">
           <span id="hudPos">P1/1</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span id="hudLap">Kolo 1/3</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span id="hudLapTime">0:00.0</span>
-          <span class="hud-sep" aria-hidden="true"></span>
           <span class="hud-speed-wrap">
             <span id="hudSpeed">0 km/h</span>
             <span class="hud-speed-track" aria-hidden="true"><span id="hudSpeedFill" class="hud-speed-fill"></span></span>
@@ -969,8 +984,8 @@
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
         <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
         <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant: L — přepnout stranu">Volant: L</button>
-        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Vrátit se do lobby">Lobby</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
+        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
       </div>
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
     </div>
@@ -2070,8 +2085,13 @@
         const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
         const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
         hapticsEnabled = m !== 'off';
-        document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-          cb.checked = hapticsEnabled;
+        document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.hapticsMode === m;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
         });
         const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
           ? Haptics.isVisualEnabled()
@@ -2168,12 +2188,54 @@
         let curHand = 'left';
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
         const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
-        if (typeof hapticsEnabled === 'boolean' && hapticsEnabled) parts.push('Haptika');
+        let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
+        try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
+        if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
+        else if (curHapticsMode === 'light') parts.push('Vibrace: Jemné');
         const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
         parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
         const text = parts.join(' · ');
         targets.forEach(el => { el.textContent = text; });
       }
+
+      function scrollPrefsDetailsIntoView(detailsEl) {
+        if (!detailsEl || !detailsEl.open) return;
+        const lobbyEl = (typeof screens !== 'undefined' && screens && screens.lobby) || $('lobbyScreen');
+        if (!lobbyEl || (lobbyEl.classList && !lobbyEl.classList.contains('active'))) return;
+        const reduced = (typeof prefersReducedMotion !== 'undefined' && Boolean(prefersReducedMotion)) ||
+          Boolean(typeof reducedMotionQuery !== 'undefined' && reducedMotionQuery && reducedMotionQuery.matches);
+        let target = detailsEl;
+        if (typeof lobbyEl.getBoundingClientRect === 'function' && typeof detailsEl.getBoundingClientRect === 'function') {
+          const lobbyRect = lobbyEl.getBoundingClientRect();
+          const detailsRect = detailsEl.getBoundingClientRect();
+          let scrollPadBottom = 0;
+          if (typeof getComputedStyle === 'function') {
+            scrollPadBottom = parseFloat(getComputedStyle(lobbyEl).scrollPaddingBottom) || 0;
+          }
+          const availableHeight = lobbyRect.height - scrollPadBottom;
+          if (availableHeight > 0 && detailsRect.height > availableHeight) {
+            const controlGroup = typeof detailsEl.querySelector === 'function'
+              ? detailsEl.querySelector('#autoGasToggleHost, #autoGasToggleGuest')
+              : null;
+            if (controlGroup && typeof controlGroup.getBoundingClientRect === 'function' && controlGroup.getBoundingClientRect().height > 0) {
+              target = controlGroup;
+            }
+          }
+        }
+        if (typeof target.scrollIntoView === 'function') {
+          try {
+            target.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+          } catch {
+            target.scrollIntoView({ block: 'nearest' });
+          }
+        }
+      }
+
+      [$('personalPrefsDetails'), $('guestPersonalPrefsDetails')].filter(Boolean).forEach((detailsEl) => {
+        detailsEl.addEventListener('toggle', () => {
+          scrollPrefsDetailsIntoView(detailsEl);
+        });
+      });
 
       showFpsDebug = new URLSearchParams(window.location.search).get('debug') === '1';
       if ($('hudDebug')) $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
@@ -2255,18 +2317,28 @@
       }));
       applyAutoGasPref(false);
 
-      function applyHapticsPref(persist = false, announce = false) {
+      function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
+        let nextMode = null;
+        let persist = false;
+        let announce = false;
+        if (typeof modeOrPersist === 'string') {
+          nextMode = modeOrPersist;
+          persist = Boolean(persistOrAnnounce);
+          announce = Boolean(announceArg);
+        } else {
+          persist = Boolean(modeOrPersist);
+          announce = Boolean(persistOrAnnounce);
+        }
         if (typeof Haptics !== 'undefined') {
-          if (persist) {
+          if (nextMode) {
+            Haptics.setMode(nextMode, persist);
+          } else if (persist) {
             Haptics.setEnabled(hapticsEnabled, true);
           } else {
             syncHapticsToggleUI(Haptics.getMode());
           }
         } else {
-          document.querySelectorAll('.haptics-toggle-input').forEach(cb => {
-            cb.checked = hapticsEnabled;
-          });
-          if (!hapticsEnabled) clearTactileVisuals();
+          syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
         }
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (announce) {
@@ -2274,9 +2346,11 @@
           announceStatus(`Vibrace: ${label}`, 'polite', { repeat: true });
         }
       }
-      document.querySelectorAll('.haptics-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
-        hapticsEnabled = Boolean(e.target.checked);
-        applyHapticsPref(true, true);
+      document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.hapticsMode;
+        if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
+          applyHapticsPref(nextMode, true, true);
+        }
       }));
       applyHapticsPref(false);
 
@@ -2291,7 +2365,7 @@
           setPressedState(b, b.dataset.handLayout === handLayout);
         });
         if (handLayoutBtn) {
-          const handLabel = isRight ? 'Volant: P' : 'Volant: L';
+          const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
           handLayoutBtn.textContent = handLabel;
           handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
           handLayoutBtn.setAttribute('aria-pressed', String(isRight));
@@ -3225,8 +3299,8 @@
         button: hudExitBtn,
         armedClass: 'confirming',
         armedText: 'Potvrdit?',
-        getDefaultText: () => (isHost ? 'Lobby' : 'Odejít'),
-        getDefaultAriaLabel: () => (isHost ? 'Vrátit se do lobby' : 'Odejít ze závodu'),
+        getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít'),
+        getDefaultAriaLabel: () => (isHost ? 'Zpět do lobby' : 'Odejít ze závodu'),
         getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
         getArmAnnouncement: () => (isHost
           ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
@@ -3514,7 +3588,7 @@
         } else if (msg.type === 'error') {
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připojte se znovu.');
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -4302,7 +4376,7 @@
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
           let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
-          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
           return {
             ok: false, empty: false, drawing: true, length: totalLen, reason,
             crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
@@ -4431,7 +4505,7 @@
         const ok = !tooShort && !crossesSelf && !tooClose;
         let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
         if (crossesSelf) reason = 'Trať kříží sama sebe';
-        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST})`;
+        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
         else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
 
         return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
@@ -4492,19 +4566,6 @@
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
           updateDrawKeyboardStatus(`Načten okruh ${btn.textContent.trim()}`);
-        });
-      });
-
-      document.querySelectorAll('#lobbyPresetsSection .lobby-preset-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (!isHost) return;
-          const pts = buildPresetPoints(btn.dataset.preset);
-          rawDrawPoints = pts;
-          saveDrawDraft();
-          showBannerError(lobbyError, '');
-          sendMsg({ type: 'draw', raw: pts });
-          showLobbyInfo(`Okruh ${btn.textContent.trim()} načten.`);
-          activateLobbyTab('race');
         });
       });
 
@@ -4910,10 +4971,14 @@
         }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
           recoverConnectionIfNeeded();
-          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkuste trať uložit za okamžik.');
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
         }
         pendingTrackSave = true;
-        sendMsg({ type: 'draw', raw: rawDrawPoints });
+        if (activePresetKey) {
+          sendMsg({ type: 'presetTrack', preset: activePresetKey });
+        } else {
+          sendMsg({ type: 'draw', raw: rawDrawPoints });
+        }
       });
 
       function renderDrawCanvas() {
