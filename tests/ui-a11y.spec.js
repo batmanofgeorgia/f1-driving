@@ -713,7 +713,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 2. Enter on #hudExitBtn also arms confirmation cleanly
         await hudExitBtn.focus();
@@ -724,7 +724,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 3. Space and Enter on #soundToggleBtn toggle aria-pressed without pressing #gasPedal
         await soundToggleBtn.focus();
