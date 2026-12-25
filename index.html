@@ -1395,7 +1395,6 @@
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
           if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
-          if (typeof startDrawPulseLoop === 'function') startDrawPulseLoop();
         } else if (name === 'race') {
           ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
@@ -1524,6 +1523,7 @@
       let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
+      let drawCanvasRect = null;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
@@ -1611,6 +1611,8 @@
           prefersReducedMotion = Boolean(e.matches);
           if (prefersReducedMotion) { particleCount = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
           if (typeof Haptics !== 'undefined') Haptics.onReducedMotionChange(prefersReducedMotion);
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          if (screens.draw && screens.draw.classList.contains('active') && typeof renderDrawCanvas === 'function') renderDrawCanvas();
         };
         if (typeof reducedMotionQuery.addEventListener === 'function') {
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
@@ -4610,8 +4612,13 @@
         if (clearTrackConfirm) clearTrackConfirm.reset(announce);
       }
 
-      function getDrawViewportMetrics() {
-        const rect = drawCanvas.getBoundingClientRect();
+      function getDrawViewportMetrics(refreshRect = false) {
+        let rect = drawCanvasRect;
+        if (refreshRect || !rect || rect.width <= 0 || rect.height <= 0) {
+          const measured = drawCanvas.getBoundingClientRect();
+          rect = { width: measured.width, height: measured.height, left: measured.left, top: measured.top };
+          if (rect.width > 0 && rect.height > 0) drawCanvasRect = rect;
+        }
         const viewW = rect.width || drawCanvas.clientWidth || 320;
         const viewH = rect.height || drawCanvas.clientHeight || 180;
         const baseScale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
@@ -4758,12 +4765,14 @@
         drawStrokePausedByPinch = false;
         drawActivePointers.clear();
         if (drawCanvas) drawCanvas.classList.remove('is-panning');
+        if (typeof syncClientLoops === 'function') syncClientLoops();
       }
 
       function resizeDrawCanvas() {
         if (!drawCanvas) return;
         const rect = drawCanvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
+        drawCanvasRect = { width: rect.width, height: rect.height, left: rect.left, top: rect.top };
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const targetW = Math.max(1, Math.round(rect.width * dpr));
         const targetH = Math.max(1, Math.round(rect.height * dpr));
@@ -4776,7 +4785,7 @@
       }
 
       function getCanvasWorldCoords(canvas, clientX, clientY) {
-        const { rect, viewW, viewH, scale } = getDrawViewportMetrics();
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
         const cx = clientX - rect.left;
         const cy = clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -5039,13 +5048,28 @@
       }
 
       function startDrawPulseLoop() {
-        if (prefersReducedMotion || drawPulseRaf) return;
+        if (
+          drawPulseRaf ||
+          prefersReducedMotion ||
+          document.hidden ||
+          !screens.draw ||
+          !screens.draw.classList.contains('active') ||
+          !isDrawingTrack ||
+          rawDrawPoints.length === 0
+        ) return;
         const tick = () => {
-          if (!screens.draw.classList.contains('active') || prefersReducedMotion) {
+          if (
+            !screens.draw ||
+            !screens.draw.classList.contains('active') ||
+            !isDrawingTrack ||
+            rawDrawPoints.length === 0 ||
+            document.hidden ||
+            prefersReducedMotion
+          ) {
             drawPulseRaf = 0;
             return;
           }
-          if (rawDrawPoints.length > 0) renderDrawCanvas();
+          renderDrawCanvas();
           drawPulseRaf = requestAnimationFrame(tick);
         };
         drawPulseRaf = requestAnimationFrame(tick);
@@ -5069,6 +5093,7 @@
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus(`Načten okruh ${btn.textContent.trim()}`);
         });
       });
@@ -5142,6 +5167,7 @@
           rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
           saveDrawDraft();
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus();
           return;
         }
@@ -5156,6 +5182,7 @@
           rawDrawPoints.pop();
           saveDrawDraft();
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus();
         }
       });
@@ -5232,6 +5259,7 @@
         }
         saveDrawDraft();
         refreshDrawValidationAndUI();
+        if (typeof syncClientLoops === 'function') syncClientLoops();
         if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
       }
 
@@ -5239,7 +5267,7 @@
         const pts = Array.from(drawActivePointers.values());
         if (pts.length < 2) return;
         const a = pts[0], b = pts[1];
-        const { rect, viewW, viewH, scale } = getDrawViewportMetrics();
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
         const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
         const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
         const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
@@ -5270,6 +5298,7 @@
             drawStrokePausedByPinch = false;
             drawPointerId = null;
             refreshDrawValidationAndUI();
+            if (typeof syncClientLoops === 'function') syncClientLoops();
           } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
             // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
             drawStrokePausedByPinch = true;
@@ -5320,7 +5349,7 @@
           e.preventDefault();
           const pts = Array.from(drawActivePointers.values());
           const a = pts[0], b = pts[1];
-          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics();
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(true);
           const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
           const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
           const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
@@ -5362,6 +5391,7 @@
           setActivePreset(null);
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus();
           return;
         }
@@ -5419,7 +5449,7 @@
 
       drawCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics();
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(true);
         const cx = e.clientX - rect.left;
         const cy = e.clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -5449,6 +5479,7 @@
           saveDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus();
         });
       }
@@ -5472,6 +5503,7 @@
           clearDrawDraft();
           showBannerError(drawError, '');
           refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
           updateDrawKeyboardStatus('Trať vymazána');
         }
       });
@@ -5595,8 +5627,8 @@
 
           // Start dot & loop-closure snap ring
           const p0 = rawDrawPoints[0];
-          const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
           if (isDrawingTrack) {
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
             const snapReady = Boolean(drawValidation.nearStart);
             ctx.save();
             ctx.beginPath();
@@ -5609,11 +5641,10 @@
             ctx.stroke();
             ctx.restore();
           } else {
-            const ringR = 24 + pulse * 14;
             ctx.save();
             ctx.beginPath();
-            ctx.arc(p0.x, p0.y, ringR, 0, TAU);
-            ctx.strokeStyle = `rgba(248, 113, 113, ${0.85 - pulse * 0.5})`;
+            ctx.arc(p0.x, p0.y, 28, 0, TAU);
+            ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
             ctx.lineWidth = Math.max(4, 2.5 / scale);
             ctx.stroke();
             ctx.restore();
@@ -6766,6 +6797,19 @@
           if (typeof startLobbyStatusLoop === 'function') startLobbyStatusLoop();
         } else if (typeof stopLobbyStatusLoop === 'function') {
           stopLobbyStatusLoop();
+        }
+        const drawActive = Boolean(
+          screens.draw &&
+          screens.draw.classList.contains('active') &&
+          typeof isDrawingTrack !== 'undefined' && isDrawingTrack &&
+          typeof rawDrawPoints !== 'undefined' && rawDrawPoints.length > 0 &&
+          !document.hidden &&
+          !(typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion)
+        );
+        if (drawActive) {
+          if (typeof startDrawPulseLoop === 'function') startDrawPulseLoop();
+        } else if (typeof stopDrawPulseLoop === 'function') {
+          stopDrawPulseLoop();
         }
       }
 
