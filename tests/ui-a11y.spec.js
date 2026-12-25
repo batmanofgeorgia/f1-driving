@@ -713,7 +713,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 2. Enter on #hudExitBtn also arms confirmation cleanly
         await hudExitBtn.focus();
@@ -724,7 +724,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
-        await expect(hudExitBtn).toHaveText('Lobby');
+        await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
         // 3. Space and Enter on #soundToggleBtn toggle aria-pressed without pressing #gasPedal
         await soundToggleBtn.focus();
@@ -803,4 +803,90 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       }
     });
   }
+
+  test('Race menu disclosure ARIA, forward Tab order, toggle focus retention, and Escape focus restore', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MenuFocusTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect(page.locator('#raceMenuBtn')).toBeVisible();
+
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const handLayoutBtn = page.locator('#handLayoutBtn');
+      const hapticsToggleBtn = page.locator('#hapticsToggleBtn');
+
+      // Disclosure trigger must not declare aria-haspopup for a role="group" popover
+      await expect(raceMenuBtn).not.toHaveAttribute('aria-haspopup', /.*/);
+      await expect(raceMenuBtn).toHaveAttribute('aria-controls', 'raceMenuPopover');
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuPopover).toBeHidden();
+
+      // Enter on #raceMenuBtn opens popover and focuses first button (#soundToggleBtn),
+      // and forward Tab visits all five popover buttons before #gasPedal
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+
+      const expectedTabOrder = [
+        'autoGasBtn',
+        'hapticsToggleBtn',
+        'handLayoutBtn',
+        'hudExitBtn',
+        'gasPedal',
+      ];
+      for (const expectedId of expectedTabOrder) {
+        await page.keyboard.press('Tab');
+        const activeId = await page.evaluate(() => document.activeElement?.id || null);
+        expect(activeId).toBe(expectedId);
+      }
+
+      // Space and Enter on #handLayoutBtn preserve focus on the button
+      await handLayoutBtn.focus();
+      await expect(handLayoutBtn).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.press('Space');
+      await expect(handLayoutBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(handLayoutBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(handLayoutBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(handLayoutBtn).toBeFocused();
+
+      // Space and Enter on #hapticsToggleBtn preserve focus on the button
+      await hapticsToggleBtn.focus();
+      const initialHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Space');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', initialHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+      const secondHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Enter');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', secondHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+
+      // Escape closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuBtn).toBeFocused();
+
+      // Pointer clicks on #handLayoutBtn and #hapticsToggleBtn still blur the control
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await handLayoutBtn.click();
+      await expect(handLayoutBtn).not.toBeFocused();
+      await hapticsToggleBtn.click();
+      await expect(hapticsToggleBtn).not.toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
 });
