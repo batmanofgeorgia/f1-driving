@@ -5,26 +5,48 @@ if (cls) e.className = cls;
 if (txt !== undefined) e.textContent = txt;
 return e;
 };
-const assetMeta = document.querySelector('meta[name="f1-assets"]');
-const ASSET_MAP = assetMeta ? JSON.parse(assetMeta.content || '{}') : {};
+const VALID_CAR_MODELS = new Set(['f1', 'apollo', 'bugatti', 'koenigsegg', 'mercedes', 'bmw', 'ferrari', 'porsche']);
+const VALID_SOUND_PRESETS = new Set(['v10', 'v6turbo', 'electric']);
 const SESSION_TOKEN_KEY = 'f1_session_token';
-const LOBBY_STATUS_POLL_MS = 5000;
+const metaAssetsEl = document.querySelector('meta[name="f1-assets"]');
+let assetMap = {};
+try {
+if (metaAssetsEl && metaAssetsEl.content) assetMap = JSON.parse(metaAssetsEl.content);
+} catch {}
 const joinScreen = $('joinScreen');
-const joinError = $('joinError');
 const playerNameInput = $('playerNameInput');
 const joinBtn = $('joinBtn');
+const joinError = $('joinError');
 const srAlertAnnouncer = $('srAlertAnnouncer');
 const srStatusAnnouncer = $('srStatusAnnouncer');
+const prefersReducedMotionMq = typeof window.matchMedia === 'function'
+? window.matchMedia('(prefers-reduced-motion: reduce)')
+: null;
+let prefersReducedMotion = Boolean(prefersReducedMotionMq && prefersReducedMotionMq.matches);
+if (prefersReducedMotionMq) {
+const onRmChange = (e) => { prefersReducedMotion = Boolean(e.matches); };
+if (typeof prefersReducedMotionMq.addEventListener === 'function') prefersReducedMotionMq.addEventListener('change', onRmChange);
+else if (typeof prefersReducedMotionMq.addListener === 'function') prefersReducedMotionMq.addListener(onRmChange);
+}
+const appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
+let authToken = null;
+let authUser = null;
+let myCarModel = 'f1';
+let soundPreset = 'v10';
+let soundOn = true;
+let sessionApi = null;
+let sessionPromise = null;
+let appCssPromise = null;
+let qrModulePromise = null;
+function loadSessionToken() {
+try {
+const v = sessionStorage.getItem(SESSION_TOKEN_KEY);
+return typeof v === 'string' && v.length > 0 ? v : null;
+} catch { return null; }
+}
 const srAnnounceState = new Map();
 const srAnnounceRaf = { assertive: 0, polite: 0 };
-const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner'];
-const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
-if (reducedMotionQuery) {
-const onMotionChange = (e) => { prefersReducedMotion = Boolean(e.matches); };
-if (typeof reducedMotionQuery.addEventListener === 'function') reducedMotionQuery.addEventListener('change', onMotionChange);
-else if (typeof reducedMotionQuery.addListener === 'function') reducedMotionQuery.addListener(onMotionChange);
-}
+const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 function announceStatus(msg, politeness = 'polite', options = {}) {
 const opts = options || {};
 const level = politeness === 'assertive' ? 'assertive' : 'polite';
@@ -95,9 +117,20 @@ field.removeEventListener('input', onInput);
 }
 function showBannerError(el, msg, options = {}) {
 if (!el) return;
+const wasVisible = el.style.display !== 'none' && el.style.display !== '';
 clearBannerFieldError(el);
 el.textContent = msg || '';
 el.style.display = msg ? 'block' : 'none';
+const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
+const isVisible = Boolean(msg);
+if (isDrawBanner && (wasVisible || isVisible)) {
+if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.onDrawBannerToggled === 'function') {
+sessionApi.onDrawBannerToggled();
+} else if (typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
+if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
+if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
+}
+}
 if (!msg) return;
 announceStatus(msg, 'assertive', { repeat: true });
 const opts = options || {};
@@ -117,7 +150,7 @@ try { field.focus({ preventScroll: true }); } catch { field.focus(); }
 }
 }
 if (typeof el.scrollIntoView === 'function') {
-const reduced = typeof prefersReducedMotion !== 'undefined' && Boolean(prefersReducedMotion);
+const reduced = Boolean(prefersReducedMotion);
 try {
 el.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
 } catch {
@@ -125,55 +158,9 @@ el.scrollIntoView({ block: 'nearest' });
 }
 }
 }
-let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
-let authToken = null;
-let authUser = null;
-let myCarModel = 'f1';
-let soundPreset = 'f1';
-function loadSessionToken() {
-try {
-const v = sessionStorage.getItem(SESSION_TOKEN_KEY);
-return typeof v === 'string' && v.length > 0 ? v : null;
-} catch { return null; }
-}
-let sessionToken = loadSessionToken();
-function saveSessionToken(tok) {
-sessionToken = tok || null;
-try {
-if (sessionToken) sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
-else sessionStorage.removeItem(SESSION_TOKEN_KEY);
-} catch {}
-}
-function clearSessionToken() {
-sessionToken = null;
-try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
-}
-let sessionApi = null;
-let sessionPromise = null;
-let appCssPromise = null;
-function ensureAppCss() {
-if (appCssPromise) return appCssPromise;
-const href = ASSET_MAP.appCss;
-if (!href) {
-appCssPromise = Promise.resolve();
-return appCssPromise;
-}
-appCssPromise = new Promise((resolve) => {
-const link = document.createElement('link');
-link.rel = 'stylesheet';
-link.href = href;
-link.onload = () => resolve();
-link.onerror = () => resolve();
-document.head.appendChild(link);
-});
-return appCssPromise;
-}
-const CAR_MODEL_IDS = new Set(['f1', 'apollo', 'bugatti', 'koenigsegg', 'mercedes', 'bmw', 'ferrari', 'porsche']);
-const SOUND_PRESET_IDS = new Set(['f1', 'v8', 'electro']);
 const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
 const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
 const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
-const GUEST_PREFS_KEY = 'f1DrivingGuestPrefsV11';
 function base64UrlEncode(bytes) {
 let bin = '';
 for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
@@ -294,23 +281,39 @@ const data = await res.json().catch(() => ({}));
 if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 return data;
 }
+const GUEST_PREFS_KEY = 'f1DrivingGuestPrefsV11';
 function readLocalPrefs() {
 try {
 const raw = localStorage.getItem(GUEST_PREFS_KEY);
 if (!raw) return null;
 const parsed = JSON.parse(raw);
-return parsed && typeof parsed === 'object' ? parsed : null;
+if (!parsed || typeof parsed !== 'object') return null;
+return {
+...parsed,
+sound_enabled: typeof parsed.sound_enabled === 'boolean' ? parsed.sound_enabled : true
+};
 } catch {
 return null;
 }
 }
 function writeLocalPrefs() {
 const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.getPrefs === 'function') {
+const p = sessionApi.getPrefs();
+if (p) {
+if (p.myCarModel) myCarModel = p.myCarModel;
+if (p.soundPreset) soundPreset = p.soundPreset;
+if (typeof p.soundOn === 'boolean') soundOn = p.soundOn;
+}
+}
+let sound_enabled = true;
+try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
 try {
 localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
 display_name,
 car_model: myCarModel,
-sound_preset: soundPreset
+sound_preset: soundPreset,
+sound_enabled
 }));
 } catch {}
 }
@@ -324,72 +327,78 @@ body: JSON.stringify({ display_name: (playerNameInput.value || 'Hráč').trim().
 });
 } catch {}
 }
-function isValidCarModelId(id) {
-if (typeof id !== 'string') return false;
-return typeof CAR_MODEL_BY_ID !== 'undefined' ? Boolean(CAR_MODEL_BY_ID[id]) : CAR_MODEL_IDS.has(id);
-}
 async function initConfigAndAuth() {
 const localPrefs = readLocalPrefs();
 if (localPrefs) {
 if (typeof localPrefs.display_name === 'string' && localPrefs.display_name.trim()) {
 playerNameInput.value = localPrefs.display_name.trim().slice(0, 20);
 }
-if (isValidCarModelId(localPrefs.car_model)) {
+if (typeof localPrefs.car_model === 'string' && ((typeof CAR_MODEL_BY_ID !== 'undefined' && CAR_MODEL_BY_ID[localPrefs.car_model]) || VALID_CAR_MODELS.has(localPrefs.car_model))) {
 myCarModel = localPrefs.car_model;
 }
-if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESET_IDS.has(localPrefs.sound_preset)) {
+if (typeof localPrefs.sound_preset === 'string' && ((typeof SOUND_PRESETS !== 'undefined' && SOUND_PRESETS[localPrefs.sound_preset]) || VALID_SOUND_PRESETS.has(localPrefs.sound_preset))) {
 soundPreset = localPrefs.sound_preset;
 }
+if (typeof localPrefs.sound_enabled === 'boolean') {
+try { if (typeof soundOn === 'boolean') soundOn = localPrefs.sound_enabled; } catch {}
 }
-if (sessionApi) sessionApi.applySoundPreset();
+}
+if (typeof applySoundPref === 'function') applySoundPref(false);
+if (typeof applySoundPreset === 'function') applySoundPreset();
+if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') {
+sessionApi.syncPrefsFromBootstrap({ myCarModel, soundPreset, soundOn });
+}
 stripAuthHash();
-try { appConfig = await apiFetch('/api/config'); } catch {}
+const searchParams = new URLSearchParams(window.location.search);
+const hasOAuthParams = Boolean(searchParams.get('code') || searchParams.get('state') || searchParams.get('error'));
+let initialToken = authToken;
+if (!initialToken && !hasOAuthParams) {
+try { initialToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+}
+const configPromise = apiFetch('/api/config');
+let profilePromise = null;
+if (!hasOAuthParams && initialToken) {
+profilePromise = apiFetch('/api/profile', {
+headers: { Authorization: `Bearer ${initialToken}` }
+}).then(
+(prof) => ({ ok: true, prof }),
+(err) => ({ ok: false, err })
+);
+}
+try { const cfg = await configPromise; if (cfg && typeof cfg === 'object') Object.assign(appConfig, cfg); } catch {}
 const callbackStatus = await handleOAuthCallback();
 if (!authToken && callbackStatus !== 'error') {
+if (initialToken) {
+authToken = initialToken;
+} else {
 try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+}
 }
 if (appConfig.authEnabled && authToken) {
 try {
-const prof = await apiFetch('/api/profile');
+let prof;
+if (profilePromise && authToken === initialToken) {
+const result = await profilePromise;
+if (!result.ok) throw result.err;
+prof = result.prof;
+} else {
+prof = await apiFetch('/api/profile');
+}
 authUser = prof;
 if (prof.display_name) playerNameInput.value = prof.display_name;
-if (isValidCarModelId(prof.car_model)) myCarModel = prof.car_model;
-if (prof.sound_preset && SOUND_PRESET_IDS.has(prof.sound_preset)) {
-soundPreset = prof.sound_preset;
-if (sessionApi) sessionApi.applySoundPreset();
-}
+if (prof.car_model && ((typeof CAR_MODEL_BY_ID !== 'undefined' && CAR_MODEL_BY_ID[prof.car_model]) || VALID_CAR_MODELS.has(prof.car_model))) myCarModel = prof.car_model;
+if (prof.sound_preset && ((typeof SOUND_PRESETS !== 'undefined' && SOUND_PRESETS[prof.sound_preset]) || VALID_SOUND_PRESETS.has(prof.sound_preset))) { soundPreset = prof.sound_preset; if (typeof applySoundPreset === 'function') applySoundPreset(); }
 } catch {
 authToken = null; authUser = null;
 try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
 }
 }
 updateAuthUI();
-if (sessionApi) sessionApi.applySoundPreset();
+if (typeof applySoundPreset === 'function') applySoundPreset();
+if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') {
+sessionApi.syncPrefsFromBootstrap({ myCarModel, soundPreset, soundOn });
 }
-$('googleLoginBtn').addEventListener('click', async () => {
-if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
-try {
-const codeVerifier = randomBase64Url(32);
-const state = randomBase64Url(24);
-const codeChallenge = await sha256Base64Url(codeVerifier);
-sessionStorage.setItem(PKCE_VERIFIER_KEY, codeVerifier);
-sessionStorage.setItem(OAUTH_STATE_KEY, state);
-const authorizeUrl = new URL(`${appConfig.supabaseUrl}/auth/v1/authorize`);
-authorizeUrl.searchParams.set('provider', 'google');
-authorizeUrl.searchParams.set('redirect_to', window.location.origin + '/');
-authorizeUrl.searchParams.set('code_challenge', codeChallenge);
-authorizeUrl.searchParams.set('code_challenge_method', 'S256');
-authorizeUrl.searchParams.set('state', state);
-window.location.href = authorizeUrl.toString();
-} catch {}
-});
-$('logoutBtn').addEventListener('click', () => {
-authToken = null; authUser = null;
-if (sessionApi && typeof sessionApi.onLogout === 'function') sessionApi.onLogout();
-try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
-clearOAuthSessionState();
-updateAuthUI();
-});
+}
 const LOBBY_PHASE_LABELS = {
 lobby: 'Lobby',
 countdown: 'Start závodu',
@@ -416,14 +425,17 @@ const stateClass = canJoin ? '' : (phase === 'lobby' ? 'is-full' : 'is-busy');
 return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
 }
 let lobbyStatusInFlight = false;
+let lobbyStatusLastFetchedAt = 0;
+const LOBBY_STATUS_COOLDOWN_MS = 2000;
 async function loadLobbyStatus() {
 const pill = $('lobbyStatusPill');
 if (!pill || lobbyStatusInFlight) return;
 lobbyStatusInFlight = true;
 try {
-const res = await fetch('/api/lobby-status', { cache: 'no-store' });
+const res = await fetch('/api/lobby-status', { cache: 'no-cache' });
 if (!res.ok) return;
 const data = await res.json();
+lobbyStatusLastFetchedAt = Date.now();
 const formatted = formatLobbyStatus(data);
 if (!formatted) return;
 const dot = mkEl('span', 'lobby-status-dot');
@@ -437,12 +449,36 @@ announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
 lobbyStatusInFlight = false;
 }
 }
+$('googleLoginBtn').addEventListener('click', async () => {
+if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
+try {
+const codeVerifier = randomBase64Url(32);
+const state = randomBase64Url(24);
+const codeChallenge = await sha256Base64Url(codeVerifier);
+sessionStorage.setItem(PKCE_VERIFIER_KEY, codeVerifier);
+sessionStorage.setItem(OAUTH_STATE_KEY, state);
+const authorizeUrl = new URL(`${appConfig.supabaseUrl}/auth/v1/authorize`);
+authorizeUrl.searchParams.set('provider', 'google');
+authorizeUrl.searchParams.set('redirect_to', window.location.origin + '/');
+authorizeUrl.searchParams.set('code_challenge', codeChallenge);
+authorizeUrl.searchParams.set('code_challenge_method', 'S256');
+authorizeUrl.searchParams.set('state', state);
+window.location.href = authorizeUrl.toString();
+} catch {}
+});
+$('logoutBtn').addEventListener('click', () => {
+authToken = null;
+authUser = null;
+if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.onLogout === 'function') sessionApi.onLogout();
+try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+clearOAuthSessionState();
+updateAuthUI();
+});
 let lobbyStatusTimerId = null;
+const LOBBY_STATUS_POLL_MS = 5000;
 function startLobbyStatusLoop() {
 if (lobbyStatusTimerId !== null) return;
-lobbyStatusTimerId = setInterval(() => {
-if (!document.hidden && joinScreen.classList.contains('active')) loadLobbyStatus();
-}, LOBBY_STATUS_POLL_MS);
+lobbyStatusTimerId = setInterval(loadLobbyStatus, LOBBY_STATUS_POLL_MS);
 }
 function stopLobbyStatusLoop() {
 if (lobbyStatusTimerId !== null) {
@@ -451,84 +487,101 @@ lobbyStatusTimerId = null;
 }
 }
 function refreshJoinLobbyStatusIfActive() {
-if (joinScreen && joinScreen.classList.contains('active') && !document.hidden) {
+const joinEl = (typeof screens !== 'undefined' && screens && screens.join) ? screens.join : joinScreen;
+if (!joinEl || !joinEl.classList.contains('active') || document.hidden) return;
+if (Date.now() - lobbyStatusLastFetchedAt < LOBBY_STATUS_COOLDOWN_MS) return;
 loadLobbyStatus();
 }
+window.addEventListener('pageshow', (e) => {
+if (e && e.persisted) refreshJoinLobbyStatusIfActive();
+});
+window.addEventListener('online', refreshJoinLobbyStatusIfActive);
+window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
+function loadAppCss() {
+if (!assetMap.appCss) return Promise.resolve();
+if (appCssPromise) return appCssPromise;
+appCssPromise = new Promise((resolve) => {
+const existing = document.querySelector(`link[rel="stylesheet"][href="${assetMap.appCss}"]`);
+if (existing) { resolve(); return; }
+const link = document.createElement('link');
+link.rel = 'stylesheet';
+link.href = assetMap.appCss;
+link.onload = () => resolve();
+link.onerror = () => resolve();
+document.head.appendChild(link);
+});
+return appCssPromise;
 }
-const bootContext = {
-assets: ASSET_MAP,
-$,
-mkEl,
-announceStatus,
-resetHudAnnouncements,
-clearBannerFieldError,
-showBannerError,
-getPrefersReducedMotion: () => prefersReducedMotion,
+function loadQrModule() {
+if (!qrModulePromise) {
+qrModulePromise = import(assetMap.qr);
+}
+return qrModulePromise;
+}
+const bootBridge = {
+appConfig,
 getAppConfig: () => appConfig,
 getAuthToken: () => authToken,
 getAuthUser: () => authUser,
-getMyCarModel: () => myCarModel,
-setMyCarModel: (v) => { myCarModel = v; },
-getSoundPreset: () => soundPreset,
-setSoundPreset: (v) => { soundPreset = v; },
-getSessionToken: () => sessionToken,
-saveSessionToken,
-clearSessionToken,
+getInitialPrefs: () => ({ myCarModel, soundPreset, soundOn }),
+srAnnounceState,
+announceStatus,
+resetHudAnnouncements,
+attachDescribedBy,
+detachDescribedBy,
+clearBannerFieldError,
+showBannerError,
 apiFetch,
+readLocalPrefs,
 writeLocalPrefs,
 saveProfilePrefs,
 updateAuthUI,
 loadLobbyStatus,
 startLobbyStatusLoop,
-stopLobbyStatusLoop
+stopLobbyStatusLoop,
+loadQrModule
 };
 function loadSessionModule() {
 if (sessionApi) return Promise.resolve(sessionApi);
-if (sessionPromise) return sessionPromise;
-sessionPromise = Promise.all([
-ensureAppCss(),
-import(ASSET_MAP.session)
-]).then(([, mod]) => {
-sessionApi = mod.initSession(bootContext);
+if (!sessionPromise) {
+sessionPromise = Promise.all([loadAppCss(), import(assetMap.session)]).then(([, mod]) => {
+sessionApi = mod.initSession(bootBridge);
 return sessionApi;
-}).catch((err) => {
-sessionPromise = null;
-throw err;
 });
+}
 return sessionPromise;
 }
-async function handleJoinTrigger() {
+async function triggerJoin() {
+if (joinBtn) joinBtn.disabled = true;
 try {
-const s = await loadSessionModule();
-s.ensureAudio();
-s.connectAndJoin();
+const api = await loadSessionModule();
+if (joinBtn) joinBtn.disabled = false;
+api.joinFromBootstrap();
 } catch {
+if (joinBtn) joinBtn.disabled = false;
 showBannerError(joinError, 'Nepodařilo se načíst herní modul. Zkus to prosím znovu.');
 }
 }
-joinBtn.addEventListener('click', handleJoinTrigger);
+joinBtn.addEventListener('click', () => { triggerJoin(); });
 playerNameInput.addEventListener('input', writeLocalPrefs);
 playerNameInput.addEventListener('change', writeLocalPrefs);
 playerNameInput.addEventListener('keydown', (e) => {
-if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) handleJoinTrigger();
+if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { triggerJoin(); }
 });
-window.addEventListener('pageshow', refreshJoinLobbyStatusIfActive);
-window.addEventListener('online', refreshJoinLobbyStatusIfActive);
-window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
 document.addEventListener('visibilitychange', () => {
-if (sessionApi && typeof sessionApi.onVisibilityChange === 'function') {
-sessionApi.onVisibilityChange();
-} else {
-if (document.hidden) stopLobbyStatusLoop();
-else if (joinScreen.classList.contains('active')) {
-loadLobbyStatus();
+if (!document.hidden) refreshJoinLobbyStatusIfActive();
+if (sessionApi) return;
+if (joinScreen && joinScreen.classList.contains('active') && !document.hidden) {
 startLobbyStatusLoop();
-}
+} else {
+stopLobbyStatusLoop();
 }
 });
 initConfigAndAuth();
 loadLobbyStatus();
-if (!document.hidden && joinScreen.classList.contains('active')) startLobbyStatusLoop();
-if (sessionToken) {
-loadSessionModule().then((s) => s.openSocket(true)).catch(() => {});
+if (joinScreen && joinScreen.classList.contains('active') && !document.hidden) {
+startLobbyStatusLoop();
+}
+if (loadSessionToken()) {
+loadSessionModule().then((api) => api.autoReconnect()).catch(() => {});
 }

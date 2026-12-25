@@ -1,1653 +1,2205 @@
-// Lazy-loaded Session, Lobby, WebSocket, Cloud Tracks, Audio, Haptics & Finish module
-const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10;
-const MAX_RECONNECT_ATTEMPTS = 16;
-
 export function initSession(boot) {
-  const $ = boot.$;
-  const mkEl = boot.mkEl;
-  const announceStatus = boot.announceStatus;
-  const resetHudAnnouncements = boot.resetHudAnnouncements;
-  const clearBannerFieldError = boot.clearBannerFieldError;
-  const showBannerError = boot.showBannerError;
-  const saveSessionToken = boot.saveSessionToken;
-  const clearSessionToken = boot.clearSessionToken;
-  const apiFetch = boot.apiFetch;
-  const writeLocalPrefs = boot.writeLocalPrefs;
-  const saveProfilePrefs = boot.saveProfilePrefs;
-  const updateAuthUI = boot.updateAuthUI;
-  const loadLobbyStatus = boot.loadLobbyStatus;
-  const startLobbyStatusLoop = boot.startLobbyStatusLoop;
-  const stopLobbyStatusLoop = boot.stopLobbyStatusLoop;
-  let WORLD_W = 1600, WORLD_H = 900;
-  const mkColorDot = (cls, color) => {
-    const dot = mkEl('span', cls);
-    dot.setAttribute('aria-hidden', 'true');
-    if (color) dot.style.backgroundColor = color;
-    return dot;
-  };
+  const {
+    appConfig,
+    srAnnounceState,
+    announceStatus,
+    resetHudAnnouncements,
+    attachDescribedBy,
+    detachDescribedBy,
+    clearBannerFieldError,
+    showBannerError,
+    apiFetch,
+    readLocalPrefs,
+    writeLocalPrefs,
+    saveProfilePrefs,
+    updateAuthUI,
+    loadLobbyStatus,
+    startLobbyStatusLoop,
+    stopLobbyStatusLoop,
+    loadQrModule
+  } = boot;
 
-  let trackBaker = null, trackBakerPromise = null;
-  let drawEditor = null, drawEditorPromise = null;
-  let raceRenderer = null, raceRendererPromise = null;
-  let qrPromise = null;
+      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
+      let WORLD_W = 1600, WORLD_H = 900;
+      const $ = (id) => document.getElementById(id);
+      const mkEl = (tag, cls, txt) => {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (txt !== undefined) e.textContent = txt;
+        return e;
+      };
+      const mkColorDot = (cls, color) => {
+        const dot = mkEl('span', cls);
+        dot.setAttribute('aria-hidden', 'true');
+        if (color) dot.style.backgroundColor = color;
+        return dot;
+      };
 
-  const CAR_MODELS = [
-    { id: 'f1', name: 'Formula 1', color: '#e11d2e' },
-    { id: 'apollo', name: 'Apollo IE', color: '#a855f7' },
-    { id: 'bugatti', name: 'Bugatti Chiron', color: '#2563eb' },
-    { id: 'koenigsegg', name: 'Koenigsegg Jesko', color: '#f97316' },
-    { id: 'mercedes', name: 'Mercedes-AMG GT', color: '#06b6d4' },
-    { id: 'bmw', name: 'BMW M4 GT3', color: '#3b82f6' },
-    { id: 'ferrari', name: 'Ferrari SF90', color: '#dc2626' },
-    { id: 'porsche', name: 'Porsche 911 GT3', color: '#22c55e' }
-  ];
-  const CAR_MODEL_BY_ID = Object.fromEntries(CAR_MODELS.map(m => [m.id, m]));
-  const IMG_ASSETS = { cars: {}, textures: {}, props: {} };
-  const ASSET_LOAD_STATE = new Map();
-  const SHARED_TRACK_ASSETS = { textures: ['asphalt', 'gravel'], props: [] };
-  const BIOME_ASSET_MANIFEST = {
-    europe: { textures: ['grass'], props: ['tree1', 'tree2'] },
-    desert: { textures: ['sand'], props: ['palm'] },
-    monaco: { textures: ['plaza', 'water'], props: ['yacht', 'palm', 'building'] }
-  };
-  function getActiveBiome() {
-    const inRace = screens.race && screens.race.classList.contains('active');
-    return (inRace ? (raceMeta.biome || lobbyState.biome) : lobbyState.biome) || 'europe';
-  }
-  function isAssetUsedByBiome(bucket, key, biome) {
-    if (bucket !== 'textures' && bucket !== 'props') return false;
-    if (SHARED_TRACK_ASSETS[bucket].includes(key)) return true;
-    const manifest = BIOME_ASSET_MANIFEST[biome] || BIOME_ASSET_MANIFEST.europe;
-    return manifest[bucket].includes(key);
-  }
-  let rebakeAssetsTimer = null;
-  const pendingRebakeAssets = [];
-  function scheduleTrackRebake(bucket, key) {
-    if (!trackData) return;
-    if (bucket && key) {
-      if (!isAssetUsedByBiome(bucket, key, getActiveBiome())) return;
-      pendingRebakeAssets.push([bucket, key]);
-    }
-    if (rebakeAssetsTimer) return;
-    rebakeAssetsTimer = setTimeout(() => {
-      rebakeAssetsTimer = null;
-      const queued = pendingRebakeAssets.splice(0);
-      if (!trackData) return;
-      const b = getActiveBiome();
-      if (queued.length > 0 && !queued.some(([bk, k]) => isAssetUsedByBiome(bk, k, b))) return;
-      if (trackBaker) {
-        trackBaker.invalidateBakedWorld();
+      const CAR_MODELS = [
+        { id: 'f1', name: 'Formula 1', color: '#e11d2e' },
+        { id: 'apollo', name: 'Apollo IE', color: '#a855f7' },
+        { id: 'bugatti', name: 'Bugatti Chiron', color: '#2563eb' },
+        { id: 'koenigsegg', name: 'Koenigsegg Jesko', color: '#f97316' },
+        { id: 'mercedes', name: 'Mercedes-AMG GT', color: '#06b6d4' },
+        { id: 'bmw', name: 'BMW M4 GT3', color: '#3b82f6' },
+        { id: 'ferrari', name: 'Ferrari SF90', color: '#dc2626' },
+        { id: 'porsche', name: 'Porsche 911 GT3', color: '#22c55e' }
+      ];
+      const CAR_MODEL_BY_ID = Object.fromEntries(CAR_MODELS.map(m => [m.id, m]));
+      const IMG_ASSETS = { cars: {}, textures: {}, props: {} };
+      const ASSET_LOAD_STATE = new Map();
+      const SHARED_TRACK_ASSETS = { textures: ['asphalt', 'gravel'], props: [] };
+      const BIOME_ASSET_MANIFEST = {
+        europe: { textures: ['grass'], props: ['tree1', 'tree2'] },
+        desert: { textures: ['sand'], props: ['palm'] },
+        monaco: { textures: ['plaza', 'water'], props: ['yacht', 'palm', 'building'] }
+      };
+      function getActiveBiome() {
         const inRace = screens.race && screens.race.classList.contains('active');
-        const w = (inRace ? (raceMeta.weather || lobbyState.weather) : lobbyState.weather) || 'sunny';
-        trackBaker.bakeRealistic3DTrack(trackData, w, b);
-        if (!inRace) trackBaker.drawTrackPreview(lobbyTrackCanvas, trackData);
+        return (inRace ? (raceMeta.biome || lobbyState.biome) : lobbyState.biome) || 'europe';
       }
-    }, 50);
-  }
-  function preloadImageAsset(bucket, key, url, triggersRebake) {
-    if (ASSET_LOAD_STATE.has(url)) return;
-    ASSET_LOAD_STATE.set(url, 'loading');
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      ASSET_LOAD_STATE.set(url, 'loaded');
-      IMG_ASSETS[bucket][key] = img;
-      if (bucket === 'cars' && raceRenderer) raceRenderer.clearCarSpriteCache();
-      if (triggersRebake) scheduleTrackRebake(bucket, key);
-    };
-    img.onerror = () => {
-      ASSET_LOAD_STATE.delete(url);
-    };
-    img.src = url;
-  }
-  function ensureCarSpritesLoaded() {
-    for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
-  }
-  function ensureBiomeAssetsLoaded(biome) {
-    const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
-    const manifest = BIOME_ASSET_MANIFEST[b];
-    for (const t of SHARED_TRACK_ASSETS.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
-    for (const p of SHARED_TRACK_ASSETS.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
-    for (const t of manifest.textures) preloadImageAsset('textures', t, `/assets/textures/${t}.webp`, true);
-    for (const p of manifest.props) preloadImageAsset('props', p, `/assets/props/${p}.webp`, true);
-  }
-  const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
-  const MODE_RULE_CAPTIONS = {
-    time: 'Časovka: 3 kola na nejlepší celkový čas.',
-    elimination: 'Vyřazování: po každém kole vypadávají poslední auta, dokud nezůstane vítěz.',
-    explosion: 'Výbuch: při srážce dvou aut vybouchne to, které bylo v aktuálním kole déle mimo trať.'
-  };
-  const SOLO_MODE_RULE_CAPTION = 'Časovka: 3 kola na nejlepší celkový čas (Vyřazování a Výbuch odemkneš přidáním botů).';
-  const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
-  const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
-  const BIOME_NAMES = { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' };
-  const MAP_NAMES = { standard: 'Standardní', large: 'Velká' };
-  
-  const screens = { join: $('joinScreen'), lobby: $('lobbyScreen'), draw: $('drawScreen'), race: $('raceScreen'), finish: $('finishScreen') };
-  const qrModal = $('qrModal');
-  const qrBtn = $('qrBtn');
-  const closeQrBtn = $('closeQrBtn');
-  let restoreQrFocus = false;
-  function closeQrModal(shouldRestoreFocus = true) {
-    if (!qrModal) return;
-    restoreQrFocus = shouldRestoreFocus;
-    qrModal.classList.remove('open');
-    if (typeof qrModal.close === 'function' && qrModal.open) {
-      qrModal.close();
-    } else if (shouldRestoreFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
-      qrBtn.focus();
-      restoreQrFocus = false;
-    }
-  }
-  function isElementFocusable(el) {
-    if (!el || !el.isConnected || el.disabled) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    return el.getClientRects().length > 0;
-  }
-  const SCREEN_FOCUS_TARGETS = {
-    join: () => $('playerNameInput'),
-    lobby: () => screens.lobby.querySelector('h1'),
-    draw: () => screens.draw.querySelector('.preset-track-btn'),
-    race: () => screens.race,
-    finish: () => $('finishTitle')
-  };
-  function showScreen(name, focusTarget) {
-    if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
-      closeQrModal(false);
-    }
-    if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
-    if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
-    if (name === 'join' || name === 'lobby' || name === 'finish') {
-      serverState = null;
-    }
-    for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
-    if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
-    if (name !== 'race') {
-      if (raceRenderer) raceRenderer.clearDrivingInputs();
-      if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
-      if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
-      if (typeof Haptics !== 'undefined') Haptics.stop();
-      if (raceRenderer) raceRenderer.resetLeaderboard();
-      if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
-      if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
-      if (hudWrongWay) hudWrongWay.style.display = 'none';
-    } else if (typeof stopSoundPresetPreview === 'function') {
-      stopSoundPresetPreview();
-    }
-    if (name !== 'draw') {
-      if (drawEditor) drawEditor.onLeaveDrawScreen();
-    }
-    if (name !== 'finish') {
-      if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
-    }
-    if (name === 'join') {
-      if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
-    } else if (name === 'lobby') {
-      screens.lobby.scrollTop = 0;
-      ensureCarSpritesLoaded();
-      renderCarModelGrid();
-      if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
-      requestTrackPreview(trackData);
-    } else if (name === 'draw') {
-      if (drawEditor) drawEditor.onEnterDrawScreen();
-    } else if (name === 'race') {
-      ensureCarSpritesLoaded();
-      ensureBiomeAssetsLoaded(raceMeta.biome || lobbyState.biome || 'europe');
-      if (raceRenderer) { raceRenderer.resizeRaceCanvas(); } else { loadRaceRendererModule().then((rr) => { rr.resizeRaceCanvas(); rr.updateGasVisual(); syncClientLoops(); }).catch(() => {}); }
-      if (raceRenderer) raceRenderer.updateGasVisual();
-    } else if (name === 'finish') {
-      screens.finish.scrollTop = 0;
-    }
-    syncClientLoops();
-    const activeScreen = screens[name];
-    if (!activeScreen) return;
-    const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
-    const defaultTarget = SCREEN_FOCUS_TARGETS[name] ? SCREEN_FOCUS_TARGETS[name]() : null;
-    const target = explicitTarget || (isElementFocusable(defaultTarget) ? defaultTarget : null);
-    if (target) target.focus({ preventScroll: true });
-  }
+      function getBiomeAssetUrls(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        const manifest = BIOME_ASSET_MANIFEST[b];
+        const list = [];
+        for (const t of SHARED_TRACK_ASSETS.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of SHARED_TRACK_ASSETS.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        for (const t of manifest.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of manifest.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        return list;
+      }
+      function isAssetUsedByBiome(bucket, key, biome) {
+        if (bucket !== 'textures' && bucket !== 'props') return false;
+        if (SHARED_TRACK_ASSETS[bucket].includes(key)) return true;
+        const manifest = BIOME_ASSET_MANIFEST[biome] || BIOME_ASSET_MANIFEST.europe;
+        return manifest[bucket].includes(key);
+      }
+      let raceAssetBatchBiome = null;
+      let biomeBatchHasLoadedAsset = false;
+      let biomeBatchRegistering = false;
+      function scheduleTrackRebake(bucket, key, didLoad = true) {
+        if (!trackData) return;
+        const inRace = Boolean(screens.race && screens.race.classList.contains('active'));
+        const b = inRace ? getActiveBiome() : (raceAssetBatchBiome || getActiveBiome());
+        if (bucket && key) {
+          if (!isAssetUsedByBiome(bucket, key, b)) return;
+          if (didLoad !== false) biomeBatchHasLoadedAsset = true;
+        }
+        if (biomeBatchRegistering) return;
+        if (!inRace && raceAssetBatchBiome !== b) return;
+        const batchAssets = getBiomeAssetUrls(b);
+        for (let i = 0; i < batchAssets.length; i++) {
+          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return;
+        }
+        if (!biomeBatchHasLoadedAsset) return;
+        biomeBatchHasLoadedAsset = false;
+        bakedWorldKey = null;
+        const w = (raceMeta.weather || lobbyState.weather) || 'sunny';
+        bakeRealistic3DTrack(trackData, w, b);
+      }
+      function preloadImageAsset(bucket, key, url, triggersRebake) {
+        if (ASSET_LOAD_STATE.has(url)) return;
+        ASSET_LOAD_STATE.set(url, 'loading');
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => {
+          ASSET_LOAD_STATE.set(url, 'loaded');
+          IMG_ASSETS[bucket][key] = img;
+          if (bucket === 'cars' && typeof carSpriteCache !== 'undefined') carSpriteCache.clear();
+          if (triggersRebake) scheduleTrackRebake(bucket, key, true);
+        };
+        img.onerror = () => {
+          ASSET_LOAD_STATE.delete(url);
+          if (triggersRebake) scheduleTrackRebake(bucket, key, false);
+        };
+        img.src = url;
+      }
+      function ensureCarSpritesLoaded() {
+        for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
+      }
+      function ensureBiomeAssetsLoaded(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        if (raceAssetBatchBiome !== b) {
+          raceAssetBatchBiome = b;
+          biomeBatchHasLoadedAsset = false;
+        }
+        const batchAssets = getBiomeAssetUrls(b);
+        biomeBatchRegistering = true;
+        try {
+          for (let i = 0; i < batchAssets.length; i++) {
+            const a = batchAssets[i];
+            preloadImageAsset(a.bucket, a.key, a.url, true);
+          }
+        } finally {
+          biomeBatchRegistering = false;
+        }
+        if (biomeBatchHasLoadedAsset) scheduleTrackRebake();
+      }
+      const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
+      const MODE_RULE_CAPTIONS = {
+        time: 'Časovka: 3 kola na nejlepší celkový čas.',
+        elimination: 'Vyřazování: po každém kole vypadávají poslední auta, dokud nezůstane vítěz.',
+        explosion: 'Výbuch: při srážce dvou aut vybouchne to, které bylo v aktuálním kole déle mimo trať.'
+      };
+      const SOLO_MODE_RULE_CAPTION = 'Časovka: 3 kola na nejlepší celkový čas (Vyřazování a Výbuch odemkneš přidáním botů).';
+      const SPEED_NAMES = { slow: 'Pomalé', normal: 'Normální', fast: 'Rychlé' };
+      const WEATHER_NAMES = { sunny: 'Slunečno', rain: 'Déšť', foggy: 'Mlha' };
+      const BIOME_NAMES = { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' };
+      const MAP_NAMES = { standard: 'Standardní', large: 'Velká' };
+      const BOT_DIFF_NAMES = { easy: 'Lehká', medium: 'Střední', hard: 'Těžká', mixed: 'Smíšená' };
+      const GUEST_LOBBY_DEFAULT_NOTICE = 'Čeká se na hostitele, až nastaví trať a odstartuje závod…';
+      const GUEST_LOBBY_EDITING_NOTICE = 'Hostitel právě kreslí trať…';
 
-  let ws = null, myId = null, isHost = false, myColor = '#e11d2e';
-  let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
-  let hudExitConfirm = null;
-  let trackData = null, trackDataMapSize = null, showFpsDebug = false;
-  let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, phase: 'lobby' };
-  let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
-  const knownCars = new Map();
-  let lastStateQual = null;
-  let serverState = null, renderCars = new Map(), goBannerUntil = 0;
-  const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
-  let camTrauma = 0, camShakePhase = 0;
-  const LAP_TOAST_DURATION_MS = 1800;
-  const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
-  let lapToastTimer = null;
-  const snapRing = Array.from({ length: SNAP_BUFFER_MAX }, () => ({ t: 0, cars: new Map() }));
-  let snapHead = 0, snapCount = 0;
-  const snapAt = (i) => snapRing[(snapHead + i) % SNAP_BUFFER_MAX];
-  let stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0;
+      const screens = { join: $('joinScreen'), lobby: $('lobbyScreen'), draw: $('drawScreen'), race: $('raceScreen'), finish: $('finishScreen') };
+      const qrModal = $('qrModal');
+      const qrBtn = $('qrBtn');
+      const closeQrBtn = $('closeQrBtn');
+      let restoreQrFocus = false;
+      function closeQrModal(shouldRestoreFocus = true) {
+        if (!qrModal) return;
+        restoreQrFocus = shouldRestoreFocus;
+        qrModal.classList.remove('open');
+        if (typeof qrModal.close === 'function' && qrModal.open) {
+          qrModal.close();
+        } else if (shouldRestoreFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
+          qrBtn.focus();
+          restoreQrFocus = false;
+        }
+      }
+      function isElementFocusable(el) {
+        if (!el || !el.isConnected || el.disabled) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return el.getClientRects().length > 0;
+      }
+      const SCREEN_FOCUS_TARGETS = {
+        join: () => $('playerNameInput'),
+        lobby: () => screens.lobby.querySelector('h1'),
+        draw: () => screens.draw.querySelector('.preset-track-btn'),
+        race: () => screens.race,
+        finish: () => $('finishTitle')
+      };
+      function showScreen(name, focusTarget) {
+        if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
+          closeQrModal(false);
+        }
+        if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
+        if (typeof resetLobbyExitConfirm === 'function') resetLobbyExitConfirm();
+        if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
+        if (name === 'join' || name === 'lobby' || name === 'finish') {
+          serverState = null;
+          raceAssetBatchBiome = null;
+          biomeBatchHasLoadedAsset = false;
+        }
+        for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
+        if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
+        if (name !== 'race') {
+          if (typeof resetSpectatorState === 'function') resetSpectatorState();
+          if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
+          if (typeof resetHudAnnouncements === 'function') resetHudAnnouncements();
+          if (typeof resetRaceFeelState === 'function') resetRaceFeelState();
+          if (typeof Haptics !== 'undefined') Haptics.stop();
+          if (typeof resetLeaderboard === 'function') resetLeaderboard();
+          if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
+          if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
+          if (hudWrongWay) hudWrongWay.style.display = 'none';
+        } else {
+          if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
+          if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
+        }
+        if (name !== 'draw') {
+          drawCanvasFocused = false;
+          if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
+          if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+          if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
+          if (typeof clearSinglePanState === 'function') clearSinglePanState();
+        }
+        if (name !== 'finish') {
+          if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
+        }
+        if (name === 'join') {
+          if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+        } else if (name === 'lobby') {
+          screens.lobby.scrollTop = 0;
+          const lobbyScrollBody = $('lobbyScrollBody');
+          if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
+          renderCarModelGrid();
+          if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+        } else if (name === 'draw') {
+          if (typeof clampDrawCursor === 'function') clampDrawCursor();
+          if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
+          if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
+          if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+        } else if (name === 'race') {
+          ensureCarSpritesLoaded();
+          const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+          ensureBiomeAssetsLoaded(activeBiome);
+          if (trackData && typeof ensureTrackBaked === 'function') ensureTrackBaked(trackData, activeWeather, activeBiome, false);
+          resizeRaceCanvas();
+          if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
+          if (typeof renderMinimap === 'function') renderMinimap();
+          if (typeof updateGasVisual === 'function') updateGasVisual();
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
+        } else if (name === 'finish') {
+          screens.finish.scrollTop = 0;
+        }
+        syncClientLoops();
+        const activeScreen = screens[name];
+        if (!activeScreen) return;
+        const explicitTarget = (focusTarget && activeScreen.contains(focusTarget) && isElementFocusable(focusTarget)) ? focusTarget : null;
+        const defaultTarget = SCREEN_FOCUS_TARGETS[name] ? SCREEN_FOCUS_TARGETS[name]() : null;
+        const target = explicitTarget || (isElementFocusable(defaultTarget) ? defaultTarget : null);
+        if (target) target.focus({ preventScroll: true });
+      }
 
-  const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
-  const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
-  const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
-  const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
-  const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
-  let controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
-  let cachedWheelSize = 140;
-  const joinError = $('joinError'), lobbyError = $('lobbyError'), lobbyInfo = $('lobbyInfo'), drawError = $('drawError');
-  const playerNameInput = $('playerNameInput'), joinBtn = $('joinBtn');
-  const playerCountLabel = $('playerCountLabel'), playersList = $('playersList');
-  const trackStatusLabel = $('trackStatusLabel'), lobbyTrackCanvas = $('lobbyTrackCanvas');
-  const hostLobbyControls = $('hostLobbyControls'), guestLobbyNotice = $('guestLobbyNotice');
-  const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn');
-  const countdownBanner = $('countdownBanner'), steeringWheel = $('steeringWheel'), wheelModeCue = $('wheelModeCue'), gasPedal = $('gasPedal');
-  const hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
-  const startLightsEl = $('startLights'), resultsList = $('resultsList');
-  const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
-  const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
-  let raceMenuOpen = false;
-  const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
-  const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
+      const SESSION_TOKEN_KEY = 'f1_session_token';
+      const DRAW_DRAFT_KEY = 'f1_draw_draft';
+      const MAX_TRACK_RAW_POINTS = 5000;
+      const MAX_RECONNECT_ATTEMPTS = 16;
+      function saveSessionToken(tok) {
+        sessionToken = tok || null;
+        try {
+          if (sessionToken) sessionStorage.setItem(SESSION_TOKEN_KEY, sessionToken);
+          else sessionStorage.removeItem(SESSION_TOKEN_KEY);
+        } catch {}
+      }
+      function loadSessionToken() {
+        try {
+          const v = sessionStorage.getItem(SESSION_TOKEN_KEY);
+          return typeof v === 'string' && v.length > 0 ? v : null;
+        } catch { return null; }
+      }
+      function clearSessionToken() {
+        sessionToken = null;
+        try { sessionStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
+      }
+      function saveDrawDraft() {
+        try {
+          if (!Array.isArray(rawDrawPoints) || rawDrawPoints.length === 0) {
+            sessionStorage.removeItem(DRAW_DRAFT_KEY);
+            return;
+          }
+          const capped = rawDrawPoints.slice(0, MAX_TRACK_RAW_POINTS).map(p => ({
+            x: Math.round(p.x * 10) / 10,
+            y: Math.round(p.y * 10) / 10
+          }));
+          sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
+            mapSize: lobbyState.mapSize || 'standard',
+            points: capped
+          }));
+        } catch {}
+      }
+      function loadDrawDraft() {
+        try {
+          const raw = sessionStorage.getItem(DRAW_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          const expectedMap = lobbyState.mapSize || 'standard';
+          if (!parsed || parsed.mapSize !== expectedMap || !Array.isArray(parsed.points)) return null;
+          const pts = [];
+          const limit = Math.min(parsed.points.length, MAX_TRACK_RAW_POINTS);
+          for (let i = 0; i < limit; i++) {
+            const p = parsed.points[i];
+            if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push({ x: p.x, y: p.y });
+          }
+          return pts.length > 0 ? pts : null;
+        } catch { return null; }
+      }
+      function clearDrawDraft() {
+        try { sessionStorage.removeItem(DRAW_DRAFT_KEY); } catch {}
+      }
+      function restoreDrawDraftIfNeeded() {
+        if (rawDrawPoints.length === 0) {
+          const draft = loadDrawDraft();
+          if (draft) {
+            rawDrawPoints = draft;
+          } else if (
+            !drawBackdropSuppressed &&
+            lobbyState.hasTrack &&
+            trackData &&
+            Array.isArray(trackData.center) &&
+            trackData.center.length > 0 &&
+            trackDataMapSize === (lobbyState.mapSize || 'standard')
+          ) {
+            const hydrated = [];
+            const limit = Math.min(trackData.center.length, MAX_TRACK_RAW_POINTS);
+            for (let i = 0; i < limit; i++) {
+              const p = trackData.center[i];
+              if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+                hydrated.push({ x: p.x, y: p.y });
+              }
+            }
+            if (hydrated.length > 0) rawDrawPoints = hydrated;
+          }
+        }
+      }
 
-  function normalizeAngle(a) {
-    if (!Number.isFinite(a)) return 0;
-    a %= TAU;
-    if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU;
-    return a === 0 ? 0 : a;
-  }
-  function lerpAngle(from, to, t) { return normalizeAngle(from + normalizeAngle(to - from) * t); }
-  function formatRaceTime(sec) {
-    const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
-    return mins + ':' + (rem < 10 ? '0' + rem : rem);
-  }
+      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+      let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
+      let hudExitConfirm = null;
+      let lobbyExitConfirm = null;
+      let trackData = null, trackDataMapSize = null, showFpsDebug = false;
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
+      let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
+      const knownCars = new Map();
+      let lastStateQual = null;
+      let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
+      let bakedTrackCurv = null, bakedKerbIndices = null;
+      let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
+      let drawPointerId = null, pendingDraw = null;
+      const drawActivePointers = new Map();
+      let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
+      let drawInteractionMode = 'draw';
+      let isSinglePanningDraw = false, drawPanPointerId = null, drawPanStart = null;
+      let drawZoom = 1, drawPanX = 0, drawPanY = 0;
+      const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3, DRAW_ZOOM_STEP = 0.5;
+      const DRAW_SNAP_RADIUS = 68;
+      const DRAW_UNDO_MAX = 25;
+      const DRAW_TRACK_N = 360, DRAW_MIN_TRACK_LENGTH = 700, DRAW_MIN_SELF_DIST = 96, DRAW_MIN_SELF_DIST_SQ = DRAW_MIN_SELF_DIST * DRAW_MIN_SELF_DIST, DRAW_MAX_RAW_POINTS = 5000;
+      let drawUndoStack = [];
+      let clearTrackConfirm = null;
+      let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
+      let drawPulseRaf = 0;
+      let drawCanvasRect = null;
+      let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
+      let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
+      let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
+      const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
+      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
+      let camTrauma = 0, camShakePhase = 0;
+      const camShakeOut = { x: 0, y: 0 };
+      const camCenterOut = { x: 0, y: 0 };
+      const WORLD_BLIT_MARGIN = 2;
+      const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
+      let offTrackVignetteCache = null, offTrackVignetteAlpha = 0;
+      const LAP_TOAST_DURATION_MS = 1800;
+      const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
+      let lapToastTimer = null;
+      const arrowPosOut = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+      let wasMyCarOff = false, wasMyCarSlip = false, wasMyCarKerb = false;
+      const WRONG_WAY_CUE_INTERVAL_MS = 1500;
+      let wasMyCarWrongWay = false, lastWrongWayCueAt = 0;
+      const DEFAULT_QUAL_PAUSE_MS = 6000;
+      let qualCountdownInterval = null, qualCountdownEndAt = 0;
 
-  function createInlineConfirm(config) {
-    const button = config && config.button;
-    if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
-    let armed = false;
-  
-    function applyDefaultState() {
-      button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
-      if (config.armedClass) button.classList.remove(config.armedClass);
-      const defaultAria = typeof config.getDefaultAriaLabel === 'function' ? config.getDefaultAriaLabel() : null;
-      if (defaultAria) button.setAttribute('aria-label', defaultAria);
-      else button.removeAttribute('aria-label');
-    }
-  
-    function reset(announce = false) {
-      const wasArmed = armed;
-      armed = false;
-      applyDefaultState();
-      if (wasArmed && announce) {
-        const msg = typeof config.getCancelAnnouncement === 'function' ? config.getCancelAnnouncement() : '';
-        if (msg) announceStatus(msg, 'polite', { repeat: true });
-      }
-    }
-  
-    function arm() {
-      armed = true;
-      button.textContent = typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?');
-      if (config.armedClass) button.classList.add(config.armedClass);
-      const armedAria = typeof config.getArmedAriaLabel === 'function' ? config.getArmedAriaLabel() : null;
-      if (armedAria) button.setAttribute('aria-label', armedAria);
-      const msg = typeof config.getArmAnnouncement === 'function' ? config.getArmAnnouncement() : '';
-      if (msg) announceStatus(msg, 'polite', { repeat: true });
-    }
-  
-    button.addEventListener('click', () => {
-      if (!armed) {
-        if (typeof config.canArm === 'function' && !config.canArm()) return;
-        arm();
-        return;
-      }
-      reset(false);
-      if (typeof config.onConfirm === 'function') config.onConfirm();
-    });
-  
-    button.addEventListener('blur', () => {
-      if (armed) reset(true);
-    });
-  
-    window.addEventListener('keydown', (e) => {
-      if (armed && e.key === 'Escape') {
-        e.preventDefault();
-        reset(true);
-      }
-    });
-  
-    document.addEventListener('pointerdown', (e) => {
-      if (armed && e.target && !button.contains(e.target)) {
-        reset(true);
-      }
-    }, true);
-  
-    return {
-      isArmed: () => armed,
-      reset,
-      cancel: () => reset(true)
-    };
-  }
-  
-  function syncFinishStatusAnnouncement() {
-    const finishActive = Boolean(screens && screens.finish && screens.finish.classList && screens.finish.classList.contains('active'));
-    if (finishActive) {
-      const qualNoteEl = $('qualNote');
-      if (qualNoteEl && qualNoteEl.style.display !== 'none') {
-        return announceStatus(qualNoteEl.textContent, 'polite', { key: 'finishStatus' });
-      }
-      if (!isHost && finishGuestWait && finishGuestWait.style.display !== 'none') {
-        return announceStatus(finishGuestWait.textContent, 'polite', { key: 'finishStatus' });
-      }
-    }
-    return announceStatus('', 'polite', { key: 'finishStatus' });
-  }
-  
-  function syncLobbyNoticeAnnouncements(lobbyActive = Boolean(screens.lobby && screens.lobby.classList.contains('active'))) {
-    const guestEl = guestLobbyNotice || $('guestLobbyNotice');
-    const soloEl = $('soloNote');
-    const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
-    const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
-    announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
-    announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
-  }
-  
+      // Zero-GC snapshot ring buffer (SNAP_BUFFER_MAX = 10)
+      const snapRing = Array.from({ length: SNAP_BUFFER_MAX }, () => ({ t: 0, cars: new Map() }));
+      let snapHead = 0, snapCount = 0;
+      const snapAt = (i) => snapRing[(snapHead + i) % SNAP_BUFFER_MAX];
 
-  function showLobbyInfo(msg) {
-    lobbyInfo.textContent = msg || '';
-    lobbyInfo.style.display = msg ? 'block' : 'none';
-    if (msg) {
-      announceStatus(msg, 'polite', { repeat: true });
-      setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
-    }
-  }
-  const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
-  const HAPTICS_LEGACY_STORAGE_KEY = 'f1DrivingHapticsV11';
-  const KERB_CURV_THRESH = 0.11;
-  const KERB_INNER_SQ = (ROAD_HALF - 14) * (ROAD_HALF - 14);
-  const KERB_OUTER_SQ = (ROAD_HALF + 10) * (ROAD_HALF + 10);
-  const KERB_MIN_SPEED_KMH = 25;
-  
-  function isKerbAtPoint(bestIdx, bestDSq, curv) {
-    if (!curv || bestIdx < 0 || bestIdx >= curv.length) return false;
-    if (Math.abs(curv[bestIdx]) < KERB_CURV_THRESH) return false;
-    return bestDSq >= KERB_INNER_SQ && bestDSq <= KERB_OUTER_SQ;
-  }
-  
-  function detectKerbContact(x, y, speedKmh, isOff, center, curv) {
-    if (isOff || (Number(speedKmh) || 0) < KERB_MIN_SPEED_KMH || !center || !curv || center.length === 0 || curv.length !== center.length) return false;
-    let bestDSq = Infinity, bestIdx = -1;
-    for (let i = 0; i < center.length; i++) {
-      const dx = center[i].x - x, dy = center[i].y - y;
-      const dSq = dx * dx + dy * dy;
-      if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
-    }
-    return isKerbAtPoint(bestIdx, bestDSq, curv);
-  }
-  
-  const tactileRimState = { rimKey: null, rimRgb: '', borderHex: '', alpha: 0, peakAlpha: 0, startedAt: 0, durationMs: 0 };
-  const tactileRimCache = new Map();
-  let tactileWheelTimer = null, tactileStartTimer = null, tactileGoTimer = null, tactileFinishTimer = null;
-  
-  function clearTactileVisuals() {
-    tactileRimState.rimKey = null;
-    tactileRimState.alpha = 0;
-    tactileRimState.durationMs = 0;
-    if (tactileWheelTimer !== null) { clearTimeout(tactileWheelTimer); tactileWheelTimer = null; }
-    if (tactileStartTimer !== null) { clearTimeout(tactileStartTimer); tactileStartTimer = null; }
-    if (tactileGoTimer !== null) { clearTimeout(tactileGoTimer); tactileGoTimer = null; }
-    if (tactileFinishTimer !== null) { clearTimeout(tactileFinishTimer); tactileFinishTimer = null; }
-    if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
-      steeringWheel.classList.remove('tactile-kerb', 'tactile-slipstream', 'tactile-lap', 'tactile-lap-record');
-    }
-    if (typeof startLightsEl !== 'undefined' && startLightsEl && startLightsEl.classList) startLightsEl.classList.remove('tactile-pulse');
-    if (typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) countdownBanner.classList.remove('tactile-go');
-    if (typeof screens !== 'undefined' && screens && screens.finish && screens.finish.classList) screens.finish.classList.remove('tactile-finish');
-  }
-  
-  function emitTactileVisual(eventKind, spec, nowMs, reducedMotion) {
-    const durationMs = reducedMotion ? Math.max(spec.durationMs, 360) : spec.durationMs;
-    tactileRimState.rimKey = spec.rimKey;
-    tactileRimState.rimRgb = spec.rimRgb;
-    tactileRimState.borderHex = spec.borderHex;
-    tactileRimState.peakAlpha = reducedMotion ? 0.78 : spec.peakAlpha;
-    tactileRimState.alpha = tactileRimState.peakAlpha;
-    tactileRimState.startedAt = nowMs;
-    tactileRimState.durationMs = durationMs;
-  
-    if (spec.wheelClass && typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
-      steeringWheel.classList.remove('tactile-kerb', 'tactile-slipstream', 'tactile-lap', 'tactile-lap-record');
-      steeringWheel.classList.add(spec.wheelClass);
-      if (tactileWheelTimer !== null) clearTimeout(tactileWheelTimer);
-      tactileWheelTimer = setTimeout(() => {
-        tactileWheelTimer = null;
+      // Zero-GC swap-pop particle pool (PARTICLE_MAX = 400) & batched draw buckets
+      const PARTICLE_ALPHA_BUCKETS = 8;
+      const PARTICLE_ALPHA_VALUES = Float32Array.from({ length: PARTICLE_ALPHA_BUCKETS }, (_, i) => (i + 0.5) / PARTICLE_ALPHA_BUCKETS);
+      const particleColorIds = new Map();
+      const particleColorStyles = [];
+      let particleBucketHead = new Int16Array(8 * PARTICLE_ALPHA_BUCKETS).fill(-1);
+      const particleNext = new Int16Array(PARTICLE_MAX);
+      const particleActiveBuckets = new Int16Array(PARTICLE_MAX);
+      function getParticleColorId(color) {
+        let id = particleColorIds.get(color);
+        if (id !== undefined) return id;
+        id = particleColorStyles.length;
+        particleColorIds.set(color, id);
+        particleColorStyles.push(`rgb(${color})`);
+        const needed = (id + 1) * PARTICLE_ALPHA_BUCKETS;
+        if (needed > particleBucketHead.length) {
+          const nextHead = new Int16Array(Math.max(needed, particleBucketHead.length * 2));
+          nextHead.fill(-1);
+          nextHead.set(particleBucketHead);
+          particleBucketHead = nextHead;
+        }
+        return id;
+      }
+      for (const c of ['200,225,255', '120,95,65', '148,163,184', '251,146,60', '239,68,68', '100,116,139', '254,240,138']) {
+        getParticleColorId(c);
+      }
+      const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
+      let particleCount = 0;
+
+      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) + incremental offscreen layer
+      const skidX = new Float32Array(SKID_MAX);
+      const skidY = new Float32Array(SKID_MAX);
+      const skidOff = new Uint8Array(SKID_MAX);
+      let skidHead = 0, skidCount = 0, skidPending = 0;
+      let skidLayerCanvas = null, skidLayerCtx = null;
+      function ensureSkidLayer() {
+        if (!skidLayerCanvas) {
+          skidLayerCanvas = document.createElement('canvas');
+          skidLayerCanvas.width = WORLD_W;
+          skidLayerCanvas.height = WORLD_H;
+          skidLayerCtx = skidLayerCanvas.getContext('2d');
+          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+        } else if (skidLayerCanvas.width !== WORLD_W || skidLayerCanvas.height !== WORLD_H) {
+          skidLayerCanvas.width = WORLD_W;
+          skidLayerCanvas.height = WORLD_H;
+          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+        }
+        return skidLayerCtx;
+      }
+      function clearSkidMarks() {
+        skidHead = 0; skidCount = 0; skidPending = 0;
+        if (skidLayerCtx && skidLayerCanvas) {
+          skidLayerCtx.clearRect(0, 0, skidLayerCanvas.width, skidLayerCanvas.height);
+        }
+      }
+
+      const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      let prefersReducedMotion = Boolean(reducedMotionQuery && reducedMotionQuery.matches);
+      if (reducedMotionQuery) {
+        const onReducedMotionChange = (e) => {
+          prefersReducedMotion = Boolean(e.matches);
+          if (prefersReducedMotion) { particleCount = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
+          if (typeof Haptics !== 'undefined') Haptics.onReducedMotionChange(prefersReducedMotion);
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          if (screens.draw && screens.draw.classList.contains('active') && typeof renderDrawCanvas === 'function') renderDrawCanvas();
+        };
+        if (typeof reducedMotionQuery.addEventListener === 'function') {
+          reducedMotionQuery.addEventListener('change', onReducedMotionChange);
+        } else if (typeof reducedMotionQuery.addListener === 'function') {
+          reducedMotionQuery.addListener(onReducedMotionChange);
+        }
+      }
+
+      let lastFrameTime = performance.now(), skidFrameCounter = 0;
+      let renderRafId = null, inputTimerId = null, lobbyStatusTimerId = null;
+      let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
+      const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
+      const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
+
+      const STEERING_DEADZONE_PX = 10, STEERING_DEADZONE_SQ = STEERING_DEADZONE_PX * STEERING_DEADZONE_PX, STEERING_NUB_MAX_SVG = 54;
+      const ONE_THUMB_COAST_RING_SVG_R = 44, ONE_THUMB_HYSTERESIS_PX = 4;
+      const STEERING_CUE_SEEN_KEY = 'f1DrivingSteeringCueSeenV1';
+      const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
+      const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
+      const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
+      const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
+      const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
+      let steeringOriginX = null, steeringOriginY = null;
+      let oneThumbThrottleActive = false, oneThumbCoastSteering = false, steeringCueSeen = false;
+      let cachedWheelSize = 140;
+      try {
+        steeringCueSeen = localStorage.getItem(STEERING_CUE_SEEN_KEY) === '1';
+      } catch {}
+      try {
+        const storedControlMode = localStorage.getItem(CONTROL_MODE_KEY);
+        if (storedControlMode === 'manual' || storedControlMode === 'auto_gas' || storedControlMode === 'one_thumb') {
+          controlMode = storedControlMode;
+        } else {
+          const storedAutoGas = localStorage.getItem(AUTO_GAS_KEY);
+          if (storedAutoGas === 'true') controlMode = 'auto_gas';
+          else if (storedAutoGas === 'false') controlMode = 'manual';
+        }
+      } catch {}
+      autoGasEnabled = controlMode === 'auto_gas';
+      try {
+        const storedHandLayout = localStorage.getItem(HAND_LAYOUT_KEY);
+        if (storedHandLayout === 'right' || storedHandLayout === 'left') handLayout = storedHandLayout;
+      } catch {}
+      let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
+      const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
+
+      const joinError = $('joinError'), lobbyError = $('lobbyError'), lobbyInfo = $('lobbyInfo'), drawError = $('drawError');
+      const playerNameInput = $('playerNameInput'), joinBtn = $('joinBtn');
+      const playerCountLabel = $('playerCountLabel'), playersList = $('playersList');
+      const trackStatusLabel = $('trackStatusLabel'), lobbyTrackCanvas = $('lobbyTrackCanvas');
+      const hostLobbyControls = $('hostLobbyControls'), guestLobbyNotice = $('guestLobbyNotice'), lobbyExitBtn = $('lobbyExitBtn');
+      const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
+      const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
+      const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
+      const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+      const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
+      const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
+      const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
+      let raceMenuOpen = false;
+      const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
+      const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
+      const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
+
+      function normalizeAngle(a) {
+        if (!Number.isFinite(a)) return 0;
+        a %= TAU;
+        if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU;
+        return a === 0 ? 0 : a;
+      }
+      function lerpAngle(from, to, t) { return normalizeAngle(from + normalizeAngle(to - from) * t); }
+      function formatRaceTime(sec) {
+        const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
+        return mins + ':' + (rem < 10 ? '0' + rem : rem);
+      }
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      function createInlineConfirm(config) {
+        const button = config && config.button;
+        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+        let armed = false;
+
+        function applyDefaultState() {
+          button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
+          if (config.armedClass) button.classList.remove(config.armedClass);
+          const defaultAria = typeof config.getDefaultAriaLabel === 'function' ? config.getDefaultAriaLabel() : null;
+          if (defaultAria) button.setAttribute('aria-label', defaultAria);
+          else button.removeAttribute('aria-label');
+        }
+
+        function reset(announce = false) {
+          const wasArmed = armed;
+          armed = false;
+          applyDefaultState();
+          if (wasArmed && announce) {
+            const msg = typeof config.getCancelAnnouncement === 'function' ? config.getCancelAnnouncement() : '';
+            if (msg) announceStatus(msg, 'polite', { repeat: true });
+          }
+        }
+
+        function arm() {
+          armed = true;
+          button.textContent = typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?');
+          if (config.armedClass) button.classList.add(config.armedClass);
+          const armedAria = typeof config.getArmedAriaLabel === 'function' ? config.getArmedAriaLabel() : null;
+          if (armedAria) button.setAttribute('aria-label', armedAria);
+          const msg = typeof config.getArmAnnouncement === 'function' ? config.getArmAnnouncement() : '';
+          if (msg) announceStatus(msg, 'polite', { repeat: true });
+        }
+
+        button.addEventListener('click', () => {
+          if (!armed) {
+            if (typeof config.canArm === 'function' && !config.canArm()) return;
+            arm();
+            return;
+          }
+          reset(false);
+          if (typeof config.onConfirm === 'function') config.onConfirm();
+        });
+
+        button.addEventListener('blur', () => {
+          if (armed) reset(true);
+        });
+
+        window.addEventListener('keydown', (e) => {
+          if (armed && e.key === 'Escape') {
+            e.preventDefault();
+            reset(true);
+          }
+        });
+
+        document.addEventListener('pointerdown', (e) => {
+          if (armed && e.target && !button.contains(e.target)) {
+            reset(true);
+          }
+        }, true);
+
+        return {
+          isArmed: () => armed,
+          reset,
+          cancel: () => reset(true)
+        };
+      }
+
+      function syncFinishStatusAnnouncement() {
+        const finishActive = Boolean(screens && screens.finish && screens.finish.classList && screens.finish.classList.contains('active'));
+        if (finishActive) {
+          const qualNoteEl = $('qualNote');
+          if (qualNoteEl && qualNoteEl.style.display !== 'none') {
+            return announceStatus(qualNoteEl.textContent, 'polite', { key: 'finishStatus' });
+          }
+          if (!isHost && finishGuestWait && finishGuestWait.style.display !== 'none') {
+            return announceStatus(finishGuestWait.textContent, 'polite', { key: 'finishStatus' });
+          }
+        }
+        return announceStatus('', 'polite', { key: 'finishStatus' });
+      }
+
+      function syncLobbyNoticeAnnouncements(lobbyActive = Boolean(screens.lobby && screens.lobby.classList.contains('active'))) {
+        const guestEl = guestLobbyNotice || $('guestLobbyNotice');
+        const soloEl = $('soloNote');
+        const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
+        const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+        announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
+        announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+      }
+
+      function showLobbyInfo(msg) {
+        lobbyInfo.textContent = msg || '';
+        lobbyInfo.style.display = msg ? 'block' : 'none';
+        if (msg) {
+          announceStatus(msg, 'polite', { repeat: true });
+          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
+        }
+      }
+      const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
+      const HAPTICS_LEGACY_STORAGE_KEY = 'f1DrivingHapticsV11';
+      const KERB_CURV_THRESH = 0.11;
+      const KERB_INNER_SQ = (ROAD_HALF - 14) * (ROAD_HALF - 14);
+      const KERB_OUTER_SQ = (ROAD_HALF + 10) * (ROAD_HALF + 10);
+      const KERB_MIN_SPEED_KMH = 25;
+
+      function isKerbAtPoint(bestIdx, bestDSq, curv) {
+        if (!curv || bestIdx < 0 || bestIdx >= curv.length) return false;
+        if (Math.abs(curv[bestIdx]) < KERB_CURV_THRESH) return false;
+        return bestDSq >= KERB_INNER_SQ && bestDSq <= KERB_OUTER_SQ;
+      }
+
+      function detectKerbContact(x, y, speedKmh, isOff, center, curv) {
+        if (isOff || (Number(speedKmh) || 0) < KERB_MIN_SPEED_KMH || !center || !curv || center.length === 0 || curv.length !== center.length) return false;
+        let bestDSq = Infinity, bestIdx = -1;
+        for (let i = 0; i < center.length; i++) {
+          const dx = center[i].x - x, dy = center[i].y - y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+        }
+        return isKerbAtPoint(bestIdx, bestDSq, curv);
+      }
+
+      const tactileRimState = { rimKey: null, rimRgb: '', borderHex: '', alpha: 0, peakAlpha: 0, startedAt: 0, durationMs: 0 };
+      const tactileRimCache = new Map();
+      let tactileWheelTimer = null, tactileStartTimer = null, tactileGoTimer = null, tactileFinishTimer = null;
+
+      function clearTactileVisuals() {
+        tactileRimState.rimKey = null;
+        tactileRimState.alpha = 0;
+        tactileRimState.durationMs = 0;
+        if (tactileWheelTimer !== null) { clearTimeout(tactileWheelTimer); tactileWheelTimer = null; }
+        if (tactileStartTimer !== null) { clearTimeout(tactileStartTimer); tactileStartTimer = null; }
+        if (tactileGoTimer !== null) { clearTimeout(tactileGoTimer); tactileGoTimer = null; }
+        if (tactileFinishTimer !== null) { clearTimeout(tactileFinishTimer); tactileFinishTimer = null; }
         if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
           steeringWheel.classList.remove('tactile-kerb', 'tactile-slipstream', 'tactile-lap', 'tactile-lap-record');
         }
-      }, durationMs);
-    }
-  
-    if (eventKind === 'startGo' && typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) {
-      countdownBanner.classList.add('tactile-go');
-      if (tactileGoTimer !== null) clearTimeout(tactileGoTimer);
-      tactileGoTimer = setTimeout(() => {
-        tactileGoTimer = null;
-        if (typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) countdownBanner.classList.remove('tactile-go');
-      }, 520);
-    } else if (eventKind === 'startLight' && typeof startLightsEl !== 'undefined' && startLightsEl && startLightsEl.classList) {
-      startLightsEl.classList.add('tactile-pulse');
-      if (tactileStartTimer !== null) clearTimeout(tactileStartTimer);
-      tactileStartTimer = setTimeout(() => {
-        tactileStartTimer = null;
         if (typeof startLightsEl !== 'undefined' && startLightsEl && startLightsEl.classList) startLightsEl.classList.remove('tactile-pulse');
-      }, durationMs);
-    } else if (eventKind === 'finish' && typeof screens !== 'undefined' && screens && screens.finish && screens.finish.classList) {
-      screens.finish.classList.add('tactile-finish');
-      if (tactileFinishTimer !== null) clearTimeout(tactileFinishTimer);
-      tactileFinishTimer = setTimeout(() => {
-        tactileFinishTimer = null;
+        if (typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) countdownBanner.classList.remove('tactile-go');
         if (typeof screens !== 'undefined' && screens && screens.finish && screens.finish.classList) screens.finish.classList.remove('tactile-finish');
-      }, Math.max(durationMs, 900));
-    }
-  }
-  
-  function emitTactileAudio(eventKind, options) {
-    if (eventKind === 'kerb') {
-      if (typeof playNoiseBurst === 'function') playNoiseBurst(0.055, 0.08, 340);
-      if (typeof playTone === 'function') playTone(115, 0.05, 'triangle', 0.055, 0);
-      return true;
-    }
-    if (eventKind === 'slipstream') {
-      if (typeof playTone === 'function') playTone(520, 0.075, 'sine', 0.05, 0);
-      if (typeof playNoiseBurst === 'function') playNoiseBurst(0.07, 0.045, 1600);
-      return true;
-    }
-    if (eventKind === 'finish' && !(options && options.reconnected)) {
-      if (typeof playTone === 'function') {
-        playTone(880, 0.08, 'triangle', 0.055, 0);
-        playTone(1046, 0.11, 'sine', 0.055, 0.06);
       }
-      return true;
-    }
-    return false;
-  }
-  
-  function createHapticsManager(opts = {}) {
-    const nav = opts.navigatorRef !== undefined ? opts.navigatorRef : (typeof navigator !== 'undefined' ? navigator : null);
-    const storage = opts.storageRef !== undefined ? opts.storageRef : (typeof localStorage !== 'undefined' ? localStorage : null);
-    const getNow = typeof opts.getNow === 'function' ? opts.getNow : () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-    const storageKey = opts.storageKey || HAPTICS_STORAGE_KEY;
-    const legacyStorageKey = opts.legacyStorageKey !== undefined ? opts.legacyStorageKey : HAPTICS_LEGACY_STORAGE_KEY;
-    const onModeChange = typeof opts.onModeChange === 'function' ? opts.onModeChange : null;
-    const getSoundOn = typeof opts.isSoundOn === 'function' ? opts.isSoundOn : () => false;
-    const getAudioActive = typeof opts.isAudioActive === 'function' ? opts.isAudioActive : () => false;
-    const onVisual = typeof opts.onVisual === 'function' ? opts.onVisual : null;
-    const onAudio = typeof opts.onAudio === 'function' ? opts.onAudio : null;
-    const onClearVisuals = typeof opts.onClearVisuals === 'function' ? opts.onClearVisuals : null;
-    const GLOBAL_MIN_SPACING_MS = 120;
-    const LIGHT_SCALE = 0.6;
-    const MODE_LABELS = { off: 'Vypnuto', light: 'Jemné', full: 'Plné' };
-    const MODE_ORDER = ['full', 'light', 'off'];
-    const EVENTS = {
-      explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',  rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
-      finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
-      collision:  { priority: 80,  cooldownMs: 250,  pattern: [28],               rimKey: 'collision',  rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
-      startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70],               rimKey: 'startGo',    rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
-      lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50],       rimKey: 'lapRecord',  rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.82, durationMs: 480, wheelClass: 'tactile-lap-record' },
-      lapFinal:   { priority: 62,  cooldownMs: 500,  pattern: [35, 30, 35],       rimKey: 'lapFinal',   rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.78, durationMs: 460, wheelClass: 'tactile-lap-record' },
-      lap:        { priority: 60,  cooldownMs: 500,  pattern: [30],               rimKey: 'lap',        rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 440, wheelClass: 'tactile-lap' },
-      startLight: { priority: 50,  cooldownMs: 150,  pattern: [18],               rimKey: 'startLight', rimRgb: '255,77,90',  borderHex: '#ff4d5a', peakAlpha: 0.65, durationMs: 280 },
-      slipstream: { priority: 40,  cooldownMs: 400,  pattern: [18, 24, 18],       rimKey: 'slipstream', rimRgb: '56,189,248', borderHex: '#38bdf8', peakAlpha: 0.68, durationMs: 420, wheelClass: 'tactile-slipstream' },
-      offTrack:   { priority: 30,  cooldownMs: 700,  pattern: [22, 20, 14],       rimKey: 'offTrack',   rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.72, durationMs: 380 },
-      kerb:       { priority: 20,  cooldownMs: 250,  pattern: [12, 16, 12],       rimKey: 'kerb',       rimRgb: '245,158,11', borderHex: '#f59e0b', peakAlpha: 0.62, durationMs: 240, wheelClass: 'tactile-kerb' }
-    };
-  
-    function normalizeMode(raw) {
-      if (typeof raw !== 'string') return null;
-      const v = raw.trim().toLowerCase();
-      if (v === 'off' || v === 'vypnuto') return 'off';
-      if (v === 'light' || v === 'jemné' || v === 'jemne') return 'light';
-      if (v === 'full' || v === 'plné' || v === 'plne') return 'full';
-      return null;
-    }
-  
-    function resolveEventKind(event, options) {
-      if (event === 'startLight' && options && options.kind === 'go') return 'startGo';
-      if (event === 'lap' && options && options.cue === 'record') return 'lapRecord';
-      if (event === 'lap' && options && options.cue === 'final') return 'lapFinal';
-      return event;
-    }
-  
-    let reducedMotion = Boolean(typeof opts.isReducedMotion === 'function' ? opts.isReducedMotion() : opts.isReducedMotion);
-    let hasExplicitPref = false;
-    let mode = reducedMotion ? 'off' : 'full';
-    let lastActiveMode = 'full';
-    try {
-      if (storage && typeof storage.getItem === 'function') {
-        const saved = normalizeMode(storage.getItem(storageKey));
-        if (saved) {
-          mode = saved;
-          hasExplicitPref = true;
-          if (saved === 'full' || saved === 'light') lastActiveMode = saved;
-        } else if (legacyStorageKey) {
-          const legacy = storage.getItem(legacyStorageKey);
-          if (legacy === 'false') {
-            mode = 'off';
-            hasExplicitPref = true;
-            if (typeof storage.setItem === 'function') storage.setItem(storageKey, 'off');
-          } else if (legacy === 'true') {
-            mode = 'full';
-            lastActiveMode = 'full';
-            hasExplicitPref = true;
-            if (typeof storage.setItem === 'function') storage.setItem(storageKey, 'full');
-          }
-        }
-      }
-    } catch {}
-  
-    let lastTriggerAt = -Infinity;
-    let activeUntil = 0;
-    let activePriority = 0;
-    const lastEventAt = Object.create(null);
-  
-    function isSupported() {
-      return Boolean(nav && typeof nav.vibrate === 'function');
-    }
-  
-    function isMotorEnabled() {
-      return mode !== 'off';
-    }
-  
-    function isVisualEnabled() {
-      return mode !== 'off' || (reducedMotion && !hasExplicitPref);
-    }
-  
-    function scalePattern(base, curMode) {
-      if (curMode !== 'light') return base.slice();
-      const out = new Array(base.length);
-      for (let i = 0; i < base.length; i++) {
-        out[i] = Math.max(8, Math.round(base[i] * LIGHT_SCALE));
-      }
-      return out;
-    }
-  
-    function patternDuration(pat) {
-      let total = 0;
-      for (let i = 0; i < pat.length; i++) total += pat[i];
-      return total;
-    }
-  
-    function stop() {
-      const wasActive = activeUntil > 0;
-      activeUntil = 0;
-      activePriority = 0;
-      if (wasActive && isSupported()) {
-        try { nav.vibrate(0); } catch {}
-      }
-    }
-  
-    function reset() {
-      stop();
-      lastTriggerAt = -Infinity;
-      for (const k of Object.keys(lastEventAt)) delete lastEventAt[k];
-      if (onClearVisuals) onClearVisuals();
-    }
-  
-    function getMode() {
-      return mode;
-    }
-  
-    function getLastActiveMode() {
-      return lastActiveMode;
-    }
-  
-    function getLabel(m = mode) {
-      return MODE_LABELS[m] || MODE_LABELS.full;
-    }
-  
-    function setMode(nextRaw, persist = true) {
-      const next = normalizeMode(nextRaw);
-      if (!next) return mode;
-      mode = next;
-      if (mode === 'full' || mode === 'light') lastActiveMode = mode;
-      if (persist) {
-        hasExplicitPref = true;
-        try {
-          if (storage && typeof storage.setItem === 'function') storage.setItem(storageKey, mode);
-        } catch {}
-      }
-      if (mode === 'off') {
-        stop();
-        if (!isVisualEnabled() && onClearVisuals) onClearVisuals();
-      }
-      if (onModeChange) onModeChange(mode);
-      return mode;
-    }
-  
-    function setEnabled(enabled, persist = true) {
-      if (enabled) {
-        const target = mode !== 'off' ? mode : (lastActiveMode === 'light' ? 'light' : 'full');
-        return setMode(target, persist);
-      }
-      return setMode('off', persist);
-    }
-  
-    function cycleMode() {
-      const idx = MODE_ORDER.indexOf(mode);
-      const next = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
-      return setMode(next, true);
-    }
-  
-    function onReducedMotionChange(isReduced) {
-      reducedMotion = Boolean(isReduced);
-      if (reducedMotion) {
-        stop();
-        if (!hasExplicitPref && mode !== 'off') {
-          mode = 'off';
-          if (onModeChange) onModeChange(mode);
-        }
-      } else if (!hasExplicitPref && mode === 'off') {
-        mode = lastActiveMode === 'light' ? 'light' : 'full';
-        if (onModeChange) onModeChange(mode);
-      }
-    }
-  
-    function dispatch(event, options = {}) {
-      const eventKind = resolveEventKind(event, options);
-      const spec = EVENTS[eventKind];
-      if (!spec) {
-        return { fired: false, reason: 'unknown', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
-      }
-      if (!isVisualEnabled()) {
-        return { fired: false, reason: 'disabled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
-      }
-  
-      const now = (options && typeof options.now === 'number' && Number.isFinite(options.now)) ? options.now : getNow();
-      const prevEventAt = lastEventAt[eventKind];
-      if (prevEventAt !== undefined && (now - prevEventAt) < spec.cooldownMs) {
-        return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
-      }
-  
-      const hasNativeVibrate = isSupported();
-      const motorAllowed = isMotorEnabled() && hasNativeVibrate;
-      const soundEnabled = Boolean(getSoundOn());
-      const shouldEmitVisual = !hasNativeVibrate || reducedMotion || !soundEnabled;
-      let vibrated = false;
-      let motorBlocked = false;
-  
-      if (motorAllowed) {
-        const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
-        const isMotorBusy = now < activeUntil;
-        if ((inGlobalWindow || isMotorBusy) && spec.priority <= activePriority) {
-          motorBlocked = true;
-        } else {
-          const pat = scalePattern(spec.pattern, mode);
-          try {
-            nav.vibrate(pat);
-            vibrated = true;
-            lastTriggerAt = now;
-            activePriority = spec.priority;
-            activeUntil = now + patternDuration(pat);
-          } catch {
-            vibrated = false;
-          }
-        }
-      }
-  
-      if (motorBlocked && !shouldEmitVisual) {
-        return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
-      }
-  
-      lastEventAt[eventKind] = now;
-  
-      let visual = false;
-      if (shouldEmitVisual) {
-        visual = true;
-        if (onVisual) onVisual(eventKind, spec, now, reducedMotion, options);
-      }
-  
-      let audio = false;
-      if (getAudioActive() && onAudio) {
-        audio = Boolean(onAudio(eventKind, options));
-      }
-  
-      return { fired: true, event: eventKind, vibrated, visual, audio, reducedMotion };
-    }
-  
-    function trigger(eventKind, nowOverride) {
-      const optsArg = typeof nowOverride === 'number' ? { now: nowOverride } : undefined;
-      return dispatch(eventKind, optsArg).vibrated;
-    }
-  
-    return {
-      dispatch,
-      trigger,
-      setMode,
-      setEnabled,
-      getMode,
-      getLastActiveMode,
-      getLabel,
-      cycleMode,
-      isSupported,
-      isMotorEnabled,
-      isVisualEnabled,
-      stop,
-      reset,
-      onReducedMotionChange,
-      EVENTS,
-      GLOBAL_MIN_SPACING_MS
-    };
-  }
-  
-  function resetTactileFeedbackState() {
-    if (raceRenderer) raceRenderer.resetRaceRenderState();
-    if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.reset === 'function') {
-      Haptics.reset();
-    } else {
-      clearTactileVisuals();
-    }
-  }
-  
-  function triggerTactileFeedback(event, options = {}) {
-    if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.dispatch === 'function') {
-      return Haptics.dispatch(event, options);
-    }
-    return { fired: false, reason: 'disabled', event, vibrated: false, visual: false, audio: false, reducedMotion: Boolean(boot.getPrefersReducedMotion()) };
-  }
-  
-  function syncHapticsToggleUI(mode) {
-    const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
-    const label = m === 'off' ? 'Vypnuto' : (m === 'light' ? 'Jemné' : 'Plné');
-    hapticsEnabled = m !== 'off';
-    document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
-      const active = btn.dataset && btn.dataset.hapticsMode === m;
-      if (typeof setPressedState === 'function') setPressedState(btn, active);
-      else {
-        if (btn.classList) btn.classList.toggle('selected', active);
-        if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
-      }
-    });
-    const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
-      ? Haptics.isVisualEnabled()
-      : hapticsEnabled;
-    if (!visualsAllowed && typeof clearTactileVisuals === 'function') clearTactileVisuals();
-    if (!hapticsToggleBtn) return;
-    hapticsToggleBtn.textContent = `Vibrace: ${label}`;
-    hapticsToggleBtn.setAttribute('aria-pressed', String(hapticsEnabled));
-    hapticsToggleBtn.setAttribute('aria-label', `Vibrace: ${label} — přepnout intenzitu`);
-    hapticsToggleBtn.dataset.hapticsMode = m;
-  }
-  
-  const Haptics = createHapticsManager({
-    isReducedMotion: () => boot.getPrefersReducedMotion(),
-    isSoundOn: () => soundOn,
-    isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state !== 'suspended'),
-    onVisual: emitTactileVisual,
-    onAudio: emitTactileAudio,
-    onClearVisuals: clearTactileVisuals,
-    onModeChange: syncHapticsToggleUI
-  });
-  syncHapticsToggleUI(Haptics.getMode());
-  function shadeHexColor(hex, pct) {
-    const n = parseInt((hex || '#e11d2e').replace('#', ''), 16);
-    const c = (sh) => Math.min(255, Math.max(0, ((n >> sh) & 0xff) + pct));
-    return `rgb(${c(16)}, ${c(8)}, ${c(0)})`;
-  }
-  
-  // Shared ARIA helpers for lobby controls
-  function setPressedState(btn, pressed) {
-    const isPressed = Boolean(pressed);
-    btn.classList.toggle('selected', isPressed);
-    btn.setAttribute('aria-pressed', String(isPressed));
-  }
-  
-  const lobbyTabButtons = Array.from(document.querySelectorAll('#hostTabsBar .tab-btn'));
-  const lobbyTabPanes = { race: $('tabRace'), settings: $('tabSettings'), tracks: $('tabTracks') };
-  
-  function activateLobbyTab(tabName, moveFocus = false) {
-    let target = Object.prototype.hasOwnProperty.call(lobbyTabPanes, tabName) ? tabName : 'race';
-    if (target === 'tracks' && !boot.getAppConfig().authEnabled) target = 'race';
-    let activeBtn = null;
-    for (const b of lobbyTabButtons) {
-      const isActive = b.dataset.tab === target;
-      b.classList.toggle('active', isActive);
-      b.setAttribute('aria-selected', String(isActive));
-      b.setAttribute('tabindex', isActive ? '0' : '-1');
-      if (isActive) activeBtn = b;
-    }
-    for (const [key, pane] of Object.entries(lobbyTabPanes)) {
-      if (pane) pane.classList.toggle('active', key === target);
-    }
-    if (moveFocus && activeBtn) activeBtn.focus();
-    if (target === 'tracks') fetchCloudTracks();
-  }
-  
-  function syncLobbyTabSemantics(hostMode = isHost) {
-    const racePane = lobbyTabPanes.race || $('tabRace');
-    if (!racePane) return;
-    if (hostMode) {
-      racePane.setAttribute('role', 'tabpanel');
-      racePane.setAttribute('aria-labelledby', 'tabBtnRace');
-    } else {
-      racePane.removeAttribute('role');
-      racePane.removeAttribute('aria-labelledby');
-    }
-  }
-  
-  lobbyTabButtons.forEach((btn) => {
-    btn.addEventListener('click', () => activateLobbyTab(btn.dataset.tab));
-    btn.addEventListener('keydown', (e) => {
-      const visibleTabs = lobbyTabButtons.filter(b => !b.hidden);
-      const idx = visibleTabs.indexOf(btn);
-      if (idx === -1 || !visibleTabs.length) return;
-      let nextIdx = null;
-      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
-      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
-      else if (e.key === 'Home') nextIdx = 0;
-      else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
-      if (nextIdx !== null) {
-        e.preventDefault();
-        activateLobbyTab(visibleTabs[nextIdx].dataset.tab, true);
-      }
-    });
-  });
-  
-  const SOUND_PRESET_LABELS = { f1: 'F1', v8: 'V8', electro: 'Elektro' };
-  function updatePersonalPrefsSummary() {
-    const targets = [$('personalPrefsSummary'), $('guestPersonalPrefsSummary')].filter(Boolean);
-    if (!targets.length) return;
-    let curSound = 'f1';
-    try { if (typeof boot.getSoundPreset() === 'string') curSound = boot.getSoundPreset(); } catch {}
-    const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
-    let curHand = 'left';
-    try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
-    const parts = [`Zvuk motoru: ${soundLabel}`, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
-    let curHapticsMode = (typeof hapticsEnabled === 'boolean' && hapticsEnabled) ? 'full' : 'off';
-    try { if (typeof Haptics !== 'undefined' && typeof Haptics.getMode === 'function') curHapticsMode = Haptics.getMode(); } catch {}
-    if (curHapticsMode === 'full') parts.push('Vibrace: Plné');
-    else if (curHapticsMode === 'light') parts.push('Vibrace: Jemné');
-    const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
-    parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
-    const text = parts.join(' · ');
-    targets.forEach(el => { el.textContent = text; });
-  }
-  
-  showFpsDebug = new URLSearchParams(window.location.search).get('debug') === '1';
-  if ($('hudDebug')) $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
-  
-  const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';
-  let wasdShortcutsEnabled = true;
-  try {
-    const storedWasd = localStorage.getItem(WASD_SHORTCUTS_KEY);
-    if (storedWasd === 'false') wasdShortcutsEnabled = false;
-    else if (storedWasd === 'true') wasdShortcutsEnabled = true;
-  } catch {}
-  
-  function applyWasdShortcutsPref(persist = false) {
-    if (!wasdShortcutsEnabled && raceRenderer) raceRenderer.clearDrivingInputs();
-    if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-    if (persist) {
-      try { localStorage.setItem(WASD_SHORTCUTS_KEY, String(wasdShortcutsEnabled)); } catch {}
-    }
-  }
-  applyWasdShortcutsPref(false);
-  
-  function cycleControlMode() {
-    const cur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
-    const nextIdx = (CONTROL_MODES.indexOf(cur) + 1) % CONTROL_MODES.length;
-    controlMode = CONTROL_MODES[nextIdx];
-    autoGasEnabled = controlMode === 'auto_gas';
-    return controlMode;
-  }
-  function applyAutoGasPref(persist = false) {
-    const mode = typeof controlMode === 'string'
-      ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
-      : (autoGasEnabled ? 'auto_gas' : 'manual');
-    autoGasEnabled = mode === 'auto_gas';
-    const isOneThumb = mode === 'one_thumb';
-    const modeLabel = mode === 'one_thumb' ? 'Jedním palcem' : (mode === 'auto_gas' ? 'Auto-plyn' : 'Manuální');
-    document.querySelectorAll('.control-mode-btn').forEach(btn => {
-      const active = btn.dataset && btn.dataset.controlMode === mode;
-      if (typeof setPressedState === 'function') setPressedState(btn, active);
-      else {
-        if (btn.classList) btn.classList.toggle('selected', active);
-        if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
-      }
-    });
-    if (screens.race) {
-      screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
-      screens.race.classList.toggle('one-thumb-active', isOneThumb);
-      if (screens.race.dataset) screens.race.dataset.controlMode = mode;
-    }
-    if (isOneThumb && raceRenderer) {
-      raceRenderer.clearGasPointers();
-    }
-    if (typeof gasPedal !== 'undefined' && gasPedal) {
-      gasPedal.hidden = isOneThumb;
-    }
-    if (autoGasBtn) {
-      const stateEl = autoGasBtn.querySelector('.hud-toggle-state');
-      if (stateEl) stateEl.textContent = `: ${modeLabel}`;
-      autoGasBtn.setAttribute('aria-pressed', String(mode !== 'manual'));
-      autoGasBtn.setAttribute('data-control-mode', mode);
-      autoGasBtn.setAttribute('aria-label', `Plyn: ${modeLabel} — přepnout režim plynu`);
-    }
-    if (raceRenderer) raceRenderer.updateGasVisual();
-    if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-    if (persist) {
-      try {
-        localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled));
-        if (typeof CONTROL_MODE_KEY === 'string') localStorage.setItem(CONTROL_MODE_KEY, mode);
-      } catch {}
-    }
-  }
-  document.querySelectorAll('.control-mode-btn').forEach(btn => btn.addEventListener('click', () => {
-    const nextMode = btn.dataset.controlMode;
-    if (nextMode === 'manual' || nextMode === 'auto_gas' || nextMode === 'one_thumb') {
-      controlMode = nextMode;
-      autoGasEnabled = controlMode === 'auto_gas';
-      applyAutoGasPref(true);
-    }
-  }));
-  applyAutoGasPref(false);
-  
-  function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
-    let nextMode = null;
-    let persist = false;
-    let announce = false;
-    if (typeof modeOrPersist === 'string') {
-      nextMode = modeOrPersist;
-      persist = Boolean(persistOrAnnounce);
-      announce = Boolean(announceArg);
-    } else {
-      persist = Boolean(modeOrPersist);
-      announce = Boolean(persistOrAnnounce);
-    }
-    if (typeof Haptics !== 'undefined') {
-      if (nextMode) {
-        Haptics.setMode(nextMode, persist);
-      } else if (persist) {
-        Haptics.setEnabled(hapticsEnabled, true);
-      } else {
-        syncHapticsToggleUI(Haptics.getMode());
-      }
-    } else {
-      syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
-    }
-    if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-    if (announce) {
-      const label = typeof Haptics !== 'undefined' ? Haptics.getLabel() : (hapticsEnabled ? 'Plné' : 'Vypnuto');
-      announceStatus(`Vibrace: ${label}`, 'polite', { repeat: true });
-    }
-  }
-  document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
-    const nextMode = btn.dataset.hapticsMode;
-    if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
-      applyHapticsPref(nextMode, true, true);
-    }
-  }));
-  applyHapticsPref(false);
-  
-  function applyHandLayoutPref(persist = false, resetSteering = false) {
-    handLayout = handLayout === 'right' ? 'right' : 'left';
-    const isRight = handLayout === 'right';
-    if (screens.race) {
-      screens.race.classList.toggle('controls-swapped', isRight);
-      screens.race.dataset.hand = handLayout;
-    }
-    document.querySelectorAll('.hand-layout-btn').forEach(b => {
-      setPressedState(b, b.dataset.handLayout === handLayout);
-    });
-    if (handLayoutBtn) {
-      const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
-      handLayoutBtn.textContent = handLabel;
-      handLayoutBtn.setAttribute('aria-label', `${handLabel} — přepnout stranu`);
-      handLayoutBtn.setAttribute('aria-pressed', String(isRight));
-    }
-    if (resetSteering && typeof resetSteeringInput === 'function') {
-      resetSteeringInput();
-    }
-    if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-    if (persist) {
-      try { localStorage.setItem(HAND_LAYOUT_KEY, handLayout); } catch {}
-    }
-  }
-  document.querySelectorAll('.hand-layout-btn').forEach(b => b.addEventListener('click', () => {
-    handLayout = b.dataset.handLayout === 'right' ? 'right' : 'left';
-    applyHandLayoutPref(true, true);
-  }));
-  applyHandLayoutPref(false, false);
 
-  // Cloud tracks (myTracks + publicTracks gallery)
-  const trackPointsCache = new Map();
-  async function fetchCloudTracks() {
-    const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
-    const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
-    if (!boot.getAppConfig().authEnabled) {
-      if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
-      if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
-      myTracksListEl.replaceChildren();
-      publicTracksListEl.replaceChildren();
-      return;
-    }
-    if (cloudSec) { cloudSec.hidden = false; cloudSec.style.display = 'flex'; }
-    if (offlineNote) { offlineNote.hidden = true; offlineNote.style.display = 'none'; }
-    try {
-      const data = await apiFetch('/api/tracks');
-      renderTrackList(myTracksListEl, data.myTracks || [], true);
-      renderTrackList(publicTracksListEl, data.publicTracks || [], false);
-    } catch (err) {
-      myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
-    }
-  }
-  
-  function renderTrackList(container, list, isOwnerList) {
-    const activeEl = document.activeElement;
-    let prevFocus = null;
-    if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
-      const rows = Array.from(container.querySelectorAll('.track-row'));
-      const rowEl = activeEl.closest('.track-row');
-      prevFocus = {
-        trackId: activeEl.dataset.trackId,
-        action: activeEl.dataset.action || '',
-        rowIndex: rowEl ? rows.indexOf(rowEl) : -1
-      };
-    }
-    container.replaceChildren();
-    if (isOwnerList && !boot.getAuthUser()) {
-      container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
-    } else if (!list.length) {
-      container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
-    } else {
-      for (const t of list) {
-        const trackName = t.name == null ? '' : String(t.name).trim();
-        const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
-        const row = mkEl('li', 'track-row');
-        const info = mkEl('div', 'track-row-info');
-        info.append(
-          mkEl('div', 'track-row-name', t.name),
-          mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} m${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
-        );
-        const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
-        loadBtn.type = 'button';
-        loadBtn.dataset.trackId = String(t.id);
-        loadBtn.dataset.action = 'load';
-        loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
-        loadBtn.addEventListener('click', async () => {
-          if (!isHost || loadBtn.disabled) return;
-          let points = trackPointsCache.get(t.id);
-          if (!points) {
-            loadBtn.disabled = true;
-            try {
-              const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-              points = data && data.track && data.track.points;
-              if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
-              trackPointsCache.set(t.id, points);
-            } catch (e) {
-              showBannerError(lobbyError, e.message);
-              return;
-            } finally {
-              loadBtn.disabled = false;
+      function emitTactileVisual(eventKind, spec, nowMs, reducedMotion, options, mode) {
+        const scale = mode === 'light' ? 0.6 : 1;
+        const baseDurationMs = reducedMotion ? Math.max(spec.durationMs, 360) : spec.durationMs;
+        const durationMs = Math.round(baseDurationMs * scale);
+        const basePeakAlpha = reducedMotion ? 0.78 : spec.peakAlpha;
+        const peakAlpha = Number((basePeakAlpha * scale).toFixed(3));
+        tactileRimState.rimKey = spec.rimKey;
+        tactileRimState.rimRgb = spec.rimRgb;
+        tactileRimState.borderHex = spec.borderHex;
+        tactileRimState.peakAlpha = peakAlpha;
+        tactileRimState.alpha = peakAlpha;
+        tactileRimState.startedAt = nowMs;
+        tactileRimState.durationMs = durationMs;
+
+        if (spec.wheelClass && typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+          steeringWheel.classList.remove('tactile-kerb', 'tactile-slipstream', 'tactile-lap', 'tactile-lap-record');
+          steeringWheel.classList.add(spec.wheelClass);
+          if (tactileWheelTimer !== null) clearTimeout(tactileWheelTimer);
+          tactileWheelTimer = setTimeout(() => {
+            tactileWheelTimer = null;
+            if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+              steeringWheel.classList.remove('tactile-kerb', 'tactile-slipstream', 'tactile-lap', 'tactile-lap-record');
+            }
+          }, durationMs);
+        }
+
+        if (eventKind === 'startGo' && typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) {
+          countdownBanner.classList.add('tactile-go');
+          if (tactileGoTimer !== null) clearTimeout(tactileGoTimer);
+          tactileGoTimer = setTimeout(() => {
+            tactileGoTimer = null;
+            if (typeof countdownBanner !== 'undefined' && countdownBanner && countdownBanner.classList) countdownBanner.classList.remove('tactile-go');
+          }, Math.round(520 * scale));
+        } else if (eventKind === 'startLight' && typeof startLightsEl !== 'undefined' && startLightsEl && startLightsEl.classList) {
+          startLightsEl.classList.add('tactile-pulse');
+          if (tactileStartTimer !== null) clearTimeout(tactileStartTimer);
+          tactileStartTimer = setTimeout(() => {
+            tactileStartTimer = null;
+            if (typeof startLightsEl !== 'undefined' && startLightsEl && startLightsEl.classList) startLightsEl.classList.remove('tactile-pulse');
+          }, durationMs);
+        } else if (eventKind === 'finish' && typeof screens !== 'undefined' && screens && screens.finish && screens.finish.classList) {
+          screens.finish.classList.add('tactile-finish');
+          if (tactileFinishTimer !== null) clearTimeout(tactileFinishTimer);
+          tactileFinishTimer = setTimeout(() => {
+            tactileFinishTimer = null;
+            if (typeof screens !== 'undefined' && screens && screens.finish && screens.finish.classList) screens.finish.classList.remove('tactile-finish');
+          }, Math.max(durationMs, Math.round(900 * scale)));
+        }
+      }
+
+      function emitTactileAudio(eventKind, options, mode) {
+        const gainScale = mode === 'light' ? 0.55 : 1;
+        if (eventKind === 'kerb') {
+          if (typeof playNoiseBurst === 'function') playNoiseBurst(0.055, 0.08 * gainScale, 340);
+          if (typeof playTone === 'function') playTone(115, 0.05, 'triangle', 0.055 * gainScale, 0);
+          return true;
+        }
+        if (eventKind === 'slipstream') {
+          if (typeof playTone === 'function') playTone(520, 0.075, 'sine', 0.05 * gainScale, 0);
+          if (typeof playNoiseBurst === 'function') playNoiseBurst(0.07, 0.045 * gainScale, 1600);
+          return true;
+        }
+        if (eventKind === 'finish' && !(options && options.reconnected)) {
+          if (typeof playTone === 'function') {
+            playTone(880, 0.08, 'triangle', 0.055 * gainScale, 0);
+            playTone(1046, 0.11, 'sine', 0.055 * gainScale, 0.06);
+          }
+          return true;
+        }
+        return false;
+      }
+
+      function createHapticsManager(opts = {}) {
+        const nav = opts.navigatorRef !== undefined ? opts.navigatorRef : (typeof navigator !== 'undefined' ? navigator : null);
+        const storage = opts.storageRef !== undefined ? opts.storageRef : (typeof localStorage !== 'undefined' ? localStorage : null);
+        const getNow = typeof opts.getNow === 'function' ? opts.getNow : () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+        const storageKey = opts.storageKey || HAPTICS_STORAGE_KEY;
+        const legacyStorageKey = opts.legacyStorageKey !== undefined ? opts.legacyStorageKey : HAPTICS_LEGACY_STORAGE_KEY;
+        const onModeChange = typeof opts.onModeChange === 'function' ? opts.onModeChange : null;
+        const getSoundOn = typeof opts.isSoundOn === 'function' ? opts.isSoundOn : () => false;
+        const getAudioActive = typeof opts.isAudioActive === 'function' ? opts.isAudioActive : () => false;
+        const onVisual = typeof opts.onVisual === 'function' ? opts.onVisual : null;
+        const onAudio = typeof opts.onAudio === 'function' ? opts.onAudio : null;
+        const onClearVisuals = typeof opts.onClearVisuals === 'function' ? opts.onClearVisuals : null;
+        const GLOBAL_MIN_SPACING_MS = 120;
+        const LIGHT_SCALE = 0.6;
+        const MODE_LABELS = { off: 'Vypnuto', light: 'Jemné', full: 'Plné' };
+        const FALLBACK_MODE_LABELS = { off: 'Vypnuto', light: 'Jemná', full: 'Plná' };
+        const MODE_ORDER = ['full', 'light', 'off'];
+        const EVENTS = {
+          explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',  rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
+          finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
+          collision:  { priority: 80,  cooldownMs: 250,  pattern: [28],               rimKey: 'collision',  rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
+          startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70],               rimKey: 'startGo',    rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
+          lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50],       rimKey: 'lapRecord',  rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.82, durationMs: 480, wheelClass: 'tactile-lap-record' },
+          lapFinal:   { priority: 62,  cooldownMs: 500,  pattern: [35, 30, 35],       rimKey: 'lapFinal',   rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.78, durationMs: 460, wheelClass: 'tactile-lap-record' },
+          lap:        { priority: 60,  cooldownMs: 500,  pattern: [30],               rimKey: 'lap',        rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 440, wheelClass: 'tactile-lap' },
+          startLight: { priority: 50,  cooldownMs: 150,  pattern: [18],               rimKey: 'startLight', rimRgb: '255,77,90',  borderHex: '#ff4d5a', peakAlpha: 0.65, durationMs: 280 },
+          slipstream: { priority: 40,  cooldownMs: 400,  pattern: [18, 24, 18],       rimKey: 'slipstream', rimRgb: '56,189,248', borderHex: '#38bdf8', peakAlpha: 0.68, durationMs: 420, wheelClass: 'tactile-slipstream' },
+          wrongWay:   { priority: 35,  cooldownMs: 1400, pattern: [35, 30, 35],       rimKey: 'wrongWay',   rimRgb: '255,77,90',  borderHex: '#ff4d5a', peakAlpha: 0.78, durationMs: 420 },
+          offTrack:   { priority: 30,  cooldownMs: 700,  pattern: [22, 20, 14],       rimKey: 'offTrack',   rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.72, durationMs: 380 },
+          kerb:       { priority: 20,  cooldownMs: 250,  pattern: [12, 16, 12],       rimKey: 'kerb',       rimRgb: '245,158,11', borderHex: '#f59e0b', peakAlpha: 0.62, durationMs: 240, wheelClass: 'tactile-kerb' }
+        };
+
+        function normalizeMode(raw) {
+          if (typeof raw !== 'string') return null;
+          const v = raw.trim().toLowerCase();
+          if (v === 'off' || v === 'vypnuto') return 'off';
+          if (v === 'light' || v === 'jemné' || v === 'jemne' || v === 'jemná' || v === 'jemna') return 'light';
+          if (v === 'full' || v === 'plné' || v === 'plne' || v === 'plná' || v === 'plna') return 'full';
+          return null;
+        }
+
+        function resolveEventKind(event, options) {
+          if (event === 'startLight' && options && options.kind === 'go') return 'startGo';
+          if (event === 'lap' && options && options.cue === 'record') return 'lapRecord';
+          if (event === 'lap' && options && options.cue === 'final') return 'lapFinal';
+          return event;
+        }
+
+        let reducedMotion = Boolean(typeof opts.isReducedMotion === 'function' ? opts.isReducedMotion() : opts.isReducedMotion);
+        let hasExplicitPref = false;
+        let mode = reducedMotion ? 'off' : 'full';
+        let lastActiveMode = 'full';
+        try {
+          if (storage && typeof storage.getItem === 'function') {
+            const saved = normalizeMode(storage.getItem(storageKey));
+            if (saved) {
+              mode = saved;
+              hasExplicitPref = true;
+              if (saved === 'full' || saved === 'light') lastActiveMode = saved;
+            } else if (legacyStorageKey) {
+              const legacy = storage.getItem(legacyStorageKey);
+              if (legacy === 'false') {
+                mode = 'off';
+                hasExplicitPref = true;
+                if (typeof storage.setItem === 'function') storage.setItem(storageKey, 'off');
+              } else if (legacy === 'true') {
+                mode = 'full';
+                lastActiveMode = 'full';
+                hasExplicitPref = true;
+                if (typeof storage.setItem === 'function') storage.setItem(storageKey, 'full');
+              }
             }
           }
-          if (!isHost) return;
+        } catch {}
+
+        let lastTriggerAt = -Infinity;
+        let activeUntil = 0;
+        let activePriority = 0;
+        const lastEventAt = Object.create(null);
+
+        function isSupported() {
+          return Boolean(nav && typeof nav.vibrate === 'function');
+        }
+
+        function isMotorEnabled() {
+          return mode !== 'off';
+        }
+
+        function isVisualEnabled() {
+          return mode !== 'off';
+        }
+
+        function scalePattern(base, curMode) {
+          if (curMode !== 'light') return base.slice();
+          const out = new Array(base.length);
+          for (let i = 0; i < base.length; i++) {
+            out[i] = Math.max(8, Math.round(base[i] * LIGHT_SCALE));
+          }
+          return out;
+        }
+
+        function patternDuration(pat) {
+          let total = 0;
+          for (let i = 0; i < pat.length; i++) total += pat[i];
+          return total;
+        }
+
+        function stop() {
+          const wasActive = activeUntil > 0;
+          activeUntil = 0;
+          activePriority = 0;
+          if (wasActive && isSupported()) {
+            try { nav.vibrate(0); } catch {}
+          }
+        }
+
+        function reset() {
+          stop();
+          lastTriggerAt = -Infinity;
+          for (const k of Object.keys(lastEventAt)) delete lastEventAt[k];
+          if (onClearVisuals) onClearVisuals();
+        }
+
+        function getMode() {
+          return mode;
+        }
+
+        function getLastActiveMode() {
+          return lastActiveMode;
+        }
+
+        function getLabel(m = mode) {
+          const labels = isSupported() ? MODE_LABELS : FALLBACK_MODE_LABELS;
+          return labels[m] || labels.full;
+        }
+
+        function setMode(nextRaw, persist = true) {
+          const next = normalizeMode(nextRaw);
+          if (!next) return mode;
+          mode = next;
+          if (mode === 'full' || mode === 'light') lastActiveMode = mode;
+          if (persist) {
+            hasExplicitPref = true;
+            try {
+              if (storage && typeof storage.setItem === 'function') storage.setItem(storageKey, mode);
+            } catch {}
+          }
+          if (mode === 'off') {
+            stop();
+            if (!isVisualEnabled() && onClearVisuals) onClearVisuals();
+          }
+          if (onModeChange) onModeChange(mode);
+          return mode;
+        }
+
+        function setEnabled(enabled, persist = true) {
+          if (enabled) {
+            const target = mode !== 'off' ? mode : (lastActiveMode === 'light' ? 'light' : 'full');
+            return setMode(target, persist);
+          }
+          return setMode('off', persist);
+        }
+
+        function cycleMode() {
+          const idx = MODE_ORDER.indexOf(mode);
+          const next = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
+          return setMode(next, true);
+        }
+
+        function onReducedMotionChange(isReduced) {
+          reducedMotion = Boolean(isReduced);
+          if (reducedMotion) {
+            stop();
+            if (!hasExplicitPref && mode !== 'off') {
+              mode = 'off';
+              if (onClearVisuals) onClearVisuals();
+              if (onModeChange) onModeChange(mode);
+            }
+          } else if (!hasExplicitPref && mode === 'off') {
+            mode = lastActiveMode === 'light' ? 'light' : 'full';
+            if (onModeChange) onModeChange(mode);
+          }
+        }
+
+        function dispatch(event, options = {}) {
+          const eventKind = resolveEventKind(event, options);
+          const spec = EVENTS[eventKind];
+          if (!spec) {
+            return { fired: false, reason: 'unknown', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+          if (!isVisualEnabled()) {
+            return { fired: false, reason: 'disabled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          const now = (options && typeof options.now === 'number' && Number.isFinite(options.now)) ? options.now : getNow();
+          const prevEventAt = lastEventAt[eventKind];
+          if (prevEventAt !== undefined && (now - prevEventAt) < spec.cooldownMs) {
+            return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          const hasNativeVibrate = isSupported();
+          const motorAllowed = isMotorEnabled() && hasNativeVibrate;
+          const soundEnabled = Boolean(getSoundOn());
+          const skipLightFallbackVisual = !hasNativeVibrate && mode === 'light' && (eventKind === 'kerb' || eventKind === 'slipstream');
+          const shouldEmitVisual = (!hasNativeVibrate || reducedMotion || !soundEnabled) && !skipLightFallbackVisual;
+          let vibrated = false;
+          let motorBlocked = false;
+
+          if (motorAllowed) {
+            const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
+            const isMotorBusy = now < activeUntil;
+            if ((inGlobalWindow || isMotorBusy) && spec.priority <= activePriority) {
+              motorBlocked = true;
+            } else {
+              const pat = scalePattern(spec.pattern, mode);
+              try {
+                nav.vibrate(pat);
+                vibrated = true;
+                lastTriggerAt = now;
+                activePriority = spec.priority;
+                activeUntil = now + patternDuration(pat);
+              } catch {
+                vibrated = false;
+              }
+            }
+          }
+
+          if (motorBlocked && !shouldEmitVisual) {
+            return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          let visual = false;
+          if (shouldEmitVisual) {
+            visual = true;
+            if (onVisual) onVisual(eventKind, spec, now, reducedMotion, options, mode);
+          }
+
+          let audio = false;
+          if (getAudioActive() && onAudio) {
+            audio = Boolean(onAudio(eventKind, options, mode));
+          }
+
+          if (!vibrated && !visual && !audio) {
+            return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          lastEventAt[eventKind] = now;
+
+          return { fired: true, event: eventKind, vibrated, visual, audio, reducedMotion };
+        }
+
+        function trigger(eventKind, nowOverride) {
+          const optsArg = typeof nowOverride === 'number' ? { now: nowOverride } : undefined;
+          return dispatch(eventKind, optsArg).vibrated;
+        }
+
+        return {
+          dispatch,
+          trigger,
+          setMode,
+          setEnabled,
+          getMode,
+          getLastActiveMode,
+          getLabel,
+          cycleMode,
+          isSupported,
+          isMotorEnabled,
+          isVisualEnabled,
+          stop,
+          reset,
+          onReducedMotionChange,
+          EVENTS,
+          GLOBAL_MIN_SPACING_MS
+        };
+      }
+
+      function resetTactileFeedbackState() {
+        wasMyCarOff = false;
+        wasMyCarSlip = false;
+        wasMyCarKerb = false;
+        wasMyCarWrongWay = false;
+        lastWrongWayCueAt = 0;
+        if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.reset === 'function') {
+          Haptics.reset();
+        } else {
+          clearTactileVisuals();
+        }
+      }
+
+      function triggerTactileFeedback(event, options = {}) {
+        if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.dispatch === 'function') {
+          return Haptics.dispatch(event, options);
+        }
+        return { fired: false, reason: 'disabled', event, vibrated: false, visual: false, audio: false, reducedMotion: Boolean(prefersReducedMotion) };
+      }
+
+      const SOUND_PRESET_LABELS = { f1: 'F1', v8: 'V8', electro: 'Elektro' };
+
+      function getHapticsCopy(mode) {
+        const m = mode || (typeof Haptics !== 'undefined' ? Haptics.getMode() : 'full');
+        const supported = typeof Haptics !== 'undefined' && typeof Haptics.isSupported === 'function'
+          ? Haptics.isSupported()
+          : (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function');
+        const prefix = supported ? 'Vibrace' : 'Odezva';
+        const modeLabels = supported
+          ? { full: 'Plné', light: 'Jemné', off: 'Vypnuto' }
+          : { full: 'Plná', light: 'Jemná', off: 'Vypnuto' };
+        const label = modeLabels[m] || modeLabels.full;
+        return {
+          mode: m,
+          supported,
+          prefix,
+          label,
+          modeLabels,
+          fullLabel: `${prefix}: ${label}`
+        };
+      }
+
+      function syncHapticsToggleUI(mode) {
+        const copy = getHapticsCopy(mode);
+        const m = copy.mode;
+        hapticsEnabled = m !== 'off';
+        const sectionHeading = copy.supported ? 'Vibrace a odezva (jen pro tebe)' : 'Odezva (jen pro tebe)';
+        ['hostHapticsModeTitle', 'guestHapticsModeTitle'].forEach(id => {
+          const el = $(id);
+          if (el) el.textContent = sectionHeading;
+        });
+        document.querySelectorAll('.haptics-mode-btn').forEach(btn => {
+          const btnMode = btn.dataset && btn.dataset.hapticsMode;
+          const active = btnMode === m;
+          if (btnMode && copy.modeLabels[btnMode]) btn.textContent = copy.modeLabels[btnMode];
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
+        });
+        const visualsAllowed = typeof Haptics !== 'undefined' && typeof Haptics.isVisualEnabled === 'function'
+          ? Haptics.isVisualEnabled()
+          : hapticsEnabled;
+        if (!visualsAllowed && typeof clearTactileVisuals === 'function') clearTactileVisuals();
+        if (hapticsToggleBtn) {
+          syncCycleButtonState(hapticsToggleBtn, {
+            state: m,
+            stateAttr: 'data-haptics-mode',
+            text: copy.fullLabel,
+            ariaLabel: `${copy.fullLabel} — přepnout intenzitu`
+          });
+        }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+      }
+
+      const Haptics = createHapticsManager({
+        isReducedMotion: () => prefersReducedMotion,
+        isSoundOn: () => soundOn,
+        isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state === 'running'),
+        onVisual: emitTactileVisual,
+        onAudio: emitTactileAudio,
+        onClearVisuals: clearTactileVisuals,
+        onModeChange: syncHapticsToggleUI
+      });
+      syncHapticsToggleUI(Haptics.getMode());
+      function shadeHexColor(hex, pct) {
+        const n = parseInt((hex || '#e11d2e').replace('#', ''), 16);
+        const c = (sh) => Math.min(255, Math.max(0, ((n >> sh) & 0xff) + pct));
+        return `rgb(${c(16)}, ${c(8)}, ${c(0)})`;
+      }
+
+      // Shared ARIA helpers for lobby controls
+      function setPressedState(btn, pressed) {
+        const isPressed = Boolean(pressed);
+        btn.classList.toggle('selected', isPressed);
+        btn.setAttribute('aria-pressed', String(isPressed));
+      }
+
+      function syncCycleButtonState(btn, config) {
+        if (!btn || !config) return;
+        if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-pressed');
+        if (typeof btn.setAttribute === 'function') {
+          if (config.state != null) btn.setAttribute('data-state', String(config.state));
+          if (config.stateAttr && config.state != null) btn.setAttribute(config.stateAttr, String(config.state));
+          if (config.ariaLabel) btn.setAttribute('aria-label', config.ariaLabel);
+        }
+        if (typeof config.stateText === 'string' && typeof btn.querySelector === 'function') {
+          const stateEl = btn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = config.stateText;
+          else if (typeof config.text === 'string') btn.textContent = config.text;
+        } else if (typeof config.text === 'string') {
+          btn.textContent = config.text;
+        }
+      }
+
+      const lobbyTabButtons = Array.from(document.querySelectorAll('#hostTabsBar .tab-btn'));
+      const lobbyTabPanes = { race: $('tabRace'), settings: $('tabSettings'), tracks: $('tabTracks') };
+
+      function activateLobbyTab(tabName, moveFocus = false) {
+        let target = Object.prototype.hasOwnProperty.call(lobbyTabPanes, tabName) ? tabName : 'race';
+        if (target === 'tracks' && !appConfig.authEnabled) target = 'race';
+        let activeBtn = null;
+        for (const b of lobbyTabButtons) {
+          const isActive = b.dataset.tab === target;
+          b.classList.toggle('active', isActive);
+          b.setAttribute('aria-selected', String(isActive));
+          b.setAttribute('tabindex', isActive ? '0' : '-1');
+          if (isActive) activeBtn = b;
+        }
+        for (const [key, pane] of Object.entries(lobbyTabPanes)) {
+          if (pane) pane.classList.toggle('active', key === target);
+        }
+        const lobbyScrollBody = $('lobbyScrollBody');
+        if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
+        if (moveFocus && activeBtn) activeBtn.focus();
+        if (target === 'tracks') {
+          const authKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+          const isFresh = cloudTracksLoadedAt > 0
+            && cloudTracksLoadedAuthKey === authKey
+            && (Date.now() - cloudTracksLoadedAt) < CLOUD_TRACKS_MIN_REFRESH_MS;
+          if (!isFresh) fetchCloudTracks();
+        }
+      }
+
+      function syncLobbyTabSemantics(hostMode = isHost) {
+        const racePane = lobbyTabPanes.race || $('tabRace');
+        if (!racePane) return;
+        if (hostMode) {
+          racePane.setAttribute('role', 'tabpanel');
+          racePane.setAttribute('aria-labelledby', 'tabBtnRace');
+        } else {
+          racePane.removeAttribute('role');
+          racePane.removeAttribute('aria-labelledby');
+        }
+      }
+
+      lobbyTabButtons.forEach((btn) => {
+        btn.addEventListener('click', () => activateLobbyTab(btn.dataset.tab));
+        btn.addEventListener('keydown', (e) => {
+          const visibleTabs = lobbyTabButtons.filter(b => !b.hidden);
+          const idx = visibleTabs.indexOf(btn);
+          if (idx === -1 || !visibleTabs.length) return;
+          let nextIdx = null;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+          if (nextIdx !== null) {
+            e.preventDefault();
+            activateLobbyTab(visibleTabs[nextIdx].dataset.tab, true);
+          }
+        });
+      });
+
+      function updatePersonalPrefsSummary() {
+        const targets = [$('personalPrefsSummary'), $('guestPersonalPrefsSummary')].filter(Boolean);
+        if (!targets.length) return;
+        let curSound = 'f1';
+        try { if (typeof soundPreset === 'string') curSound = soundPreset; } catch {}
+        let curSoundOn = true;
+        try { if (typeof soundOn === 'boolean') curSoundOn = soundOn; } catch {}
+        const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
+        const soundPart = curSoundOn ? `Zvuk: ZAP (${soundLabel})` : 'Zvuk: VYP';
+        let curHand = 'left';
+        try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
+        const parts = [soundPart, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
+        parts.push(getHapticsCopy().fullLabel);
+        const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
+        const text = parts.join(' · ');
+        targets.forEach(el => { el.textContent = text; });
+      }
+
+      function scrollPrefsDetailsIntoView(detailsEl) {
+        if (!detailsEl || !detailsEl.open) return;
+        const lobbyEl = (typeof screens !== 'undefined' && screens && screens.lobby) || $('lobbyScreen');
+        if (!lobbyEl || (lobbyEl.classList && !lobbyEl.classList.contains('active'))) return;
+        const reduced = (typeof prefersReducedMotion !== 'undefined' && Boolean(prefersReducedMotion)) ||
+          Boolean(typeof reducedMotionQuery !== 'undefined' && reducedMotionQuery && reducedMotionQuery.matches);
+        let target = detailsEl;
+        if (typeof lobbyEl.getBoundingClientRect === 'function' && typeof detailsEl.getBoundingClientRect === 'function') {
+          const lobbyRect = lobbyEl.getBoundingClientRect();
+          const detailsRect = detailsEl.getBoundingClientRect();
+          let scrollPadBottom = 0;
+          if (typeof getComputedStyle === 'function') {
+            scrollPadBottom = parseFloat(getComputedStyle(lobbyEl).scrollPaddingBottom) || 0;
+          }
+          const availableHeight = lobbyRect.height - scrollPadBottom;
+          if (availableHeight > 0 && detailsRect.height > availableHeight) {
+            const controlGroup = typeof detailsEl.querySelector === 'function'
+              ? detailsEl.querySelector('#autoGasToggleHost, #autoGasToggleGuest')
+              : null;
+            if (controlGroup && typeof controlGroup.getBoundingClientRect === 'function' && controlGroup.getBoundingClientRect().height > 0) {
+              target = controlGroup;
+            }
+          }
+        }
+        if (typeof target.scrollIntoView === 'function') {
+          try {
+            target.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+          } catch {
+            target.scrollIntoView({ block: 'nearest' });
+          }
+        }
+      }
+
+      [$('personalPrefsDetails'), $('guestPersonalPrefsDetails')].filter(Boolean).forEach((detailsEl) => {
+        detailsEl.addEventListener('toggle', () => {
+          scrollPrefsDetailsIntoView(detailsEl);
+        });
+      });
+
+      showFpsDebug = new URLSearchParams(window.location.search).get('debug') === '1';
+      if ($('hudDebug')) $('hudDebug').style.display = showFpsDebug ? 'block' : 'none';
+
+      const WASD_SHORTCUTS_KEY = 'f1DrivingWasdShortcutsV11';
+      let wasdShortcutsEnabled = true;
+      try {
+        const storedWasd = localStorage.getItem(WASD_SHORTCUTS_KEY);
+        if (storedWasd === 'false') wasdShortcutsEnabled = false;
+        else if (storedWasd === 'true') wasdShortcutsEnabled = true;
+      } catch {}
+
+      function applyWasdShortcutsPref(persist = false) {
+        if (!wasdShortcutsEnabled) clearDrivingInputs();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (persist) {
+          try { localStorage.setItem(WASD_SHORTCUTS_KEY, String(wasdShortcutsEnabled)); } catch {}
+        }
+      }
+      applyWasdShortcutsPref(false);
+
+      function cycleControlMode() {
+        const cur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const nextIdx = (CONTROL_MODES.indexOf(cur) + 1) % CONTROL_MODES.length;
+        controlMode = CONTROL_MODES[nextIdx];
+        autoGasEnabled = controlMode === 'auto_gas';
+        return controlMode;
+      }
+      function applyAutoGasPref(persist = false) {
+        const mode = typeof controlMode === 'string'
+          ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
+          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        autoGasEnabled = mode === 'auto_gas';
+        const isOneThumb = mode === 'one_thumb';
+        const modeLabel = mode === 'one_thumb' ? 'Jedním palcem' : (mode === 'auto_gas' ? 'Auto-plyn' : 'Manuální');
+        document.querySelectorAll('.control-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.controlMode === mode;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
+        });
+        if (screens.race) {
+          screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
+          screens.race.classList.toggle('one-thumb-active', isOneThumb);
+          if (screens.race.dataset) screens.race.dataset.controlMode = mode;
+        }
+        if (isOneThumb) {
+          if (typeof gasPointerIds !== 'undefined' && gasPointerIds) gasPointerIds.clear();
+          if (typeof gasButtonKeyHeld !== 'undefined') gasButtonKeyHeld = false;
+        }
+        if (typeof gasPedal !== 'undefined' && gasPedal) {
+          const isSpectating = typeof spectatorState !== 'undefined' && Boolean(spectatorState && spectatorState.active);
+          gasPedal.hidden = isOneThumb || isSpectating;
+        }
+        if (autoGasBtn) {
+          syncCycleButtonState(autoGasBtn, {
+            state: mode,
+            stateAttr: 'data-control-mode',
+            stateText: `: ${modeLabel}`,
+            ariaLabel: `Plyn: ${modeLabel} — přepnout režim plynu`
+          });
+        }
+        updateGasVisual();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (persist) {
+          try {
+            localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled));
+            if (typeof CONTROL_MODE_KEY === 'string') localStorage.setItem(CONTROL_MODE_KEY, mode);
+          } catch {}
+        }
+      }
+      document.querySelectorAll('.control-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.controlMode;
+        if (nextMode === 'manual' || nextMode === 'auto_gas' || nextMode === 'one_thumb') {
+          controlMode = nextMode;
+          autoGasEnabled = controlMode === 'auto_gas';
+          applyAutoGasPref(true);
+        }
+      }));
+      applyAutoGasPref(false);
+
+      function applyHapticsPref(modeOrPersist = false, persistOrAnnounce = false, announceArg = false) {
+        let nextMode = null;
+        let persist = false;
+        let announce = false;
+        if (typeof modeOrPersist === 'string') {
+          nextMode = modeOrPersist;
+          persist = Boolean(persistOrAnnounce);
+          announce = Boolean(announceArg);
+        } else {
+          persist = Boolean(modeOrPersist);
+          announce = Boolean(persistOrAnnounce);
+        }
+        if (typeof Haptics !== 'undefined') {
+          if (nextMode) {
+            Haptics.setMode(nextMode, persist);
+          } else if (persist) {
+            Haptics.setEnabled(hapticsEnabled, true);
+          } else {
+            syncHapticsToggleUI(Haptics.getMode());
+          }
+        } else {
+          syncHapticsToggleUI(nextMode || (hapticsEnabled ? 'full' : 'off'));
+        }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (announce) {
+          announceStatus(getHapticsCopy().fullLabel, 'polite', { repeat: true });
+        }
+      }
+      document.querySelectorAll('.haptics-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset && btn.dataset.hapticsMode;
+        if (nextMode === 'full' || nextMode === 'light' || nextMode === 'off') {
+          applyHapticsPref(nextMode, true, true);
+        }
+      }));
+      applyHapticsPref(null, false, false);
+
+      function applyHandLayoutPref(persist = false, resetSteering = false) {
+        handLayout = handLayout === 'right' ? 'right' : 'left';
+        const isRight = handLayout === 'right';
+        if (document.body) {
+          document.body.dataset.hand = handLayout;
+        }
+        if (screens.race) {
+          screens.race.classList.toggle('controls-swapped', isRight);
+          screens.race.dataset.hand = handLayout;
+        }
+        document.querySelectorAll('.hand-layout-btn').forEach(b => {
+          setPressedState(b, b.dataset.handLayout === handLayout);
+        });
+        if (handLayoutBtn) {
+          const handLabel = isRight ? 'Volant vpravo' : 'Volant vlevo';
+          syncCycleButtonState(handLayoutBtn, {
+            state: handLayout,
+            text: handLabel,
+            ariaLabel: `${handLabel} — přepnout stranu`
+          });
+        }
+        if (resetSteering && typeof resetSteeringInput === 'function') {
+          resetSteeringInput();
+        }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (persist) {
+          try { localStorage.setItem(HAND_LAYOUT_KEY, handLayout); } catch {}
+        }
+      }
+      document.querySelectorAll('.hand-layout-btn').forEach(b => b.addEventListener('click', () => {
+        handLayout = b.dataset.handLayout === 'right' ? 'right' : 'left';
+        applyHandLayoutPref(true, true);
+      }));
+      applyHandLayoutPref(false, false);
+
+
+      // Cloud tracks (myTracks + publicTracks gallery)
+      const trackPointsCache = new Map();
+      const CLOUD_TRACKS_MIN_REFRESH_MS = 15000;
+      let cloudMyTracks = [];
+      let cloudPublicTracks = [];
+      let cloudTracksLoadedAt = 0;
+      let cloudTracksLoadedAuthKey = null;
+      let cloudTracksInFlight = null;
+
+      function renderCloudTracksState() {
+        renderTrackList(myTracksListEl, cloudMyTracks, true);
+        renderTrackList(publicTracksListEl, cloudPublicTracks, false);
+      }
+
+      function upsertTrackById(list, track) {
+        if (!track || !track.id) return list;
+        const idx = list.findIndex((item) => item && item.id === track.id);
+        if (idx === -1) return [track, ...list].slice(0, 50);
+        const next = list.slice();
+        next[idx] = { ...next[idx], ...track };
+        return next;
+      }
+
+      function removeTrackById(list, trackId) {
+        return list.filter((item) => !item || item.id !== trackId);
+      }
+
+      function applyCloudTrackUpsert(track) {
+        if (!track || !track.id) return;
+        cloudMyTracks = upsertTrackById(cloudMyTracks, track);
+        if (track.is_public) {
+          cloudPublicTracks = upsertTrackById(cloudPublicTracks, track);
+        } else {
+          cloudPublicTracks = removeTrackById(cloudPublicTracks, track.id);
+        }
+        cloudTracksLoadedAt = Date.now();
+        cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+        renderCloudTracksState();
+      }
+
+      function applyCloudTrackDelete(trackId) {
+        cloudMyTracks = removeTrackById(cloudMyTracks, trackId);
+        cloudPublicTracks = removeTrackById(cloudPublicTracks, trackId);
+        cloudTracksLoadedAt = Date.now();
+        cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+        renderCloudTracksState();
+      }
+
+      async function fetchCloudTracks() {
+        const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
+        const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
+        if (!appConfig.authEnabled) {
+          if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
+          if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
+          if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+          if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
+          if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+          myTracksListEl.replaceChildren();
+          publicTracksListEl.replaceChildren();
+          return;
+        }
+        if (cloudSec) { cloudSec.hidden = false; cloudSec.style.display = 'flex'; }
+        if (offlineNote) { offlineNote.hidden = true; offlineNote.style.display = 'none'; }
+        if (typeof cloudTracksInFlight !== 'undefined' && cloudTracksInFlight) {
+          return cloudTracksInFlight;
+        }
+        const run = (async () => {
+          try {
+            const data = await apiFetch('/api/tracks');
+            const myList = Array.isArray(data && data.myTracks) ? data.myTracks : [];
+            const pubList = Array.isArray(data && data.publicTracks) ? data.publicTracks : [];
+            if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = myList;
+            if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = pubList;
+            if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = Date.now();
+            if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+            renderTrackList(myTracksListEl, myList, true);
+            renderTrackList(publicTracksListEl, pubList, false);
+          } catch (err) {
+            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+          } finally {
+            if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
+          }
+        })();
+        if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = run;
+        return run;
+      }
+
+      function renderTrackList(container, list, isOwnerList) {
+        const activeEl = document.activeElement;
+        let prevFocus = null;
+        if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
+          const rows = Array.from(container.querySelectorAll('.track-row'));
+          const rowEl = activeEl.closest('.track-row');
+          prevFocus = {
+            trackId: activeEl.dataset.trackId,
+            action: activeEl.dataset.action || '',
+            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
+          };
+        }
+        container.replaceChildren();
+        if (isOwnerList && !(typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser)) {
+          container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
+        } else if (!list.length) {
+          container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
+        } else {
+          for (const t of list) {
+            const trackName = t.name == null ? '' : String(t.name).trim();
+            const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
+            const row = mkEl('li', 'track-row');
+            const info = mkEl('div', 'track-row-info');
+            info.append(
+              mkEl('div', 'track-row-name', t.name),
+              mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} m${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
+            );
+            const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
+            loadBtn.type = 'button';
+            loadBtn.dataset.trackId = String(t.id);
+            loadBtn.dataset.action = 'load';
+            loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
+            loadBtn.addEventListener('click', async () => {
+              if (!isHost || loadBtn.disabled) return;
+              let points = trackPointsCache.get(t.id);
+              if (!points) {
+                loadBtn.disabled = true;
+                try {
+                  const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
+                  points = data && data.track && data.track.points;
+                  if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
+                  trackPointsCache.set(t.id, points);
+                } catch (e) {
+                  showBannerError(lobbyError, e.message);
+                  return;
+                } finally {
+                  loadBtn.disabled = false;
+                }
+              }
+              if (!isHost) return;
+              showBannerError(lobbyError, '');
+              if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
+              const doDraw = () => sendMsg({ type: 'draw', raw: points });
+              if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
+                sendMsg({ type: 'mapSize', mapSize: t.map_size });
+                setTimeout(doDraw, 350);
+              } else doDraw();
+              activateLobbyTab('race');
+            });
+            row.append(info, loadBtn);
+            if (isOwnerList) {
+              const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
+              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
+              pubBtn.type = 'button';
+              pubBtn.dataset.trackId = String(t.id);
+              pubBtn.dataset.action = 'toggle-public';
+              pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
+              pubBtn.addEventListener('click', async () => {
+                try {
+                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
+                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
+                  if (typeof applyCloudTrackUpsert === 'function') {
+                    applyCloudTrackUpsert(patchedTrack);
+                  } else {
+                    fetchCloudTracks();
+                  }
+                } catch (e) { showBannerError(lobbyError, e.message); }
+              });
+              const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
+              delBtn.type = 'button';
+              delBtn.dataset.trackId = String(t.id);
+              delBtn.dataset.action = 'delete';
+              delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
+              delBtn.addEventListener('click', async () => {
+                try {
+                  await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                  trackPointsCache.delete(t.id);
+                  if (typeof applyCloudTrackDelete === 'function') {
+                    applyCloudTrackDelete(t.id);
+                  } else {
+                    fetchCloudTracks();
+                  }
+                } catch (e) { showBannerError(lobbyError, e.message); }
+              });
+              row.append(pubBtn, delBtn);
+            }
+            container.appendChild(row);
+          }
+        }
+        if (prevFocus) {
+          const btns = Array.from(container.querySelectorAll('button[data-track-id]'));
+          let restoreTarget = btns.find(b => b.dataset.trackId === prevFocus.trackId && b.dataset.action === prevFocus.action) || null;
+          if (!restoreTarget) {
+            const newRows = Array.from(container.querySelectorAll('.track-row'));
+            if (newRows.length > 0) {
+              const idx = Math.min(Math.max(0, prevFocus.rowIndex), newRows.length - 1);
+              const rowBtns = Array.from(newRows[idx].querySelectorAll('button[data-track-id]'));
+              restoreTarget = rowBtns.find(b => b.dataset.action === prevFocus.action) || rowBtns[0] || null;
+            }
+          }
+          if (!restoreTarget) {
+            restoreTarget = isElementFocusable(saveFavBtn) ? saveFavBtn : (isElementFocusable(favTrackNameEl) ? favTrackNameEl : null);
+          }
+          if (restoreTarget && isElementFocusable(restoreTarget)) restoreTarget.focus();
+        }
+      }
+
+      saveFavBtn.addEventListener('click', async () => {
+        if (!isHost) return showBannerError(lobbyError, 'Trať může uložit jen hostitel.');
+        if (!(typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser)) return showBannerError(lobbyError, 'Pro uložení tratě do cloudu se přihlas přes Google.');
+        if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
+        const name = (favTrackNameEl.value || '').trim();
+        if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+        try {
+          const created = await apiFetch('/api/tracks', {
+            method: 'POST',
+            body: JSON.stringify({
+              name,
+              map_size: lobbyState.mapSize || 'standard',
+              biome: lobbyState.biome || 'europe',
+              points: trackData.center,
+              is_public: Boolean(favTrackPublicEl.checked),
+              owner_name: (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).display_name || playerNameInput.value || 'Hráč'
+            })
+          });
+          favTrackNameEl.value = '';
           showBannerError(lobbyError, '');
-          if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-          const doDraw = () => sendMsg({ type: 'draw', raw: points });
-          if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-            sendMsg({ type: 'mapSize', mapSize: t.map_size });
-            setTimeout(doDraw, 350);
-          } else doDraw();
-          activateLobbyTab('race');
-        });
-        row.append(info, loadBtn);
-        if (isOwnerList) {
-          const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
-          const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
-          pubBtn.type = 'button';
-          pubBtn.dataset.trackId = String(t.id);
-          pubBtn.dataset.action = 'toggle-public';
-          pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-          pubBtn.addEventListener('click', async () => {
-            try {
-              await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-              fetchCloudTracks();
-            } catch (e) { showBannerError(lobbyError, e.message); }
-          });
-          const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
-          delBtn.type = 'button';
-          delBtn.dataset.trackId = String(t.id);
-          delBtn.dataset.action = 'delete';
-          delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-          delBtn.addEventListener('click', async () => {
-            try {
-              await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-              trackPointsCache.delete(t.id);
-              fetchCloudTracks();
-            } catch (e) { showBannerError(lobbyError, e.message); }
-          });
-          row.append(pubBtn, delBtn);
+          showLobbyInfo(`Trať „${name}“ uložena.`);
+          if (created && created.track && created.track.id) {
+            trackPointsCache.set(created.track.id, trackData.center);
+            applyCloudTrackUpsert(created.track);
+          } else {
+            fetchCloudTracks();
+          }
+        } catch (err) {
+          showBannerError(lobbyError, err.message);
         }
-        container.appendChild(row);
+      });
+
+      async function openQrModal() {
+        const qrMod = await loadQrModule();
+        const url = window.location.origin + "/";
+        $("qrContainer").replaceChildren(qrMod.buildQrSvg(url));
+        $("qrUrlLabel").textContent = url;
+        restoreQrFocus = true;
+        qrModal.classList.add("open");
+        if (typeof qrModal.showModal === "function" && !qrModal.open) {
+          qrModal.showModal();
+        }
+        closeQrBtn.focus();
       }
-    }
-    if (prevFocus) {
-      const btns = Array.from(container.querySelectorAll('button[data-track-id]'));
-      let restoreTarget = btns.find(b => b.dataset.trackId === prevFocus.trackId && b.dataset.action === prevFocus.action) || null;
-      if (!restoreTarget) {
-        const newRows = Array.from(container.querySelectorAll('.track-row'));
-        if (newRows.length > 0) {
-          const idx = Math.min(Math.max(0, prevFocus.rowIndex), newRows.length - 1);
-          const rowBtns = Array.from(newRows[idx].querySelectorAll('button[data-track-id]'));
-          restoreTarget = rowBtns.find(b => b.dataset.action === prevFocus.action) || rowBtns[0] || null;
+      qrBtn.addEventListener('click', openQrModal);
+      closeQrBtn.addEventListener('click', () => closeQrModal(true));
+      qrModal.addEventListener('cancel', () => {
+        restoreQrFocus = true;
+        qrModal.classList.remove('open');
+      });
+      qrModal.addEventListener('close', () => {
+        qrModal.classList.remove('open');
+        if (restoreQrFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
+          qrBtn.focus();
+        }
+        restoreQrFocus = false;
+      });
+      qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+
+      // WebAudio synthesizer
+      const SOUND_PRESETS = {
+        f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
+        v8: { base: 38, speedCoeff: 0.55, gasBoost: 18, filterBase: 250, filterCoeff: 2.5, gainGas: 0.24, gainIdle: 0.12, dist: 3.5, gears: true, w: ['sawtooth', 'square', 'square'] },
+        electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
+      };
+      let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
+      let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
+      let soundPreviewTimer = null, soundPreviewActive = false;
+      const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
+
+      function makeDistortionCurve(k = 2.5) {
+        const curve = new Float32Array(256);
+        for (let i = 0; i < 256; i++) { const x = (i * 2 / 255) - 1; curve[i] = k === 0 ? x : Math.tanh(k * x); }
+        return curve;
+      }
+      function applySoundPreset() {
+        const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1;
+        if (engineOscs) engineOscs.forEach((o, idx) => { o.type = p.w[idx]; });
+        if (engineShaper && audioCtx) engineShaper.curve = makeDistortionCurve(p.dist);
+        document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === soundPreset));
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+      }
+      let audioGestureResumeArmed = false;
+      const AUDIO_RESUME_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
+      function clearAudioGestureResume() {
+        if (!audioGestureResumeArmed) return;
+        audioGestureResumeArmed = false;
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          AUDIO_RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, onAudioResumeGesture, true));
         }
       }
-      if (!restoreTarget) {
-        restoreTarget = isElementFocusable(saveFavBtn) ? saveFavBtn : (isElementFocusable(favTrackNameEl) ? favTrackNameEl : null);
+      function onAudioResumeGesture() {
+        clearAudioGestureResume();
+        if (!soundOn || !audioCtx) return;
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.then === 'function') {
+              p.then(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+              }).catch(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+              });
+            }
+          } catch {
+            if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+          }
+        }
       }
-      if (restoreTarget && isElementFocusable(restoreTarget)) restoreTarget.focus();
-    }
-  }
-  
-  saveFavBtn.addEventListener('click', async () => {
-    if (!isHost) return showBannerError(lobbyError, 'Trať může uložit jen hostitel.');
-    if (!boot.getAuthUser()) return showBannerError(lobbyError, 'Pro uložení tratě do cloudu se přihlas přes Google.');
-    if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
-    const name = (favTrackNameEl.value || '').trim();
-    if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
-    try {
-      await apiFetch('/api/tracks', {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          map_size: lobbyState.mapSize || 'standard',
-          biome: lobbyState.biome || 'europe',
-          points: trackData.center,
-          is_public: Boolean(favTrackPublicEl.checked),
-          owner_name: boot.getAuthUser().display_name || playerNameInput.value || 'Hráč'
-        })
+      function armAudioGestureResume() {
+        if (audioGestureResumeArmed || !soundOn || !audioCtx || audioCtx.state === 'running') return;
+        if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+        audioGestureResumeArmed = true;
+        AUDIO_RESUME_EVENTS.forEach(ev => window.addEventListener(ev, onAudioResumeGesture, { capture: true, passive: true }));
+      }
+      function ensureAudio() {
+        if (!soundOn) return;
+        if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.then === 'function') {
+              p.then(() => {
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+              }).catch(() => {
+                if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+              });
+            }
+          } catch {
+            if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+              armAudioGestureResume();
+            }
+          }
+        } else if (audioCtx.state === 'running' && typeof clearAudioGestureResume === 'function') {
+          clearAudioGestureResume();
+        }
+        if (!engineOscs && audioCtx) {
+          const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1;
+          engineShaper = audioCtx.createWaveShaper(); engineShaper.curve = makeDistortionCurve(p.dist);
+          engineFilter = audioCtx.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 500;
+          engineGain = audioCtx.createGain(); engineGain.gain.value = 0;
+          const comp = audioCtx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 6;
+          engineOscs = [0.6, 0.35, 0.5].map((gv, i) => {
+            const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+            osc.type = p.w[i]; g.gain.value = gv; osc.connect(g); g.connect(engineShaper); osc.start();
+            return osc;
+          });
+          engineShaper.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(comp); comp.connect(audioCtx.destination);
+          const len = audioCtx.sampleRate * 2, buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+          const rainSrc = audioCtx.createBufferSource(), rf = audioCtx.createBiquadFilter();
+          rainSrc.buffer = buf; rainSrc.loop = true; rf.type = 'lowpass'; rf.frequency.value = 1400;
+          rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
+          rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
+        }
+      }
+      function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
+        if (!soundOn || !audioCtx) return;
+        const t0 = audioCtx.currentTime + delay, osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+        osc.type = type; osc.frequency.value = freq;
+        g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+        osc.connect(g); g.connect(audioCtx.destination); osc.start(t0); osc.stop(t0 + dur + 0.05);
+      }
+      function playNoiseBurst(dur, vol = 0.2, filterFreq = 800) {
+        if (!soundOn || !audioCtx) return;
+        const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur)), buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const src = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+        src.buffer = buf; f.type = 'lowpass'; f.frequency.value = filterFreq; g.gain.value = vol;
+        src.connect(f); f.connect(g); g.connect(audioCtx.destination); src.start();
+      }
+      function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
+      function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
+      function playLapCue(kind) {
+        if (!soundOn || !audioCtx) return;
+        if (kind === 'record') {
+          playTone(880, 0.15, 'triangle', 0.16, 0);
+          playTone(1174.66, 0.28, 'sine', 0.19, 0.10);
+        } else if (kind === 'final') {
+          playTone(784, 0.16, 'triangle', 0.16, 0);
+          playTone(1046.5, 0.28, 'sine', 0.18, 0.11);
+        } else {
+          playTone(660, 0.14, 'triangle', 0.14, 0);
+          playTone(880, 0.18, 'sine', 0.14, 0.08);
+        }
+      }
+      function stopSoundPresetPreview() {
+        if (soundPreviewTimer !== null) {
+          clearTimeout(soundPreviewTimer);
+          soundPreviewTimer = null;
+        }
+        soundPreviewActive = false;
+        if (audioCtx && engineGain && !(screens.race && screens.race.classList.contains('active'))) {
+          const t = audioCtx.currentTime;
+          if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+          engineGain.gain.setTargetAtTime(0, t, 0.02);
+        }
+      }
+      function playSoundPresetPreview(presetId) {
+        stopSoundPresetPreview();
+        if (!soundOn || !audioCtx || !engineOscs || !engineGain || !engineFilter) return;
+        if (screens.race && screens.race.classList.contains('active')) return;
+        const p = SOUND_PRESETS[presetId] || SOUND_PRESETS.f1;
+        const t = audioCtx.currentTime;
+        const fStart = p.base + 15;
+        const fPeak = p.base + (p.gears ? 95 : 110) + p.gasBoost;
+        const fEnd = p.base + 25;
+        soundPreviewActive = true;
+        engineOscs.forEach((osc, idx) => {
+          const mult = idx === 1 ? 2 : (idx === 2 ? 0.5 : 1);
+          if (typeof osc.frequency.cancelScheduledValues === 'function') osc.frequency.cancelScheduledValues(t);
+          osc.frequency.setValueAtTime(fStart * mult, t);
+          osc.frequency.linearRampToValueAtTime(fPeak * mult, t + 0.22);
+          osc.frequency.linearRampToValueAtTime(fEnd * mult, t + 0.45);
+        });
+        if (typeof engineFilter.frequency.cancelScheduledValues === 'function') engineFilter.frequency.cancelScheduledValues(t);
+        engineFilter.frequency.setValueAtTime(p.filterBase, t);
+        engineFilter.frequency.linearRampToValueAtTime(p.filterBase + p.filterCoeff * 120, t + 0.22);
+        engineFilter.frequency.linearRampToValueAtTime(p.filterBase, t + 0.45);
+        if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+        engineGain.gain.setValueAtTime(0, t);
+        engineGain.gain.linearRampToValueAtTime(p.gainGas, t + 0.05);
+        engineGain.gain.linearRampToValueAtTime(p.gainGas * 0.85, t + 0.24);
+        engineGain.gain.linearRampToValueAtTime(0, t + 0.45);
+        soundPreviewTimer = setTimeout(() => { stopSoundPresetPreview(); }, 470);
+      }
+      function handleAudioLifecycle(hidden) {
+        if (hidden) {
+          if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+          stopSoundPresetPreview();
+          if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
+            try {
+              const p = audioCtx.suspend();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch {}
+          }
+        } else if (soundOn && audioCtx) {
+          if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+            try {
+              const p = audioCtx.resume();
+              if (p && typeof p.then === 'function') {
+                p.then(() => {
+                  if (audioCtx && audioCtx.state === 'running') {
+                    if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                  } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    armAudioGestureResume();
+                  }
+                }).catch(() => {
+                  if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    armAudioGestureResume();
+                  }
+                });
+              }
+            } catch {
+              if (typeof armAudioGestureResume === 'function') armAudioGestureResume();
+            }
+          }
+          if (audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+            armAudioGestureResume();
+          }
+        }
+      }
+      function addCameraTrauma(amount) {
+        if (prefersReducedMotion || !Number.isFinite(amount) || amount <= 0) return;
+        camTrauma = Math.min(1, camTrauma + amount);
+      }
+      function computeCameraShake(trauma, phase, reducedMotion, out) {
+        if (reducedMotion || !Number.isFinite(trauma) || trauma <= 0.001) {
+          out.x = 0;
+          out.y = 0;
+          return out;
+        }
+        const t = Math.min(1, trauma);
+        const mag = Math.min(CAM_SHAKE_MAX_PX, t * t * CAM_SHAKE_MAX_PX);
+        out.x = Math.max(-CAM_SHAKE_MAX_PX, Math.min(CAM_SHAKE_MAX_PX, Math.sin(phase * 37.3) * mag));
+        out.y = Math.max(-CAM_SHAKE_MAX_PX, Math.min(CAM_SHAKE_MAX_PX, Math.cos(phase * 43.7) * mag));
+        return out;
+      }
+      function showLapToast(text, variant) {
+        if (!hudLapToast) return;
+        if (lapToastTimer !== null) {
+          clearTimeout(lapToastTimer);
+          lapToastTimer = null;
+        }
+        hudLapToast.textContent = text;
+        hudLapToast.classList.remove('final', 'record');
+        if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
+        if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
+        hudLapToast.classList.add('visible');
+        announceStatus(text, 'polite', { repeat: true });
+        lapToastTimer = setTimeout(() => {
+          lapToastTimer = null;
+          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.textContent = '';
+        }, LAP_TOAST_DURATION_MS);
+      }
+      function formatQualNoteText(remainingMs) {
+        const ms = (typeof remainingMs === 'number' && Number.isFinite(remainingMs)) ? remainingMs : DEFAULT_QUAL_PAUSE_MS;
+        const secs = Math.max(0, Math.ceil(ms / 1000));
+        return `Hlavní závod startuje za ${secs} s se startovním roštem podle kvalifikace…`;
+      }
+      function clearQualCountdown() {
+        if (qualCountdownInterval !== null) {
+          clearInterval(qualCountdownInterval);
+          qualCountdownInterval = null;
+        }
+        qualCountdownEndAt = 0;
+      }
+      function startQualCountdown(pauseMs) {
+        clearQualCountdown();
+        const durationMs = (typeof pauseMs === 'number' && Number.isFinite(pauseMs) && pauseMs >= 0) ? pauseMs : DEFAULT_QUAL_PAUSE_MS;
+        qualCountdownEndAt = Date.now() + durationMs;
+        const qualNoteEl = $('qualNote');
+        const updateText = () => {
+          const remaining = Math.max(0, qualCountdownEndAt - Date.now());
+          if (qualNoteEl) qualNoteEl.textContent = formatQualNoteText(remaining);
+          if (remaining <= 0) clearQualCountdown();
+        };
+        updateText();
+        if (durationMs > 0) {
+          qualCountdownInterval = setInterval(updateText, 200);
+        }
+      }
+      function resetRaceFeelState() {
+        clearQualCountdown();
+        wasMyCarWrongWay = false;
+        lastWrongWayCueAt = 0;
+        lapTrackState.carId = null;
+        lapTrackState.lap = null;
+        lapTrackState.bestLap = null;
+        lapTrackState.lastLapTime = 0;
+        lapTrackState.finished = false;
+        if (lapToastTimer !== null) {
+          clearTimeout(lapToastTimer);
+          lapToastTimer = null;
+        }
+        if (hudLapToast) {
+          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.textContent = '';
+        }
+        camTrauma = 0;
+        camShakeOut.x = 0;
+        camShakeOut.y = 0;
+        offTrackVignetteAlpha = 0;
+        lastStartLightsOn = 0;
+        if (typeof Haptics !== 'undefined') Haptics.stop();
+        if (typeof resetTactileFeedbackState === 'function') resetTactileFeedbackState();
+        stopSoundPresetPreview();
+      }
+      function evaluateLapTransition(state, myCar, lapsTarget, phase) {
+        if (!myCar || phase === 'lobby') return null;
+        const explicitBest = (typeof myCar.bestLap === 'number' && Number.isFinite(myCar.bestLap)) ? myCar.bestLap : null;
+        if (phase === 'countdown') {
+          state.carId = myCar.id;
+          state.lap = myCar.lap;
+          state.bestLap = explicitBest;
+          state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
+          state.finished = Boolean(myCar.finished);
+          return null;
+        }
+        if (phase !== 'race') return null;
+        if (state.carId !== myCar.id || state.lap === null) {
+          state.carId = myCar.id;
+          state.lap = myCar.lap;
+          state.bestLap = explicitBest;
+          state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
+          state.finished = Boolean(myCar.finished);
+          return null;
+        }
+        const curLap = myCar.lap;
+        const curFinished = Boolean(myCar.finished);
+        const lapAdvanced = curLap > state.lap;
+        const justFinished = curFinished && !state.finished;
+        let isPersonalBest = false;
+        let bestTimeVal = null;
+        if (explicitBest !== null) {
+          if (state.bestLap !== null && explicitBest < state.bestLap) {
+            isPersonalBest = true;
+            bestTimeVal = explicitBest;
+          }
+          if (state.bestLap === null || explicitBest < state.bestLap) {
+            state.bestLap = explicitBest;
+          }
+        } else if ((lapAdvanced || justFinished) && state.lastLapTime > 0) {
+          const completedTime = state.lastLapTime;
+          if (state.bestLap !== null && completedTime < state.bestLap) {
+            isPersonalBest = true;
+            bestTimeVal = completedTime;
+          }
+          if (state.bestLap === null || completedTime < state.bestLap) {
+            state.bestLap = completedTime;
+          }
+        }
+        const isFinalLap = lapAdvanced && curLap === lapsTarget;
+        state.lap = curLap;
+        state.finished = curFinished;
+        state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
+        if (isFinalLap && isPersonalBest) {
+          return { cue: 'record', variant: 'final-record', text: `POSLEDNÍ KOLO! · NOVÝ REKORD ${formatRaceTime(bestTimeVal)}` };
+        }
+        if (isPersonalBest) {
+          return { cue: 'record', variant: 'record', text: `NOVÝ REKORD · ${formatRaceTime(bestTimeVal)}` };
+        }
+        if (isFinalLap) {
+          return { cue: 'final', variant: 'final', text: 'POSLEDNÍ KOLO!' };
+        }
+        if (lapAdvanced) {
+          return { cue: 'lap', variant: 'lap', text: `KOLO ${Math.min(lapsTarget, curLap)}/${lapsTarget}` };
+        }
+        return null;
+      }
+      function processLapFeedback(myCar, lapsTarget, phase) {
+        const evt = evaluateLapTransition(lapTrackState, myCar, lapsTarget, phase);
+        if (!evt) return;
+        playLapCue(evt.cue);
+        showLapToast(evt.text, evt.variant);
+        const lapEvent = evt.cue === 'record' ? 'lapRecord' : (evt.cue === 'final' ? 'lapFinal' : 'lap');
+        if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback(lapEvent);
+      }
+      function updateEngineSound(speedKmh, gas, racing) {
+        if (!audioCtx || !engineGain || !engineOscs) return;
+        if (!soundOn || !racing) { engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); return; }
+        const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1, spd = Math.max(0, Number(speedKmh) || 0);
+        const f = p.gears ? p.base + ((spd % 35) / 35) * 90 + (gas ? p.gasBoost : 0) : p.base + spd * p.speedCoeff + (gas ? p.gasBoost : 0);
+        const t = audioCtx.currentTime;
+        engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
+        engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
+        engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
+        engineFilter.frequency.setTargetAtTime(p.filterBase + spd * p.filterCoeff, t, 0.08);
+        engineGain.gain.setTargetAtTime(gas ? p.gainGas : p.gainIdle, t, 0.08);
+      }
+      function updateRainSound(weather, active) {
+        if (audioCtx && rainGain) rainGain.gain.setTargetAtTime(soundOn && active && weather === 'rain' ? 0.10 : 0, audioCtx.currentTime, 0.3);
+      }
+      let wheelModeCuePulseTimer = null;
+      function triggerWheelModeCueHighlight() {
+        if (typeof wheelModeCue === 'undefined' || !wheelModeCue || !wheelModeCue.classList) return;
+        if (wheelModeCuePulseTimer) { clearTimeout(wheelModeCuePulseTimer); wheelModeCuePulseTimer = null; }
+        wheelModeCue.classList.remove('cue-highlight');
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          return;
+        }
+        void wheelModeCue.offsetWidth;
+        wheelModeCue.classList.add('cue-highlight');
+        wheelModeCuePulseTimer = setTimeout(() => {
+          wheelModeCuePulseTimer = null;
+          if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
+            wheelModeCue.classList.remove('cue-highlight');
+          }
+        }, 700);
+      }
+      function closeRaceMenu(restoreFocus = false) {
+        const hasOpenClass = typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('race-menu-open');
+        if (!raceMenuOpen && (!raceMenuPopover || raceMenuPopover.hidden) && !hasOpenClass) return;
+        const shouldRestoreFocus = Boolean(
+          restoreFocus &&
+          typeof screens !== 'undefined' && screens && screens.race &&
+          screens.race.classList.contains('active') &&
+          raceMenuBtn &&
+          isElementFocusable(raceMenuBtn)
+        );
+        raceMenuOpen = false;
+        if (raceMenuPopover) raceMenuPopover.hidden = true;
+        if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'false');
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList) {
+          screens.race.classList.remove('race-menu-open');
+        }
+        resetHudExitConfirm();
+        if (typeof controlMode === 'string' && controlMode === 'one_thumb' && typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active')) {
+          triggerWheelModeCueHighlight();
+        }
+        if (shouldRestoreFocus) raceMenuBtn.focus();
+      }
+      function openRaceMenu(focusFirst = false) {
+        raceMenuOpen = true;
+        if (raceMenuPopover) raceMenuPopover.hidden = false;
+        if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'true');
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList) {
+          screens.race.classList.add('race-menu-open');
+        }
+        if (wheelModeCuePulseTimer) { clearTimeout(wheelModeCuePulseTimer); wheelModeCuePulseTimer = null; }
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
+          wheelModeCue.classList.remove('cue-highlight');
+        }
+        if (focusFirst && raceMenuPopover) {
+          const firstBtn = Array.from(raceMenuPopover.querySelectorAll('button')).find((btn) => isElementFocusable(btn));
+          if (firstBtn) firstBtn.focus();
+        }
+      }
+      if (raceQuickMenu) {
+        raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      if (raceMenuBtn) {
+        raceMenuBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (raceMenuOpen) closeRaceMenu(false);
+          else openRaceMenu(e.detail === 0);
+          if (e.detail > 0) raceMenuBtn.blur();
+        });
+      }
+      document.addEventListener('pointerdown', (e) => {
+        if (!raceMenuOpen) return;
+        if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
       });
-      favTrackNameEl.value = '';
-      showBannerError(lobbyError, '');
-      showLobbyInfo(`Trať „${name}“ uložena.`);
-      fetchCloudTracks();
-    } catch (err) {
-      showBannerError(lobbyError, err.message);
-    }
-  });
 
-  function loadQrModule() {
-    if (!qrPromise) qrPromise = import(boot.assets.qr).catch((err) => { qrPromise = null; throw err; });
-    return qrPromise;
-  }
-  function loadTrackBakerModule() {
-    if (trackBaker) return Promise.resolve(trackBaker);
-    if (!trackBakerPromise) {
-      trackBakerPromise = import(boot.assets.trackBaker).then((mod) => {
-        trackBaker = mod.initTrackBaker({
-          IMG_ASSETS,
-          getWorldW: () => WORLD_W,
-          getWorldH: () => WORLD_H,
-          getLobbyState: () => lobbyState
+      function applySoundPref(persist = false, { unlock = false, announce = false } = {}) {
+        soundOn = Boolean(soundOn);
+        if (soundToggleBtn) {
+          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
+          soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
+        }
+        document.querySelectorAll('.sound-toggle-input').forEach(cb => {
+          cb.checked = soundOn;
         });
-        return trackBaker;
-      }).catch((err) => { trackBakerPromise = null; throw err; });
-    }
-    return trackBakerPromise;
-  }
-  function loadDrawEditorModule() {
-    if (drawEditor) return Promise.resolve(drawEditor);
-    if (!drawEditorPromise) {
-      drawEditorPromise = import(boot.assets.drawEditor).then((mod) => {
-        drawEditor = mod.initDrawEditor({
-          $, screens, showScreen, sendMsg, showBannerError, showLobbyInfo, activateLobbyTab,
-          announceStatus, createInlineConfirm, recoverConnectionIfNeeded,
-          getWorldW: () => WORLD_W,
-          getWorldH: () => WORLD_H,
-          getLobbyState: () => lobbyState,
-          getTrackData: () => trackData,
-          getTrackDataMapSize: () => trackDataMapSize,
-          getIsHost: () => isHost,
-          getWs: () => ws,
-          getPrefersReducedMotion: () => boot.getPrefersReducedMotion(),
-          setPendingTrackSave: (v) => { pendingTrackSave = v; }
-        });
-        return drawEditor;
-      }).catch((err) => { drawEditorPromise = null; throw err; });
-    }
-    return drawEditorPromise;
-  }
-  function loadRaceRendererModule() {
-    if (raceRenderer) return Promise.resolve(raceRenderer);
-    if (!raceRendererPromise) {
-      raceRendererPromise = import(boot.assets.raceRenderer).then((mod) => {
-        raceRenderer = mod.initRaceRenderer({
-          $, mkEl, mkColorDot, screens, IMG_ASSETS, CAR_MODEL_BY_ID, renderCars, snapAt,
-          sendMsg, announceStatus, formatRaceTime, normalizeAngle, lerpAngle, shadeHexColor,
-          ensureAudio, playTone, updateEngineSound, updateRainSound, processLapFeedback, detectKerbContact,
-          triggerTactileFeedback, Haptics, computeCameraShake, closeRaceMenu,
-          tactileRimState, tactileRimCache, MODE_NAMES, SPEED_NAMES, WEATHER_NAMES,
-          getWorldW: () => WORLD_W,
-          getWorldH: () => WORLD_H,
-          getServerState: () => serverState,
-          getLobbyState: () => lobbyState,
-          getRaceMeta: () => raceMeta,
-          getTrackData: () => trackData,
-          getMyId: () => myId,
-          getControlMode: () => controlMode,
-          getHandLayout: () => handLayout,
-          getWasdShortcutsEnabled: () => wasdShortcutsEnabled,
-          getShowFpsDebug: () => showFpsDebug,
-          getGoBannerUntil: () => goBannerUntil,
-          getStatesPerSecond: () => statesPerSecond,
-          sampleStatesPerSecond: (now) => {
-            statesPerSecond = Math.round(stateMsgCount * 1000 / Math.max(1, now - stateMsgWindowStart));
-            stateMsgCount = 0;
-            stateMsgWindowStart = now;
-            return statesPerSecond;
-          },
-          getPrefersReducedMotion: () => boot.getPrefersReducedMotion(),
-          getSnapCount: () => snapCount,
-          getRaceMenuOpen: () => raceMenuOpen,
-          getCamTrauma: () => camTrauma,
-          setCamTrauma: (v) => { camTrauma = v; },
-          getCamShakePhase: () => camShakePhase,
-          setCamShakePhase: (v) => { camShakePhase = v; },
-          getWs: () => ws,
-          getTrackBaker: () => trackBaker,
-          onDrawResize: () => { if (drawEditor) drawEditor.resizeDrawCanvas(); },
-          onLobbyTrackResize: () => { if (trackBaker) trackBaker.requestTrackPreview(trackData); }
-        });
-        return raceRenderer;
-      }).catch((err) => { raceRendererPromise = null; throw err; });
-    }
-    return raceRendererPromise;
-  }
-  function syncWorldSize(w, h) {
-    WORLD_W = w; WORLD_H = h;
-    if (trackBaker) trackBaker.setWorldSize(w, h);
-    if (drawEditor) drawEditor.setWorldSize(w, h);
-    if (raceRenderer) raceRenderer.setWorldSize(w, h);
-  }
-  function requestTrackPreview(td) {
-    if (trackBaker) { trackBaker.drawTrackPreview(lobbyTrackCanvas, td); return; }
-    loadTrackBakerModule().then((tb) => tb.drawTrackPreview(lobbyTrackCanvas, td)).catch(() => {});
-  }
-  function requestTrackBake(td, weather, biome, clearSkids = false) {
-    if (trackBaker) { trackBaker.ensureTrackBaked(td, weather, biome, clearSkids); return; }
-    loadTrackBakerModule().then((tb) => tb.ensureTrackBaked(td, weather, biome, clearSkids)).catch(() => {});
-  }
-
-  qrBtn.addEventListener('click', () => {
-    loadQrModule().then((mod) => mod.openQrModal({ setRestoreQrFocus: (v) => { restoreQrFocus = v; } })).catch(() => {});
-  });
-  closeQrBtn.addEventListener('click', () => closeQrModal(true));
-  qrModal.addEventListener('cancel', () => {
-    restoreQrFocus = true;
-    qrModal.classList.remove('open');
-  });
-  qrModal.addEventListener('close', () => {
-    qrModal.classList.remove('open');
-    if (restoreQrFocus && screens.lobby.classList.contains('active') && isElementFocusable(qrBtn)) {
-      qrBtn.focus();
-    }
-    restoreQrFocus = false;
-  });
-  qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
-  
-
-  // WebAudio synthesizer
-  const SOUND_PRESETS = {
-    f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
-    v8: { base: 38, speedCoeff: 0.55, gasBoost: 18, filterBase: 250, filterCoeff: 2.5, gainGas: 0.24, gainIdle: 0.12, dist: 3.5, gears: true, w: ['sawtooth', 'square', 'square'] },
-    electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
-  };
-  let soundOn = true, lastCountdownNum = null;
-  let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
-  let soundPreviewTimer = null, soundPreviewActive = false;
-  const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
-  
-  function makeDistortionCurve(k = 2.5) {
-    const curve = new Float32Array(256);
-    for (let i = 0; i < 256; i++) { const x = (i * 2 / 255) - 1; curve[i] = k === 0 ? x : Math.tanh(k * x); }
-    return curve;
-  }
-  function applySoundPreset() {
-    const p = SOUND_PRESETS[boot.getSoundPreset()] || SOUND_PRESETS.f1;
-    if (engineOscs) engineOscs.forEach((o, idx) => { o.type = p.w[idx]; });
-    if (engineShaper && audioCtx) engineShaper.curve = makeDistortionCurve(p.dist);
-    document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === boot.getSoundPreset()));
-    if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-  }
-  function ensureAudio() {
-    if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    if (!engineOscs && audioCtx) {
-      const p = SOUND_PRESETS[boot.getSoundPreset()] || SOUND_PRESETS.f1;
-      engineShaper = audioCtx.createWaveShaper(); engineShaper.curve = makeDistortionCurve(p.dist);
-      engineFilter = audioCtx.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 500;
-      engineGain = audioCtx.createGain(); engineGain.gain.value = 0;
-      const comp = audioCtx.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 6;
-      engineOscs = [0.6, 0.35, 0.5].map((gv, i) => {
-        const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
-        osc.type = p.w[i]; g.gain.value = gv; osc.connect(g); g.connect(engineShaper); osc.start();
-        return osc;
+        if (!soundOn) {
+          if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+          stopSoundPresetPreview();
+          if (audioCtx) {
+            if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+          }
+        } else if (unlock) {
+          ensureAudio();
+        }
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+        if (persist && typeof writeLocalPrefs === 'function') writeLocalPrefs();
+        if (announce && typeof announceStatus === 'function') {
+          announceStatus(soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP', 'polite', { repeat: true });
+        }
+      }
+      document.querySelectorAll('.sound-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
+        soundOn = Boolean(e.target.checked);
+        applySoundPref(true, { unlock: soundOn, announce: true });
+      }));
+      soundToggleBtn.addEventListener('click', () => {
+        soundOn = !soundOn;
+        applySoundPref(true, { unlock: soundOn, announce: true });
       });
-      engineShaper.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(comp); comp.connect(audioCtx.destination);
-      const len = audioCtx.sampleRate * 2, buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-      const rainSrc = audioCtx.createBufferSource(), rf = audioCtx.createBiquadFilter();
-      rainSrc.buffer = buf; rainSrc.loop = true; rf.type = 'lowpass'; rf.frequency.value = 1400;
-      rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
-      rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
-    }
-  }
-  function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
-    if (!soundOn || !audioCtx) return;
-    const t0 = audioCtx.currentTime + delay, osc = audioCtx.createOscillator(), g = audioCtx.createGain();
-    osc.type = type; osc.frequency.value = freq;
-    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
-    osc.connect(g); g.connect(audioCtx.destination); osc.start(t0); osc.stop(t0 + dur + 0.05);
-  }
-  function playNoiseBurst(dur, vol = 0.2, filterFreq = 800) {
-    if (!soundOn || !audioCtx) return;
-    const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur)), buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
-    src.buffer = buf; f.type = 'lowpass'; f.frequency.value = filterFreq; g.gain.value = vol;
-    src.connect(f); f.connect(g); g.connect(audioCtx.destination); src.start();
-  }
-  function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
-  function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
-  function playLapCue(kind) {
-    if (!soundOn || !audioCtx) return;
-    if (kind === 'record') {
-      playTone(880, 0.15, 'triangle', 0.16, 0);
-      playTone(1174.66, 0.28, 'sine', 0.19, 0.10);
-    } else if (kind === 'final') {
-      playTone(784, 0.16, 'triangle', 0.16, 0);
-      playTone(1046.5, 0.28, 'sine', 0.18, 0.11);
-    } else {
-      playTone(660, 0.14, 'triangle', 0.14, 0);
-      playTone(880, 0.18, 'sine', 0.14, 0.08);
-    }
-  }
-  function stopSoundPresetPreview() {
-    if (soundPreviewTimer !== null) {
-      clearTimeout(soundPreviewTimer);
-      soundPreviewTimer = null;
-    }
-    soundPreviewActive = false;
-    if (audioCtx && engineGain && !(screens.race && screens.race.classList.contains('active'))) {
-      const t = audioCtx.currentTime;
-      if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
-      engineGain.gain.setTargetAtTime(0, t, 0.02);
-    }
-  }
-  function playSoundPresetPreview(presetId) {
-    stopSoundPresetPreview();
-    if (!soundOn || !audioCtx || !engineOscs || !engineGain || !engineFilter) return;
-    if (screens.race && screens.race.classList.contains('active')) return;
-    const p = SOUND_PRESETS[presetId] || SOUND_PRESETS.f1;
-    const t = audioCtx.currentTime;
-    const fStart = p.base + 15;
-    const fPeak = p.base + (p.gears ? 95 : 110) + p.gasBoost;
-    const fEnd = p.base + 25;
-    soundPreviewActive = true;
-    engineOscs.forEach((osc, idx) => {
-      const mult = idx === 1 ? 2 : (idx === 2 ? 0.5 : 1);
-      if (typeof osc.frequency.cancelScheduledValues === 'function') osc.frequency.cancelScheduledValues(t);
-      osc.frequency.setValueAtTime(fStart * mult, t);
-      osc.frequency.linearRampToValueAtTime(fPeak * mult, t + 0.22);
-      osc.frequency.linearRampToValueAtTime(fEnd * mult, t + 0.45);
-    });
-    if (typeof engineFilter.frequency.cancelScheduledValues === 'function') engineFilter.frequency.cancelScheduledValues(t);
-    engineFilter.frequency.setValueAtTime(p.filterBase, t);
-    engineFilter.frequency.linearRampToValueAtTime(p.filterBase + p.filterCoeff * 120, t + 0.22);
-    engineFilter.frequency.linearRampToValueAtTime(p.filterBase, t + 0.45);
-    if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
-    engineGain.gain.setValueAtTime(0, t);
-    engineGain.gain.linearRampToValueAtTime(p.gainGas, t + 0.05);
-    engineGain.gain.linearRampToValueAtTime(p.gainGas * 0.85, t + 0.24);
-    engineGain.gain.linearRampToValueAtTime(0, t + 0.45);
-    soundPreviewTimer = setTimeout(() => { stopSoundPresetPreview(); }, 470);
-  }
-  function handleAudioLifecycle(hidden) {
-    if (hidden) {
-      stopSoundPresetPreview();
-      if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
-        audioCtx.suspend().catch(() => {});
+      applySoundPref(false);
+      autoGasBtn.addEventListener('click', () => {
+        const nextMode = cycleControlMode();
+        ensureAudio();
+        applyAutoGasPref(true);
+        const modeLabel = CONTROL_MODE_LABELS[nextMode] || 'Manuální';
+        const announcement = nextMode === 'one_thumb'
+          ? `Plyn: ${modeLabel} — držení volantu přidává plyn, puštění je volnoběh.`
+          : `Plyn: ${modeLabel}`;
+        announceStatus(announcement, 'polite', { repeat: true });
+      });
+      handLayoutBtn.addEventListener('click', (e) => {
+        handLayout = handLayout === 'right' ? 'left' : 'right';
+        ensureAudio();
+        applyHandLayoutPref(true, true);
+        if (e.detail > 0) handLayoutBtn.blur();
+      });
+      if (hapticsToggleBtn) {
+        hapticsToggleBtn.addEventListener('click', (e) => {
+          Haptics.cycleMode();
+          if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
+          announceStatus(getHapticsCopy().fullLabel, 'polite', { repeat: true });
+          if (e.detail > 0) hapticsToggleBtn.blur();
+        });
       }
-    } else if (soundOn && audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
-      audioCtx.resume().catch(() => {});
-    }
-  }
-  function addCameraTrauma(amount) {
-    if (boot.getPrefersReducedMotion() || !Number.isFinite(amount) || amount <= 0) return;
-    camTrauma = Math.min(1, camTrauma + amount);
-  }
-  function computeCameraShake(trauma, phase, reducedMotion, out) {
-    if (reducedMotion || !Number.isFinite(trauma) || trauma <= 0.001) {
-      out.x = 0;
-      out.y = 0;
-      return out;
-    }
-    const t = Math.min(1, trauma);
-    const mag = Math.min(CAM_SHAKE_MAX_PX, t * t * CAM_SHAKE_MAX_PX);
-    out.x = Math.max(-CAM_SHAKE_MAX_PX, Math.min(CAM_SHAKE_MAX_PX, Math.sin(phase * 37.3) * mag));
-    out.y = Math.max(-CAM_SHAKE_MAX_PX, Math.min(CAM_SHAKE_MAX_PX, Math.cos(phase * 43.7) * mag));
-    return out;
-  }
-  function showLapToast(text, variant) {
-    if (!hudLapToast) return;
-    if (lapToastTimer !== null) {
-      clearTimeout(lapToastTimer);
-      lapToastTimer = null;
-    }
-    hudLapToast.textContent = text;
-    hudLapToast.classList.remove('final', 'record');
-    if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
-    if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
-    hudLapToast.classList.add('visible');
-    announceStatus(text, 'polite', { repeat: true });
-    lapToastTimer = setTimeout(() => {
-      lapToastTimer = null;
-      hudLapToast.classList.remove('visible', 'final', 'record');
-      hudLapToast.textContent = '';
-    }, LAP_TOAST_DURATION_MS);
-  }
-  function resetRaceFeelState() {
-    lapTrackState.carId = null;
-    lapTrackState.lap = null;
-    lapTrackState.bestLap = null;
-    lapTrackState.lastLapTime = 0;
-    lapTrackState.finished = false;
-    if (lapToastTimer !== null) {
-      clearTimeout(lapToastTimer);
-      lapToastTimer = null;
-    }
-    if (hudLapToast) {
-      hudLapToast.classList.remove('visible', 'final', 'record');
-      hudLapToast.textContent = '';
-    }
-    camTrauma = 0;
-    if (raceRenderer) raceRenderer.resetCamShakeAndVignette();
-    if (typeof Haptics !== 'undefined') Haptics.stop();
-    if (typeof resetTactileFeedbackState === 'function') resetTactileFeedbackState();
-    stopSoundPresetPreview();
-  }
-  function evaluateLapTransition(state, myCar, lapsTarget, phase) {
-    if (!myCar || phase === 'lobby') return null;
-    const explicitBest = (typeof myCar.bestLap === 'number' && Number.isFinite(myCar.bestLap)) ? myCar.bestLap : null;
-    if (phase === 'countdown') {
-      state.carId = myCar.id;
-      state.lap = myCar.lap;
-      state.bestLap = explicitBest;
-      state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
-      state.finished = Boolean(myCar.finished);
-      return null;
-    }
-    if (phase !== 'race') return null;
-    if (state.carId !== myCar.id || state.lap === null) {
-      state.carId = myCar.id;
-      state.lap = myCar.lap;
-      state.bestLap = explicitBest;
-      state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
-      state.finished = Boolean(myCar.finished);
-      return null;
-    }
-    const curLap = myCar.lap;
-    const curFinished = Boolean(myCar.finished);
-    const lapAdvanced = curLap > state.lap;
-    const justFinished = curFinished && !state.finished;
-    let isPersonalBest = false;
-    let bestTimeVal = null;
-    if (explicitBest !== null) {
-      if (state.bestLap !== null && explicitBest < state.bestLap) {
-        isPersonalBest = true;
-        bestTimeVal = explicitBest;
+
+      function resetHudExitConfirm(announce = false) {
+        if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
-      if (state.bestLap === null || explicitBest < state.bestLap) {
-        state.bestLap = explicitBest;
-      }
-    } else if ((lapAdvanced || justFinished) && state.lastLapTime > 0) {
-      const completedTime = state.lastLapTime;
-      if (state.bestLap !== null && completedTime < state.bestLap) {
-        isPersonalBest = true;
-        bestTimeVal = completedTime;
-      }
-      if (state.bestLap === null || completedTime < state.bestLap) {
-        state.bestLap = completedTime;
-      }
-    }
-    const isFinalLap = lapAdvanced && curLap === lapsTarget;
-    state.lap = curLap;
-    state.finished = curFinished;
-    state.lastLapTime = Number.isFinite(myCar.lapTime) ? myCar.lapTime : 0;
-    if (isFinalLap && isPersonalBest) {
-      return { cue: 'record', variant: 'final-record', text: `POSLEDNÍ KOLO! · NOVÝ REKORD ${formatRaceTime(bestTimeVal)}` };
-    }
-    if (isPersonalBest) {
-      return { cue: 'record', variant: 'record', text: `NOVÝ REKORD · ${formatRaceTime(bestTimeVal)}` };
-    }
-    if (isFinalLap) {
-      return { cue: 'final', variant: 'final', text: 'POSLEDNÍ KOLO!' };
-    }
-    if (lapAdvanced) {
-      return { cue: 'lap', variant: 'lap', text: `KOLO ${Math.min(lapsTarget, curLap)}/${lapsTarget}` };
-    }
-    return null;
-  }
-  function processLapFeedback(myCar, lapsTarget, phase) {
-    const evt = evaluateLapTransition(lapTrackState, myCar, lapsTarget, phase);
-    if (!evt) return;
-    playLapCue(evt.cue);
-    showLapToast(evt.text, evt.variant);
-    const lapEvent = evt.cue === 'record' ? 'lapRecord' : (evt.cue === 'final' ? 'lapFinal' : 'lap');
-    if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback(lapEvent);
-  }
-  function updateEngineSound(speedKmh, gas, racing) {
-    if (!audioCtx || !engineGain || !engineOscs) return;
-    if (!soundOn || !racing) { engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); return; }
-    const p = SOUND_PRESETS[boot.getSoundPreset()] || SOUND_PRESETS.f1, spd = Math.max(0, Number(speedKmh) || 0);
-    const f = p.gears ? p.base + ((spd % 35) / 35) * 90 + (gas ? p.gasBoost : 0) : p.base + spd * p.speedCoeff + (gas ? p.gasBoost : 0);
-    const t = audioCtx.currentTime;
-    engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
-    engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
-    engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
-    engineFilter.frequency.setTargetAtTime(p.filterBase + spd * p.filterCoeff, t, 0.08);
-    engineGain.gain.setTargetAtTime(gas ? p.gainGas : p.gainIdle, t, 0.08);
-  }
-  function updateRainSound(weather, active) {
-    if (audioCtx && rainGain) rainGain.gain.setTargetAtTime(soundOn && active && weather === 'rain' ? 0.10 : 0, audioCtx.currentTime, 0.3);
-  }
-  function closeRaceMenu(restoreFocus = false) {
-    if (!raceMenuOpen && raceMenuPopover && raceMenuPopover.hidden) return;
-    raceMenuOpen = false;
-    if (raceMenuPopover) raceMenuPopover.hidden = true;
-    if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'false');
-    resetHudExitConfirm();
-    if (restoreFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) raceMenuBtn.focus();
-  }
-  function openRaceMenu() {
-    raceMenuOpen = true;
-    if (raceMenuPopover) raceMenuPopover.hidden = false;
-    if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'true');
-  }
-  if (raceQuickMenu) {
-    raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
-  }
-  if (raceMenuBtn) {
-    raceMenuBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (raceMenuOpen) closeRaceMenu(false);
-      else openRaceMenu();
-      if (e.detail > 0) raceMenuBtn.blur();
-    });
-  }
-  document.addEventListener('pointerdown', (e) => {
-    if (!raceMenuOpen) return;
-    if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
-  });
-  
-  soundToggleBtn.addEventListener('click', () => {
-    soundOn = !soundOn;
-    const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
-    if (stateEl) stateEl.textContent = soundOn ? ': ZAP' : ': VYP';
-    soundToggleBtn.setAttribute('aria-pressed', String(soundOn));
-    if (!soundOn && audioCtx) {
-      stopSoundPresetPreview();
-      if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
-      if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
-    }
-  });
-  autoGasBtn.addEventListener('click', () => {
-    cycleControlMode();
-    ensureAudio();
-    applyAutoGasPref(true);
-  });
-  handLayoutBtn.addEventListener('click', () => {
-    handLayout = handLayout === 'right' ? 'left' : 'right';
-    ensureAudio();
-    applyHandLayoutPref(true, true);
-    handLayoutBtn.blur();
-  });
-  if (hapticsToggleBtn) {
-    hapticsToggleBtn.addEventListener('click', () => {
-      Haptics.cycleMode();
-      if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-      announceStatus(`Vibrace: ${Haptics.getLabel()}`, 'polite', { repeat: true });
-      hapticsToggleBtn.blur();
-    });
-  }
-  
-  function resetHudExitConfirm(announce = false) {
-    if (hudExitConfirm) hudExitConfirm.reset(announce);
-  }
-  hudExitConfirm = createInlineConfirm({
-    button: hudExitBtn,
-    armedClass: 'confirming',
-    armedText: 'Potvrdit?',
-    getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít'),
-    getDefaultAriaLabel: () => (isHost ? 'Zpět do lobby' : 'Odejít ze závodu'),
-    getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
-    getArmAnnouncement: () => (isHost
-      ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
-      : 'Potvrď odchod ze závodu dalším stiskem, nebo zruš klávesou Escape.'),
-    getCancelAnnouncement: () => (isHost ? 'Návrat do lobby zrušen.' : 'Odchod ze závodu zrušen.'),
-    onConfirm: () => {
-      Haptics.stop();
-      if (isHost) {
-        sendMsg({ type: 'toLobby' });
-      } else {
+      function leaveMultiplayerSession() {
+        Haptics.stop();
         intentionalLeave = true;
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
+        pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
         myId = null;
         isHost = false;
         lobbyState.biome = null;
+        lobbyState.hostEditingTrack = false;
         raceMeta.biome = null;
         knownCars.clear();
         lastStateQual = null;
@@ -1655,8 +2207,7 @@ export function initSession(boot) {
         renderCars.clear();
         updateEngineSound(0, false, false);
         updateRainSound('sunny', false);
-        $('hudReconnect').style.display = 'none';
-        announceStatus('', 'assertive', { key: 'hudReconnect' });
+        setReconnectStatusVisible(false);
         const sockToClose = ws;
         ws = null;
         if (sockToClose && (sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING)) {
@@ -1665,748 +2216,4789 @@ export function initSession(boot) {
         showBannerError(joinError, '');
         showScreen('join');
       }
-    }
-  });
-  
-  // WebSocket + Auto-Reconnect
-  function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
-  function isInSessionScreen() {
-    return screens.lobby.classList.contains('active')
-      || screens.draw.classList.contains('active')
-      || screens.race.classList.contains('active')
-      || screens.finish.classList.contains('active');
-  }
-  function setReconnectStatusVisible(visible) {
-    const reconnectEl = $('hudReconnect');
-    const bannerEl = $('reconnectBanner');
-    if (visible) {
-      if (screens.race.classList.contains('active')) {
-        if (bannerEl) bannerEl.style.display = 'none';
-        reconnectEl.style.display = 'block';
-        announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
-      } else {
-        reconnectEl.style.display = 'none';
-        if (bannerEl) {
-          bannerEl.style.display = 'block';
-          announceStatus(bannerEl.textContent, 'assertive', { key: 'hudReconnect' });
+      function resetLobbyExitConfirm(announce = false) {
+        if (lobbyExitConfirm) lobbyExitConfirm.reset(announce);
+      }
+      lobbyExitConfirm = createInlineConfirm({
+        button: lobbyExitBtn,
+        armedClass: 'confirming',
+        armedText: 'Potvrdit?',
+        getDefaultText: () => 'Odejít',
+        getDefaultAriaLabel: () => 'Odejít z lobby',
+        getArmedAriaLabel: () => 'Potvrdit odchod z lobby',
+        getArmAnnouncement: () => 'Potvrď odchod z lobby dalším stiskem, nebo zruš klávesou Escape.',
+        getCancelAnnouncement: () => 'Odchod z lobby zrušen.',
+        onConfirm: () => { leaveMultiplayerSession(); }
+      });
+      hudExitConfirm = createInlineConfirm({
+        button: hudExitBtn,
+        armedClass: 'confirming',
+        armedText: 'Potvrdit?',
+        getDefaultText: () => (isHost ? 'Zpět do lobby' : 'Odejít'),
+        getDefaultAriaLabel: () => (isHost ? 'Zpět do lobby' : 'Odejít ze závodu'),
+        getArmedAriaLabel: () => (isHost ? 'Potvrdit návrat do lobby' : 'Potvrdit odchod ze závodu'),
+        getArmAnnouncement: () => (isHost
+          ? 'Potvrď návrat do lobby dalším stiskem, nebo zruš klávesou Escape.'
+          : 'Potvrď odchod ze závodu dalším stiskem, nebo zruš klávesou Escape.'),
+        getCancelAnnouncement: () => (isHost ? 'Návrat do lobby zrušen.' : 'Odchod ze závodu zrušen.'),
+        onConfirm: () => {
+          Haptics.stop();
+          if (isHost) {
+            sendMsg({ type: 'toLobby' });
+          } else {
+            leaveMultiplayerSession();
+          }
+        }
+      });
+
+      // WebSocket + Auto-Reconnect
+      function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+      function isInSessionScreen() {
+        return screens.lobby.classList.contains('active')
+          || screens.draw.classList.contains('active')
+          || screens.race.classList.contains('active')
+          || screens.finish.classList.contains('active');
+      }
+      function setReconnectStatusVisible(visible) {
+        const reconnectEl = $('hudReconnect');
+        const bannerEl = $('reconnectBanner');
+        if (visible) {
+          if (screens.race.classList.contains('active')) {
+            if (bannerEl) bannerEl.style.display = 'none';
+            reconnectEl.style.display = 'block';
+            announceStatus(reconnectEl.textContent, 'assertive', { key: 'hudReconnect' });
+          } else {
+            reconnectEl.style.display = 'none';
+            if (bannerEl) {
+              bannerEl.style.display = 'block';
+              announceStatus(bannerEl.textContent, 'assertive', { key: 'hudReconnect' });
+            }
+          }
+        } else {
+          reconnectEl.style.display = 'none';
+          if (bannerEl) bannerEl.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudReconnect' });
         }
       }
-    } else {
-      reconnectEl.style.display = 'none';
-      if (bannerEl) bannerEl.style.display = 'none';
-      announceStatus('', 'assertive', { key: 'hudReconnect' });
-    }
-  }
-  function resetSessionToJoin(errorMsg) {
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    reconnectAttempts = 0;
-    pendingTrackSave = false;
-    const oldWs = ws;
-    ws = null;
-    myId = null; isHost = false;
-    clearSessionToken();
-    lobbyState.biome = null; raceMeta.biome = null;
-    knownCars.clear(); lastStateQual = null;
-    setReconnectStatusVisible(false);
-    updateEngineSound(0, false, false); updateRainSound('sunny', false);
-    if (oldWs && (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING)) {
-      try { oldWs.close(); } catch {}
-    }
-    showScreen('join');
-    if (errorMsg) showBannerError(joinError, errorMsg);
-  }
-  function openSocket(isReconnect) {
-    if (!isReconnect) intentionalLeave = false;
-    const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
-    const sock = new WebSocket(url);
-    ws = sock;
-    sock.addEventListener('open', () => {
-      if (ws !== sock) { try { sock.close(); } catch {} return; }
-      reconnectAttempts = 0;
-      if (!isReconnect) setReconnectStatusVisible(false);
-      else {
-        $('hudReconnect').style.display = 'none';
-        announceStatus('', 'assertive', { key: 'hudReconnect' });
-      }
-      if (isReconnect && boot.getSessionToken()) {
-        sock.send(JSON.stringify({ type: 'reconnect', sessionToken: boot.getSessionToken() }));
-      } else {
-        const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-        sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: boot.getMyCarModel() }));
-      }
-      syncClientLoops();
-    });
-    sock.addEventListener('message', (ev) => {
-      if (ws !== sock) return;
-      try { handleServerMessage(JSON.parse(ev.data)); } catch {}
-    });
-    sock.addEventListener('close', () => {
-      if (ws !== sock || intentionalLeave) return;
-      syncClientLoops();
-      const canReconnect = isInSessionScreen() && Boolean(boot.getSessionToken());
-      if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-        reconnectAttempts++;
-        setReconnectStatusVisible(true);
+      function resetSessionToJoin(errorMsg) {
+        clearQualCountdown();
         clearTimeout(reconnectTimer);
-        const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
-        reconnectTimer = setTimeout(() => {
-          reconnectTimer = null;
-          if (boot.getSessionToken() && isInSessionScreen()) openSocket(true);
-        }, delayMs);
-      } else if (myId !== null || boot.getSessionToken()) {
-        resetSessionToJoin('Spojení se serverem bylo ukončeno.');
-      }
-    });
-    sock.addEventListener('error', () => {
-      if (ws !== sock) return;
-      if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
-    });
-  }
-  function recoverConnectionIfNeeded() {
-    if (!boot.getSessionToken()) return;
-    if (!isInSessionScreen() && myId === null) return;
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    reconnectAttempts = 0;
-    setReconnectStatusVisible(true);
-    openSocket(true);
-  }
-
-  window.addEventListener('pageshow', recoverConnectionIfNeeded);
-  window.addEventListener('online', recoverConnectionIfNeeded);
-  function connectAndJoin() {
-    showBannerError(joinError, '');
-    clearTimeout(reconnectTimer);
-    reconnectTimer = null;
-    reconnectAttempts = 0;
-    clearSessionToken();
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-      const oldWs = ws;
-      ws = null;
-      try { oldWs.close(); } catch {}
-    }
-    saveProfilePrefs();
-    openSocket(false);
-  }
-
-  function pushSnapshot(carsArr, resetAll) {
-    if (resetAll) { snapHead = 0; snapCount = 0; renderCars.clear(); }
-    let slotIdx;
-    if (snapCount < SNAP_BUFFER_MAX) { slotIdx = (snapHead + snapCount) % SNAP_BUFFER_MAX; snapCount++; }
-    else { slotIdx = snapHead; snapHead = (snapHead + 1) % SNAP_BUFFER_MAX; }
-    const slot = snapRing[slotIdx];
-    slot.t = performance.now();
-    slot.cars.clear();
-    for (let i = 0; i < carsArr.length; i++) {
-      const sc = carsArr[i];
-      const meta = raceMeta.players.get(sc.id) || {};
-      sc.name = sc.name || meta.name || 'Hráč';
-      sc.color = sc.color || meta.color || '#e11d2e';
-      sc.carModel = sc.carModel || meta.carModel || 'f1';
-      slot.cars.set(sc.id, sc);
-      if (resetAll) renderCars.set(sc.id, { ...sc });
-    }
-  }
-  
-
-  function decodeCarTuple(entry) {
-    if (!Array.isArray(entry)) return entry;
-    const id = entry[0];
-    const flags = entry[7] | 0;
-    const meta = raceMeta.players.get(id) || {};
-    return {
-      id,
-      name: meta.name || 'Hráč',
-      color: meta.color || '#e11d2e',
-      carModel: meta.carModel || 'f1',
-      x: entry[1],
-      y: entry[2],
-      heading: entry[3],
-      steer: entry[4],
-      lap: entry[5],
-      lapTime: entry[6],
-      finished: Boolean(flags & 1),
-      eliminated: Boolean(flags & 2),
-      exploded: Boolean(flags & 4),
-      off: Boolean(flags & 8),
-      slip: Boolean(flags & 16),
-      wrongWay: Boolean(flags & 32),
-      speedKmh: entry[8],
-      rank: entry[9],
-      offSecondsLap: entry.length > 10 ? entry[10] : 0
-    };
-  }
-  
-  function decodeTrackPayload(msg) {
-    let center = null;
-    if (Array.isArray(msg.c) && msg.c.length >= 6) {
-      const n = Math.floor(msg.c.length / 2);
-      center = new Array(n);
-      for (let i = 0; i < n; i++) {
-        center[i] = { x: msg.c[i * 2], y: msg.c[i * 2 + 1] };
-      }
-    } else if (Array.isArray(msg.center)) {
-      center = msg.center;
-    }
-    if (!center || center.length === 0) return msg;
-    let left = Array.isArray(msg.left) && msg.left.length === center.length ? msg.left : null;
-    let right = Array.isArray(msg.right) && msg.right.length === center.length ? msg.right : null;
-    if (!left || !right) {
-      const n = center.length;
-      left = new Array(n);
-      right = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const c = center[i], pPrev = center[(i + n - 1) % n], pNext = center[(i + 1) % n];
-        const dx = pNext.x - pPrev.x, dy = pNext.y - pPrev.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
-        const ux = dx / len, uy = dy / len;
-        left[i] = { x: Math.round((c.x - uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y + ux * ROAD_HALF) * 10) / 10 };
-        right[i] = { x: Math.round((c.x + uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y - ux * ROAD_HALF) * 10) / 10 };
-      }
-    }
-    const decoded = { type: 'track', center, left, right, length: msg.length };
-    if (msg.reconnected) decoded.reconnected = true;
-    return decoded;
-  }
-  
-  function handleServerMessage(msg) {
-    if (msg.type === 'welcome') {
-      myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
-      if (msg.carModel) boot.setMyCarModel(msg.carModel);
-      if (msg.sessionToken) saveSessionToken(msg.sessionToken);
-      setReconnectStatusVisible(false);
-      updateLobbyUI();
-      if (screens.join.classList.contains('active')) showScreen('lobby');
-      else if (screens.draw.classList.contains('active') && drawEditor) {
-        drawEditor.onEnterDrawScreen();
-      }
-    } else if (msg.type === 'error') {
-      const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
-      if (isExpired) {
-        resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
-        return;
-      }
-      const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
-      showBannerError(target, msg.message);
-      if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
-    } else if (msg.type === 'raceMeta') {
-      raceMeta.mode = msg.mode || lobbyState.mode;
-      raceMeta.speed = msg.speed || lobbyState.speed;
-      raceMeta.weather = msg.weather || lobbyState.weather || 'sunny';
-      raceMeta.biome = msg.biome || lobbyState.biome || 'europe';
-      raceMeta.mapSize = msg.mapSize || lobbyState.mapSize || 'standard';
-      raceMeta.worldW = msg.worldW || WORLD_W;
-      raceMeta.worldH = msg.worldH || WORLD_H;
-      raceMeta.isQualifying = Boolean(msg.isQualifying);
-      raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
-      raceMeta.players.clear();
-      for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
-      ensureBiomeAssetsLoaded(raceMeta.biome);
-      if (trackBaker) trackBaker.clearSkidMarks();
-      resetRaceFeelState();
-      if (trackData) requestTrackBake(trackData, raceMeta.weather, raceMeta.biome, false);
-    } else if (msg.type === 'lobby') {
-      const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
-      lobbyState = msg;
-      if (!lobbyState.weather) lobbyState.weather = 'sunny';
-      if (!lobbyState.biome) lobbyState.biome = 'europe';
-      ensureBiomeAssetsLoaded(lobbyState.biome);
-      for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
-      if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
-        syncWorldSize(msg.worldW, msg.worldH);
-        if (!msg.hasTrack) {
-          trackData = null; trackDataMapSize = null;
-          if (trackBaker) { trackBaker.resetBakedWorld(); trackBaker.clearSkidMarks(); }
-          requestTrackPreview(null);
-        } else if (trackData) {
-          trackDataMapSize = lobbyState.mapSize || 'standard';
-          requestTrackBake(trackData, lobbyState.weather, lobbyState.biome, false);
-          requestTrackPreview(trackData);
-          if (raceRenderer) raceRenderer.renderMinimap();
-        }
-        if (drawEditor) drawEditor.onWorldSizeChanged(Boolean(msg.hasTrack));
-      }
-      $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
-      const me = (msg.players || []).find(p => p.id === myId);
-      if (me) { isHost = Boolean(me.isHost); if (me.carModel) boot.setMyCarModel(me.carModel); }
-      if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
-        requestTrackBake(trackData, lobbyState.weather, lobbyState.biome, false);
-        requestTrackPreview(trackData);
-      }
-      updateLobbyUI();
-      if (msg.phase === 'lobby') {
-        serverState = null;
-        if (raceRenderer) raceRenderer.resetLeaderboard();
-        if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
-          updateEngineSound(0, false, false);
-          updateRainSound('sunny', false);
-          showScreen('lobby');
-        }
-      }
-      syncClientLoops();
-    } else if (msg.type === 'track') {
-      trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
-      if (drawEditor) drawEditor.onTrackSaved();
-      showBannerError(drawError, '');
-      if (lobbyState.biome) ensureBiomeAssetsLoaded(lobbyState.biome);
-      if (trackBaker) trackBaker.clearSkidMarks();
-      requestTrackBake(trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe', false);
-      requestTrackPreview(trackData);
-      if (raceRenderer) raceRenderer.renderMinimap();
-      updateLobbyUI();
-      if (pendingTrackSave) {
+        reconnectTimer = null;
+        reconnectAttempts = 0;
         pendingTrackSave = false;
-        if (drawEditor) drawEditor.resetForMapSizeChange();
-        if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
-      } else if (screens.draw.classList.contains('active')) {
-        if (msg.reconnected || (drawEditor && drawEditor.hasActiveDrawing())) {
-          if (drawEditor) drawEditor.renderDrawCanvas();
-        } else {
-          showScreen('lobby', openDrawBtn);
+        const oldWs = ws;
+        ws = null;
+        myId = null; isHost = false;
+        clearSessionToken();
+        lobbyState.biome = null; raceMeta.biome = null;
+        knownCars.clear(); lastStateQual = null;
+        setReconnectStatusVisible(false);
+        updateEngineSound(0, false, false); updateRainSound('sunny', false);
+        if (oldWs && (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING)) {
+          try { oldWs.close(); } catch {}
+        }
+        showScreen('join');
+        if (errorMsg) showBannerError(joinError, errorMsg);
+      }
+      function openSocket(isReconnect) {
+        if (!isReconnect) intentionalLeave = false;
+        const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
+        const sock = new WebSocket(url);
+        ws = sock;
+        sock.addEventListener('open', () => {
+          if (ws !== sock) { try { sock.close(); } catch {} return; }
+          reconnectAttempts = 0;
+          if (!isReconnect) setReconnectStatusVisible(false);
+          else {
+            $('hudReconnect').style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudReconnect' });
+          }
+          if (isReconnect && sessionToken) {
+            sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
+          } else {
+            const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+            sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
+          }
+          syncClientLoops();
+        });
+        sock.addEventListener('message', (ev) => {
+          if (ws !== sock) return;
+          try { handleServerMessage(JSON.parse(ev.data)); } catch {}
+        });
+        sock.addEventListener('close', () => {
+          if (ws !== sock || intentionalLeave) return;
+          clearQualCountdown();
+          syncClientLoops();
+          const canReconnect = isInSessionScreen() && Boolean(sessionToken);
+          if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++;
+            setReconnectStatusVisible(true);
+            clearTimeout(reconnectTimer);
+            const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
+            reconnectTimer = setTimeout(() => {
+              reconnectTimer = null;
+              if (sessionToken && isInSessionScreen()) openSocket(true);
+            }, delayMs);
+          } else if (myId !== null || sessionToken) {
+            resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+          }
+        });
+        sock.addEventListener('error', () => {
+          if (ws !== sock) return;
+          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+        });
+      }
+      function recoverConnectionIfNeeded() {
+        if (!sessionToken) return;
+        if (!isInSessionScreen() && myId === null) return;
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        setReconnectStatusVisible(true);
+        openSocket(true);
+      }
+      window.addEventListener('pageshow', recoverConnectionIfNeeded);
+      window.addEventListener('online', recoverConnectionIfNeeded);
+      function connectAndJoin() {
+        showBannerError(joinError, '');
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        reconnectAttempts = 0;
+        clearSessionToken();
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          const oldWs = ws;
+          ws = null;
+          try { oldWs.close(); } catch {}
+        }
+        saveProfilePrefs();
+        openSocket(false);
+      }
+
+      function pushSnapshot(carsArr, resetAll) {
+        if (resetAll) { snapHead = 0; snapCount = 0; renderCars.clear(); }
+        let slotIdx;
+        if (snapCount < SNAP_BUFFER_MAX) { slotIdx = (snapHead + snapCount) % SNAP_BUFFER_MAX; snapCount++; }
+        else { slotIdx = snapHead; snapHead = (snapHead + 1) % SNAP_BUFFER_MAX; }
+        const slot = snapRing[slotIdx];
+        slot.t = performance.now();
+        slot.cars.clear();
+        for (let i = 0; i < carsArr.length; i++) {
+          const sc = carsArr[i];
+          const meta = raceMeta.players.get(sc.id) || {};
+          sc.name = sc.name || meta.name || 'Hráč';
+          sc.color = sc.color || meta.color || '#e11d2e';
+          sc.carModel = sc.carModel || meta.carModel || 'f1';
+          slot.cars.set(sc.id, sc);
+          if (resetAll) renderCars.set(sc.id, { ...sc });
         }
       }
-    } else if (msg.type === 'trackError') {
-      pendingTrackSave = false;
-      const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
-      showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
-    } else if (msg.type === 'lobbyInfo') {
-      if (msg.message) showLobbyInfo(msg.message);
-    } else if (msg.type === 'state') {
-      const prevPhase = serverState ? serverState.phase : null;
-      const prevQual = lastStateQual;
-      const curQual = msg.isQualifying !== undefined ? Boolean(msg.isQualifying) : Boolean(raceMeta.isQualifying);
-      lastStateQual = curQual;
-      const cdVal = msg.cd !== undefined ? msg.cd : (msg.countdownT !== undefined ? msg.countdownT : 0);
-  
-      let cars;
-      if (Array.isArray(msg.cars)) {
-        if (!msg.delta) {
-          knownCars.clear();
-          cars = new Array(msg.cars.length);
-          for (let i = 0; i < msg.cars.length; i++) {
-            const car = decodeCarTuple(msg.cars[i]);
-            knownCars.set(car.id, car);
-            cars[i] = car;
-          }
-        } else {
-          for (let i = 0; i < msg.cars.length; i++) {
-            const car = decodeCarTuple(msg.cars[i]);
-            knownCars.set(car.id, car);
-          }
-          cars = Array.from(knownCars.values());
+
+      function spawnExplosionBurst(x, y) {
+        if (prefersReducedMotion) return;
+        for (let k = 0; k < 24; k++) {
+          const a = Math.random() * TAU, sp = 35 + Math.random() * 130;
+          spawnParticle(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 5 + Math.random() * 7, 0.9, k % 2 === 0 ? '251,146,60' : '239,68,68', 0.6, 22);
         }
-      } else {
-        cars = Array.from(knownCars.values());
+        for (let k = 0; k < 12; k++) {
+          const a = Math.random() * TAU, sp = 10 + Math.random() * 45;
+          spawnParticle(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 8 + Math.random() * 8, 0.55, '100,116,139', 0.9, 18);
+        }
       }
-  
-      serverState = {
-        type: 'state',
-        phase: msg.phase,
-        countdownT: cdVal,
-        isQualifying: curQual,
-        lapsTarget: msg.lapsTarget || raceMeta.lapsTarget || 3,
-        cars
+      function spawnSparkBurst(x, y) {
+        if (prefersReducedMotion) return;
+        for (let k = 0; k < 10; k++) {
+          const a = Math.random() * TAU, sp = 60 + Math.random() * 120;
+          spawnParticle(x, y, Math.cos(a) * sp, Math.sin(a) * sp, 2.2 + Math.random() * 2, 0.95, '254,240,138', 0.25, -4);
+        }
+      }
+
+      function decodeCarTuple(entry) {
+        if (!Array.isArray(entry)) return entry;
+        const id = entry[0];
+        const flags = entry[7] | 0;
+        const meta = raceMeta.players.get(id) || {};
+        return {
+          id,
+          name: meta.name || 'Hráč',
+          color: meta.color || '#e11d2e',
+          carModel: meta.carModel || 'f1',
+          x: entry[1],
+          y: entry[2],
+          heading: entry[3],
+          steer: entry[4],
+          lap: entry[5],
+          lapTime: entry[6],
+          finished: Boolean(flags & 1),
+          eliminated: Boolean(flags & 2),
+          exploded: Boolean(flags & 4),
+          off: Boolean(flags & 8),
+          slip: Boolean(flags & 16),
+          wrongWay: Boolean(flags & 32),
+          speedKmh: entry[8],
+          rank: entry[9],
+          offSecondsLap: entry.length > 10 ? entry[10] : 0
+        };
+      }
+
+      function decodeTrackPayload(msg) {
+        let center = null;
+        if (Array.isArray(msg.c) && msg.c.length >= 6) {
+          const n = Math.floor(msg.c.length / 2);
+          center = new Array(n);
+          for (let i = 0; i < n; i++) {
+            center[i] = { x: msg.c[i * 2], y: msg.c[i * 2 + 1] };
+          }
+        } else if (Array.isArray(msg.center)) {
+          center = msg.center;
+        }
+        if (!center || center.length === 0) return msg;
+        let left = Array.isArray(msg.left) && msg.left.length === center.length ? msg.left : null;
+        let right = Array.isArray(msg.right) && msg.right.length === center.length ? msg.right : null;
+        if (!left || !right) {
+          const n = center.length;
+          left = new Array(n);
+          right = new Array(n);
+          for (let i = 0; i < n; i++) {
+            const c = center[i], pPrev = center[(i + n - 1) % n], pNext = center[(i + 1) % n];
+            const dx = pNext.x - pPrev.x, dy = pNext.y - pPrev.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
+            const ux = dx / len, uy = dy / len;
+            left[i] = { x: Math.round((c.x - uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y + ux * ROAD_HALF) * 10) / 10 };
+            right[i] = { x: Math.round((c.x + uy * ROAD_HALF) * 10) / 10, y: Math.round((c.y - ux * ROAD_HALF) * 10) / 10 };
+          }
+        }
+        const decoded = { type: 'track', center, left, right, length: msg.length };
+        if (msg.reconnected) decoded.reconnected = true;
+        return decoded;
+      }
+
+      function handleServerMessage(msg) {
+        if (msg.type === 'welcome') {
+          myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+          if (msg.carModel) myCarModel = msg.carModel;
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setReconnectStatusVisible(false);
+          updateLobbyUI();
+          if (screens.join.classList.contains('active')) showScreen('lobby');
+          else if (screens.draw.classList.contains('active')) {
+            restoreDrawDraftIfNeeded();
+            renderDrawCanvas();
+          }
+        } else if (msg.type === 'error') {
+          const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
+          if (isExpired) {
+            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
+            return;
+          }
+          const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
+          showBannerError(target, msg.message);
+          if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
+        } else if (msg.type === 'raceMeta') {
+          raceMeta.mode = msg.mode || lobbyState.mode;
+          raceMeta.speed = msg.speed || lobbyState.speed;
+          raceMeta.weather = msg.weather || lobbyState.weather || 'sunny';
+          raceMeta.biome = msg.biome || lobbyState.biome || 'europe';
+          raceMeta.mapSize = msg.mapSize || lobbyState.mapSize || 'standard';
+          raceMeta.worldW = msg.worldW || WORLD_W;
+          raceMeta.worldH = msg.worldH || WORLD_H;
+          raceMeta.isQualifying = Boolean(msg.isQualifying);
+          raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
+          raceMeta.players.clear();
+          for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
+          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
+          ensureBiomeAssetsLoaded(raceMeta.biome);
+          clearSkidMarks();
+          resetRaceFeelState();
+          if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
+        } else if (msg.type === 'lobby') {
+          const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
+          lobbyState = msg;
+          if (!lobbyState.weather) lobbyState.weather = 'sunny';
+          if (!lobbyState.biome) lobbyState.biome = 'europe';
+          for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
+          if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
+            WORLD_W = msg.worldW; WORLD_H = msg.worldH;
+            drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
+            if (typeof clampDrawCursor === 'function') clampDrawCursor();
+            if (!msg.hasTrack) {
+              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
+              if (typeof setActivePreset === 'function') setActivePreset(null);
+              clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+            } else if (trackData) {
+              trackDataMapSize = lobbyState.mapSize || 'standard';
+              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              drawTrackPreview(lobbyTrackCanvas, trackData);
+              renderMinimap();
+            }
+            if (typeof updateDrawKeyboardStatus === 'function') {
+              updateDrawKeyboardStatus(`Svět změněn na ${WORLD_W} × ${WORLD_H}`);
+            }
+            if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDrawValidationAndUI(); }
+          }
+          $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
+          const me = (msg.players || []).find(p => p.id === myId);
+          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
+          if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
+            bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
+            drawTrackPreview(lobbyTrackCanvas, trackData);
+          }
+          updateLobbyUI();
+          if (msg.phase === 'lobby') {
+            if (typeof clearQualCountdown === 'function') clearQualCountdown();
+            serverState = null;
+            if (typeof resetSpectatorState === 'function') resetSpectatorState();
+            if (typeof resetLeaderboard === 'function') resetLeaderboard();
+            if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
+              updateEngineSound(0, false, false);
+              updateRainSound('sunny', false);
+              showScreen('lobby');
+            }
+          }
+          syncClientLoops();
+        } else if (msg.type === 'track') {
+          trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
+          drawBackdropSuppressed = false;
+          showBannerError(drawError, '');
+          clearSkidMarks();
+          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+          if (screens.race && screens.race.classList.contains('active')) {
+            const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+            const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
+            ensureBiomeAssetsLoaded(activeBiome);
+            ensureTrackBaked(trackData, activeWeather, activeBiome, false);
+          }
+          drawTrackPreview(lobbyTrackCanvas, trackData);
+          renderMinimap();
+          updateLobbyUI();
+          if (pendingTrackSave) {
+            pendingTrackSave = false;
+            rawDrawPoints = [];
+            if (typeof setActivePreset === 'function') setActivePreset(null);
+            clearDrawDraft();
+            if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+          } else if (screens.draw.classList.contains('active')) {
+            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack) {
+              renderDrawCanvas();
+            } else {
+              showScreen('lobby', openDrawBtn);
+            }
+          }
+        } else if (msg.type === 'trackError') {
+          pendingTrackSave = false;
+          const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
+          showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+        } else if (msg.type === 'lobbyInfo') {
+          if (msg.message) showLobbyInfo(msg.message);
+        } else if (msg.type === 'state') {
+          const prevPhase = serverState ? serverState.phase : null;
+          const prevQual = lastStateQual;
+          const curQual = msg.isQualifying !== undefined ? Boolean(msg.isQualifying) : Boolean(raceMeta.isQualifying);
+          lastStateQual = curQual;
+          const cdVal = msg.cd !== undefined ? msg.cd : (msg.countdownT !== undefined ? msg.countdownT : 0);
+
+          let cars;
+          if (Array.isArray(msg.cars)) {
+            if (!msg.delta) {
+              knownCars.clear();
+              cars = new Array(msg.cars.length);
+              for (let i = 0; i < msg.cars.length; i++) {
+                const car = decodeCarTuple(msg.cars[i]);
+                knownCars.set(car.id, car);
+                cars[i] = car;
+              }
+            } else {
+              for (let i = 0; i < msg.cars.length; i++) {
+                const car = decodeCarTuple(msg.cars[i]);
+                knownCars.set(car.id, car);
+              }
+              cars = Array.from(knownCars.values());
+            }
+          } else {
+            cars = Array.from(knownCars.values());
+          }
+
+          serverState = {
+            type: 'state',
+            phase: msg.phase,
+            countdownT: cdVal,
+            isQualifying: curQual,
+            lapsTarget: msg.lapsTarget || raceMeta.lapsTarget || 3,
+            cars
+          };
+          stateMsgCount++;
+          const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+          const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
+          if (isRacePhase) {
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
+            ensureBiomeAssetsLoaded(activeBiome);
+          }
+          const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
+          if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
+            playedExplodedIds.clear();
+            clearSkidMarks();
+            if (typeof resetSpectatorState === 'function') resetSpectatorState();
+            if (typeof resetLeaderboard === 'function') resetLeaderboard();
+          }
+          if (trackData && isRacePhase) ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
+
+          if ((prevPhase === 'countdown' || prevPhase === 'race') && msg.phase !== 'countdown' && msg.phase !== 'race') {
+            clearDrivingInputs();
+          }
+          if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+            if (typeof clearQualCountdown === 'function') clearQualCountdown();
+            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; wasMyCarWrongWay = false; lastWrongWayCueAt = 0; showScreen('race');
+            if (trackData && trackData.center && trackData.center.length >= 2) {
+              const pPrev = trackData.center[trackData.center.length - 1], pNext = trackData.center[1];
+              steeringHeading = Math.atan2(pNext.y - pPrev.y, pNext.x - pPrev.x);
+              updateWheelVisual();
+            }
+          }
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
+          if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('startGo'); }
+
+          pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
+          if (isPhaseTransition) resetRaceFeelState();
+          if (prevPhase === null && myId !== null) {
+            const mySc = cars.find(c => c.id === myId);
+            if (mySc) { steeringHeading = mySc.heading; updateWheelVisual(); }
+          }
+
+          if (myId !== null) {
+            const myLapCar = cars.find(c => c.id === myId);
+            if (myLapCar) processLapFeedback(myLapCar, serverState.lapsTarget, msg.phase);
+          }
+
+          if (msg.phase === 'race') {
+            const nowMs = performance.now();
+            for (let i = 0; i < cars.length; i++) {
+              const sc = cars[i];
+              if (sc.exploded && !playedExplodedIds.has(sc.id)) {
+                playedExplodedIds.add(sc.id);
+                playExplosionSound();
+                spawnExplosionBurst(sc.x, sc.y);
+                if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
+              }
+            }
+            for (let i = 0; i < cars.length; i++) {
+              const a = cars[i];
+              if (a.exploded || a.eliminated || a.finished) continue;
+              for (let j = i + 1; j < cars.length; j++) {
+                const b = cars[j];
+                if (b.exploded || b.eliminated || b.finished) continue;
+                if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
+                  const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
+                  if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
+                    lastCollisionSoundAt[key] = nowMs;
+                    playCollisionSound();
+                    spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                    if (a.id === myId || b.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
+                  }
+                }
+              }
+            }
+          }
+          if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          updateHUD();
+          syncClientLoops();
+        } else if (msg.type === 'qualFinish') {
+          updateEngineSound(0, false, false); updateRainSound('sunny', false);
+          $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
+          const qualNoteEl = $('qualNote');
+          if (qualNoteEl) {
+            qualNoteEl.style.display = 'block';
+            if (typeof formatQualNoteText === 'function') qualNoteEl.textContent = formatQualNoteText(msg.pauseMs);
+          }
+          updateLobbyUI();
+          renderResultsList(msg.results || [], true);
+          serverState = null;
+          showScreen('finish');
+          if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
+          syncClientLoops();
+        } else if (msg.type === 'finish') {
+          if (typeof clearQualCountdown === 'function') clearQualCountdown();
+          $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
+          $('qualNote').style.display = 'none';
+          updateEngineSound(0, false, false); updateRainSound('sunny', false);
+          if (!msg.reconnected) {
+            [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+          }
+          updateLobbyUI();
+          renderResultsList(msg.results || [], false);
+          serverState = null;
+          showScreen('finish');
+          if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
+          syncClientLoops();
+        }
+      }
+
+      function renderCarModelGrid() {
+        const grid = $('carModelGrid');
+        if (!grid) return;
+        if (grid.childElementCount !== CAR_MODELS.length) {
+          grid.replaceChildren();
+          for (const m of CAR_MODELS) {
+            const btn = mkEl('button', 'car-card');
+            btn.type = 'button';
+            btn.dataset.carModel = m.id;
+            const img = document.createElement('img');
+            img.src = `/assets/cars/${m.id}.webp`;
+            img.alt = '';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            btn.append(img, mkEl('span', '', m.name));
+            btn.addEventListener('click', () => {
+              myCarModel = m.id;
+              renderCarModelGrid();
+              sendMsg({ type: 'carModel', carModel: m.id });
+              saveProfilePrefs();
+            });
+            grid.appendChild(btn);
+          }
+        }
+        for (const btn of grid.children) {
+          setPressedState(btn, btn.dataset.carModel === myCarModel);
+        }
+      }
+
+      function updateLobbyUI() {
+        showBannerError(lobbyError, '');
+        const list = lobbyState.players || [];
+        const humanCount = list.filter(p => !p.isBot).length;
+        const maxBotsAllowed = Math.max(0, 8 - humanCount);
+        const currentBotCount = typeof lobbyState.botCount === 'number' ? lobbyState.botCount : list.filter(p => p.isBot).length;
+        const isSingleCar = list.length === 1;
+
+        playerCountLabel.textContent = String(list.length);
+        playersList.replaceChildren();
+        for (const p of list) {
+          const item = mkEl('li', p.disconnected ? 'player-item player-disconnected' : 'player-item');
+          const dot = mkColorDot('color-dot', p.color);
+          const meta = mkEl('div', 'player-meta');
+          const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
+          const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
+          if (p.disconnected) modelEl.style.color = '#fbbf24';
+          meta.append(
+            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
+            modelEl
+          );
+          item.append(dot, meta);
+          if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOSTITEL'));
+          else if (p.isBot) {
+            const b = mkEl('span', 'host-badge', 'AI');
+            b.style.background = 'linear-gradient(180deg, #38bdf8, #0284c7)'; b.style.color = '#090d16';
+            item.appendChild(b);
+          }
+          playersList.appendChild(item);
+        }
+
+        const pills = $('summaryPills');
+        const summaryPillEls = [
+          mkEl('span', 'pill', MODE_NAMES[lobbyState.mode] || 'Časovka'),
+          mkEl('span', 'pill', SPEED_NAMES[lobbyState.speed] || 'Normální'),
+          mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
+          mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
+          mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
+          mkEl('span', 'pill', `${currentBotCount} botů`)
+        ];
+        if (currentBotCount > 0) {
+          summaryPillEls.push(mkEl('span', 'pill', `AI: ${BOT_DIFF_NAMES[lobbyState.botDifficulty] || 'Střední'}`));
+        }
+        if (lobbyState.qualifying && list.length >= 2) {
+          summaryPillEls.push(mkEl('span', 'pill', 'Kvalifikace (1 kolo)'));
+        }
+        pills.replaceChildren(...summaryPillEls);
+
+        document.querySelectorAll('.host-only').forEach(el => {
+          if (!el.classList.contains('tab-pane')) {
+            el.style.display = isHost ? ((el.classList.contains('lobby-tabs') || el.classList.contains('lobby-preset-row')) ? 'grid' : 'block') : 'none';
+          }
+        });
+        document.querySelectorAll('.guest-only').forEach(el => { el.style.display = isHost ? 'none' : 'block'; });
+        syncLobbyTabSemantics(isHost);
+        if (!isHost) activateLobbyTab('race');
+
+        const syncSeg = (sel, isSel, isDis) => document.querySelectorAll(sel).forEach(b => {
+          setPressedState(b, isSel(b)); b.disabled = isDis(b);
+        });
+        syncSeg('.bot-count-btn', b => Number(b.dataset.bots) === currentBotCount, b => !isHost || Number(b.dataset.bots) > maxBotsAllowed);
+        syncSeg('.bot-diff-btn', b => b.dataset.botDiff === (lobbyState.botDifficulty || 'medium'), () => !isHost || currentBotCount === 0);
+        syncSeg('.mode-btn', b => b.dataset.mode === lobbyState.mode, b => !isHost || (isSingleCar && b.dataset.mode !== 'time'));
+        syncSeg('.speed-btn', b => b.dataset.speed === lobbyState.speed, () => !isHost);
+        syncSeg('.weather-btn', b => b.dataset.weather === (lobbyState.weather || 'sunny'), () => !isHost);
+        syncSeg('.biome-btn', b => b.dataset.biome === (lobbyState.biome || 'europe'), () => !isHost);
+        syncSeg('.sound-preset-btn', b => b.dataset.soundPreset === soundPreset, () => false);
+        syncSeg('.hand-layout-btn', b => b.dataset.handLayout === handLayout, () => false);
+        syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
+        syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
+        syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
+
+        if (screens.lobby && screens.lobby.classList.contains('active')) {
+          renderCarModelGrid();
+        }
+        trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
+        hostLobbyControls.style.display = isHost ? 'flex' : 'none';
+        if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
+        const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
+        guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
+        guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
+        guestLobbyNotice.style.display = isHost ? 'none' : 'block';
+        $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const soloSettingsBannerEl = $('soloSettingsBanner');
+        if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const qualSoloNoteEl = $('qualSoloNote');
+        if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        const modeRuleCaptionEl = $('modeRuleCaption');
+        if (modeRuleCaptionEl) {
+          modeRuleCaptionEl.textContent = isSingleCar
+            ? SOLO_MODE_RULE_CAPTION
+            : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
+        }
+        syncLobbyNoticeAnnouncements();
+        startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+        backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
+        finishGuestWait.style.display = isHost ? 'none' : 'block';
+        if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+        if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
+      }
+
+      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
+      bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
+      bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
+      bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
+      bindHostBtns('.speed-btn', b => ({ type: 'speed', speed: b.dataset.speed }));
+      bindHostBtns('.weather-btn', b => ({ type: 'weather', weather: b.dataset.weather }));
+      bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
+      bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
+      bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
+      bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
+      const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
+
+      document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
+        soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
+      }));
+
+      const inviteBtn = $('inviteBtn');
+      const inviteStatus = $('inviteStatus');
+      let inviteStatusTimer = null;
+      inviteBtn.addEventListener('click', async () => {
+        const shareUrl = window.location.origin + '/';
+        if (typeof navigator.share === 'function') {
+          try {
+            await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl });
+            return;
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
+        let copied = false;
+        try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(shareUrl); copied = true; } } catch {}
+        if (!copied) {
+          const ta = mkEl('textarea'); ta.value = shareUrl; ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+          document.body.appendChild(ta); ta.select();
+          try { copied = document.execCommand('copy'); } catch {}
+          ta.remove();
+          if (isElementFocusable(inviteBtn)) inviteBtn.focus();
+        }
+        inviteStatus.textContent = copied ? 'Odkaz zkopírován!' : `Zkopíruj odkaz ručně: ${shareUrl}`;
+        clearTimeout(inviteStatusTimer);
+        inviteStatusTimer = setTimeout(() => { inviteStatus.textContent = ''; }, 2600);
+      });
+
+      openDrawBtn.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(drawError, '');
+          cancelClearConfirm();
+          drawBackdropSuppressed = false;
+          setDrawInteractionMode('draw');
+          restoreDrawDraftIfNeeded();
+          sendMsg({ type: 'editingTrack', editing: true });
+          showScreen('draw');
+        }
+      });
+      startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
+      backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
+
+      // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
+      const PRESET_CIRCUITS = {
+        monza: [
+          [0.20, 0.78], [0.76, 0.78], [0.85, 0.72], [0.86, 0.56], [0.78, 0.48],
+          [0.72, 0.36], [0.78, 0.20], [0.68, 0.14], [0.46, 0.22], [0.30, 0.22],
+          [0.16, 0.30], [0.14, 0.52], [0.16, 0.70]
+        ],
+        monaco: [
+          [0.22, 0.80], [0.58, 0.80], [0.72, 0.72], [0.84, 0.72], [0.88, 0.56],
+          [0.80, 0.44], [0.86, 0.26], [0.74, 0.15], [0.56, 0.18], [0.48, 0.34],
+          [0.36, 0.20], [0.20, 0.20], [0.14, 0.38], [0.22, 0.54], [0.15, 0.68]
+        ],
+        silverstone: [
+          [0.24, 0.76], [0.60, 0.78], [0.82, 0.68], [0.86, 0.48], [0.74, 0.36],
+          [0.80, 0.20], [0.64, 0.14], [0.46, 0.26], [0.36, 0.16], [0.18, 0.24],
+          [0.14, 0.44], [0.24, 0.56], [0.16, 0.68]
+        ],
+        redbull: [
+          [0.20, 0.82], [0.80, 0.82], [0.87, 0.62], [0.78, 0.34], [0.64, 0.14],
+          [0.42, 0.14], [0.22, 0.24], [0.30, 0.44], [0.14, 0.60], [0.14, 0.74]
+        ]
       };
-      stateMsgCount++;
-      const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
-      const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
-      ensureBiomeAssetsLoaded(activeBiome);
-      const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
-      if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
-        playedExplodedIds.clear();
-        if (trackBaker) trackBaker.clearSkidMarks();
-        if (raceRenderer) raceRenderer.resetLeaderboard();
-      }
-      if (trackData) requestTrackBake(trackData, activeWeather, activeBiome, isPhaseTransition);
-  
-      if ((prevPhase === 'countdown' || prevPhase === 'race') && msg.phase !== 'countdown' && msg.phase !== 'race') {
-        if (raceRenderer) raceRenderer.clearDrivingInputs();
-      }
-      if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
-        renderCars.clear();
-        if (raceRenderer) raceRenderer.resetRaceRenderState();
-        if (trackBaker) trackBaker.clearSkidMarks();
-        const initHeading = (trackData && trackData.center && trackData.center.length >= 2)
-          ? Math.atan2(trackData.center[1].y - trackData.center[trackData.center.length - 1].y, trackData.center[1].x - trackData.center[trackData.center.length - 1].x)
-          : null;
-        Promise.all([loadTrackBakerModule(), loadRaceRendererModule()]).then(([tb, rr]) => {
-          if (trackData) tb.ensureTrackBaked(trackData, activeWeather, activeBiome, isPhaseTransition);
-          rr.resetRaceRenderState();
-          if (initHeading !== null) rr.setSteeringHeading(initHeading);
-          showScreen('race');
-        }).catch(() => showScreen('race'));
-      }
-      if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('startGo'); }
-  
-      pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
-      if (isPhaseTransition) resetRaceFeelState();
-      if (prevPhase === null && myId !== null) {
-        const mySc = cars.find(c => c.id === myId);
-        if (mySc && raceRenderer) raceRenderer.setSteeringHeading(mySc.heading);
-      }
-  
-      if (myId !== null) {
-        const myLapCar = cars.find(c => c.id === myId);
-        if (myLapCar) processLapFeedback(myLapCar, serverState.lapsTarget, msg.phase);
-      }
-  
-      if (msg.phase === 'race') {
-        const nowMs = performance.now();
-        for (let i = 0; i < cars.length; i++) {
-          const sc = cars[i];
-          if (sc.exploded && !playedExplodedIds.has(sc.id)) {
-            playedExplodedIds.add(sc.id);
-            playExplosionSound();
-            if (raceRenderer) raceRenderer.spawnExplosionBurst(sc.x, sc.y);
-            if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
+
+      function buildPresetPoints(key) {
+        const ctrl = PRESET_CIRCUITS[key] || PRESET_CIRCUITS.monza;
+        const pts = [];
+        const M = ctrl.length;
+        for (let i = 0; i < M; i++) {
+          const p0 = ctrl[i], p1 = ctrl[(i + 1) % M];
+          for (let s = 0; s < 8; s++) {
+            const t = s / 8;
+            pts.push({ x: (p0[0] + (p1[0] - p0[0]) * t) * WORLD_W, y: (p0[1] + (p1[1] - p0[1]) * t) * WORLD_H });
           }
         }
-        for (let i = 0; i < cars.length; i++) {
-          const a = cars[i];
-          if (a.exploded || a.eliminated || a.finished) continue;
-          for (let j = i + 1; j < cars.length; j++) {
-            const b = cars[j];
-            if (b.exploded || b.eliminated || b.finished) continue;
-            if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
-              const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
-              if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
-                lastCollisionSoundAt[key] = nowMs;
-                playCollisionSound();
-                if (raceRenderer) raceRenderer.spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                if (a.id === myId || b.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
+        return pts;
+      }
+
+      const undoTrackBtn = $('undoTrackBtn');
+      const clearTrackBtn = $('clearTrackBtn');
+      const cancelDrawBtn = $('cancelDrawBtn');
+      const saveTrackBtn = $('saveTrackBtn');
+      const zoomOutBtn = $('zoomOutBtn');
+      const resetZoomBtn = $('resetZoomBtn');
+      const drawZoomResetChip = $('drawZoomResetChip');
+      const drawZoomResetLabel = $('drawZoomResetLabel');
+      const zoomInBtn = $('zoomInBtn');
+      const drawPanModeBtn = $('drawPanModeBtn');
+      const drawPanPad = $('drawPanPad');
+      const panUpBtn = $('panUpBtn');
+      const panDownBtn = $('panDownBtn');
+      const panLeftBtn = $('panLeftBtn');
+      const panRightBtn = $('panRightBtn');
+      const drawStatusPill = $('drawStatusPill');
+      const drawStatusText = $('drawStatusText');
+      const drawKeyboardStatus = $('drawKeyboardStatus');
+      const presetTrackBtns = Array.from(document.querySelectorAll('.preset-track-btn'));
+      const orientationHint = $('orientationHint');
+      const dismissHintBtn = $('dismissHintBtn');
+
+      function clampDrawWorldPoint(x, y) {
+        return {
+          x: Math.max(ROAD_HALF + 10, Math.min(WORLD_W - ROAD_HALF - 10, x)),
+          y: Math.max(ROAD_HALF + 10, Math.min(WORLD_H - ROAD_HALF - 10, y))
+        };
+      }
+
+      function clampDrawCursor() {
+        const clamped = clampDrawWorldPoint(drawCursor.x, drawCursor.y);
+        drawCursor.x = Math.round(clamped.x);
+        drawCursor.y = Math.round(clamped.y);
+      }
+
+      function getDrawKeyboardStep(fine) {
+        const baseStep = Math.max(24, Math.round(WORLD_W / 25));
+        return fine ? Math.max(6, Math.round(baseStep / 4)) : baseStep;
+      }
+
+      function setActivePreset(presetKey) {
+        activePresetKey = presetKey || null;
+        for (const btn of presetTrackBtns) {
+          setPressedState(btn, Boolean(activePresetKey && btn.dataset.preset === activePresetKey));
+        }
+      }
+
+      function updateDrawKeyboardStatus(prefixText) {
+        if (!drawKeyboardStatus) return;
+        const cx = Math.round(drawCursor.x);
+        const cy = Math.round(drawCursor.y);
+        const ptsCount = rawDrawPoints.length;
+        const summary = `Kurzor: ${cx}, ${cy} · Body: ${ptsCount} (min. 6)`;
+        drawKeyboardStatus.textContent = prefixText ? `${prefixText} · ${summary}` : summary;
+      }
+
+      if (dismissHintBtn && orientationHint) {
+        dismissHintBtn.addEventListener('click', () => {
+          if (document.activeElement && orientationHint.contains(document.activeElement)) {
+            let nextFocus = [resetZoomBtn, undoTrackBtn, clearTrackBtn, cancelDrawBtn, saveTrackBtn]
+              .find((el) => isElementFocusable(el));
+            if (!nextFocus) {
+              const fallback = SCREEN_FOCUS_TARGETS.draw();
+              if (isElementFocusable(fallback)) nextFocus = fallback;
+            }
+            if (nextFocus) nextFocus.focus();
+          }
+          orientationHint.classList.add('dismissed');
+          announceStatus('Nápověda k orientaci zavřena', 'polite', { key: 'orientationHint', repeat: true });
+          if (screens.draw.classList.contains('active')) {
+            resizeDrawCanvas();
+            renderDrawCanvas();
+          }
+        });
+      }
+
+      function cloneDrawPoints(pts) {
+        return Array.isArray(pts) ? pts.map(p => ({ x: p.x, y: p.y })) : [];
+      }
+
+      function pushDrawUndo(pointsSnapshot) {
+        const snap = cloneDrawPoints(pointsSnapshot);
+        const top = drawUndoStack.length > 0 ? drawUndoStack[drawUndoStack.length - 1] : null;
+        if (top && top.length === 0 && snap.length === 0) return;
+        drawUndoStack.push(snap);
+        if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
+      }
+
+      function cancelClearConfirm(announce = false) {
+        if (clearTrackConfirm) clearTrackConfirm.reset(announce);
+      }
+
+      function getDrawViewportMetrics(refreshRect = false) {
+        let rect = drawCanvasRect;
+        if (refreshRect || !rect || rect.width <= 0 || rect.height <= 0) {
+          const measured = drawCanvas.getBoundingClientRect();
+          rect = { width: measured.width, height: measured.height, left: measured.left, top: measured.top };
+          if (rect.width > 0 && rect.height > 0) drawCanvasRect = rect;
+        }
+        const viewW = rect.width || drawCanvas.clientWidth || 320;
+        const viewH = rect.height || drawCanvas.clientHeight || 180;
+        const baseScale = Math.min(viewW / WORLD_W, viewH / WORLD_H);
+        const scale = baseScale * drawZoom;
+        return { rect, viewW, viewH, baseScale, scale };
+      }
+
+      function clampDrawPan() {
+        const { viewW, viewH, scale } = getDrawViewportMetrics();
+        if (drawZoom <= 1.001) {
+          drawPanX = 0; drawPanY = 0;
+          return;
+        }
+        const maxPanX = Math.max(0, (WORLD_W * scale - viewW) * 0.5 + 36);
+        const maxPanY = Math.max(0, (WORLD_H * scale - viewH) * 0.5 + 36);
+        drawPanX = Math.max(-maxPanX, Math.min(maxPanX, drawPanX));
+        drawPanY = Math.max(-maxPanY, Math.min(maxPanY, drawPanY));
+      }
+
+      function clearSinglePanState() {
+        isSinglePanningDraw = false;
+        drawPanPointerId = null;
+        drawPanStart = null;
+        if (drawCanvas) drawCanvas.classList.remove('is-panning');
+      }
+
+      function setDrawInteractionMode(mode, shouldRender = false) {
+        drawInteractionMode = mode === 'pan' ? 'pan' : 'draw';
+        if (drawInteractionMode === 'draw') {
+          clearSinglePanState();
+        } else {
+          pendingDraw = null;
+          drawPointerId = null;
+        }
+        if (drawCanvas) {
+          drawCanvas.classList.toggle('is-pan-mode', drawInteractionMode === 'pan');
+          if (drawInteractionMode !== 'pan') drawCanvas.classList.remove('is-panning');
+        }
+        updateZoomPillUI();
+        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function updateZoomPillUI() {
+        const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
+        const canPan = drawZoom > 1.01;
+        const label = drawZoom.toFixed(1).replace('.', ',') + '×';
+        if (resetZoomBtn) {
+          resetZoomBtn.textContent = label;
+          resetZoomBtn.disabled = !zoomed;
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+        }
+        if (drawZoomResetChip) {
+          const chipFocusHeld = !zoomed && document.activeElement === drawZoomResetChip;
+          if (chipFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
+            zoomInBtn.focus();
+          }
+          if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
+          drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
+          drawZoomResetChip.hidden = !zoomed;
+        }
+        if (zoomOutBtn) zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+        if (zoomInBtn) zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        if (drawPanModeBtn) {
+          const isPan = drawInteractionMode === 'pan';
+          drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+          drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+          drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+        }
+        const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+        let hasKeyboardFocus = false;
+        try {
+          hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
+            || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
+        } catch {
+          hasKeyboardFocus = false;
+        }
+        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
+        if (drawPanPad) {
+          const panFocusHeld = !showPanPad && drawPanPad.contains(document.activeElement);
+          if (panFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
+            zoomInBtn.focus();
+          }
+          drawPanPad.hidden = !showPanPad;
+        }
+        for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+          if (btn) btn.disabled = !showPanPad;
+        }
+        if (drawCanvas) {
+          drawCanvas.dataset.zoom = drawZoom.toFixed(2);
+          drawCanvas.dataset.panX = drawPanX.toFixed(1);
+          drawCanvas.dataset.panY = drawPanY.toFixed(1);
+        }
+      }
+
+      function stepDrawZoom(delta, shouldRender = true) {
+        const prevZoom = drawZoom;
+        const nextZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, Math.round((drawZoom + delta) * 10) / 10));
+        if (prevZoom > 0 && nextZoom !== prevZoom) {
+          const ratio = nextZoom / prevZoom;
+          drawZoom = nextZoom;
+          drawPanX *= ratio;
+          drawPanY *= ratio;
+        } else {
+          drawZoom = nextZoom;
+        }
+        clampDrawPan();
+        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
+        updateZoomPillUI();
+        if (shouldRender && screens.draw && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function panDrawBy(dx, dy) {
+        if (drawZoom <= 1.01) return;
+        const { viewW, viewH } = getDrawViewportMetrics();
+        drawPanX -= dx * viewW * 0.2;
+        drawPanY -= dy * viewH * 0.2;
+        clampDrawPan();
+        updateZoomPillUI();
+        if (screens.draw && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function resetDrawZoom(shouldRender = true) {
+        drawZoom = 1; drawPanX = 0; drawPanY = 0;
+        if (drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
+        updateZoomPillUI();
+        if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
+      }
+
+      function resetDrawTransientGestures() {
+        isDrawingTrack = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        clearSinglePanState();
+        isPinchingDraw = false;
+        drawPinchStart = null;
+        drawStrokePausedByPinch = false;
+        drawActivePointers.clear();
+        if (drawCanvas) drawCanvas.classList.remove('is-panning');
+        if (typeof syncClientLoops === 'function') syncClientLoops();
+      }
+
+      function resizeDrawCanvas() {
+        if (!drawCanvas) return;
+        const rect = drawCanvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        drawCanvasRect = { width: rect.width, height: rect.height, left: rect.left, top: rect.top };
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const targetW = Math.max(1, Math.round(rect.width * dpr));
+        const targetH = Math.max(1, Math.round(rect.height * dpr));
+        if (drawCanvas.width !== targetW || drawCanvas.height !== targetH) {
+          drawCanvas.width = targetW;
+          drawCanvas.height = targetH;
+        }
+        clampDrawPan();
+        updateZoomPillUI();
+      }
+
+      function getCanvasWorldCoords(canvas, clientX, clientY) {
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
+        const cx = clientX - rect.left;
+        const cy = clientY - rect.top;
+        const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
+        const wy = WORLD_H * 0.5 + (cy - viewH * 0.5 - drawPanY) / scale;
+        return {
+          x: Math.max(ROAD_HALF + 10, Math.min(WORLD_W - ROAD_HALF - 10, wx)),
+          y: Math.max(ROAD_HALF + 10, Math.min(WORLD_H - ROAD_HALF - 10, wy))
+        };
+      }
+
+      function drawDistPointToSegSq(px, py, ax, ay, bx, by) {
+        const dx = bx - ax, dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+        let t = ((px - ax) * dx + (py - ay) * dy) / lenSq;
+        if (t < 0) t = 0; else if (t > 1) t = 1;
+        const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+        return ex * ex + ey * ey;
+      }
+
+      function drawOnSegment(ax, ay, bx, by, px, py) {
+        return px >= Math.min(ax, bx) - 1e-9 && px <= Math.max(ax, bx) + 1e-9 &&
+               py >= Math.min(ay, by) - 1e-9 && py <= Math.max(ay, by) + 1e-9;
+      }
+
+      function drawSegmentsIntersect(a, b, c, d) {
+        const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y, dx = d.x, dy = d.y;
+        if (Math.max(ax, bx) < Math.min(cx, dx) - 1e-9 || Math.max(cx, dx) < Math.min(ax, bx) - 1e-9 ||
+            Math.max(ay, by) < Math.min(cy, dy) - 1e-9 || Math.max(cy, dy) < Math.min(ay, by) - 1e-9) return false;
+        const d1 = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+        const d2 = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+        const d3 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        const d4 = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+        if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) &&
+            ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) return true;
+        return (Math.abs(d1) <= 1e-9 && drawOnSegment(cx, cy, dx, dy, ax, ay)) ||
+               (Math.abs(d2) <= 1e-9 && drawOnSegment(cx, cy, dx, dy, bx, by)) ||
+               (Math.abs(d3) <= 1e-9 && drawOnSegment(ax, ay, bx, by, cx, cy)) ||
+               (Math.abs(d4) <= 1e-9 && drawOnSegment(ax, ay, bx, by, dx, dy));
+      }
+
+      function drawResampleClosedLoop(pts, N) {
+        const M = pts.length, cumLen = new Float64Array(M + 1);
+        let totalLen = 0;
+        for (let i = 0; i < M; i++) {
+          const p1 = pts[i], p2 = pts[(i + 1) % M];
+          totalLen += Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
+          cumLen[i + 1] = totalLen;
+        }
+        if (totalLen < 1e-3) return { points: [], length: 0 };
+        const out = new Array(N);
+        let segIdx = 0;
+        for (let k = 0; k < N; k++) {
+          const target = (k * totalLen) / N;
+          while (segIdx < M - 1 && cumLen[segIdx + 1] < target) segIdx++;
+          const segStart = cumLen[segIdx], segLen = cumLen[segIdx + 1] - segStart;
+          const t = segLen > 1e-6 ? (target - segStart) / segLen : 0;
+          const p1 = pts[segIdx], p2 = pts[(segIdx + 1) % M];
+          out[k] = { x: p1.x + t * (p2.x - p1.x), y: p1.y + t * (p2.y - p1.y) };
+        }
+        return { points: out, length: totalLen };
+      }
+
+      const openStrokeCache = {
+        rawPoints: null,
+        worldW: 0,
+        worldH: 0,
+        count: 0,
+        firstPt: null,
+        firstX: 0,
+        firstY: 0,
+        lastPt: null,
+        lastX: 0,
+        lastY: 0,
+        arcAt: null,
+        badRawSegs: null,
+        crossesSelf: false,
+        tooClose: false,
+        gCols: 0,
+        gRows: 0,
+        head: null,
+        nextNode: null,
+        nodeSeg: null,
+        seen: null,
+        seenStamp: 0,
+        ptr: 0
+      };
+
+      function resetOpenStrokeCache() {
+        openStrokeCache.rawPoints = null;
+        openStrokeCache.worldW = 0;
+        openStrokeCache.worldH = 0;
+        openStrokeCache.count = 0;
+        openStrokeCache.firstPt = null;
+        openStrokeCache.lastPt = null;
+        openStrokeCache.crossesSelf = false;
+        openStrokeCache.tooClose = false;
+        openStrokeCache.ptr = 0;
+      }
+
+      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke) {
+        if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+          resetOpenStrokeCache();
+          return { ok: false, empty: true, drawing: false, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        if (isOpenStroke) {
+          const M = rawPoints.length;
+          const segCount = Math.max(0, M - 1);
+          const gCols = Math.max(1, (worldW >> 7) + 3);
+          const gRows = Math.max(1, (worldH >> 7) + 3);
+          const gridSize = gCols * gRows;
+          const prevCount = openStrokeCache.count;
+          const canReuse =
+            openStrokeCache.rawPoints === rawPoints &&
+            openStrokeCache.worldW === worldW &&
+            openStrokeCache.worldH === worldH &&
+            prevCount > 0 &&
+            M >= prevCount &&
+            openStrokeCache.firstPt === rawPoints[0] &&
+            openStrokeCache.firstX === rawPoints[0].x &&
+            openStrokeCache.firstY === rawPoints[0].y &&
+            openStrokeCache.lastPt === rawPoints[prevCount - 1] &&
+            openStrokeCache.lastX === rawPoints[prevCount - 1].x &&
+            openStrokeCache.lastY === rawPoints[prevCount - 1].y;
+
+          let startPt;
+          let startSeg;
+          if (!canReuse) {
+            startPt = 0;
+            startSeg = 0;
+            openStrokeCache.rawPoints = rawPoints;
+            openStrokeCache.worldW = worldW;
+            openStrokeCache.worldH = worldH;
+            openStrokeCache.gCols = gCols;
+            openStrokeCache.gRows = gRows;
+            openStrokeCache.crossesSelf = false;
+            openStrokeCache.tooClose = false;
+            openStrokeCache.ptr = 0;
+
+            if (!openStrokeCache.arcAt || openStrokeCache.arcAt.length < M) {
+              let cap = Math.max(256, openStrokeCache.arcAt ? openStrokeCache.arcAt.length : 256);
+              while (cap < M) cap *= 2;
+              openStrokeCache.arcAt = new Float64Array(cap);
+            }
+            if (!openStrokeCache.badRawSegs || openStrokeCache.badRawSegs.length < segCount) {
+              let cap = Math.max(256, openStrokeCache.badRawSegs ? openStrokeCache.badRawSegs.length : 256);
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.badRawSegs = new Uint8Array(cap);
+            } else if (segCount > 0) {
+              openStrokeCache.badRawSegs.fill(0, 0, segCount);
+            }
+            if (!openStrokeCache.seen || openStrokeCache.seen.length < segCount) {
+              let cap = Math.max(256, openStrokeCache.seen ? openStrokeCache.seen.length : 256);
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.seen = new Int32Array(cap);
+            }
+            if (!openStrokeCache.head || openStrokeCache.head.length !== gridSize) {
+              openStrokeCache.head = new Int32Array(gridSize).fill(-1);
+            } else {
+              openStrokeCache.head.fill(-1);
+            }
+            if (!openStrokeCache.nextNode || !openStrokeCache.nodeSeg) {
+              const nodeCap = Math.max(1024, segCount * 4);
+              openStrokeCache.nextNode = new Int32Array(nodeCap);
+              openStrokeCache.nodeSeg = new Int32Array(nodeCap);
+            }
+          } else {
+            startPt = prevCount;
+            startSeg = Math.max(0, prevCount - 1);
+            if (openStrokeCache.arcAt.length < M) {
+              let cap = openStrokeCache.arcAt.length;
+              while (cap < M) cap *= 2;
+              const grown = new Float64Array(cap);
+              grown.set(openStrokeCache.arcAt.subarray(0, prevCount));
+              openStrokeCache.arcAt = grown;
+            }
+            if (openStrokeCache.badRawSegs.length < segCount) {
+              let cap = openStrokeCache.badRawSegs.length;
+              while (cap < segCount) cap *= 2;
+              const grown = new Uint8Array(cap);
+              grown.set(openStrokeCache.badRawSegs.subarray(0, startSeg));
+              openStrokeCache.badRawSegs = grown;
+            } else if (segCount > startSeg) {
+              openStrokeCache.badRawSegs.fill(0, startSeg, segCount);
+            }
+            if (openStrokeCache.seen.length < segCount) {
+              let cap = openStrokeCache.seen.length;
+              while (cap < segCount) cap *= 2;
+              openStrokeCache.seen = new Int32Array(cap);
+            }
+          }
+
+          const arcAt = openStrokeCache.arcAt;
+          if (startPt === 0) {
+            arcAt[0] = 0;
+            startPt = 1;
+          }
+          for (let i = startPt; i < M; i++) {
+            arcAt[i] = arcAt[i - 1] + Math.hypot(rawPoints[i].x - rawPoints[i - 1].x, rawPoints[i].y - rawPoints[i - 1].y);
+          }
+
+          const badRawSegs = openStrokeCache.badRawSegs;
+          const head = openStrokeCache.head;
+          let nextNode = openStrokeCache.nextNode;
+          let nodeSeg = openStrokeCache.nodeSeg;
+          const seen = openStrokeCache.seen;
+          let seenStamp = openStrokeCache.seenStamp;
+          let ptr = openStrokeCache.ptr;
+          let crossesSelf = openStrokeCache.crossesSelf;
+          let tooClose = openStrokeCache.tooClose;
+          const minArcSep = Math.max(DRAW_MIN_SELF_DIST * 1.65, 165);
+          const maxCol = gCols - 1;
+          const maxRow = gRows - 1;
+
+          for (let j = startSeg; j < segCount; j++) {
+            const b1 = rawPoints[j], b2 = rawPoints[j + 1];
+            const minBx = b1.x < b2.x ? b1.x : b2.x, maxBx = b1.x > b2.x ? b1.x : b2.x;
+            const minBy = b1.y < b2.y ? b1.y : b2.y, maxBy = b1.y > b2.y ? b1.y : b2.y;
+
+            if (j >= 2) {
+              seenStamp++;
+              if (seenStamp >= 0x7fffffff) {
+                seen.fill(0);
+                seenStamp = 1;
+              }
+              const qx0 = Math.max(0, Math.min(maxCol, Math.floor(minBx - DRAW_MIN_SELF_DIST) >> 7));
+              const qx1 = Math.max(0, Math.min(maxCol, Math.floor(maxBx + DRAW_MIN_SELF_DIST) >> 7));
+              const qy0 = Math.max(0, Math.min(maxRow, Math.floor(minBy - DRAW_MIN_SELF_DIST) >> 7));
+              const qy1 = Math.max(0, Math.min(maxRow, Math.floor(maxBy + DRAW_MIN_SELF_DIST) >> 7));
+
+              for (let gy = qy0; gy <= qy1; gy++) {
+                const rowOff = gy * gCols;
+                for (let gx = qx0; gx <= qx1; gx++) {
+                  for (let e = head[rowOff + gx]; e !== -1; e = nextNode[e]) {
+                    const i = nodeSeg[e];
+                    if (j - i < 2 || seen[i] === seenStamp) continue;
+                    seen[i] = seenStamp;
+                    const a1 = rawPoints[i], a2 = rawPoints[i + 1];
+                    if (drawSegmentsIntersect(a1, a2, b1, b2)) {
+                      crossesSelf = true;
+                      badRawSegs[i] = 2; badRawSegs[j] = 2;
+                    } else if (arcAt[j] - arcAt[i] >= minArcSep) {
+                      const dSq = Math.min(
+                        (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+                        drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+                        drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+                      );
+                      if (dSq < DRAW_MIN_SELF_DIST_SQ) {
+                        tooClose = true;
+                        if (badRawSegs[i] < 1) badRawSegs[i] = 1;
+                        if (badRawSegs[j] < 1) badRawSegs[j] = 1;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            const ix0 = Math.max(0, Math.min(maxCol, Math.floor(minBx) >> 7));
+            const ix1 = Math.max(0, Math.min(maxCol, Math.floor(maxBx) >> 7));
+            const iy0 = Math.max(0, Math.min(maxRow, Math.floor(minBy) >> 7));
+            const iy1 = Math.max(0, Math.min(maxRow, Math.floor(maxBy) >> 7));
+            for (let gy = iy0; gy <= iy1; gy++) {
+              const rowOff = gy * gCols;
+              for (let gx = ix0; gx <= ix1; gx++) {
+                const cell = rowOff + gx;
+                if (ptr >= nextNode.length) {
+                  const nodeCap = nextNode.length * 2;
+                  const nextGrown = new Int32Array(nodeCap); nextGrown.set(nextNode); nextNode = nextGrown;
+                  const segGrown = new Int32Array(nodeCap); segGrown.set(nodeSeg); nodeSeg = segGrown;
+                }
+                nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
+              }
+            }
+          }
+
+          openStrokeCache.nextNode = nextNode;
+          openStrokeCache.nodeSeg = nodeSeg;
+          openStrokeCache.seenStamp = seenStamp;
+          openStrokeCache.ptr = ptr;
+          openStrokeCache.crossesSelf = crossesSelf;
+          openStrokeCache.tooClose = tooClose;
+          openStrokeCache.count = M;
+          openStrokeCache.firstPt = rawPoints[0];
+          openStrokeCache.firstX = rawPoints[0].x;
+          openStrokeCache.firstY = rawPoints[0].y;
+          openStrokeCache.lastPt = rawPoints[M - 1];
+          openStrokeCache.lastX = rawPoints[M - 1].x;
+          openStrokeCache.lastY = rawPoints[M - 1].y;
+
+          const totalLen = arcAt[M - 1];
+          const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
+          let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
+          if (crossesSelf) reason = 'Trať kříží sama sebe';
+          else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
+          return {
+            ok: false, empty: false, drawing: true, length: totalLen, reason,
+            crossesSelf, tooClose, tooShort: totalLen < DRAW_MIN_TRACK_LENGTH,
+            nearStart, badRawSegs: badRawSegs.subarray(0, segCount), smoothCenter: null, badSmoothSegs: null
+          };
+        }
+
+        resetOpenStrokeCache();
+
+        if (rawPoints.length < 6) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: 'Příliš málo bodů (nakresli delší smyčku)', crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+        if (rawPoints.length > DRAW_MAX_RAW_POINTS) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: `Příliš mnoho bodů (max. ${DRAW_MAX_RAW_POINTS})`, crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        // Exact mirror of server.js:buildAndValidateTrackForWorld
+        const minXB = ROAD_HALF + 8, maxXB = worldW - ROAD_HALF - 8;
+        const minYB = ROAD_HALF + 8, maxYB = worldH - ROAD_HALF - 8;
+        const cleaned = [];
+        for (let i = 0; i < rawPoints.length; i++) {
+          const pt = rawPoints[i];
+          if (!pt || typeof pt.x !== 'number' || typeof pt.y !== 'number' || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+          const x = Math.max(minXB, Math.min(maxXB, pt.x)), y = Math.max(minYB, Math.min(maxYB, pt.y));
+          const prev = cleaned[cleaned.length - 1];
+          if (!prev || (x - prev.x) ** 2 + (y - prev.y) ** 2 >= 4) cleaned.push({ x, y });
+        }
+        while (cleaned.length > 3 && (cleaned[cleaned.length - 1].x - cleaned[0].x) ** 2 + (cleaned[cleaned.length - 1].y - cleaned[0].y) ** 2 < 25) {
+          cleaned.pop();
+        }
+        if (cleaned.length < 4) {
+          return { ok: false, empty: false, drawing: false, length: 0, reason: `Příliš krátká (min. ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        const resampled = drawResampleClosedLoop(cleaned, DRAW_TRACK_N);
+        if (resampled.points.length !== DRAW_TRACK_N || resampled.length < 100) {
+          return { ok: false, empty: false, drawing: false, length: resampled.length, reason: `Příliš krátká (${Math.round(resampled.length)} / ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        let sx = new Float64Array(DRAW_TRACK_N), sy = new Float64Array(DRAW_TRACK_N);
+        let nxB = new Float64Array(DRAW_TRACK_N), nyB = new Float64Array(DRAW_TRACK_N);
+        for (let i = 0; i < DRAW_TRACK_N; i++) { sx[i] = resampled.points[i].x; sy[i] = resampled.points[i].y; }
+        const loX = ROAD_HALF + 6, hiX = worldW - ROAD_HALF - 6, loY = ROAD_HALF + 6, hiY = worldH - ROAD_HALF - 6;
+        for (let pass = 0; pass < 10; pass++) {
+          for (let i = 0; i < DRAW_TRACK_N; i++) {
+            const i0 = (i + 358) % 360, i1 = (i + 359) % 360, i3 = (i + 1) % 360, i4 = (i + 2) % 360;
+            const vx = 0.1 * sx[i0] + 0.225 * sx[i1] + 0.35 * sx[i] + 0.225 * sx[i3] + 0.1 * sx[i4];
+            const vy = 0.1 * sy[i0] + 0.225 * sy[i1] + 0.35 * sy[i] + 0.225 * sy[i3] + 0.1 * sy[i4];
+            nxB[i] = vx < loX ? loX : (vx > hiX ? hiX : vx);
+            nyB[i] = vy < loY ? loY : (vy > hiY ? hiY : vy);
+          }
+          let t = sx; sx = nxB; nxB = t; t = sy; sy = nyB; nyB = t;
+        }
+
+        const smoothPts = new Array(DRAW_TRACK_N);
+        for (let i = 0; i < DRAW_TRACK_N; i++) smoothPts[i] = { x: sx[i], y: sy[i] };
+        const finalResampled = drawResampleClosedLoop(smoothPts, DRAW_TRACK_N);
+        if (finalResampled.points.length !== DRAW_TRACK_N || finalResampled.length < 1e-3) {
+          return { ok: false, empty: false, drawing: false, length: finalResampled.length, reason: `Příliš krátká (${Math.round(finalResampled.length)} / ${DRAW_MIN_TRACK_LENGTH} m)`, crossesSelf: false, tooClose: false, tooShort: true, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
+        }
+
+        const center = finalResampled.points, totalLength = finalResampled.length;
+        const arcAt = new Float64Array(DRAW_TRACK_N + 1);
+        for (let i = 0; i < DRAW_TRACK_N; i++) {
+          const p1 = center[i], p2 = center[(i + 1) % DRAW_TRACK_N];
+          arcAt[i + 1] = arcAt[i] + Math.sqrt((p2.x - p1.x) ** 2 + (p2.y - p1.y) ** 2);
+        }
+
+        const tooShort = totalLength < DRAW_MIN_TRACK_LENGTH;
+        let crossesSelf = false, tooClose = false;
+        const badSmoothSegs = new Uint8Array(DRAW_TRACK_N);
+        const minArcSep = Math.max(DRAW_MIN_SELF_DIST * 1.65, 165);
+        const gCols = (worldW >> 7) + 3, gRows = (worldH >> 7) + 3;
+        const head = new Int32Array(gCols * gRows).fill(-1);
+        let nodeCap = DRAW_TRACK_N * 4;
+        let nextNode = new Int32Array(nodeCap), nodeSeg = new Int16Array(nodeCap);
+        const seen = new Int16Array(DRAW_TRACK_N).fill(-1);
+        let ptr = 0;
+
+        for (let j = 0; j < DRAW_TRACK_N; j++) {
+          const b1 = center[j], b2 = center[(j + 1) % DRAW_TRACK_N];
+          const minBx = b1.x < b2.x ? b1.x : b2.x, maxBx = b1.x > b2.x ? b1.x : b2.x;
+          const minBy = b1.y < b2.y ? b1.y : b2.y, maxBy = b1.y > b2.y ? b1.y : b2.y;
+          const cx0 = Math.max(0, (minBx - DRAW_MIN_SELF_DIST) >> 7), cx1 = Math.min(gCols - 1, (maxBx + DRAW_MIN_SELF_DIST) >> 7);
+          const cy0 = Math.max(0, (minBy - DRAW_MIN_SELF_DIST) >> 7), cy1 = Math.min(gRows - 1, (maxBy + DRAW_MIN_SELF_DIST) >> 7);
+
+          for (let gy = cy0; gy <= cy1; gy++) {
+            for (let gx = cx0; gx <= cx1; gx++) {
+              for (let e = head[gy * gCols + gx]; e !== -1; e = nextNode[e]) {
+                const i = nodeSeg[e];
+                if (seen[i] === j || j - i < 2 || (i === 0 && j === DRAW_TRACK_N - 1)) continue;
+                seen[i] = j;
+                const a1 = center[i], a2 = center[(i + 1) % DRAW_TRACK_N];
+                if (drawSegmentsIntersect(a1, a2, b1, b2)) {
+                  crossesSelf = true;
+                  badSmoothSegs[i] = 2; badSmoothSegs[j] = 2;
+                }
+                const dArc = arcAt[j] - arcAt[i];
+                const loopArc = dArc <= totalLength - dArc ? dArc : totalLength - dArc;
+                if (loopArc >= minArcSep) {
+                  const dSq = Math.min(
+                    (a1.x - b1.x) ** 2 + (a1.y - b1.y) ** 2,
+                    drawDistPointToSegSq(a1.x, a1.y, b1.x, b1.y, b2.x, b2.y),
+                    drawDistPointToSegSq(b1.x, b1.y, a1.x, a1.y, a2.x, a2.y)
+                  );
+                  if (dSq < DRAW_MIN_SELF_DIST_SQ) {
+                    tooClose = true;
+                    if (badSmoothSegs[i] < 1) badSmoothSegs[i] = 1;
+                    if (badSmoothSegs[j] < 1) badSmoothSegs[j] = 1;
+                  }
+                }
+              }
+            }
+          }
+          for (let gy = Math.max(0, minBy >> 7); gy <= Math.min(gRows - 1, maxBy >> 7); gy++) {
+            for (let gx = Math.max(0, minBx >> 7); gx <= Math.min(gCols - 1, maxBx >> 7); gx++) {
+              const cell = gy * gCols + gx;
+              if (ptr >= nodeCap) {
+                nodeCap *= 2;
+                const nextGrown = new Int32Array(nodeCap); nextGrown.set(nextNode); nextNode = nextGrown;
+                const segGrown = new Int16Array(nodeCap); segGrown.set(nodeSeg); nodeSeg = segGrown;
+              }
+              nodeSeg[ptr] = j; nextNode[ptr] = head[cell]; head[cell] = ptr++;
+            }
+          }
+        }
+
+        const ok = !tooShort && !crossesSelf && !tooClose;
+        let reason = `Trať OK · ${Math.round(totalLength).toLocaleString('cs-CZ')} m`;
+        if (crossesSelf) reason = 'Trať kříží sama sebe';
+        else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
+        else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${DRAW_MIN_TRACK_LENGTH} m)`;
+
+        return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
+      }
+
+      function syncDrawControls() {
+        if (undoTrackBtn) undoTrackBtn.disabled = drawUndoStack.length === 0;
+        if (clearTrackBtn) clearTrackBtn.disabled = rawDrawPoints.length === 0;
+        if (saveTrackBtn) {
+          saveTrackBtn.disabled = !drawValidation.ok;
+          saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+        }
+        if (drawStatusPill && drawStatusText) {
+          drawStatusText.textContent = drawValidation.reason;
+          drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+          if (drawValidation.ok) drawStatusPill.classList.add('is-valid');
+          else if (drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) drawStatusPill.classList.add('is-neutral');
+          else drawStatusPill.classList.add('is-invalid');
+        }
+        updateZoomPillUI();
+      }
+
+      function refreshDrawValidationAndUI() {
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+        syncDrawControls();
+        renderDrawCanvas();
+      }
+
+      function startDrawPulseLoop() {
+        if (
+          drawPulseRaf ||
+          prefersReducedMotion ||
+          document.hidden ||
+          !screens.draw ||
+          !screens.draw.classList.contains('active') ||
+          !isDrawingTrack ||
+          rawDrawPoints.length === 0
+        ) return;
+        const tick = () => {
+          if (
+            !screens.draw ||
+            !screens.draw.classList.contains('active') ||
+            !isDrawingTrack ||
+            rawDrawPoints.length === 0 ||
+            document.hidden ||
+            prefersReducedMotion
+          ) {
+            drawPulseRaf = 0;
+            return;
+          }
+          renderDrawCanvas();
+          drawPulseRaf = requestAnimationFrame(tick);
+        };
+        drawPulseRaf = requestAnimationFrame(tick);
+      }
+
+      function stopDrawPulseLoop() {
+        if (drawPulseRaf) {
+          cancelAnimationFrame(drawPulseRaf);
+          drawPulseRaf = 0;
+        }
+      }
+
+      presetTrackBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          cancelClearConfirm();
+          pushDrawUndo(rawDrawPoints);
+          rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          drawBackdropSuppressed = false;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
+          setActivePreset(btn.dataset.preset);
+          saveDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus(`Načten okruh ${btn.textContent.trim()}`);
+        });
+      });
+
+      drawCanvas.addEventListener('focus', () => {
+        drawCanvasFocused = true;
+        drawKeyboardUsed = true;
+        clampDrawCursor();
+        updateDrawKeyboardStatus();
+        updateZoomPillUI();
+        renderDrawCanvas();
+      });
+
+      drawCanvas.addEventListener('blur', (e) => {
+        drawCanvasFocused = false;
+        if (!(e.relatedTarget && drawPanPad && drawPanPad.contains(e.relatedTarget))) {
+          queueMicrotask(() => updateZoomPillUI());
+        }
+        renderDrawCanvas();
+      });
+
+      if (drawPanPad) {
+        drawPanPad.addEventListener('focusout', (e) => {
+          if (e.relatedTarget && (drawPanPad.contains(e.relatedTarget) || e.relatedTarget === drawCanvas)) return;
+          queueMicrotask(() => updateZoomPillUI());
+        });
+      }
+
+      drawCanvas.addEventListener('keydown', (e) => {
+        if (!screens.draw.classList.contains('active')) return;
+        const key = e.key;
+        const isArrow = key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
+        const isPlace = e.code === 'Space' || key === ' ' || key === 'Enter';
+        const isUndoKey = key === 'Backspace' || key === 'z' || key === 'Z';
+        if (!isArrow && !isPlace && !isUndoKey) return;
+        if (e.altKey || ((e.ctrlKey || e.metaKey) && !isUndoKey)) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        drawKeyboardUsed = true;
+        clampDrawCursor();
+
+        if (isArrow) {
+          const step = getDrawKeyboardStep(e.shiftKey);
+          let nx = drawCursor.x, ny = drawCursor.y;
+          if (key === 'ArrowLeft') nx -= step;
+          else if (key === 'ArrowRight') nx += step;
+          else if (key === 'ArrowUp') ny -= step;
+          else if (key === 'ArrowDown') ny += step;
+          const clamped = clampDrawWorldPoint(nx, ny);
+          drawCursor.x = Math.round(clamped.x);
+          drawCursor.y = Math.round(clamped.y);
+          updateDrawKeyboardStatus();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (isPlace) {
+          cancelClearConfirm();
+          setActivePreset(null);
+          showBannerError(drawError, '');
+          if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
+          const pt = clampDrawWorldPoint(drawCursor.x, drawCursor.y);
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 4) {
+            updateDrawKeyboardStatus('Posuň kurzor pro další bod');
+            return;
+          }
+          pushDrawUndo(rawDrawPoints);
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus();
+          return;
+        }
+
+        if (isUndoKey) {
+          if (rawDrawPoints.length === 0) return;
+          cancelClearConfirm();
+          setActivePreset(null);
+          showBannerError(drawError, '');
+          pushDrawUndo(rawDrawPoints);
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
+          rawDrawPoints.pop();
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus();
+        }
+      });
+
+      if (zoomOutBtn) {
+        zoomOutBtn.addEventListener('click', () => stepDrawZoom(-DRAW_ZOOM_STEP, true));
+      }
+      if (resetZoomBtn) {
+        resetZoomBtn.addEventListener('click', () => resetDrawZoom(true));
+      }
+      if (drawZoomResetChip) {
+        drawZoomResetChip.addEventListener('click', () => resetDrawZoom(true));
+      }
+      if (zoomInBtn) {
+        zoomInBtn.addEventListener('click', () => stepDrawZoom(DRAW_ZOOM_STEP, true));
+      }
+      if (drawPanModeBtn) {
+        drawPanModeBtn.addEventListener('click', () => {
+          if (drawInteractionMode === 'pan') {
+            setDrawInteractionMode('draw');
+            return;
+          }
+          cancelClearConfirm();
+          if (drawZoom <= 1.01) {
+            stepDrawZoom(1.5 - drawZoom, false);
+          }
+          setDrawInteractionMode('pan', true);
+        });
+      }
+      if (panUpBtn) {
+        panUpBtn.addEventListener('click', () => panDrawBy(0, -1));
+      }
+      if (panDownBtn) {
+        panDownBtn.addEventListener('click', () => panDrawBy(0, 1));
+      }
+      if (panLeftBtn) {
+        panLeftBtn.addEventListener('click', () => panDrawBy(-1, 0));
+      }
+      if (panRightBtn) {
+        panRightBtn.addEventListener('click', () => panDrawBy(1, 0));
+      }
+
+      window.addEventListener('keydown', (e) => {
+        if (!screens.draw || !screens.draw.classList.contains('active')) return;
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          stepDrawZoom(DRAW_ZOOM_STEP, true);
+        } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          stepDrawZoom(-DRAW_ZOOM_STEP, true);
+        } else if (e.key === '0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          resetDrawZoom(true);
+        } else if (drawZoom > 1.01) {
+          if (e.key === 'ArrowUp') { e.preventDefault(); panDrawBy(0, -1); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); panDrawBy(0, 1); }
+          else if (e.key === 'ArrowLeft') { e.preventDefault(); panDrawBy(-1, 0); }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); panDrawBy(1, 0); }
+        }
+      });
+
+      function finalizeDrawStroke() {
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        if (rawDrawPoints.length >= 6) {
+          const first = rawDrawPoints[0];
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (Math.hypot(last.x - first.x, last.y - first.y) <= DRAW_SNAP_RADIUS) {
+            rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+          }
+        }
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
+        if (typeof syncClientLoops === 'function') syncClientLoops();
+        if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+      }
+
+      function beginPinchZoom() {
+        const pts = Array.from(drawActivePointers.values());
+        if (pts.length < 2) return;
+        const a = pts[0], b = pts[1];
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
+        const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
+        const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
+        const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+        const worldMidX = WORLD_W * 0.5 + (midX - viewW * 0.5 - drawPanX) / scale;
+        const worldMidY = WORLD_H * 0.5 + (midY - viewH * 0.5 - drawPanY) / scale;
+        isPinchingDraw = true;
+        drawPinchStart = { dist, startZoom: drawZoom, worldMidX, worldMidY };
+      }
+
+      drawCanvas.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        try { drawCanvas.setPointerCapture(e.pointerId); } catch {}
+        drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+
+        // Two fingers down -> pause active stroke (if any) and enter pinch-zoom/pan
+        if (drawActivePointers.size === 2) {
+          if (isSinglePanningDraw) {
+            clearSinglePanState();
+          }
+          if (pendingDraw) {
+            pendingDraw = null;
+            drawPointerId = null;
+          } else if (isDrawingTrack && rawDrawPoints.length < 4) {
+            // Cancel accidental 1-3pt stroke start and restore previous track
+            if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
+            else rawDrawPoints = [];
+            isDrawingTrack = false;
+            drawStrokePausedByPinch = false;
+            drawPointerId = null;
+            refreshDrawValidationAndUI();
+            if (typeof syncClientLoops === 'function') syncClientLoops();
+          } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
+            // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
+            drawStrokePausedByPinch = true;
+            drawPointerId = null;
+          }
+          beginPinchZoom();
+          return;
+        }
+
+        if (drawActivePointers.size > 2 || isPinchingDraw) return;
+
+        if (drawStrokePausedByPinch) {
+          finalizeDrawStroke();
+        }
+
+        if (drawInteractionMode === 'pan') {
+          cancelClearConfirm();
+          isSinglePanningDraw = true;
+          drawPanPointerId = e.pointerId;
+          drawPanStart = {
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startPanX: drawPanX,
+            startPanY: drawPanY
+          };
+          drawCanvas.classList.add('is-panning');
+          return;
+        }
+
+        // First pointer down: stage as pendingDraw until drag threshold is crossed
+        cancelClearConfirm();
+        drawPointerId = e.pointerId;
+        pendingDraw = {
+          pointerId: e.pointerId,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY),
+          thresholdPx: rawDrawPoints.length > 0 ? 14 : 6
+        };
+      });
+
+      drawCanvas.addEventListener('pointermove', (e) => {
+        if (drawActivePointers.has(e.pointerId)) {
+          drawActivePointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+        }
+
+        if (isPinchingDraw && drawPinchStart && drawActivePointers.size >= 2) {
+          e.preventDefault();
+          const pts = Array.from(drawActivePointers.values());
+          const a = pts[0], b = pts[1];
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(true);
+          const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
+          const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
+          const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
+          drawZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, drawPinchStart.startZoom * (dist / drawPinchStart.dist)));
+          const newScale = baseScale * drawZoom;
+          drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
+          drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
+          clampDrawPan();
+          updateZoomPillUI();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (isSinglePanningDraw && drawPanStart && e.pointerId === drawPanPointerId) {
+          e.preventDefault();
+          drawPanX = drawPanStart.startPanX + (e.clientX - drawPanStart.startClientX);
+          drawPanY = drawPanStart.startPanY + (e.clientY - drawPanStart.startClientY);
+          clampDrawPan();
+          updateZoomPillUI();
+          renderDrawCanvas();
+          return;
+        }
+
+        if (drawStrokePausedByPinch) return;
+        if (e.pointerId !== drawPointerId) return;
+
+        if (pendingDraw) {
+          const moved = Math.hypot(e.clientX - pendingDraw.startClientX, e.clientY - pendingDraw.startClientY);
+          if (moved < pendingDraw.thresholdPx) return;
+          e.preventDefault();
+          pushDrawUndo(rawDrawPoints);
+          const curPt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
+          rawDrawPoints = [pendingDraw.startWorldPt];
+          if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
+            rawDrawPoints.push(curPt);
+          }
+          pendingDraw = null;
+          isDrawingTrack = true;
+          setActivePreset(null);
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus();
+          return;
+        }
+
+        if (!isDrawingTrack) return;
+        e.preventDefault();
+        if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
+        const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
+        if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
+          rawDrawPoints.push(pt);
+          refreshDrawValidationAndUI();
+        }
+      });
+      const handleDrawPointerEnd = (e) => {
+        drawActivePointers.delete(e.pointerId);
+        try { if (drawCanvas.hasPointerCapture(e.pointerId)) drawCanvas.releasePointerCapture(e.pointerId); } catch {}
+
+        if (isPinchingDraw) {
+          if (drawActivePointers.size < 2) {
+            isPinchingDraw = false;
+            drawPinchStart = null;
+          }
+          if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
+            finalizeDrawStroke();
+          }
+          return;
+        }
+
+        if (drawStrokePausedByPinch) {
+          if (drawActivePointers.size === 0) {
+            finalizeDrawStroke();
+          }
+          return;
+        }
+
+        if (isSinglePanningDraw && e.pointerId === drawPanPointerId) {
+          clearSinglePanState();
+          return;
+        }
+
+        if (e.pointerId !== drawPointerId) return;
+
+        if (pendingDraw) {
+          pendingDraw = null;
+          drawPointerId = null;
+          return;
+        }
+
+        if (isDrawingTrack) {
+          finalizeDrawStroke();
+        }
+      };
+      drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
+      drawCanvas.addEventListener('pointercancel', handleDrawPointerEnd);
+
+      drawCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(true);
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
+        const wy = WORLD_H * 0.5 + (cy - viewH * 0.5 - drawPanY) / scale;
+        const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        drawZoom = Math.max(DRAW_MIN_ZOOM, Math.min(DRAW_MAX_ZOOM, drawZoom * factor));
+        const newScale = baseScale * drawZoom;
+        drawPanX = cx - viewW * 0.5 - (wx - WORLD_W * 0.5) * newScale;
+        drawPanY = cy - viewH * 0.5 - (wy - WORLD_H * 0.5) * newScale;
+        clampDrawPan();
+        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
+          drawInteractionMode = 'draw';
+          clearSinglePanState();
+          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+        }
+        updateZoomPillUI();
+        renderDrawCanvas();
+      }, { passive: false });
+
+      if (undoTrackBtn) {
+        undoTrackBtn.addEventListener('click', () => {
+          if (drawUndoStack.length === 0) return;
+          cancelClearConfirm();
+          rawDrawPoints = drawUndoStack.pop();
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
+          setActivePreset(null);
+          saveDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus();
+        });
+      }
+
+      clearTrackConfirm = createInlineConfirm({
+        button: clearTrackBtn,
+        armedClass: 'btn-confirm-danger',
+        armedText: 'Potvrdit?',
+        getDefaultText: () => 'Vymazat',
+        getDefaultAriaLabel: () => null,
+        getArmedAriaLabel: () => 'Potvrdit vymazání tratě',
+        getArmAnnouncement: () => 'Potvrď vymazání tratě dalším stiskem, nebo zruš klávesou Escape.',
+        getCancelAnnouncement: () => 'Vymazání tratě zrušeno.',
+        canArm: () => rawDrawPoints.length > 0,
+        onConfirm: () => {
+          pushDrawUndo(rawDrawPoints);
+          rawDrawPoints = [];
+          drawBackdropSuppressed = true;
+          isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
+          setActivePreset(null);
+          clearDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus('Trať vymazána');
+        }
+      });
+
+      $('cancelDrawBtn').addEventListener('click', () => {
+        cancelClearConfirm();
+        if (isHost) sendMsg({ type: 'editingTrack', editing: false });
+        showScreen('lobby', openDrawBtn);
+      });
+
+      saveTrackBtn.addEventListener('click', () => {
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
+        syncDrawControls();
+        if (!drawValidation.ok) {
+          return showBannerError(drawError, drawValidation.reason || 'Nejprve nakresli platnou trať nebo vyber některý z F1 okruhů.');
+        }
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          recoverConnectionIfNeeded();
+          return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
+        }
+        pendingTrackSave = true;
+        if (activePresetKey) {
+          sendMsg({ type: 'presetTrack', preset: activePresetKey });
+        } else {
+          sendMsg({ type: 'draw', raw: rawDrawPoints });
+        }
+      });
+
+      function renderDrawCanvas() {
+        const ctx = drawCanvas.getContext('2d');
+        const { viewW, viewH, scale } = getDrawViewportMetrics();
+        const dpr = drawCanvas.width / Math.max(1, viewW);
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Background turf
+        ctx.fillStyle = '#163a1e';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        // Apply world-to-viewport zoom & pan transform
+        ctx.translate(viewW * 0.5 + drawPanX, viewH * 0.5 + drawPanY);
+        ctx.scale(scale, scale);
+        ctx.translate(-WORLD_W * 0.5, -WORLD_H * 0.5);
+
+        // World playable bounds
+        ctx.fillStyle = '#183f22';
+        ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = Math.max(2, 2 / scale);
+        ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
+
+        if (rawDrawPoints.length === 0 && !drawBackdropSuppressed) {
+          if (bakedWorldCanvas) {
+            ctx.drawImage(bakedWorldCanvas, 0, 0, WORLD_W, WORLD_H);
+          } else if (trackData && trackData.center && trackData.center.length >= 3 && typeof drawVectorTrack === 'function') {
+            drawVectorTrack(ctx, trackData, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
+          }
+        }
+
+        if (rawDrawPoints.length > 0) {
+          if (rawDrawPoints.length > 1) {
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = '#262d38';
+            ctx.lineWidth = ROAD_HALF * 2;
+            ctx.beginPath();
+            ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
+            for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
+            if (!isDrawingTrack && rawDrawPoints.length > 3) ctx.closePath();
+            ctx.stroke();
+
+            // Centerline (amber-red if short completed track, golden yellow otherwise)
+            const shortOnly = !isDrawingTrack && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
+            ctx.strokeStyle = shortOnly ? '#f87171' : '#eab308';
+            ctx.lineWidth = Math.max(4, 3.2 / scale);
+            ctx.setLineDash([16, 12]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Highlight crossing / overlapping segments in vivid red
+            if (!isDrawingTrack && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
+              const pts = drawValidation.smoothCenter;
+              const bad = drawValidation.badSmoothSegs;
+              const N = pts.length;
+              ctx.beginPath();
+              let hasBad = false;
+              for (let i = 0; i < N; i++) {
+                if (bad[i] > 0) {
+                  const p1 = pts[i], p2 = pts[(i + 1) % N];
+                  ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+                  hasBad = true;
+                }
+              }
+              if (hasBad) {
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.lineWidth = ROAD_HALF * 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#f87171';
+                ctx.lineWidth = Math.max(8, 6 / scale);
+                ctx.stroke();
+              }
+            } else if (isDrawingTrack && drawValidation.badRawSegs) {
+              const bad = drawValidation.badRawSegs;
+              ctx.beginPath();
+              let hasBad = false;
+              for (let i = 0; i < bad.length; i++) {
+                if (bad[i] > 0) {
+                  const p1 = rawDrawPoints[i], p2 = rawDrawPoints[i + 1];
+                  ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+                  hasBad = true;
+                }
+              }
+              if (hasBad) {
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+                ctx.lineWidth = ROAD_HALF * 2;
+                ctx.stroke();
+                ctx.strokeStyle = '#f87171';
+                ctx.lineWidth = Math.max(8, 6 / scale);
+                ctx.stroke();
+              }
+            }
+            ctx.restore();
+          }
+
+          // Start dot & loop-closure snap ring
+          const p0 = rawDrawPoints[0];
+          if (isDrawingTrack) {
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            const snapReady = Boolean(drawValidation.nearStart);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(p0.x, p0.y, DRAW_SNAP_RADIUS, 0, TAU);
+            ctx.fillStyle = snapReady ? 'rgba(34, 197, 94, 0.24)' : 'rgba(248, 113, 113, 0.12)';
+            ctx.fill();
+            ctx.strokeStyle = snapReady ? '#22c55e' : `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`;
+            ctx.lineWidth = Math.max(4, 3 / scale);
+            ctx.setLineDash([12, 8]);
+            ctx.stroke();
+            ctx.restore();
+          } else {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(p0.x, p0.y, 28, 0, TAU);
+            ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+            ctx.lineWidth = Math.max(4, 2.5 / scale);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, 13, 0, TAU);
+          ctx.fill();
+
+          // Numbered waypoint markers for sparse / keyboard-placed points
+          if (rawDrawPoints.length > 1 && rawDrawPoints.length <= 40) {
+            ctx.save();
+            const markerR = Math.max(12, Math.min(18, 14 / Math.max(0.75, Math.min(1.4, scale))));
+            const fontSize = Math.round(markerR * 0.95);
+            ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (let i = 1; i < rawDrawPoints.length; i++) {
+              const wp = rawDrawPoints[i];
+              ctx.fillStyle = '#1e293b';
+              ctx.strokeStyle = '#f8fafc';
+              ctx.lineWidth = Math.max(2, 2.5 / Math.max(0.75, Math.min(1.5, scale)));
+              ctx.beginPath();
+              ctx.arc(wp.x, wp.y, markerR, 0, TAU);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = '#f8fafc';
+              ctx.fillText(String(i), wp.x, wp.y + 0.5);
+            }
+            ctx.restore();
+          }
+        }
+
+        // Keyboard cursor crosshair reticle (visible when canvas is focused or keyboard mode used)
+        if (drawCanvasFocused || drawKeyboardUsed) {
+          const cx = drawCursor.x, cy = drawCursor.y;
+          ctx.save();
+          ctx.translate(cx, cy);
+          // Outer gold glow ring
+          ctx.beginPath();
+          ctx.arc(0, 0, 24, 0, TAU);
+          ctx.fillStyle = 'rgba(34, 211, 238, 0.14)';
+          ctx.fill();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = Math.max(3, 2.5 / scale);
+          ctx.stroke();
+          // Inner cyan ring
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, 0, TAU);
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = Math.max(2.5, 2 / scale);
+          ctx.stroke();
+          // Crosshair ticks
+          ctx.strokeStyle = '#22d3ee';
+          ctx.lineWidth = Math.max(3, 2.5 / scale);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-34, 0); ctx.lineTo(-14, 0);
+          ctx.moveTo(14, 0); ctx.lineTo(34, 0);
+          ctx.moveTo(0, -34); ctx.lineTo(0, -14);
+          ctx.moveTo(0, 14); ctx.lineTo(0, 34);
+          ctx.stroke();
+          // Center precision dot
+          ctx.beginPath();
+          ctx.arc(0, 0, 3.5, 0, TAU);
+          ctx.fillStyle = '#fbbf24';
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function getTurfPatternTile() {
+        if (turfPatternCanvas) return turfPatternCanvas;
+        turfPatternCanvas = document.createElement('canvas'); turfPatternCanvas.width = 256; turfPatternCanvas.height = 256;
+        const c = turfPatternCanvas.getContext('2d');
+        for (let i = 0; i < 36; i++) {
+          const gx = (i * 73) % 256, gy = (i * 137) % 256, rad = 18 + (i % 28);
+          const g = c.createRadialGradient(gx, gy, 1, gx, gy, rad);
+          g.addColorStop(0, i % 2 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.04)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g; c.beginPath(); c.arc(gx, gy, rad, 0, TAU); c.fill();
+        }
+        return turfPatternCanvas;
+      }
+
+      function getAsphaltPatternTile() {
+        if (asphaltPatternCanvas) return asphaltPatternCanvas;
+        asphaltPatternCanvas = document.createElement('canvas'); asphaltPatternCanvas.width = 128; asphaltPatternCanvas.height = 128;
+        const c = asphaltPatternCanvas.getContext('2d');
+        for (let i = 0; i < 260; i++) {
+          const x = (i * 53) % 128, y = (i * 97) % 128;
+          c.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.09)';
+          c.fillRect(x, y, 2, 2);
+        }
+        return asphaltPatternCanvas;
+      }
+
+      function ensureTrackBaked(td, weather, biome, clearSkids = false) {
+        if (!td || !td.center || td.center.length < 3) return false;
+        const w = weather || 'sunny', b = biome || 'europe';
+        const key = `${w}|${b}|${WORLD_W}`;
+        if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+          bakeRealistic3DTrack(td, w, b);
+          return true;
+        }
+        return false;
+      }
+
+      // Bake realistic 3D track with 3 Biomes (europe / desert / monaco), photographic textures, curvature curbs, gravel traps, real top-down props
+      function bakeRealistic3DTrack(td, weather, biome) {
+        if (!td || !td.center || td.center.length < 3) return;
+        if (!bakedWorldCanvas || bakedWorldCanvas.width !== WORLD_W || bakedWorldCanvas.height !== WORLD_H) {
+          bakedWorldCanvas = document.createElement('canvas');
+          bakedWorldCanvas.width = WORLD_W; bakedWorldCanvas.height = WORLD_H;
+        }
+        const w = weather || 'sunny', b = biome || 'europe';
+        bakedWorldKey = `${w}|${b}|${WORLD_W}`;
+        bakedWorldDirty = false;
+        const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
+        const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
+        const ready = img => img && img.complete && img.naturalWidth > 0;
+
+        // 1. Biome background (photographic seamless tile + weather grading)
+        const baseTex = b === 'desert' ? tex.sand : (b === 'monaco' ? tex.plaza : tex.grass);
+        if (ready(baseTex)) {
+          const pat = ctx.createPattern(baseTex, 'repeat');
+          if (pat) { ctx.fillStyle = pat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
+          // Weather & biome color grading
+          if (b === 'europe') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(8, 22, 16, 0.42)' : (w === 'foggy' ? 'rgba(22, 36, 30, 0.30)' : 'rgba(10, 24, 10, 0.14)');
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          } else if (b === 'desert') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(30, 22, 14, 0.48)' : 'rgba(26, 20, 14, 0.22)';
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          } else if (b === 'monaco') {
+            ctx.fillStyle = w === 'rain' ? 'rgba(15, 23, 36, 0.46)' : 'rgba(18, 26, 38, 0.22)';
+            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          }
+        } else {
+          let bgStops;
+          if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+          else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
+          else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
+          const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+          bgGrad.addColorStop(0, bgStops[0]); bgGrad.addColorStop(0.5, bgStops[1]); bgGrad.addColorStop(1, bgStops[2]);
+          ctx.fillStyle = bgGrad; ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          const turfPat = ctx.createPattern(getTurfPatternTile(), 'repeat');
+          if (turfPat) { ctx.fillStyle = turfPat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
+        }
+
+        if (b === 'monaco') {
+          // Mediterranean harbor strip along bottom with real water texture & stone quay wall
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
+          ctx.lineTo(WORLD_W, WORLD_H); ctx.lineTo(0, WORLD_H); ctx.closePath();
+          ctx.save();
+          ctx.clip();
+          if (ready(tex.water)) {
+            const wPat = ctx.createPattern(tex.water, 'repeat');
+            if (wPat) { ctx.fillStyle = wPat; ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40); }
+            ctx.fillStyle = w === 'rain' ? 'rgba(8, 28, 48, 0.38)' : 'rgba(6, 36, 60, 0.14)';
+            ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40);
+          } else {
+            const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
+            seaGrad.addColorStop(0, '#0c4a6e'); seaGrad.addColorStop(1, '#082f49');
+            ctx.fillStyle = seaGrad; ctx.fill();
+          }
+          ctx.restore();
+          // Concrete quay seawall border
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
+          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          ctx.restore();
+        } else if (b === 'europe') {
+          // Subtle mowed racetrack lawn stripes
+          ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0); ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H); ctx.closePath(); ctx.fill();
+          }
+        }
+
+        // Compute local curvature per point for smart curbs, kerb haptics & gravel traps
+        const curv = new Float32Array(N);
+        let kerbCount = 0;
+        for (let i = 0; i < N; i++) {
+          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          curv[i] = normalizeAngle(a2 - a1);
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
+        }
+        bakedTrackCurv = curv;
+        bakedKerbIndices = new Uint16Array(kerbCount);
+        for (let i = 0, k = 0; i < N; i++) {
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
+        }
+
+        // 2. Photographic gravel traps on outer side of sharp corners
+        if (td.left && td.right) {
+          const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
+          ctx.save();
+          // Soft dark recessed rim under gravel bed
+          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          for (let i = 0; i < N; i += 2) {
+            if (Math.abs(curv[i]) < 0.16) continue;
+            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
+            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
+            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
+            ctx.beginPath(); ctx.arc(gx, gy, 29, 0, TAU); ctx.fill();
+          }
+          ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
+          for (let i = 0; i < N; i += 2) {
+            if (Math.abs(curv[i]) < 0.16) continue;
+            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
+            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
+            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
+            ctx.beginPath(); ctx.arc(gx, gy, 26, 0, TAU); ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        const strokeTrack = (ox, oy, style, width, dash) => {
+          ctx.beginPath(); ctx.moveTo(center[0].x + ox, center[0].y + oy);
+          for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
+          ctx.closePath(); ctx.strokeStyle = style; ctx.lineWidth = width;
+          if (dash) ctx.setLineDash(dash); ctx.stroke(); if (dash) ctx.setLineDash([]);
+        };
+
+        ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        // Outer barrier shadow & runoff shoulder
+        strokeTrack(6, 8, 'rgba(0,0,0,0.52)', (ROAD_HALF + 14) * 2);
+        strokeTrack(0, 0, b === 'monaco' ? '#475569' : (b === 'desert' ? '#574635' : '#2d3a31'), (ROAD_HALF + 12) * 2);
+        // Continuous barrier rail
+        strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
+        strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
+
+        // Curvature-aware curbs only in corners
+        const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
+        const curbB = '#f8fafc';
+        ctx.lineWidth = 10;
+        for (let i = 0; i < N; i++) {
+          if (Math.abs(curv[i]) < 0.11) continue;
+          const next = (i + 1) % N;
+          ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
+          for (const side of [td.left, td.right]) {
+            if (!side) continue;
+            ctx.beginPath(); ctx.moveTo(side[i].x, side[i].y); ctx.lineTo(side[next].x, side[next].y); ctx.stroke();
+          }
+        }
+
+        // Main asphalt base + photographic tarmac texture + rubbered racing groove
+        const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
+        strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
+        const aspPat = ready(tex.asphalt) ? ctx.createPattern(tex.asphalt, 'repeat') : ctx.createPattern(getAsphaltPatternTile(), 'repeat');
+        if (aspPat) strokeTrack(0, 0, aspPat, ROAD_HALF * 1.98);
+        if (w === 'rain') strokeTrack(0, 0, 'rgba(10,16,28,0.34)', ROAD_HALF * 1.98);
+        strokeTrack(-2, -2, w === 'rain' ? 'rgba(148,163,184,0.16)' : 'rgba(255,255,255,0.045)', ROAD_HALF * 1.32);
+        strokeTrack(0, 0, 'rgba(8,12,20,0.40)', ROAD_HALF * 0.60);
+        if (w === 'rain') strokeTrack(6, -4, 'rgba(186,230,253,0.18)', ROAD_HALF * 0.38, [45, 70]);
+
+        // Crisp white track limits
+        if (td.left && td.right && td.left.length > 2) {
+          ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
+          ctx.lineWidth = 2.4;
+          for (const edge of [td.left, td.right]) {
+            ctx.beginPath(); ctx.moveTo(edge[0].x, edge[0].y);
+            for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
+            ctx.closePath(); ctx.stroke();
+          }
+        }
+
+        // Starting grid boxes painted on asphalt behind start line
+        if (td.left && td.right) {
+          const rowBehind = (N - 16) % N;
+          const lats = [-42, -14, 14, 42];
+          ctx.strokeStyle = 'rgba(248,250,252,0.75)'; ctx.lineWidth = 2;
+          for (const rowIdx of [0, rowBehind]) {
+            const cPt = center[rowIdx], nPt = center[(rowIdx + 1) % N];
+            const ang = Math.atan2(nPt.y - cPt.y, nPt.x - cPt.x);
+            const tx = Math.cos(ang), ty = Math.sin(ang);
+            for (const lat of lats) {
+              const bx = cPt.x - ty * lat - tx * 8, by = cPt.y + tx * lat - ty * 8;
+              ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+              ctx.beginPath(); ctx.moveTo(10, -8); ctx.lineTo(14, -8); ctx.lineTo(14, 8); ctx.lineTo(10, 8); ctx.stroke();
+              ctx.restore();
+            }
+          }
+        }
+
+        // Start/finish checkered line & gantry
+        if (td.left && td.right && td.left[0] && td.right[0]) {
+          const l0 = td.left[0], r0 = td.right[0], c0 = center[0], c1 = center[1];
+          const roadWidth = Math.hypot(r0.x - l0.x, r0.y - l0.y), cellH = roadWidth / 16;
+          ctx.save(); ctx.translate(c0.x, c0.y); ctx.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+          for (let r = 0; r < 16; r++) for (let c = 0; c < 2; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(-7 + c * 7, -roadWidth / 2 + r * cellH, 7, cellH + 0.5);
+          }
+          ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(-14, -roadWidth / 2 - 8, 12, roadWidth + 16);
+          ctx.fillStyle = '#334155'; ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5;
+          for (const py of [-roadWidth / 2 - 14, roadWidth / 2 + 2]) { ctx.fillRect(-8, py, 16, 12); ctx.strokeRect(-8, py, 16, 12); }
+          const bg = ctx.createLinearGradient(-7, 0, 7, 0);
+          bg.addColorStop(0, '#1e293b'); bg.addColorStop(0.5, '#64748b'); bg.addColorStop(1, '#0f172a');
+          ctx.fillStyle = bg; ctx.fillRect(-6, -roadWidth / 2 - 10, 12, roadWidth + 20);
+          ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.strokeRect(-6, -roadWidth / 2 - 10, 12, roadWidth + 20);
+          for (let k = -2; k <= 2; k++) {
+            ctx.fillStyle = '#090d16'; ctx.fillRect(-4, k * 14 - 4, 8, 8);
+            ctx.fillStyle = '#e11d2e'; ctx.beginPath(); ctx.arc(1, k * 14, 2.5, 0, TAU); ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Biome decorations (photographic top-down trees, palms, floodlights, yachts & rooftops)
+        const step = b === 'europe' ? 92 : 112;
+        for (let gx = 58; gx < WORLD_W - 58; gx += step) {
+          for (let gy = 58; gy < WORLD_H - 58; gy += step) {
+            const h = Math.abs((gx * 73856093) ^ (gy * 19349663));
+            const threshold = b === 'europe' ? 38 : 30;
+            if (h % 100 >= threshold) continue;
+            // Deterministic organic jitter so props never look grid-aligned
+            const px = gx + (((h >> 3) % 44) - 22);
+            const py = gy + (((h >> 8) % 44) - 22);
+            let nearRoad = false;
+            for (let ci = 0; ci < N; ci += 3) {
+              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { nearRoad = true; break; }
+            }
+            if (nearRoad) continue;
+            const rot = ((h >> 12) % 360) * (Math.PI / 180);
+            const scale = 0.78 + ((h >> 6) % 42) / 100;
+
+            if (b === 'europe') {
+              const treeImg = ((h & 3) === 0 ? props.tree2 : props.tree1);
+              const sz = 66 * scale;
+              // Soft directional ground shadow
+              ctx.fillStyle = 'rgba(0,0,0,0.38)';
+              ctx.beginPath(); ctx.ellipse(px + 7 * scale, py + 9 * scale, sz * 0.42, sz * 0.36, 0.25, 0, TAU); ctx.fill();
+              if (ready(treeImg)) {
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(treeImg, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
+              } else {
+                ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(px, py, 20 * scale, 0, TAU); ctx.fill();
+              }
+            } else if (b === 'desert') {
+              if ((h & 3) === 0 && ready(props.palm)) {
+                const sz = 62 * scale;
+                ctx.fillStyle = 'rgba(0,0,0,0.34)';
+                ctx.beginPath(); ctx.ellipse(px + 8 * scale, py + 10 * scale, sz * 0.38, sz * 0.30, 0.3, 0, TAU); ctx.fill();
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
+              } else {
+                // Stadium floodlight tower & warm pool of light
+                const lg = ctx.createRadialGradient(px, py, 4, px, py, 82);
+                lg.addColorStop(0, 'rgba(254,243,199,0.34)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
+                ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(px, py, 82, 0, TAU); ctx.fill();
+                ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(px, py, 5.5, 0, TAU); ctx.fill();
+                ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+              }
+            } else if (b === 'monaco') {
+              if (py > WORLD_H * 0.77) {
+                const yw = 70 * scale, yh = 35 * scale;
+                const yRot = 0.08 + (((h >> 5) % 24) - 12) * 0.015;
+                if (ready(props.yacht)) {
+                  ctx.save(); ctx.translate(px, py); ctx.rotate(yRot);
+                  ctx.fillStyle = 'rgba(2, 18, 36, 0.42)';
+                  ctx.beginPath(); ctx.ellipse(4, 6, yw * 0.48, yh * 0.42, 0, 0, TAU); ctx.fill();
+                  ctx.drawImage(props.yacht, -yw / 2, -yh / 2, yw, yh);
+                  ctx.restore();
+                } else {
+                  ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.ellipse(px, py, 20, 7, 0.15, 0, TAU); ctx.fill();
+                }
+              } else if ((h & 3) === 0 && ready(props.palm)) {
+                const sz = 54 * scale;
+                ctx.fillStyle = 'rgba(0,0,0,0.34)';
+                ctx.beginPath(); ctx.ellipse(px + 6, py + 8, sz * 0.36, sz * 0.30, 0.2, 0, TAU); ctx.fill();
+                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
+                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
+                ctx.restore();
+              } else if (ready(props.building)) {
+                const bsz = 76 * scale;
+                const bRot = ((h >> 10) & 3) * (Math.PI / 2);
+                ctx.save(); ctx.translate(px, py); ctx.rotate(bRot);
+                ctx.fillStyle = 'rgba(0,0,0,0.42)';
+                ctx.fillRect(-bsz * 0.39 + 8, -bsz * 0.33 + 10, bsz * 0.78, bsz * 0.66);
+                ctx.drawImage(props.building, -bsz / 2, -bsz / 2, bsz, bsz);
+                ctx.restore();
+              } else {
+                ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(px - 18, py - 12, 42, 30);
+                ctx.fillStyle = '#64748b'; ctx.fillRect(px - 22, py - 16, 42, 30);
               }
             }
           }
         }
-      }
-      updateHUD();
-      syncClientLoops();
-    } else if (msg.type === 'qualFinish') {
-      updateEngineSound(0, false, false); updateRainSound('sunny', false);
-      $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
-      $('qualNote').style.display = 'block';
-      updateLobbyUI();
-      renderResultsList(msg.results || [], true);
-      serverState = null;
-      showScreen('finish');
-      if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
-      syncClientLoops();
-    } else if (msg.type === 'finish') {
-      $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
-      $('qualNote').style.display = 'none';
-      updateEngineSound(0, false, false); updateRainSound('sunny', false);
-      if (!msg.reconnected) {
-        [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
-      }
-      updateLobbyUI();
-      renderResultsList(msg.results || [], false);
-      serverState = null;
-      showScreen('finish');
-      if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
-      if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
-      syncClientLoops();
-    }
-  }
-  
-  function renderCarModelGrid() {
-    const grid = $('carModelGrid');
-    if (!grid) return;
-    if (grid.childElementCount !== CAR_MODELS.length) {
-      grid.replaceChildren();
-      for (const m of CAR_MODELS) {
-        const btn = mkEl('button', 'car-card');
-        btn.type = 'button';
-        btn.dataset.carModel = m.id;
-        const img = document.createElement('img');
-        img.src = `/assets/cars/${m.id}.webp`;
-        img.alt = '';
-        img.loading = 'eager';
-        img.decoding = 'async';
-        btn.append(img, mkEl('span', '', m.name));
-        btn.addEventListener('click', () => {
-          boot.setMyCarModel(m.id);
-          renderCarModelGrid();
-          sendMsg({ type: 'carModel', carModel: m.id });
-          saveProfilePrefs();
-        });
-        grid.appendChild(btn);
-      }
-    }
-    for (const btn of grid.children) {
-      setPressedState(btn, btn.dataset.carModel === boot.getMyCarModel());
-    }
-  }
-  
-  function updateLobbyUI() {
-    showBannerError(lobbyError, '');
-    const list = lobbyState.players || [];
-    const humanCount = list.filter(p => !p.isBot).length;
-    const maxBotsAllowed = Math.max(0, 8 - humanCount);
-    const currentBotCount = typeof lobbyState.botCount === 'number' ? lobbyState.botCount : list.filter(p => p.isBot).length;
-    const isSingleCar = list.length === 1;
-  
-    playerCountLabel.textContent = String(list.length);
-    playersList.replaceChildren();
-    for (const p of list) {
-      const item = mkEl('li', p.disconnected ? 'player-item player-disconnected' : 'player-item');
-      const dot = mkColorDot('color-dot', p.color);
-      const meta = mkEl('div', 'player-meta');
-      const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
-      const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
-      if (p.disconnected) modelEl.style.color = '#fbbf24';
-      meta.append(
-        mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
-        modelEl
-      );
-      item.append(dot, meta);
-      if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOSTITEL'));
-      else if (p.isBot) {
-        const b = mkEl('span', 'host-badge', 'AI');
-        b.style.background = 'linear-gradient(180deg, #38bdf8, #0284c7)'; b.style.color = '#090d16';
-        item.appendChild(b);
-      }
-      playersList.appendChild(item);
-    }
-  
-    const pills = $('summaryPills');
-    const summaryPillEls = [
-      mkEl('span', 'pill', MODE_NAMES[lobbyState.mode] || 'Časovka'),
-      mkEl('span', 'pill', SPEED_NAMES[lobbyState.speed] || 'Normální'),
-      mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
-      mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
-      mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
-      mkEl('span', 'pill', `${currentBotCount} botů`)
-    ];
-    if (lobbyState.qualifying && list.length >= 2) {
-      summaryPillEls.push(mkEl('span', 'pill', 'Kvalifikace (1 kolo)'));
-    }
-    pills.replaceChildren(...summaryPillEls);
-  
-    document.querySelectorAll('.host-only').forEach(el => {
-      if (!el.classList.contains('tab-pane')) {
-        el.style.display = isHost ? ((el.classList.contains('lobby-tabs') || el.classList.contains('lobby-preset-row')) ? 'grid' : 'block') : 'none';
-      }
-    });
-    document.querySelectorAll('.guest-only').forEach(el => { el.style.display = isHost ? 'none' : 'block'; });
-    syncLobbyTabSemantics(isHost);
-    if (!isHost) activateLobbyTab('race');
-  
-    const syncSeg = (sel, isSel, isDis) => document.querySelectorAll(sel).forEach(b => {
-      setPressedState(b, isSel(b)); b.disabled = isDis(b);
-    });
-    syncSeg('.bot-count-btn', b => Number(b.dataset.bots) === currentBotCount, b => !isHost || Number(b.dataset.bots) > maxBotsAllowed);
-    syncSeg('.bot-diff-btn', b => b.dataset.botDiff === (lobbyState.botDifficulty || 'medium'), () => !isHost || currentBotCount === 0);
-    syncSeg('.mode-btn', b => b.dataset.mode === lobbyState.mode, b => !isHost || (isSingleCar && b.dataset.mode !== 'time'));
-    syncSeg('.speed-btn', b => b.dataset.speed === lobbyState.speed, () => !isHost);
-    syncSeg('.weather-btn', b => b.dataset.weather === (lobbyState.weather || 'sunny'), () => !isHost);
-    syncSeg('.biome-btn', b => b.dataset.biome === (lobbyState.biome || 'europe'), () => !isHost);
-    syncSeg('.sound-preset-btn', b => b.dataset.soundPreset === boot.getSoundPreset(), () => false);
-    syncSeg('.hand-layout-btn', b => b.dataset.handLayout === handLayout, () => false);
-    syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
-    syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
-    syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
-  
-    if (screens.lobby && screens.lobby.classList.contains('active')) {
-      ensureCarSpritesLoaded();
-      renderCarModelGrid();
-    }
-    trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
-    hostLobbyControls.style.display = isHost ? 'flex' : 'none';
-    if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
-    guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-    $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
-    const soloSettingsBannerEl = $('soloSettingsBanner');
-    if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
-    const qualSoloNoteEl = $('qualSoloNote');
-    if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
-    const modeRuleCaptionEl = $('modeRuleCaption');
-    if (modeRuleCaptionEl) {
-      modeRuleCaptionEl.textContent = isSingleCar
-        ? SOLO_MODE_RULE_CAPTION
-        : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
-    }
-    syncLobbyNoticeAnnouncements();
-    startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
-    backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-    finishGuestWait.style.display = isHost ? 'none' : 'block';
-    if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
-    if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
-  }
-  
-  const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
-  bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
-  bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
-  bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
-  bindHostBtns('.speed-btn', b => ({ type: 'speed', speed: b.dataset.speed }));
-  bindHostBtns('.weather-btn', b => ({ type: 'weather', weather: b.dataset.weather }));
-  bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
-  bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
-  bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
-  bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
-  const addOneBotBtn = $('addOneBotBtn');
-  if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
-  
-  document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
-    boot.setSoundPreset(b.dataset.soundPreset); ensureAudio(); applySoundPreset(); playSoundPresetPreview(boot.getSoundPreset()); saveProfilePrefs();
-  }));
-  
-  const inviteBtn = $('inviteBtn');
-  const inviteStatus = $('inviteStatus');
-  let inviteStatusTimer = null;
-  inviteBtn.addEventListener('click', async () => {
-    const shareUrl = window.location.origin + '/';
-    if (typeof navigator.share === 'function') {
-      try {
-        await navigator.share({ title: 'F1 Driving', text: 'Pojď si zazávodit v F1 Driving!', url: shareUrl });
-        return;
-      } catch (err) {
-        if (err && err.name === 'AbortError') return;
-      }
-    }
-    let copied = false;
-    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(shareUrl); copied = true; } } catch {}
-    if (!copied) {
-      const ta = mkEl('textarea'); ta.value = shareUrl; ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
-      document.body.appendChild(ta); ta.select();
-      try { copied = document.execCommand('copy'); } catch {}
-      ta.remove();
-      if (isElementFocusable(inviteBtn)) inviteBtn.focus();
-    }
-    inviteStatus.textContent = copied ? 'Odkaz zkopírován!' : `Zkopíruj odkaz ručně: ${shareUrl}`;
-    clearTimeout(inviteStatusTimer);
-    inviteStatusTimer = setTimeout(() => { inviteStatus.textContent = ''; }, 2600);
-  });
-  
 
-  openDrawBtn.addEventListener('click', () => {
-    if (!isHost) return;
-    loadDrawEditorModule().then((ed) => ed.openDrawScreen()).catch(() => {
-      showBannerError(lobbyError, 'Nepodařilo se načíst editor tratě.');
-    });
-  });
-  document.querySelectorAll('#lobbyPresetsSection .lobby-preset-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!isHost) return;
-      loadDrawEditorModule().then((ed) => ed.applyLobbyPreset(btn.dataset.preset, btn.textContent.trim())).catch(() => {});
-    });
-  });
-  startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
-  backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
-  
-
-  function syncClientLoops() {
-    const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
-    if (raceRenderer) {
-      if (raceActive && !document.hidden) raceRenderer.startRenderLoop();
-      else raceRenderer.stopRenderLoop();
-      const phaseActive = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
-      const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
-      if (raceActive && phaseActive && wsOpen) raceRenderer.startInputLoop();
-      else raceRenderer.stopInputLoop();
-    }
-    const joinActive = Boolean(screens.join && screens.join.classList.contains('active'));
-    if (joinActive && !document.hidden) startLobbyStatusLoop();
-    else stopLobbyStatusLoop();
-  }
-
-  function renderResultsList(results, isQual) {
-    resultsList.replaceChildren();
-    for (const r of results) {
-      const isRetired = !isQual && (r.status === 'exploded' || r.status === 'eliminated' || r.status === 'unfinished');
-      const podiumCls = (!isRetired && r.position >= 1 && r.position <= 3) ? ` podium-${r.position}` : '';
-      const row = mkEl('li', `result-row${podiumCls}`);
-      const main = mkEl('div', 'result-main');
-      const identity = mkEl('div', 'result-identity');
-      const rankSpan = mkEl('span', 'result-rank', `${r.position}.`);
-      const dot = mkColorDot('color-dot', r.color);
-      const mName = (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name;
-      const driverBox = mkEl('div', 'result-driver');
-      driverBox.append(
-        mkEl('div', 'result-driver-name', r.name || 'Jezdec'),
-        mkEl('div', 'result-driver-model', mName)
-      );
-      identity.append(rankSpan, dot, driverBox);
-  
-      const statusSpan = mkEl('span', 'result-status');
-      if (isQual) {
-        statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : 'nedojel';
-        if (!r.totalTime) statusSpan.classList.add('is-unfinished');
-      } else if (r.status === 'exploded') {
-        statusSpan.textContent = 'vybouchl';
-        statusSpan.classList.add('is-exploded');
-      } else if (r.status === 'eliminated') {
-        statusSpan.textContent = 'vyřazen';
-        statusSpan.classList.add('is-eliminated');
-      } else if (r.status === 'unfinished') {
-        statusSpan.textContent = 'nedojel';
-        statusSpan.classList.add('is-unfinished');
-      } else {
-        statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : '—';
-      }
-      main.append(identity, statusSpan);
-      row.appendChild(main);
-  
-      if (!isQual) {
-        const metricsGrid = mkEl('div', 'result-metrics');
-        const gapTxt = (r.gapToWinner === null || r.gapToWinner === undefined || !Number.isFinite(r.gapToWinner))
-          ? '—'
-          : ('+' + formatRaceTime(r.gapToWinner));
-        const maxSpeedTxt = `${Number.isFinite(r.maxSpeedKmh) ? Math.round(r.maxSpeedKmh) : (r.maxSpeedKmh || 0)} km/h`;
-        const offTrackTxt = `${r.offSecondsTotal || 0} s`;
-        const bestLapTxt = r.bestLap ? formatRaceTime(r.bestLap) : '—';
-        const metricItems = [
-          ['Nejlepší kolo', bestLapTxt],
-          ['Max rychlost', maxSpeedTxt],
-          ['Mimo trať', offTrackTxt],
-          ['Mezera', gapTxt]
-        ];
-        for (const [label, value] of metricItems) {
-          const cell = mkEl('div', 'result-metric');
-          cell.append(
-            mkEl('div', 'result-metric-label', label),
-            mkEl('div', 'result-metric-value', value)
-          );
-          metricsGrid.appendChild(cell);
+        // Desert night vignette
+        if (b === 'desert') {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
         }
-        row.appendChild(metricsGrid);
-  
-        if (Array.isArray(r.lapTimes) && r.lapTimes.length > 0) {
-          const lapsWrap = mkEl('div', 'result-laps');
-          for (let i = 0; i < r.lapTimes.length; i++) {
-            const t = r.lapTimes[i];
-            const isBest = Boolean(r.bestLap) && t === r.bestLap;
-            lapsWrap.appendChild(
-              mkEl('span', isBest ? 'result-lap-chip is-best' : 'result-lap-chip', `K${i + 1} ${formatRaceTime(t)}`)
-            );
+        ctx.restore();
+      }
+
+      function drawVectorTrack(ctx, td, weather, biome) {
+        if (!ctx) return;
+        const w = weather || 'sunny', b = biome || 'europe';
+        let bgStops;
+        if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+        else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
+        else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
+        const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+        bgGrad.addColorStop(0, bgStops[0]);
+        bgGrad.addColorStop(0.5, bgStops[1]);
+        bgGrad.addColorStop(1, bgStops[2]);
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+
+        if (b === 'monaco') {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
+          ctx.lineTo(WORLD_W, WORLD_H);
+          ctx.lineTo(0, WORLD_H);
+          ctx.closePath();
+          const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
+          seaGrad.addColorStop(0, w === 'rain' ? '#0a3a56' : '#0c4a6e');
+          seaGrad.addColorStop(1, '#082f49');
+          ctx.fillStyle = seaGrad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
+          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          ctx.restore();
+        } else if (b === 'europe') {
+          ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0);
+            ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
+            ctx.closePath(); ctx.fill();
           }
-          row.appendChild(lapsWrap);
+        }
+
+        const center = td && td.center;
+        if (!center || center.length < 3) return;
+        const N = center.length;
+        const strokeTrack = (ox, oy, style, width) => {
+          ctx.beginPath();
+          ctx.moveTo(center[0].x + ox, center[0].y + oy);
+          for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
+          ctx.closePath();
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          ctx.stroke();
+        };
+
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // Outer barrier shadow & runoff shoulder
+        strokeTrack(6, 8, 'rgba(0,0,0,0.45)', (ROAD_HALF + 14) * 2);
+        strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
+        strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
+
+        // Curvature-aware curbs in corners
+        if (td.left && td.right && td.left.length === N && td.right.length === N) {
+          const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
+          const curbB = '#f8fafc';
+          ctx.lineWidth = 10;
+          for (let i = 0; i < N; i++) {
+            const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+            const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+            let da = a2 - a1;
+            while (da > Math.PI) da -= TAU;
+            while (da < -Math.PI) da += TAU;
+            if (Math.abs(da) < 0.11) continue;
+            const next = (i + 1) % N;
+            ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
+            ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+          }
+        }
+
+        // Main asphalt road & racing groove
+        const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
+        strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
+        strokeTrack(0, 0, 'rgba(8,12,20,0.34)', ROAD_HALF * 0.6);
+
+        // White track limits
+        if (td.left && td.right && td.left.length > 2) {
+          ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
+          ctx.lineWidth = 2.6;
+          for (const edge of [td.left, td.right]) {
+            ctx.beginPath();
+            ctx.moveTo(edge[0].x, edge[0].y);
+            for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
+            ctx.closePath();
+            ctx.stroke();
+          }
+        }
+
+        // Start/finish checkered line
+        const c0 = center[0], c1 = center[1];
+        const roadWidth = (td.left && td.right && td.left[0] && td.right[0])
+          ? Math.hypot(td.right[0].x - td.left[0].x, td.right[0].y - td.left[0].y)
+          : ROAD_HALF * 2;
+        const cells = 12, cellH = roadWidth / cells;
+        ctx.save();
+        ctx.translate(c0.x, c0.y);
+        ctx.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+        for (let r = 0; r < cells; r++) {
+          for (let c = 0; c < 2; c++) {
+            ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#0f172a';
+            ctx.fillRect(-8 + c * 8, -roadWidth / 2 + r * cellH, 8, cellH + 0.5);
+          }
+        }
+        ctx.restore();
+
+        if (b === 'desert') {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+        }
+        ctx.restore();
+      }
+
+      function drawTrackPreview(canvas, td) {
+        const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+        const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+        const cssW = (rect && rect.width > 0) ? rect.width : (canvas.clientWidth > 0 ? canvas.clientWidth : 340);
+        const cssH = (rect && rect.height > 0) ? rect.height : (canvas.clientHeight > 0 ? canvas.clientHeight : Math.round(cssW * 9 / 16));
+        const targetW = Math.max(1, Math.round(cssW * dpr));
+        const targetH = Math.max(1, Math.round(cssH * dpr));
+        if (canvas.width !== targetW) canvas.width = targetW;
+        if (canvas.height !== targetH) canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#14361d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        if (!td || !td.center) {
+          const emptyLabel = 'Náhled závodní tratě: trať zatím není nakreslena';
+          canvas.setAttribute('aria-label', emptyLabel);
+          canvas.textContent = emptyLabel;
+          return;
+        }
+        if (typeof drawVectorTrack === 'function') {
+          ctx.save();
+          ctx.scale(canvas.width / WORLD_W, canvas.height / WORLD_H);
+          drawVectorTrack(ctx, td, lobbyState.weather || 'sunny', lobbyState.biome || 'europe');
+          ctx.restore();
+        }
+        const biomeName = BIOME_NAMES[lobbyState.biome] || 'Evropa';
+        const lenPart = Number.isFinite(td.length) ? `, délka ${Math.round(td.length)} m` : '';
+        const readyLabel = `Náhled závodní tratě: připravena, biom ${biomeName}${lenPart}`;
+        canvas.setAttribute('aria-label', readyLabel);
+        canvas.textContent = readyLabel;
+      }
+      drawTrackPreview(lobbyTrackCanvas, null);
+
+      // Steering & Gas input (send only on change + 4 Hz keepalive)
+      function updateWheelVisual() { wheelRotor.setAttribute('transform', `rotate(${(steeringHeading * 180) / Math.PI} 80 80)`); }
+      function setThumbNubOffset(nx, ny) {
+        if (wheelThumbNub) wheelThumbNub.setAttribute('transform', `translate(${nx.toFixed(2)} ${ny.toFixed(2)})`);
+      }
+      function getActiveViewportSize() {
+        const vv = window.visualViewport;
+        const width = (vv && Number.isFinite(vv.width) && vv.width > 0) ? vv.width : window.innerWidth;
+        const height = (vv && Number.isFinite(vv.height) && vv.height > 0) ? vv.height : window.innerHeight;
+        return { width, height };
+      }
+      function getHudBarBottom() {
+        const bar = (screens && screens.race && typeof screens.race.querySelector === 'function')
+          ? screens.race.querySelector('.hud-bar')
+          : (typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector('#raceScreen .hud-bar') : null);
+        if (!bar || typeof bar.getBoundingClientRect !== 'function') return 0;
+        const rect = bar.getBoundingClientRect();
+        return (Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
+      }
+      function syncSteeringZoneTop() {
+        if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
+        const hudBottom = getHudBarBottom();
+        if (hudBottom > 0) {
+          screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
         }
       }
-      resultsList.appendChild(row);
-    }
-  }
+      if (typeof ResizeObserver === 'function' && screens.race) {
+        const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
+        if (hudBarObserveTarget) {
+          const hudBarResizeObserver = new ResizeObserver(() => syncSteeringZoneTop());
+          hudBarResizeObserver.observe(hudBarObserveTarget);
+        }
+      }
+      function positionFloatingWheel(cx, cy) {
+        const wheelRect = steeringWheel.getBoundingClientRect();
+        if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
+        const half = wheelSize / 2, margin = 8;
+        const { width: viewW, height: viewH } = getActiveViewportSize();
+        const hudBottom = getHudBarBottom();
+        const safeTop = Math.max(margin, hudBottom + margin);
+        const oneThumbActive = Boolean(screens && screens.race && screens.race.classList.contains('one-thumb-active'));
+        let cueOffset = 30;
+        let cueHalfW = 96;
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && typeof wheelModeCue.getBoundingClientRect === 'function') {
+          const cueRect = wheelModeCue.getBoundingClientRect();
+          if (Number.isFinite(cueRect.height) && cueRect.height > 0) cueOffset = Math.ceil(cueRect.height) + 6;
+          if (Number.isFinite(cueRect.width) && cueRect.width > 0) cueHalfW = Math.max(60, cueRect.width / 2);
+        }
+        const minWheelTop = oneThumbActive ? (safeTop + cueOffset) : safeTop;
+        const minY = minWheelTop + half;
+        const maxX = Math.max(half + margin, viewW - half - margin);
+        const maxY = Math.max(minY, viewH - half - margin);
+        const clampedX = Math.min(maxX, Math.max(half + margin, cx));
+        const clampedY = Math.min(maxY, Math.max(minY, cy));
+        const leftPx = Number((clampedX - half).toFixed(1));
+        const topPx = Number((clampedY - half).toFixed(1));
+        steeringWheel.style.left = `${leftPx.toFixed(1)}px`;
+        steeringWheel.style.right = 'auto';
+        steeringWheel.style.top = `${topPx.toFixed(1)}px`;
+        steeringWheel.style.bottom = 'auto';
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+          const cueTop = Math.max(safeTop, topPx - cueOffset);
+          const cueMinX = Math.min(viewW / 2, cueHalfW + margin);
+          const cueMaxX = Math.max(viewW / 2, viewW - cueHalfW - margin);
+          const cueCenterX = Math.min(cueMaxX, Math.max(cueMinX, clampedX));
+          wheelModeCue.style.left = `${cueCenterX.toFixed(1)}px`;
+          wheelModeCue.style.right = 'auto';
+          wheelModeCue.style.top = `${cueTop.toFixed(1)}px`;
+          wheelModeCue.style.bottom = 'auto';
+          wheelModeCue.style.transform = 'translateX(-50%)';
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
+          wheelCompassCue.style.left = `${leftPx.toFixed(1)}px`;
+          wheelCompassCue.style.right = 'auto';
+          wheelCompassCue.style.top = `${topPx.toFixed(1)}px`;
+          wheelCompassCue.style.bottom = 'auto';
+        }
+        return { x: leftPx + half, y: topPx + half };
+      }
+      function getOneThumbCoastRadiusPx(wheelSize) {
+        const size = (Number.isFinite(wheelSize) && wheelSize > 0) ? wheelSize : 140;
+        const svgR = typeof ONE_THUMB_COAST_RING_SVG_R === 'number' ? ONE_THUMB_COAST_RING_SVG_R : 44;
+        return Math.max(STEERING_DEADZONE_PX + 12, (svgR / 160) * size);
+      }
+      function resolveOneThumbThrottle(dist, prevThrottleActive, wheelSize) {
+        if (!Number.isFinite(dist) || dist <= STEERING_DEADZONE_PX) return false;
+        const boundary = getOneThumbCoastRadiusPx(wheelSize);
+        const hyst = typeof ONE_THUMB_HYSTERESIS_PX === 'number' ? ONE_THUMB_HYSTERESIS_PX : 4;
+        return prevThrottleActive ? (dist > (boundary - hyst)) : (dist >= (boundary + hyst));
+      }
+      function isTouchSteeringDevice() {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) return true;
+          if (typeof window !== 'undefined' && 'ontouchstart' in window) return true;
+          if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) return true;
+        } catch {}
+        return false;
+      }
+      function syncSteeringOnboardingCue() {
+        if (typeof wheelCompassCue === 'undefined' || !wheelCompassCue || !wheelCompassCue.classList) return;
+        const raceScreenActive = Boolean(screens.race && screens.race.classList.contains('active'));
+        const phaseReady = !serverState || serverState.phase === 'countdown' || serverState.phase === 'race';
+        const shouldShow = raceScreenActive && phaseReady && !steeringCueSeen && isTouchSteeringDevice();
+        wheelCompassCue.classList.toggle('visible', shouldShow);
+        wheelCompassCue.classList.toggle('dismissed', Boolean(steeringCueSeen));
+      }
+      function dismissSteeringOnboardingCue() {
+        if (!steeringCueSeen) {
+          steeringCueSeen = true;
+          try { localStorage.setItem(STEERING_CUE_SEEN_KEY, '1'); } catch {}
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.classList) {
+          wheelCompassCue.classList.remove('visible');
+          wheelCompassCue.classList.add('dismissed');
+        }
+      }
+      function resetSteeringInput() {
+        const activePointerId = steeringPointerId;
+        steeringPointerId = null;
+        steeringOriginX = null;
+        steeringOriginY = null;
+        oneThumbThrottleActive = false;
+        oneThumbCoastSteering = false;
+        steeringWheel.classList.remove('held');
+        steeringWheel.style.left = '';
+        steeringWheel.style.right = '';
+        steeringWheel.style.top = '';
+        steeringWheel.style.bottom = '';
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+          wheelModeCue.style.left = '';
+          wheelModeCue.style.right = '';
+          wheelModeCue.style.top = '';
+          wheelModeCue.style.bottom = '';
+          wheelModeCue.style.transform = '';
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
+          wheelCompassCue.style.left = '';
+          wheelCompassCue.style.right = '';
+          wheelCompassCue.style.top = '';
+          wheelCompassCue.style.bottom = '';
+        }
+        setThumbNubOffset(0, 0);
+        if (activePointerId !== null && typeof steeringZone.releasePointerCapture === 'function') {
+          try {
+            if (typeof steeringZone.hasPointerCapture !== 'function' || steeringZone.hasPointerCapture(activePointerId)) {
+              steeringZone.releasePointerCapture(activePointerId);
+            }
+          } catch {}
+        }
+        if (typeof updateGasVisual === 'function') updateGasVisual();
+      }
+      function updateSteeringFromClientPoint(cx, cy) {
+        if (steeringOriginX === null || steeringOriginY === null) return;
+        const dx = cx - steeringOriginX, dy = cy - steeringOriginY;
+        const distSq = dx * dx + dy * dy;
+        if (distSq <= STEERING_DEADZONE_SQ) {
+          setThumbNubOffset(0, 0);
+          if (controlMode === 'one_thumb' && (oneThumbThrottleActive || oneThumbCoastSteering)) {
+            oneThumbThrottleActive = false;
+            oneThumbCoastSteering = false;
+            if (typeof updateGasVisual === 'function') updateGasVisual();
+          }
+          return;
+        }
+        const dist = Math.sqrt(distSq);
+        steeringHeading = Math.atan2(dy, dx);
+        updateWheelVisual();
+        if (typeof dismissSteeringOnboardingCue === 'function') dismissSteeringOnboardingCue();
+        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
+        const svgScale = 160 / wheelSize;
+        const maxClientDist = STEERING_NUB_MAX_SVG / svgScale;
+        const clampedDist = Math.min(dist, maxClientDist);
+        setThumbNubOffset((dx / dist) * clampedDist * svgScale, (dy / dist) * clampedDist * svgScale);
+        if (controlMode === 'one_thumb') {
+          const nextThrottle = resolveOneThumbThrottle(dist, oneThumbThrottleActive, wheelSize);
+          const nextCoastSteering = !nextThrottle;
+          if (nextThrottle !== oneThumbThrottleActive || nextCoastSteering !== oneThumbCoastSteering) {
+            oneThumbThrottleActive = nextThrottle;
+            oneThumbCoastSteering = nextCoastSteering;
+            if (typeof updateGasVisual === 'function') updateGasVisual();
+          }
+        }
+      }
+      steeringZone.addEventListener('pointerdown', (e) => {
+        if (steeringPointerId !== null) return;
+        if (typeof isLocalSpectating === 'function' && isLocalSpectating()) return;
+        ensureAudio();
+        e.preventDefault();
+        steeringPointerId = e.pointerId;
+        oneThumbThrottleActive = false;
+        oneThumbCoastSteering = false;
+        steeringWheel.classList.add('held');
+        const origin = positionFloatingWheel(e.clientX, e.clientY);
+        steeringOriginX = origin.x;
+        steeringOriginY = origin.y;
+        setThumbNubOffset(0, 0);
+        try { steeringZone.setPointerCapture(e.pointerId); } catch {}
+        updateGasVisual();
+      });
+      const endSteering = (e) => { if (e.pointerId === steeringPointerId) resetSteeringInput(); };
+      steeringZone.addEventListener('pointerup', endSteering);
+      steeringZone.addEventListener('pointercancel', endSteering);
+      steeringZone.addEventListener('lostpointercapture', (e) => {
+        if (steeringPointerId !== null && (e.pointerId === undefined || e.pointerId === steeringPointerId)) {
+          resetSteeringInput();
+        }
+      });
+      window.addEventListener('pointermove', (e) => { if (e.pointerId === steeringPointerId) { e.preventDefault(); updateSteeringFromClientPoint(e.clientX, e.clientY); } });
+      window.addEventListener('pointerup', endSteering);
+      window.addEventListener('pointercancel', endSteering);
 
-  applySoundPreset();
-  applyAutoGasPref(false);
-  applyHapticsPref(false);
-  applyHandLayoutPref(false);
-  applyWasdShortcutsPref(false);
-  updateAuthUI();
-  syncClientLoops();
+      function isRaceInputActive() {
+        if (!(
+          screens.race &&
+          screens.race.classList.contains('active') &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        )) {
+          return false;
+        }
+        if (typeof isLocalSpectating === 'function') {
+          if (isLocalSpectating(serverState)) return false;
+        } else if (serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId);
+          if (myCar && (myCar.finished || myCar.eliminated || myCar.exploded)) return false;
+        }
+        return true;
+      }
+      function updateGasVisual() {
+        const raceActive = isRaceInputActive();
+        const pedalHeld = gasPointerIds.size > 0 || gasButtonKeyHeld;
+        const mode = typeof controlMode === 'string'
+          ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
+          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        if (mode === 'one_thumb') {
+          const steeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
+          const radialThrottle = steeringHeld && typeof oneThumbThrottleActive !== 'undefined' && Boolean(oneThumbThrottleActive);
+          const radialCoastSteering = steeringHeld && !radialThrottle && typeof oneThumbCoastSteering !== 'undefined' && Boolean(oneThumbCoastSteering);
+          gasPressed = raceActive && (radialThrottle || keysDown.up);
+          const coastSteeringVisual = !gasPressed && radialCoastSteering;
+          const coastIdleVisual = !gasPressed && !coastSteeringVisual;
+          gasPedal.classList.toggle('coast-mode', false);
+          gasPedal.classList.toggle('coasting', false);
+          gasPedal.classList.toggle('pressed', false);
+          if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+            steeringWheel.classList.toggle('throttle-active', gasPressed);
+            steeringWheel.classList.toggle('coast-steering', coastSteeringVisual);
+            steeringWheel.classList.toggle('coast-idle', coastIdleVisual);
+          }
+          if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+            if (wheelModeCue.classList) {
+              wheelModeCue.classList.toggle('throttle-active', gasPressed);
+              wheelModeCue.classList.toggle('coast-steering', coastSteeringVisual);
+            }
+            const cueText = gasPressed
+              ? 'PLYN · STŘED = VOLNOBĚH'
+              : (coastSteeringVisual ? 'VOLNOBĚH · BLÍZKO STŘEDU' : 'VOLNOBĚH · TÁHNI VEN = PLYN');
+            if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
+          }
+        } else {
+          if (typeof oneThumbThrottleActive !== 'undefined') oneThumbThrottleActive = false;
+          if (typeof oneThumbCoastSteering !== 'undefined') oneThumbCoastSteering = false;
+          if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.classList) {
+            steeringWheel.classList.toggle('throttle-active', false);
+            steeringWheel.classList.toggle('coast-steering', false);
+            steeringWheel.classList.toggle('coast-idle', false);
+          }
+          if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
+            wheelModeCue.classList.toggle('throttle-active', false);
+            wheelModeCue.classList.toggle('coast-steering', false);
+          }
+          if (mode === 'auto_gas') {
+            const coastActive = raceActive && pedalHeld;
+            gasPressed = raceActive && !pedalHeld;
+            gasPedal.classList.toggle('coast-mode', true);
+            gasPedal.classList.toggle('coasting', coastActive);
+            gasPedal.classList.toggle('pressed', false);
+            if (gasPedal.textContent !== 'UBRAT') gasPedal.textContent = 'UBRAT';
+            gasPedal.setAttribute('aria-label', coastActive ? 'Ubrat plyn — volnoběh aktivní' : 'Ubrat plyn (volnoběh při podržení)');
+            gasPedal.setAttribute('aria-pressed', String(coastActive));
+          } else {
+            gasPressed = pedalHeld || keysDown.up;
+            gasPedal.classList.toggle('coast-mode', false);
+            gasPedal.classList.toggle('coasting', false);
+            gasPedal.classList.toggle('pressed', gasPressed);
+            if (gasPedal.textContent !== 'PLYN') gasPedal.textContent = 'PLYN';
+            gasPedal.setAttribute('aria-label', 'Plyn');
+            gasPedal.setAttribute('aria-pressed', String(gasPressed));
+          }
+        }
+      }
+      function clearDrivingInputs() {
+        keysDown.left = false;
+        keysDown.right = false;
+        keysDown.up = false;
+        gasButtonKeyHeld = false;
+        if (gasPointerIds.size > 0 && typeof gasPedal.releasePointerCapture === 'function') {
+          for (const pointerId of Array.from(gasPointerIds)) {
+            try {
+              if (typeof gasPedal.hasPointerCapture !== 'function' || gasPedal.hasPointerCapture(pointerId)) {
+                gasPedal.releasePointerCapture(pointerId);
+              }
+            } catch {}
+          }
+        }
+        gasPointerIds.clear();
+        resetSteeringInput();
+        updateGasVisual();
+      }
+      function isTextInputFocused(target) {
+        const el = target || document.activeElement;
+        if (!el || !el.tagName) return false;
+        const tag = el.tagName.toUpperCase();
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+      }
+      function isInteractiveControl(target) {
+        return target instanceof Element && Boolean(target.closest('button, a[href], input, select, textarea, [contenteditable="true"], [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]'));
+      }
+      function isSingleCharacterDrivingKey(e) {
+        return e.code === 'Space' || e.key === ' ' ||
+          e.code === 'KeyW' || e.key === 'w' || e.key === 'W' ||
+          e.code === 'KeyA' || e.key === 'a' || e.key === 'A' ||
+          e.code === 'KeyD' || e.key === 'd' || e.key === 'D';
+      }
+      function getDrivingAction(e) {
+        if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') return 'left';
+        if (e.code === 'ArrowRight' || e.key === 'ArrowRight') return 'right';
+        if (e.code === 'ArrowUp' || e.key === 'ArrowUp') return 'up';
+        if (wasdShortcutsEnabled) {
+          if (e.code === 'KeyA' || e.key === 'a' || e.key === 'A') return 'left';
+          if (e.code === 'KeyD' || e.key === 'd' || e.key === 'D') return 'right';
+          if (e.code === 'KeyW' || e.key === 'w' || e.key === 'W' || e.code === 'Space' || e.key === ' ') return 'up';
+        }
+        return null;
+      }
+      gasPedal.addEventListener('pointerdown', (e) => {
+        ensureAudio(); e.preventDefault(); e.stopPropagation(); gasPointerIds.add(e.pointerId);
+        try { gasPedal.setPointerCapture(e.pointerId); } catch {}
+        updateGasVisual();
+      });
+      const endGas = (e) => { if (gasPointerIds.delete(e.pointerId)) updateGasVisual(); };
+      gasPedal.addEventListener('pointerup', (e) => { e.stopPropagation(); endGas(e); });
+      gasPedal.addEventListener('pointercancel', (e) => { e.stopPropagation(); endGas(e); });
+      gasPedal.addEventListener('lostpointercapture', (e) => {
+        if (e.pointerId !== undefined && e.pointerId !== null) {
+          if (gasPointerIds.delete(e.pointerId)) updateGasVisual();
+        } else if (gasPointerIds.size > 0) {
+          gasPointerIds.clear();
+          updateGasVisual();
+        }
+      });
+      window.addEventListener('pointerup', endGas);
+      window.addEventListener('pointercancel', endGas);
+      gasPedal.addEventListener('keydown', (e) => {
+        if (!screens.race.classList.contains('active')) return;
+        if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          ensureAudio();
+          gasButtonKeyHeld = true;
+          updateGasVisual();
+        }
+      });
+      gasPedal.addEventListener('keyup', (e) => {
+        if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          gasButtonKeyHeld = false;
+          updateGasVisual();
+        }
+      });
+      gasPedal.addEventListener('blur', () => {
+        if (gasButtonKeyHeld) {
+          gasButtonKeyHeld = false;
+          updateGasVisual();
+        }
+      });
 
-  return {
-    ensureAudio,
-    connectAndJoin,
-    openSocket,
-    applySoundPreset,
-    activateLobbyTab,
-    onLogout: () => { trackPointsCache.clear(); },
-    onVisibilityChange: () => {
-      handleAudioLifecycle(document.hidden);
-      if (document.hidden && raceRenderer) raceRenderer.clearDrivingInputs();
+      window.addEventListener('keydown', (e) => {
+        if (!screens.race.classList.contains('active')) return;
+        if (e.key === 'Escape' && raceMenuOpen) {
+          e.preventDefault();
+          closeRaceMenu(true);
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
+        if (typeof isLocalSpectating === 'function' && isLocalSpectating(serverState)) {
+          if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            if (!e.repeat) cycleSpectatorTarget(-1);
+            return;
+          }
+          if (e.code === 'ArrowRight' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            if (!e.repeat) cycleSpectatorTarget(1);
+            return;
+          }
+          return;
+        }
+        if ((isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e)) return;
+        const action = getDrivingAction(e);
+        if (!action) return;
+        e.preventDefault();
+        if (action === 'left') keysDown.left = true;
+        else if (action === 'right') keysDown.right = true;
+        else if (action === 'up') { ensureAudio(); keysDown.up = true; updateGasVisual(); }
+      });
+      window.addEventListener('keyup', (e) => {
+        const action = getDrivingAction(e);
+        if (!action) return;
+        const interactiveSingleChar = (isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e);
+        if (screens.race.classList.contains('active') && !isTextInputFocused(e.target) && !isTextInputFocused(document.activeElement) && !interactiveSingleChar) {
+          e.preventDefault();
+        }
+        if (action === 'left' && keysDown.left) keysDown.left = false;
+        else if (action === 'right' && keysDown.right) keysDown.right = false;
+        else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
+      });
+      window.addEventListener('blur', clearDrivingInputs);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          clearDrivingInputs();
+          handleAudioLifecycle(true);
+          Haptics.stop();
+        } else {
+          handleAudioLifecycle(false);
+          recoverConnectionIfNeeded();
+          refreshJoinLobbyStatusIfActive();
+        }
+        syncClientLoops();
+      });
+      window.addEventListener('pagehide', () => {
+        clearDrivingInputs();
+        handleAudioLifecycle(true);
+        Haptics.stop();
+      });
+
+      function getLocalSpectatorReason(state, localId) {
+        if (!state || state.phase !== 'race' || !Array.isArray(state.cars)) return null;
+        const id = localId !== undefined ? localId : myId;
+        if (id === null || id === undefined) return null;
+        const myCar = state.cars.find(c => c && c.id === id);
+        if (!myCar) return null;
+        if (myCar.exploded) return 'exploded';
+        if (myCar.eliminated) return 'eliminated';
+        if (myCar.finished) return 'finished';
+        return null;
+      }
+
+      function isLocalSpectating(state) {
+        return Boolean(getLocalSpectatorReason(state !== undefined ? state : serverState, myId));
+      }
+
+      function getActiveSpectatorCars(carsCollection) {
+        if (!carsCollection) return [];
+        const list = [];
+        const iter = typeof carsCollection.values === 'function' ? carsCollection.values() : carsCollection;
+        for (const car of iter) {
+          if (!car || car.finished || car.eliminated || car.exploded) continue;
+          list.push(car);
+        }
+        list.sort((a, b) => {
+          const rankDiff = (a.rank || 999) - (b.rank || 999);
+          if (rankDiff !== 0) return rankDiff;
+          return String(a.id).localeCompare(String(b.id));
+        });
+        return list;
+      }
+
+      function resolveSpectatorTarget(carsCollection) {
+        const activeCars = getActiveSpectatorCars(carsCollection);
+        if (activeCars.length === 0) {
+          spectatorState.targetId = null;
+          return null;
+        }
+        if (spectatorState.targetId !== null) {
+          const existing = activeCars.find(c => c.id === spectatorState.targetId);
+          if (existing) return existing;
+        }
+        spectatorState.targetId = activeCars[0].id;
+        return activeCars[0];
+      }
+
+      function updateSpectatorPillUI(carsCollection) {
+        if (!spectatorPill) return;
+        const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
+        spectatorPill.hidden = !isActive;
+        if (!isActive) return;
+
+        const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
+        const target = resolveSpectatorTarget(activeCars);
+        const isOverview = spectatorState.mode === 'overview' || !target;
+
+        if (spectatorOverviewBtn) {
+          spectatorOverviewBtn.setAttribute('aria-pressed', String(spectatorState.mode === 'overview'));
+        }
+        if (spectatorLabel) {
+          const nextLabel = isOverview
+            ? (activeCars.length > 0 ? `Celá trať (${activeCars.length})` : 'Celá trať')
+            : `Sleduješ: P${target.rank || '?'} · ${target.name || 'Jezdec'}`;
+          if (spectatorLabel.textContent !== nextLabel) spectatorLabel.textContent = nextLabel;
+        }
+        if (spectatorDot) {
+          spectatorDot.hidden = isOverview;
+          if (!isOverview && target && target.color) {
+            spectatorDot.style.backgroundColor = target.color;
+          }
+        }
+        const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
+        if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
+        if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
+      }
+
+      function cycleSpectatorTarget(delta) {
+        if (!spectatorState.active) return null;
+        const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
+        const activeCars = getActiveSpectatorCars(carsSource);
+        if (activeCars.length === 0) {
+          updateSpectatorPillUI(activeCars);
+          return null;
+        }
+        const curIdx = activeCars.findIndex(c => c.id === spectatorState.targetId);
+        let nextIdx;
+        if (spectatorState.mode === 'overview' || curIdx < 0) {
+          nextIdx = delta < 0 ? activeCars.length - 1 : 0;
+        } else {
+          nextIdx = (curIdx + (delta < 0 ? -1 : 1) + activeCars.length) % activeCars.length;
+        }
+        const nextTarget = activeCars[nextIdx];
+        spectatorState.mode = 'follow';
+        spectatorState.targetId = nextTarget.id;
+        updateSpectatorPillUI(activeCars);
+        announceStatus(`Sleduješ: P${nextTarget.rank || '?'} ${nextTarget.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
+        return nextTarget;
+      }
+
+      function toggleSpectatorOverview() {
+        if (!spectatorState.active) return;
+        const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
+        const activeCars = getActiveSpectatorCars(carsSource);
+        if (spectatorState.mode === 'overview') {
+          spectatorState.mode = 'follow';
+          const target = resolveSpectatorTarget(activeCars);
+          updateSpectatorPillUI(activeCars);
+          if (target) {
+            announceStatus(`Sleduješ: P${target.rank || '?'} ${target.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
+          }
+        } else {
+          spectatorState.mode = 'overview';
+          updateSpectatorPillUI(activeCars);
+          announceStatus('Celá trať — přehled všech aktivních vozů', 'polite', { key: 'spectatorTarget', repeat: true });
+        }
+      }
+
+      function resetSpectatorState() {
+        const wasActive = spectatorState.active;
+        spectatorState.active = false;
+        spectatorState.reason = null;
+        spectatorState.mode = 'follow';
+        spectatorState.targetId = null;
+        spectatorState.camX = null;
+        spectatorState.camY = null;
+        if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
+        if (spectatorPill) spectatorPill.hidden = true;
+        if (hudExplodedWarn) {
+          hudExplodedWarn.classList.remove('finished-banner');
+          hudExplodedWarn.style.display = 'none';
+        }
+        if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
+          const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
+          gasPedal.hidden = isOneThumb;
+        }
+        if (typeof announceStatus === 'function') {
+          announceStatus('', 'polite', { key: 'spectatorTarget' });
+          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+        }
+      }
+
+      function syncSpectatorMode(state) {
+        const reason = getLocalSpectatorReason(state, myId);
+        const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
+        const wasActive = spectatorState.active;
+        spectatorState.active = nowActive;
+        spectatorState.reason = reason;
+
+        if (screens.race && screens.race.classList) {
+          screens.race.classList.toggle('spectator-mode', nowActive);
+        }
+
+        if (nowActive && !wasActive) {
+          spectatorState.mode = 'follow';
+          spectatorState.targetId = null;
+          spectatorState.camX = null;
+          spectatorState.camY = null;
+          if (typeof gasPedal !== 'undefined' && gasPedal) {
+            if (document.activeElement === gasPedal && typeof gasPedal.blur === 'function') gasPedal.blur();
+            gasPedal.hidden = true;
+          }
+          clearDrivingInputs();
+        } else if (!nowActive && wasActive) {
+          resetSpectatorState();
+          return;
+        }
+
+        if (nowActive) {
+          updateSpectatorPillUI(state && state.cars);
+        }
+      }
+
+      if (spectatorPill) {
+        spectatorPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      if (spectatorPrevBtn) {
+        spectatorPrevBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cycleSpectatorTarget(-1);
+          if (e.detail > 0) spectatorPrevBtn.blur();
+        });
+      }
+      if (spectatorNextBtn) {
+        spectatorNextBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cycleSpectatorTarget(1);
+          if (e.detail > 0) spectatorNextBtn.blur();
+        });
+      }
+      if (spectatorOverviewBtn) {
+        spectatorOverviewBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleSpectatorOverview();
+          if (e.detail > 0) spectatorOverviewBtn.blur();
+        });
+      }
+
+      function sendInputTick() {
+        if (!screens.race.classList.contains('active') || !serverState || (serverState.phase !== 'countdown' && serverState.phase !== 'race')) return;
+        if (typeof isLocalSpectating === 'function') {
+          if (isLocalSpectating(serverState)) return;
+        } else if (serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId);
+          if (myCar && (myCar.finished || myCar.eliminated || myCar.exploded)) return;
+        }
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        const now = performance.now();
+        const changed = lastSentHeading === null || Math.abs(steeringHeading - lastSentHeading) > 0.008 || gasPressed !== lastSentGas;
+        if (changed || now - lastInputSentAt > 250) {
+          lastSentHeading = steeringHeading; lastSentGas = gasPressed; lastInputSentAt = now;
+          sendMsg({ type: 'input', heading: steeringHeading, gas: gasPressed });
+        }
+      }
+
+      function startRenderLoop() {
+        if (renderRafId !== null) return;
+        lastFrameTime = performance.now();
+        lastFrameFps = 0;
+        renderRafId = requestAnimationFrame(renderLoop);
+      }
+
+      function stopRenderLoop() {
+        if (renderRafId !== null) {
+          cancelAnimationFrame(renderRafId);
+          renderRafId = null;
+        }
+      }
+
+      function startInputLoop() {
+        if (inputTimerId !== null) return;
+        lastSentHeading = null;
+        lastSentGas = null;
+        lastInputSentAt = 0;
+        sendInputTick();
+        inputTimerId = setInterval(sendInputTick, 1000 / 30);
+      }
+
+      function stopInputLoop() {
+        if (inputTimerId !== null) {
+          clearInterval(inputTimerId);
+          inputTimerId = null;
+        }
+      }
+
+
+      function syncClientLoops() {
+        const raceActive = Boolean(screens.race && screens.race.classList.contains('active'));
+        if (raceActive && !document.hidden) {
+          startRenderLoop();
+        } else {
+          stopRenderLoop();
+        }
+        const phaseActive = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+        const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
+        const isSpectating = typeof isLocalSpectating === 'function'
+          ? isLocalSpectating(serverState)
+          : Boolean(serverState && serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars) && serverState.cars.some(c => c && c.id === myId && (c.finished || c.eliminated || c.exploded)));
+        if (raceActive && phaseActive && wsOpen && !isSpectating) {
+          startInputLoop();
+        } else {
+          stopInputLoop();
+        }
+        const joinActive = Boolean(screens.join && screens.join.classList.contains('active'));
+        if (joinActive && !document.hidden) {
+          if (typeof startLobbyStatusLoop === 'function') startLobbyStatusLoop();
+        } else if (typeof stopLobbyStatusLoop === 'function') {
+          stopLobbyStatusLoop();
+        }
+        const drawActive = Boolean(
+          screens.draw &&
+          screens.draw.classList.contains('active') &&
+          typeof isDrawingTrack !== 'undefined' && isDrawingTrack &&
+          typeof rawDrawPoints !== 'undefined' && rawDrawPoints.length > 0 &&
+          !document.hidden &&
+          !(typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion)
+        );
+        if (drawActive) {
+          if (typeof startDrawPulseLoop === 'function') startDrawPulseLoop();
+        } else if (typeof stopDrawPulseLoop === 'function') {
+          stopDrawPulseLoop();
+        }
+      }
+
+      const leaderboardRowPool = [];
+      let leaderboardActiveCount = 0;
+      const leaderboardSortBuf = [];
+      let leaderboardListEl = null;
+
+      function ensureLeaderboardList() {
+        if (!leaderboardEl) return null;
+        if (!leaderboardListEl || leaderboardListEl.parentNode !== leaderboardEl) {
+          leaderboardListEl = leaderboardEl.querySelector('ol.lb-list');
+          if (!leaderboardListEl) {
+            leaderboardListEl = mkEl('ol', 'lb-list');
+            leaderboardListEl.setAttribute('role', 'list');
+            leaderboardEl.replaceChildren(leaderboardListEl);
+          }
+        }
+        return leaderboardListEl;
+      }
+
+      function resetLeaderboard() {
+        if (leaderboardEl) {
+          const lbList = ensureLeaderboardList();
+          if (lbList && lbList.childNodes.length > 0) lbList.replaceChildren();
+        }
+        leaderboardActiveCount = 0;
+        leaderboardRowPool.length = 0;
+      }
+
+      function updateLeaderboard() {
+        if (!leaderboardEl || !serverState || !serverState.cars) return;
+        const lbList = ensureLeaderboardList();
+        if (!lbList) return;
+        const cars = serverState.cars;
+        leaderboardSortBuf.length = cars.length;
+        for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
+        leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+
+        const count = leaderboardSortBuf.length;
+        while (leaderboardRowPool.length < count) {
+          const row = mkEl('li', 'lb-row');
+          const dot = mkColorDot('lb-dot', '');
+          const nameEl = mkEl('span', 'lb-name', '');
+          const statusEl = mkEl('span', 'lb-status', '');
+          row.append(dot, nameEl, statusEl);
+          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
+        }
+
+        if (count > leaderboardActiveCount) {
+          for (let i = leaderboardActiveCount; i < count; i++) {
+            lbList.appendChild(leaderboardRowPool[i].row);
+          }
+        } else if (count < leaderboardActiveCount) {
+          for (let i = leaderboardActiveCount - 1; i >= count; i--) {
+            leaderboardRowPool[i].row.remove();
+          }
+        }
+        leaderboardActiveCount = count;
+
+        for (let i = 0; i < count; i++) {
+          const car = leaderboardSortBuf[i];
+          const entry = leaderboardRowPool[i];
+          const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
+          const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
+          const color = car.color || '#fff';
+          const isMe = car.id === myId;
+          if (entry.nameText !== nameText) {
+            entry.nameEl.textContent = nameText;
+            entry.nameText = nameText;
+          }
+          if (entry.statusText !== status) {
+            entry.statusEl.textContent = status;
+            entry.statusText = status;
+          }
+          if (entry.color !== color) {
+            entry.dot.style.backgroundColor = color;
+            entry.color = color;
+          }
+          if (entry.isMe !== isMe) {
+            entry.row.style.fontWeight = isMe ? '900' : '';
+            entry.isMe = isMe;
+          }
+        }
+      }
+
+      let lastHudUpdate = 0, lastStartLightsOn = 0;
+      function updateHUD() {
+        if (!serverState || !serverState.cars) return;
+        const hudNow = performance.now();
+        if (hudNow - lastHudUpdate < 100) return;
+        lastHudUpdate = hudNow;
+        const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
+        if (!myCar) return;
+
+        hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+        const lapsTarget = raceMeta.lapsTarget || 3;
+        hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+        const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        if (showWrongWay) {
+          if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
+            lastWrongWayCueAt = hudNow;
+            playTone(320, 0.12, 'sawtooth', 0.14, 0);
+            playTone(240, 0.16, 'sawtooth', 0.14, 0.12);
+            triggerTactileFeedback('wrongWay', { now: hudNow });
+          }
+        } else {
+          lastWrongWayCueAt = 0;
+        }
+        wasMyCarWrongWay = showWrongWay;
+        hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+        announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
+        const hudQualEl = $('hudQual');
+        const showQual = Boolean(serverState.isQualifying);
+        hudQualEl.style.display = showQual ? 'block' : 'none';
+        announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
+        hudLapTime.textContent = formatRaceTime(myCar.lapTime);
+        hudSpeed.textContent = `${myCar.speedKmh} km/h`;
+        hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
+        const hudSlipEl = $('hudSlipBadge');
+        const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
+          triggerTactileFeedback('slipstream', { now: hudNow });
+        }
+        wasMyCarSlip = showSlip;
+        hudSlipEl.style.display = showSlip ? 'block' : 'none';
+        announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+
+        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
+        hudOffLap.style.display = showOffLap ? 'block' : 'none';
+        if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+
+        const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
+          triggerTactileFeedback('offTrack', { now: hudNow });
+        }
+        wasMyCarOff = isOffNow;
+
+        hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+        const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
+        if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+        announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+        const spectatorReason = getLocalSpectatorReason(serverState, myId);
+        if (spectatorReason) {
+          const nextSpectatorText = spectatorReason === 'exploded'
+            ? 'VYBOUCHL JSI · SLEDUJEŠ'
+            : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
+          if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
+          hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
+          hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
+          announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          updateSpectatorPillUI(cars);
+        } else {
+          hudExplodedWarn.classList.remove('finished-banner');
+          hudExplodedWarn.style.display = 'none';
+          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+        }
+
+        const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+        updateLeaderboard();
+        updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        updateRainSound(activeWeather, serverState.phase === 'countdown' || serverState.phase === 'race');
+
+        if (serverState.phase === 'countdown') {
+          startLightsEl.style.display = 'flex';
+          const lightsOn = Math.min(5, Math.floor(Math.max(0, 3.2 - (serverState.countdownT || 0)) / 0.64) + 1);
+          startLightsEl.querySelectorAll('.light').forEach((l, i) => l.classList.toggle('on', i < lightsOn));
+          if (lightsOn !== lastStartLightsOn) {
+            lastStartLightsOn = lightsOn;
+            const lightsText = `Startovní světla ${lightsOn} z 5`;
+            if (startLightsLabel) startLightsLabel.textContent = lightsText;
+            startLightsEl.setAttribute('aria-label', lightsText);
+            announceStatus(lightsText, 'polite', { key: 'startLights' });
+            triggerTactileFeedback('startLight', { lightsOn, now: hudNow });
+          }
+          countdownBanner.style.display = 'none';
+          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
+          const cdNum = Math.ceil(serverState.countdownT);
+          if (cdNum !== lastCountdownNum) { lastCountdownNum = cdNum; playTone(cdNum <= 1 ? 880 : 440, 0.18, 'sine', 0.15, 0); }
+        } else if (hudNow < goBannerUntil) {
+          startLightsEl.style.display = 'none';
+          if (lastStartLightsOn !== 0) {
+            lastStartLightsOn = 0;
+            if (startLightsLabel) startLightsLabel.textContent = '';
+            startLightsEl.removeAttribute('aria-label');
+          }
+          announceStatus('', 'polite', { key: 'startLights' });
+          countdownBanner.style.display = 'block';
+          if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
+          announceStatus('START!', 'polite', { key: 'countdownBanner' });
+        } else {
+          startLightsEl.style.display = 'none';
+          if (lastStartLightsOn !== 0) {
+            lastStartLightsOn = 0;
+            if (startLightsLabel) startLightsLabel.textContent = '';
+            startLightsEl.removeAttribute('aria-label');
+          }
+          announceStatus('', 'polite', { key: 'startLights' });
+          countdownBanner.style.display = 'none';
+          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+          announceStatus('', 'polite', { key: 'countdownBanner' });
+        }
+      }
+
+      // Sprite-cached 8 distinct top-down car models + dynamic steerable front wheels
+      const CAR_SPRITE_W = 96, CAR_SPRITE_H = 64, CAR_SPRITE_CX = 48, CAR_SPRITE_CY = 32;
+      const carSpriteCache = new Map(), labelWidthCache = new Map();
+      const poly = (c, pts) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); };
+
+      function paintWheel(c, x, y, w, h) {
+        c.save(); c.translate(x, y);
+        c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, 1.8); c.fill();
+        c.strokeStyle = '#334155'; c.lineWidth = 0.8; c.stroke();
+        c.restore();
+      }
+
+      function paintCarModelBody(c, modelId, color, weather, lightOn, exploded) {
+        const lightCol = shadeHexColor(color, 55), darkCol = shadeHexColor(color, -65);
+        const bg = c.createLinearGradient(0, -10, 0, 10);
+        bg.addColorStop(0, darkCol); bg.addColorStop(0.3, color); bg.addColorStop(0.5, lightCol); bg.addColorStop(0.7, color); bg.addColorStop(1, darkCol);
+
+        if (modelId === 'f1') {
+          // Open-wheel Formula 1
+          c.fillStyle = '#0f172a'; poly(c, [[-15, -8.5], [6, -8], [11, -3.5], [11, 3.5], [6, 8], [-15, 8.5]]); c.fill();
+          c.strokeStyle = '#64748b'; c.lineWidth = 1.5; c.beginPath();
+          for (const [x0, y0, x1, y1] of [[-11, -4, -10, -10], [-7, -4, -10, -10], [-11, 4, -10, 10], [-7, 4, -10, 10], [6, -2.5, 9.5, -9.5], [6, 2.5, 9.5, 9.5]]) { c.moveTo(x0, y0); c.lineTo(x1, y1); }
+          c.stroke();
+          paintWheel(c, -10.5, -10.8, 9.2, 5.4); paintWheel(c, -10.5, 10.8, 9.2, 5.4);
+          c.fillStyle = bg; poly(c, [[-14, -3.2], [-6, -7.8], [2.5, -7.2], [5.5, -4], [18.5, -1.6], [19.5, 0], [18.5, 1.6], [5.5, 4], [2.5, 7.2], [-6, 7.8], [-14, 3.2]]); c.fill();
+          c.fillStyle = color; poly(c, [[14.5, -11.2], [18.2, -10.2], [19.2, 0], [18.2, 10.2], [14.5, 11.2], [15.5, 0]]); c.fill();
+          c.fillStyle = darkCol; c.fillRect(-17.4, -9.8, 4.2, 19.6);
+          c.fillStyle = '#090d16'; c.beginPath(); c.ellipse(-1, 0, 5.2, 3, 0, 0, TAU); c.fill();
+          c.fillStyle = '#f5c518'; c.beginPath(); c.arc(-1.8, 0, 2.4, 0, TAU); c.fill();
+          c.strokeStyle = '#cbd5e1'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-2.5, -2.5); c.quadraticCurveTo(3.5, -2.2, 4.2, 0); c.quadraticCurveTo(3.5, 2.2, -2.5, 2.5); c.stroke();
+        } else if (modelId === 'apollo') {
+          // Apollo IE: extreme sculpted hypercar with sharp nose & massive wing
+          paintWheel(c, -10, -10.5, 8.5, 4.2); paintWheel(c, -10, 10.5, 8.5, 4.2);
+          c.fillStyle = bg;
+          poly(c, [[-16, -9.5], [-6, -11], [6, -10.5], [16, -7], [20, 0], [16, 7], [6, 10.5], [-6, 11], [-16, 9.5]]); c.fill();
+          c.strokeStyle = '#1e1b4b'; c.lineWidth = 1; c.stroke();
+          // Central shark fin & teardrop cockpit
+          c.fillStyle = '#090d16'; poly(c, [[-5, -4.5], [5, -5.2], [11, 0], [5, 5.2], [-5, 4.5]]); c.fill();
+          c.strokeStyle = '#e879f9'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(-16, 0); c.lineTo(-4, 0); c.stroke();
+          // Huge rear wing
+          c.fillStyle = '#090d16'; c.fillRect(-18.5, -11.5, 4.2, 23);
+          c.strokeStyle = lightCol; c.lineWidth = 1; c.strokeRect(-18.5, -11.5, 4.2, 23);
+        } else if (modelId === 'bugatti') {
+          // Bugatti Chiron: wide rounded two-tone hypercar with C-line
+          paintWheel(c, -10, -10.2, 8.5, 4); paintWheel(c, -10, 10.2, 8.5, 4);
+          c.fillStyle = bg;
+          c.beginPath(); c.roundRect(-17.5, -10.5, 36.5, 21, 9); c.fill();
+          // Rear dark carbon half
+          c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-17.5, -10.2, 16, 20.4, [8, 0, 0, 8]); c.fill();
+          // Windshield & center spine
+          c.fillStyle = '#1e293b'; poly(c, [[-2, -6], [7, -5.5], [11, 0], [7, 5.5], [-2, 6]]); c.fill();
+          c.strokeStyle = '#93c5fd'; c.lineWidth = 1.4; c.beginPath(); c.moveTo(-16, 0); c.lineTo(18, 0); c.stroke();
+          // Signature full-width red rear light bar
+          c.strokeStyle = '#ef4444'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(-17.2, -7.5); c.lineTo(-17.2, 7.5); c.stroke();
+        } else if (modelId === 'koenigsegg') {
+          // Koenigsegg Jesko: low wedge + wraparound visor + top-mounted wing
+          paintWheel(c, -10, -10.2, 8.4, 4); paintWheel(c, -10, 10.2, 8.4, 4);
+          c.fillStyle = bg;
+          poly(c, [[-17, -9.5], [-5, -10.8], [9, -9.8], [18.5, -5.5], [19.5, 0], [18.5, 5.5], [9, 9.8], [-5, 10.8], [-17, 9.5]]); c.fill();
+          // Carbon center racing stripe
+          c.fillStyle = '#0f172a'; c.fillRect(-16, -2.5, 34, 5);
+          // Wraparound fighter-jet canopy
+          c.fillStyle = '#020617'; c.beginPath(); c.ellipse(2, 0, 7.5, 5.5, 0, 0, TAU); c.fill();
+          c.fillStyle = '#38bdf8'; c.beginPath(); c.ellipse(4.5, 0, 3.5, 4.2, 0, -1.2, 1.2); c.fill();
+          // Swept boomerang wing
+          c.fillStyle = '#090d16'; poly(c, [[-18.5, -11], [-14.5, -9], [-14.5, 9], [-18.5, 11], [-16.5, 0]]); c.fill();
+        } else if (modelId === 'mercedes') {
+          // Mercedes-AMG GT: long hood, rear-set cabin, cyan-silver livery
+          paintWheel(c, -10, -10, 8, 3.8); paintWheel(c, -10, 10, 8, 3.8);
+          c.fillStyle = bg; c.beginPath(); c.roundRect(-17.5, -9.8, 36, 19.6, 6); c.fill();
+          // Long hood vents
+          c.fillStyle = '#0f172a'; c.fillRect(6, -6, 6, 2.2); c.fillRect(6, 3.8, 6, 2.2);
+          // Rear-set cabin
+          c.fillStyle = '#090d16'; c.beginPath(); c.roundRect(-10, -6.5, 13, 13, 4); c.fill();
+          // Twin AMG stripes
+          c.fillStyle = '#e2e8f0'; c.fillRect(-16, -2, 34, 1.2); c.fillRect(-16, 0.8, 34, 1.2);
+          c.fillStyle = '#0f172a'; c.fillRect(-17.8, -9.5, 3, 19);
+        } else if (modelId === 'bmw') {
+          // BMW M4 GT3: muscular coupe + M tricolor diagonal stripe + GT wing
+          paintWheel(c, -10, -10.2, 8.2, 4); paintWheel(c, -10, 10.2, 8.2, 4);
+          c.fillStyle = '#f1f5f9'; c.beginPath(); c.roundRect(-17.5, -10, 35.5, 20, 5); c.fill();
+          // M-Sport diagonal stripes (light blue, dark blue, red)
+          const stripes = [['#38bdf8', -4], ['#1d4ed8', 0], ['#e11d2e', 4]];
+          for (const [col, off] of stripes) {
+            c.fillStyle = col; poly(c, [[off - 2, -10], [off + 1.5, -10], [off + 8, 10], [off + 4.5, 10]]); c.fill();
+          }
+          c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-8, -6.5, 13, 13, 3.5); c.fill();
+          c.fillStyle = '#090d16'; c.fillRect(-18.2, -10.8, 3.4, 21.6);
+        } else if (modelId === 'ferrari') {
+          // Ferrari SF90: red sculpted body, black roof, engine cover
+          paintWheel(c, -10, -10.2, 8.4, 4); paintWheel(c, -10, 10.2, 8.4, 4);
+          c.fillStyle = bg;
+          poly(c, [[-17, -9.5], [-4, -10.5], [10, -9.5], [18.5, -6], [19.2, 0], [18.5, 6], [10, 9.5], [-4, 10.5], [-17, 9.5]]); c.fill();
+          // Black roof & glass engine bay
+          c.fillStyle = '#090d16'; c.beginPath(); c.roundRect(-4, -5.8, 12, 11.6, 4); c.fill();
+          c.fillStyle = '#1e293b'; c.fillRect(-14.5, -4, 9, 8);
+          // Yellow Scuderia stripe accent on nose
+          c.fillStyle = '#facc15'; c.fillRect(10, -1.6, 7.5, 3.2);
+        } else {
+          // Porsche 911 GT3 RS: rounded nose, wide rear hips, swan-neck wing
+          paintWheel(c, -10, -10.4, 8.5, 4.2); paintWheel(c, -10, 10.4, 8.5, 4.2);
+          c.fillStyle = bg;
+          poly(c, [[-17, -10.5], [-6, -10.8], [6, -9.2], [16, -7.8], [19, -4], [19, 4], [16, 7.8], [6, 9.2], [-6, 10.8], [-17, 10.5]]); c.fill();
+          // Black hood & roof
+          c.fillStyle = '#0f172a'; c.beginPath(); c.roundRect(-7, -6, 14, 12, 5); c.fill();
+          c.fillStyle = '#1e293b'; c.fillRect(8, -5.5, 8.5, 11);
+          // Round Porsche headlights
+          c.fillStyle = '#fef9c3'; c.beginPath(); c.arc(16.8, -6, 1.8, 0, TAU); c.arc(16.8, 6, 1.8, 0, TAU); c.fill();
+          // Wide GT3 RS wing
+          c.fillStyle = '#090d16'; c.fillRect(-18.5, -11.2, 3.8, 22.4);
+        }
+
+        // Front headlights for all non-F1 models
+        if (modelId !== 'f1' && modelId !== 'porsche') {
+          c.fillStyle = '#fef9c3';
+          c.fillRect(16.2, -7.5, 2.4, 3); c.fillRect(16.2, 4.5, 2.4, 3);
+        }
+        // Rain/fog rear light
+        if (lightOn && !exploded) {
+          c.fillStyle = '#ff1e1e'; c.beginPath(); c.arc(-17.8, 0, 1.6, 0, TAU); c.fill();
+          if (weather === 'rain' || weather === 'foggy') {
+            const rg = c.createRadialGradient(-18, 0, 1, -18, 0, 10);
+            rg.addColorStop(0, 'rgba(255,30,30,0.75)'); rg.addColorStop(1, 'rgba(255,30,30,0)');
+            c.fillStyle = rg; c.beginPath(); c.arc(-18, 0, 10, 0, TAU); c.fill();
+          }
+        }
+      }
+
+      function getCarSprite(modelId, color, weather, lightOn, exploded) {
+        const key = `${modelId}|${color}|${weather}|${lightOn ? 1 : 0}|${exploded ? 1 : 0}`;
+        let cv = carSpriteCache.get(key);
+        if (!cv) {
+          cv = document.createElement('canvas'); cv.width = CAR_SPRITE_W; cv.height = CAR_SPRITE_H;
+          const c = cv.getContext('2d'); c.translate(CAR_SPRITE_CX, CAR_SPRITE_CY);
+          paintCarModelBody(c, modelId || 'f1', color, weather, lightOn, exploded);
+          carSpriteCache.set(key, cv);
+        }
+        return cv;
+      }
+
+      function paintSkidMark(car) {
+        if (!car || car.exploded || car.eliminated || car.finished) return;
+        const sliding = (Math.abs(car.steer || 0) > 0.38 && car.speedKmh > 75) || (car.off && car.speedKmh > 40);
+        if (!sliding) return;
+        const cH = Math.cos(car.heading), sH = Math.sin(car.heading);
+        const bx = car.x - cH * 12, by = car.y - sH * 12;
+        const off = car.off ? 1 : 0;
+        const dx = sH * 8.5, dy = cH * 8.5;
+        skidX[skidHead] = bx + dx; skidY[skidHead] = by - dy; skidOff[skidHead] = off;
+        skidHead = (skidHead + 1) % SKID_MAX;
+        if (skidCount < SKID_MAX) skidCount++;
+        skidX[skidHead] = bx - dx; skidY[skidHead] = by + dy; skidOff[skidHead] = off;
+        skidHead = (skidHead + 1) % SKID_MAX;
+        if (skidCount < SKID_MAX) skidCount++;
+        skidPending = Math.min(SKID_MAX, skidPending + 2);
+      }
+
+      function renderSkidMarks(ctx, camC, hw, hh) {
+        if (skidCount === 0) return;
+        const sCtx = ensureSkidLayer();
+        if (!sCtx) return;
+
+        if (skidPending > 0) {
+          const count = Math.min(skidPending, skidCount);
+          const start = (skidHead - count + SKID_MAX) % SKID_MAX;
+          let hasOn = false;
+          sCtx.beginPath();
+          for (let k = 0; k < count; k++) {
+            const idx = (start + k) % SKID_MAX;
+            if (skidOff[idx] !== 0) continue;
+            const x = skidX[idx], y = skidY[idx];
+            sCtx.moveTo(x + 2.3, y);
+            sCtx.arc(x, y, 2.3, 0, TAU);
+            hasOn = true;
+          }
+          if (hasOn) {
+            sCtx.fillStyle = 'rgba(9, 13, 22, 0.22)';
+            sCtx.fill();
+          }
+
+          let hasOff = false;
+          sCtx.beginPath();
+          for (let k = 0; k < count; k++) {
+            const idx = (start + k) % SKID_MAX;
+            if (skidOff[idx] === 0) continue;
+            const x = skidX[idx], y = skidY[idx];
+            sCtx.moveTo(x + 2.3, y);
+            sCtx.arc(x, y, 2.3, 0, TAU);
+            hasOff = true;
+          }
+          if (hasOff) {
+            sCtx.fillStyle = 'rgba(60, 42, 22, 0.24)';
+            sCtx.fill();
+          }
+          skidPending = 0;
+        }
+
+        if (!camC) {
+          ctx.drawImage(skidLayerCanvas, 0, 0);
+          return;
+        }
+        const rect = computeClampedWorldRect(camC.x, camC.y, hw, hh, WORLD_W, WORLD_H, worldBlitRectOut);
+        if (rect.sw > 0 && rect.sh > 0) {
+          ctx.drawImage(skidLayerCanvas, rect.sx, rect.sy, rect.sw, rect.sh, rect.sx, rect.sy, rect.sw, rect.sh);
+        }
+      }
+
+      function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false) {
+        const modelId = car.carModel || 'f1';
+        const carImg = IMG_ASSETS.cars[modelId];
+        const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
+        const accentColor = car.color || '#f5c518';
+        ctx.save(); ctx.translate(car.x, car.y);
+        if (car.eliminated || car.exploded) ctx.globalAlpha = 0.45;
+        if (isOwnCar && !car.eliminated && !car.exploded) {
+          ctx.save();
+          ctx.rotate(car.heading);
+          ctx.globalAlpha = 0.24;
+          ctx.fillStyle = accentColor;
+          ctx.beginPath(); ctx.ellipse(0, 0, 32, 20.5, 0, 0, TAU); ctx.fill();
+          ctx.globalAlpha = 0.92;
+          ctx.strokeStyle = accentColor;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.ellipse(0, 0, 30.5, 19, 0, 0, TAU); ctx.stroke();
+          ctx.globalAlpha = 0.55;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.0;
+          ctx.beginPath(); ctx.ellipse(0, 0, 28.8, 17.4, 0, 0, TAU); ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.translate(weather === 'sunny' ? 4.5 : 2.5, weather === 'sunny' ? 5.5 : 3.0);
+        ctx.rotate(car.heading);
+        ctx.fillStyle = weather === 'sunny' ? 'rgba(0,0,0,0.56)' : 'rgba(0,0,0,0.40)';
+        ctx.beginPath(); ctx.ellipse(0, 0, hasPhoto ? 22.5 : 20, hasPhoto ? 12.2 : 12.5, 0, 0, TAU); ctx.fill();
+        ctx.restore();
+
+        const rainLightOn = (!prefersReducedMotion && (weather === 'rain' || weather === 'foggy')) ? (Math.floor(performance.now() / 160) % 2 === 0) : true;
+        ctx.save(); ctx.rotate(car.heading);
+
+        if (hasPhoto) {
+          // Headlight beams in rain, fog, or desert night
+          if (!car.exploded && !car.eliminated && modelId !== 'f1' && (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert')) {
+            const beam = ctx.createLinearGradient(20, 0, 62, 0);
+            beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+            beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
+            ctx.fillStyle = beam;
+            for (const hy of [-7, 7]) {
+              ctx.beginPath(); ctx.moveTo(20, hy - 2); ctx.lineTo(62, hy - 10); ctx.lineTo(62, hy + 10); ctx.lineTo(20, hy + 2); ctx.closePath(); ctx.fill();
+            }
+          }
+          // Draw photorealistic top-down car sprite (256x144 aspect -> 48x27 world units)
+          ctx.drawImage(carImg, -24, -13.5, 48, 27);
+          // Flashing rear rain/fog light
+          if (rainLightOn && !car.exploded) {
+            ctx.fillStyle = '#ff1e1e'; ctx.beginPath(); ctx.arc(-21.5, 0, 1.7, 0, TAU); ctx.fill();
+            if (weather === 'rain' || weather === 'foggy') {
+              const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
+              rg.addColorStop(0, 'rgba(255,30,30,0.82)'); rg.addColorStop(1, 'rgba(255,30,30,0)');
+              ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
+            }
+          }
+        } else {
+          // Steerable front wheels (vector fallback while image loads)
+          const wheelAngle = (car.steer || 0) * 0.42;
+          const fy = modelId === 'f1' ? 9.8 : 9.6;
+          for (const sy of [-fy, fy]) {
+            ctx.save(); ctx.translate(9.5, sy); ctx.rotate(wheelAngle);
+            ctx.fillStyle = '#090d16'; ctx.beginPath(); ctx.roundRect(-4, -2.2, 8, 4.4, 1.5); ctx.fill();
+            ctx.strokeStyle = '#475569'; ctx.lineWidth = 0.7; ctx.stroke();
+            ctx.restore();
+          }
+          ctx.drawImage(getCarSprite(modelId, car.color, weather, rainLightOn, car.exploded), -CAR_SPRITE_CX, -CAR_SPRITE_CY);
+        }
+
+        // Slipstream aero streaks
+        if (car.slip && !car.exploded && !car.eliminated) {
+          ctx.strokeStyle = 'rgba(103, 232, 249, 0.72)'; ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(14, -12); ctx.lineTo(-16, -15);
+          ctx.moveTo(14, 12); ctx.lineTo(-16, 15);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
+        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
+        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
+        ctx.font = fontSpec; ctx.textAlign = 'center';
+        let textW = labelWidthCache.get(cacheKey);
+        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(cacheKey, textW); }
+        ctx.save();
+        if (!isOwnCar) ctx.globalAlpha *= 0.68;
+        const padX = isOwnCar ? 7 : 5;
+        const boxH = isOwnCar ? 18 : 15;
+        const boxY = isOwnCar ? -32 : -28;
+        ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
+        ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
+        ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
+        if (isOwnCar) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
+        }
+        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
+        ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
+        ctx.restore();
+        ctx.restore();
+      }
+
+      function spawnParticle(x, y, vx, vy, r, alpha, color, life = 0.45, grow = 14) {
+        if (particleCount >= PARTICLE_MAX) return;
+        const p = particlePool[particleCount++];
+        p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.r = r; p.alpha = alpha; p.life = life; p.maxLife = life; p.color = color; p.colorId = getParticleColorId(color); p.grow = grow;
+      }
+
+      function updateAndRenderTireParticles(ctx, dt, weather, camC = null, hw = 1e9, hh = 1e9) {
+        if (prefersReducedMotion) {
+          particleCount = 0;
+          return;
+        }
+        const hasCam = camC !== null && camC !== undefined;
+        const cx = hasCam ? camC.x : 0;
+        const cy = hasCam ? camC.y : 0;
+        for (const car of renderCars.values()) {
+          if (hasCam && (Math.abs(car.x - cx) > hw || Math.abs(car.y - cy) > hh)) continue;
+          if (car.exploded && Math.random() < 0.28) {
+            spawnParticle(car.x + (Math.random() - 0.5) * 10, car.y + (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 12, -15 - Math.random() * 15, 5, 0.35, '148,163,184', 0.85, 16);
+          } else if (car.speedKmh > 35 && !car.exploded && !car.eliminated && !car.finished && (weather === 'rain' || car.off)) {
+            const cH = Math.cos(car.heading), sH = Math.sin(car.heading);
+            const bx = car.x - cH * 15, by = car.y - sH * 15;
+            for (const side of [-1, 1]) {
+              spawnParticle(
+                bx - sH * (side * 8) + (Math.random() - 0.5) * 3,
+                by + cH * (side * 8) + (Math.random() - 0.5) * 3,
+                -cH * (20 + Math.random() * 25) + (Math.random() - 0.5) * 14,
+                -sH * (20 + Math.random() * 25) + (Math.random() - 0.5) * 14,
+                weather === 'rain' ? (4 + Math.random() * 4) : (3 + Math.random() * 3),
+                weather === 'rain' ? 0.42 : 0.35,
+                car.off ? '120,95,65' : '200,225,255'
+              );
+            }
+          }
+        }
+        let activeBucketCount = 0;
+        let i = 0;
+        while (i < particleCount) {
+          const p = particlePool[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            particleCount--;
+            if (i < particleCount) { const last = particlePool[particleCount]; particlePool[particleCount] = p; particlePool[i] = last; }
+            continue;
+          }
+          p.x += p.vx * dt; p.y += p.vy * dt; p.r = Math.max(1, p.r + p.grow * dt);
+          if (!hasCam || (Math.abs(p.x - cx) <= hw + p.r && Math.abs(p.y - cy) <= hh + p.r)) {
+            const a = (p.life / p.maxLife) * p.alpha;
+            if (a > 0) {
+              const alphaIdx = Math.min(PARTICLE_ALPHA_BUCKETS - 1, Math.max(0, (a * PARTICLE_ALPHA_BUCKETS) | 0));
+              const bid = p.colorId * PARTICLE_ALPHA_BUCKETS + alphaIdx;
+              const head = particleBucketHead[bid];
+              if (head === -1) particleActiveBuckets[activeBucketCount++] = bid;
+              particleNext[i] = head;
+              particleBucketHead[bid] = i;
+            }
+          }
+          i++;
+        }
+        if (activeBucketCount > 0) {
+          for (let k = 0; k < activeBucketCount; k++) {
+            const bid = particleActiveBuckets[k];
+            const colorId = (bid / PARTICLE_ALPHA_BUCKETS) | 0;
+            const alphaIdx = bid - colorId * PARTICLE_ALPHA_BUCKETS;
+            ctx.fillStyle = particleColorStyles[colorId];
+            ctx.globalAlpha = PARTICLE_ALPHA_VALUES[alphaIdx];
+            ctx.beginPath();
+            let idx = particleBucketHead[bid];
+            particleBucketHead[bid] = -1;
+            while (idx !== -1) {
+              const p = particlePool[idx];
+              ctx.moveTo(p.x + p.r, p.y);
+              ctx.arc(p.x, p.y, p.r, 0, TAU);
+              idx = particleNext[idx];
+            }
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
+
+      let weatherOverlayCache = null;
+      let fogLayersCache = null;
+      const fogLayerScroll = [
+        { u: 0, v: 0, vx: 10, vy: -1.8 },
+        { u: 0, v: 0, vx: 16.5, vy: 2.2 }
+      ];
+
+      function getOffTrackVignetteCanvas(cw, ch) {
+        if (offTrackVignetteCache && offTrackVignetteCache.cw === cw && offTrackVignetteCache.ch === ch) return offTrackVignetteCache.canvas;
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        const c = cv.getContext('2d');
+        c.save();
+        c.translate(cw / 2, ch / 2);
+        c.scale(cw / 2, ch / 2);
+        const g = c.createRadialGradient(0, 0, 0.58, 0, 0, 1.12);
+        g.addColorStop(0, 'rgba(220,38,38,0)');
+        g.addColorStop(0.55, 'rgba(220,38,38,0.16)');
+        g.addColorStop(1, 'rgba(220,38,38,0.68)');
+        c.fillStyle = g;
+        c.fillRect(-1.2, -1.2, 2.4, 2.4);
+        c.restore();
+        offTrackVignetteCache = { cw, ch, canvas: cv };
+        return cv;
+      }
+
+      function getTactileRimCanvas(rimKey, rimRgb, cw, ch) {
+        const key = `${rimKey}|${cw}x${ch}`;
+        const cached = tactileRimCache.get(key);
+        if (cached) return cached;
+        if (tactileRimCache.size > 16) tactileRimCache.clear();
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        const c = cv.getContext('2d');
+        c.save();
+        c.translate(cw / 2, ch / 2);
+        c.scale(cw / 2, ch / 2);
+        const g = c.createRadialGradient(0, 0, 0.66, 0, 0, 1.08);
+        g.addColorStop(0, `rgba(${rimRgb},0)`);
+        g.addColorStop(0.68, `rgba(${rimRgb},0.18)`);
+        g.addColorStop(1, `rgba(${rimRgb},0.72)`);
+        c.fillStyle = g;
+        c.fillRect(-1.2, -1.2, 2.4, 2.4);
+        c.restore();
+        tactileRimCache.set(key, cv);
+        return cv;
+      }
+
+      function renderTactileRimOverlay(ctx, cw, ch, nowMs) {
+        if (!tactileRimState.rimKey || tactileRimState.durationMs <= 0 || cw <= 0 || ch <= 0) return;
+        const elapsed = Math.max(0, nowMs - tactileRimState.startedAt);
+        if (elapsed >= tactileRimState.durationMs) {
+          tactileRimState.rimKey = null;
+          tactileRimState.alpha = 0;
+          tactileRimState.durationMs = 0;
+          return;
+        }
+        ctx.save();
+        if (prefersReducedMotion) {
+          ctx.globalAlpha = tactileRimState.peakAlpha;
+          ctx.strokeStyle = tactileRimState.borderHex || '#f5c518';
+          ctx.lineWidth = 8;
+          ctx.strokeRect(4, 4, Math.max(0, cw - 8), Math.max(0, ch - 8));
+        } else {
+          const progress = elapsed / tactileRimState.durationMs;
+          const alpha = Math.max(0, tactileRimState.peakAlpha * (1 - progress));
+          tactileRimState.alpha = alpha;
+          if (alpha > 0.01) {
+            ctx.globalAlpha = Math.min(1, alpha);
+            ctx.drawImage(getTactileRimCanvas(tactileRimState.rimKey, tactileRimState.rimRgb, cw, ch), 0, 0);
+          }
+        }
+        ctx.restore();
+      }
+
+      function getWeatherOverlayCanvas(weather, cw, ch) {
+        if (weatherOverlayCache && weatherOverlayCache.weather === weather && weatherOverlayCache.cw === cw && weatherOverlayCache.ch === ch) return weatherOverlayCache.canvas;
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        const c = cv.getContext('2d');
+        if (weather === 'sunny') {
+          const g = c.createRadialGradient(cw * 0.15, ch * 0.12, 10, cw * 0.15, ch * 0.12, Math.max(cw, ch) * 0.75);
+          g.addColorStop(0, 'rgba(254,240,138,0.14)'); g.addColorStop(0.35, 'rgba(253,224,71,0.05)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g; c.fillRect(0, 0, cw, ch);
+        } else if (weather === 'foggy') {
+          const g = c.createRadialGradient(cw / 2, ch / 2, Math.min(cw, ch) * 0.22, cw / 2, ch / 2, Math.max(cw, ch) * 0.72);
+          g.addColorStop(0, 'rgba(203,213,225,0.08)'); g.addColorStop(1, 'rgba(148,163,184,0.34)');
+          c.fillStyle = g; c.fillRect(0, 0, cw, ch);
+        }
+        weatherOverlayCache = { weather, cw, ch, canvas: cv };
+        return cv;
+      }
+
+      function getFogLayerCanvases(cw, ch) {
+        if (cw <= 0 || ch <= 0) return [];
+        if (fogLayersCache && fogLayersCache.cw === cw && fogLayersCache.ch === ch) return fogLayersCache.layers;
+        const mid = Math.ceil(fogClouds.length / 2);
+        const groups = [fogClouds.slice(0, mid), fogClouds.slice(mid)];
+        const radiusScale = Math.max(cw, ch) / 1100;
+        const layers = groups.map((group) => {
+          const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+          const c = cv.getContext('2d');
+          for (const cl of group) {
+            const sx = (((cl.x / WORLD_W) * cw) % cw + cw) % cw;
+            const sy = (((cl.y / WORLD_H) * ch) % ch + ch) % ch;
+            const sr = cl.r * radiusScale;
+            const maxOx = Math.ceil(sr / cw);
+            const maxOy = Math.ceil(sr / ch);
+            for (let dx = -maxOx; dx <= maxOx; dx++) {
+              const px = sx + dx * cw;
+              if (px + sr <= 0 || px - sr >= cw) continue;
+              for (let dy = -maxOy; dy <= maxOy; dy++) {
+                const py = sy + dy * ch;
+                if (py + sr <= 0 || py - sr >= ch) continue;
+                const fg = c.createRadialGradient(px, py, sr * 0.1, px, py, sr);
+                fg.addColorStop(0, `rgba(226,232,240,${cl.alpha})`); fg.addColorStop(1, 'rgba(226,232,240,0)');
+                c.fillStyle = fg; c.beginPath(); c.arc(px, py, sr, 0, TAU); c.fill();
+              }
+            }
+          }
+          return cv;
+        });
+        fogLayersCache = { cw, ch, layers };
+        return layers;
+      }
+
+      function drawTiledLayer(ctx, layer, cw, ch, ox, oy) {
+        const rightW = cw - ox, bottomH = ch - oy;
+        ctx.drawImage(layer, 0, 0, rightW, bottomH, ox, oy, rightW, bottomH);
+        if (ox > 0) ctx.drawImage(layer, rightW, 0, ox, bottomH, 0, oy, ox, bottomH);
+        if (oy > 0) ctx.drawImage(layer, 0, bottomH, rightW, oy, ox, 0, rightW, oy);
+        if (ox > 0 && oy > 0) ctx.drawImage(layer, rightW, bottomH, ox, oy, 0, 0, ox, oy);
+      }
+
+      function renderWeatherOverlay(ctx, cw, ch, dt, weather) {
+        if (cw <= 0 || ch <= 0) return;
+        const reducedMotion = typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion;
+        if (weather === 'sunny') {
+          ctx.drawImage(getWeatherOverlayCanvas(weather, cw, ch), 0, 0);
+        } else if (weather === 'rain') {
+          ctx.fillStyle = 'rgba(15,23,42,0.22)'; ctx.fillRect(0, 0, cw, ch);
+          if (reducedMotion) return;
+          ctx.save(); ctx.strokeStyle = 'rgba(186,230,253,0.42)'; ctx.lineWidth = 1.4; ctx.beginPath();
+          for (const d of rainDrops) {
+            d.y += d.speed * dt; d.x -= d.speed * 0.22 * dt;
+            if (d.y > ch + 30) { d.y = -20; d.x = Math.random() * (cw + 200); }
+            if (d.x < -30) d.x = cw + 20;
+            ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - d.len * 0.22, d.y + d.len);
+          }
+          ctx.stroke(); ctx.restore();
+        } else if (weather === 'foggy') {
+          if (!reducedMotion) {
+            const layers = getFogLayerCanvases(cw, ch);
+            for (let i = 0; i < layers.length; i++) {
+              const s = fogLayerScroll[i];
+              s.u = ((s.u + (s.vx / WORLD_W) * dt) % 1 + 1) % 1;
+              s.v = ((s.v + (s.vy / WORLD_H) * dt) % 1 + 1) % 1;
+              const ox = ((Math.floor(s.u * cw) % cw) + cw) % cw;
+              const oy = ((Math.floor(s.v * ch) % ch) + ch) % ch;
+              drawTiledLayer(ctx, layers[i], cw, ch, ox, oy);
+            }
+          }
+          ctx.drawImage(getWeatherOverlayCanvas(weather, cw, ch), 0, 0);
+        }
+      }
+
+      let minimapBase = null;
+      let minimapCtx = null;
+      let minimapMetrics = null;
+      const MINIMAP_REDRAW_INTERVAL_MS = 80;
+      let lastMinimapRenderMs = -Infinity;
+      let lastMinimapStateKey = '';
+
+      function resizeMinimapCanvas() {
+        if (!minimapCanvas) return null;
+        const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+        const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
+        const cssW = (rect && rect.width > 0) ? rect.width : (minimapCanvas.clientWidth > 0 ? minimapCanvas.clientWidth : 136);
+        const cssH = (rect && rect.height > 0) ? rect.height : (minimapCanvas.clientHeight > 0 ? minimapCanvas.clientHeight : 77);
+        const targetW = Math.max(1, Math.round(cssW * dpr));
+        const targetH = Math.max(1, Math.round(cssH * dpr));
+        if (minimapCanvas.width !== targetW) minimapCanvas.width = targetW;
+        if (minimapCanvas.height !== targetH) minimapCanvas.height = targetH;
+        minimapMetrics = { cssW, cssH, dpr, targetW, targetH };
+        return minimapMetrics;
+      }
+
+      function getMinimapStateKey() {
+        const myMapCar = renderCars.get(myId);
+        const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const weather = raceMeta.weather || lobbyState.weather || 'sunny';
+        const fogMinimap = weather === 'foggy' && !myDead;
+        let deadMask = 0;
+        let idx = 0;
+        for (const car of renderCars.values()) {
+          if (car.eliminated || car.exploded) deadMask |= (1 << idx);
+          idx++;
+        }
+        return `${fogMinimap ? 1 : 0}|${myMapCar ? (myDead ? 2 : 1) : 0}|${renderCars.size}|${deadMask}`;
+      }
+
+      function renderMinimap() {
+        if (typeof resizeMinimapCanvas === 'function') {
+          if (!minimapMetrics || minimapMetrics.targetW <= 0 || minimapMetrics.targetH <= 0) {
+            resizeMinimapCanvas();
+          }
+        } else {
+          const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
+          const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
+          const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
+          const cssW = (rect && rect.width > 0) ? rect.width : (minimapCanvas.clientWidth > 0 ? minimapCanvas.clientWidth : 136);
+          const cssH = (rect && rect.height > 0) ? rect.height : (minimapCanvas.clientHeight > 0 ? minimapCanvas.clientHeight : 77);
+          const targetW = Math.max(1, Math.round(cssW * dpr));
+          const targetH = Math.max(1, Math.round(cssH * dpr));
+          if (minimapCanvas.width !== targetW) minimapCanvas.width = targetW;
+          if (minimapCanvas.height !== targetH) minimapCanvas.height = targetH;
+        }
+        const ctx = (typeof minimapCtx !== 'undefined')
+          ? (minimapCtx || (minimapCtx = minimapCanvas.getContext('2d')))
+          : minimapCanvas.getContext('2d');
+        const w = minimapCanvas.width, h = minimapCanvas.height;
+        if (typeof lastMinimapRenderMs !== 'undefined') {
+          lastMinimapRenderMs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+        }
+        if (typeof lastMinimapStateKey !== 'undefined' && typeof getMinimapStateKey === 'function') {
+          lastMinimapStateKey = getMinimapStateKey();
+        }
+        if (!trackData || !trackData.center || trackData.center.length === 0) { ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, w, h); return; }
+        if (!minimapBase || minimapBase.track !== trackData || minimapBase.w !== w || minimapBase.h !== h || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H) {
+          const bc = document.createElement('canvas'); bc.width = w; bc.height = h;
+          const b = bc.getContext('2d');
+          b.fillStyle = '#090d16'; b.fillRect(0, 0, w, h);
+          b.save(); b.scale(w / WORLD_W, h / WORLD_H);
+          b.strokeStyle = '#64748b'; b.lineWidth = ROAD_HALF * 1.6; b.lineCap = 'round'; b.lineJoin = 'round';
+          b.beginPath(); b.moveTo(trackData.center[0].x, trackData.center[0].y);
+          for (let i = 1; i < trackData.center.length; i++) b.lineTo(trackData.center[i].x, trackData.center[i].y);
+          b.closePath(); b.stroke();
+          if (trackData.center.length >= 2) {
+            const c0 = trackData.center[0], c1 = trackData.center[1];
+            const startSpan = ROAD_HALF * 2.2;
+            const stripeCount = 5;
+            const stripeH = startSpan / stripeCount;
+            const barW = 28;
+            b.save();
+            b.translate(c0.x, c0.y);
+            b.rotate(Math.atan2(c1.y - c0.y, c1.x - c0.x));
+            b.fillStyle = '#090d16';
+            b.fillRect(-barW / 2 - 6, -startSpan / 2 - 6, barW + 12, startSpan + 12);
+            for (let s = 0; s < stripeCount; s++) {
+              b.fillStyle = s % 2 === 0 ? '#ffffff' : '#0f172a';
+              b.fillRect(-barW / 2, -startSpan / 2 + s * stripeH, barW, stripeH);
+            }
+            b.restore();
+          }
+          b.restore();
+          minimapBase = { track: trackData, w, h, worldW: WORLD_W, worldH: WORLD_H, canvas: bc };
+        }
+        ctx.drawImage(minimapBase.canvas, 0, 0);
+        ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
+        const myMapCar = renderCars.get(myId);
+        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        if (!fogMinimap) {
+          for (const car of renderCars.values()) {
+            if (car.id === myId) continue;
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
+          }
+        }
+        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
+          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+          ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
+          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function renderMinimapThrottled(now) {
+        const ts = Number.isFinite(now) ? now : ((typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now());
+        const stateKey = getMinimapStateKey();
+        const baseStale = !minimapBase || minimapBase.track !== trackData || minimapBase.worldW !== WORLD_W || minimapBase.worldH !== WORLD_H;
+        const needsMetrics = !minimapMetrics || minimapMetrics.targetW <= 0 || minimapMetrics.targetH <= 0;
+        const stateChanged = stateKey !== lastMinimapStateKey;
+        if (baseStale || needsMetrics || stateChanged || (ts - lastMinimapRenderMs) >= MINIMAP_REDRAW_INTERVAL_MS || ts < lastMinimapRenderMs - 1000) {
+          renderMinimap();
+          lastMinimapRenderMs = ts;
+          lastMinimapStateKey = stateKey;
+          return true;
+        }
+        return false;
+      }
+
+      const RACE_CANVAS_MAX_DPR = 2;
+      let raceCanvasCssW = 0, raceCanvasCssH = 0, raceCanvasDpr = 1;
+
+      function computeRaceCanvasMetrics(visualViewport, innerWidth, innerHeight, devicePixelRatio) {
+        const cssW = (visualViewport && Number.isFinite(visualViewport.width) && visualViewport.width > 0)
+          ? visualViewport.width
+          : innerWidth;
+        const cssH = (visualViewport && Number.isFinite(visualViewport.height) && visualViewport.height > 0)
+          ? visualViewport.height
+          : innerHeight;
+        const rawDpr = Number(devicePixelRatio);
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, RACE_CANVAS_MAX_DPR) : 1;
+        const pixelW = Math.round(cssW * dpr);
+        const pixelH = Math.round(cssH * dpr);
+        if (!Number.isFinite(pixelW) || !Number.isFinite(pixelH) || pixelW <= 0 || pixelH <= 0) return null;
+        return { cssW, cssH, dpr, pixelW, pixelH };
+      }
+
+      function resizeRaceCanvas() {
+        const metrics = computeRaceCanvasMetrics(
+          window.visualViewport,
+          window.innerWidth,
+          window.innerHeight,
+          window.devicePixelRatio
+        );
+        if (!metrics) return;
+        raceCanvasCssW = metrics.cssW;
+        raceCanvasCssH = metrics.cssH;
+        raceCanvasDpr = metrics.dpr;
+        if (raceCanvas.width !== metrics.pixelW) raceCanvas.width = metrics.pixelW;
+        if (raceCanvas.height !== metrics.pixelH) raceCanvas.height = metrics.pixelH;
+      }
+
+      function handleRaceViewportResize() {
+        if (screens.race.classList.contains('active')) {
+          resizeRaceCanvas();
+          resizeMinimapCanvas();
+          renderMinimap();
+          syncSteeringZoneTop();
+          if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
+            const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
+            steeringOriginX = origin.x;
+            steeringOriginY = origin.y;
+          } else {
+            steeringWheel.style.left = '';
+            steeringWheel.style.right = '';
+            steeringWheel.style.top = '';
+            steeringWheel.style.bottom = '';
+            const wheelRect = steeringWheel.getBoundingClientRect();
+            if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+          }
+        }
+        if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
+        if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+      }
+      window.addEventListener('resize', handleRaceViewportResize);
+      window.addEventListener('orientationchange', handleRaceViewportResize);
+      if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+        window.visualViewport.addEventListener('resize', handleRaceViewportResize);
+      }
+
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
+        const isPortrait = ch > cw;
+        const isNarrowPortrait = isPortrait && cw < 500;
+        const isShortLandscape = !isPortrait && ch < 500;
+        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
+        if (activeWeather === 'foggy' && !isDeadSpectator) {
+          const fogMult = isNarrowPortrait ? 0.65 : (isShortLandscape ? 0.85 : 0.5);
+          return baseSpan * fogMult;
+        }
+        return baseSpan / 1.15;
+      }
+
+      function computeCameraZoom(cw, ch, viewSpan) {
+        const effectiveSpanPx = Math.max(cw, Math.min(ch, cw * 1.15));
+        return (effectiveSpanPx / viewSpan) * 0.72;
+      }
+
+      function computePortraitBiasPx(cw, ch) {
+        if (ch <= cw) return 0;
+        const desired = Math.min(76, Math.max(44, ch * 0.085));
+        return Math.max(0, Math.min(desired, ch / 2 - 120));
+      }
+
+      function clampCameraCenter(camX, camY, cw, ch, zoom, anchorY, worldW, worldH, out) {
+        const res = out || { x: 0, y: 0 };
+        if (!(zoom > 0) || !Number.isFinite(zoom)) {
+          res.x = camX;
+          res.y = camY;
+          return res;
+        }
+        const halfW = (cw / 2) / zoom;
+        if (cw / zoom >= worldW) {
+          res.x = worldW / 2;
+        } else {
+          res.x = Math.max(halfW, Math.min(worldW - halfW, camX));
+        }
+        const topSpan = anchorY / zoom;
+        const bottomSpan = (ch - anchorY) / zoom;
+        if (ch / zoom >= worldH) {
+          res.y = worldH / 2;
+        } else {
+          res.y = Math.max(topSpan, Math.min(worldH - bottomSpan, camY));
+        }
+        return res;
+      }
+
+      function computeTrackForwardAngle(centerPts, x, y) {
+        if (!Array.isArray(centerPts) || centerPts.length < 2) return null;
+        let bestDSq = Infinity, bestIdx = -1;
+        for (let i = 0; i < centerPts.length; i++) {
+          const dx = centerPts[i].x - x, dy = centerPts[i].y - y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+        }
+        if (bestIdx < 0) return null;
+        const n = centerPts.length;
+        const prev = centerPts[(bestIdx - 1 + n) % n];
+        const next = centerPts[(bestIdx + 1) % n];
+        let tx = next.x - prev.x, ty = next.y - prev.y;
+        if (tx === 0 && ty === 0) {
+          tx = next.x - centerPts[bestIdx].x;
+          ty = next.y - centerPts[bestIdx].y;
+        }
+        if (tx === 0 && ty === 0) return null;
+        return Math.atan2(ty, tx);
+      }
+
+      function computeClampedWorldRect(cx, cy, halfW, halfH, worldW, worldH, out) {
+        const target = out || worldBlitRectOut;
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(halfW) || !Number.isFinite(halfH) || halfW <= 0 || halfH <= 0 || !Number.isFinite(worldW) || !Number.isFinite(worldH) || worldW <= 0 || worldH <= 0) {
+          target.sx = 0;
+          target.sy = 0;
+          target.sw = 0;
+          target.sh = 0;
+          return target;
+        }
+        const sx = Math.max(0, Math.min(worldW, Math.floor(cx - halfW)));
+        const sy = Math.max(0, Math.min(worldH, Math.floor(cy - halfH)));
+        const ex = Math.max(0, Math.min(worldW, Math.ceil(cx + halfW)));
+        const ey = Math.max(0, Math.min(worldH, Math.ceil(cy + halfH)));
+        target.sx = sx;
+        target.sy = sy;
+        target.sw = Math.max(0, ex - sx);
+        target.sh = Math.max(0, ey - sy);
+        return target;
+      }
+
+      function computeCameraBlitRect(cullX, cullY, cw, ch, camZ, shake, worldW, worldH, out) {
+        const target = out || worldBlitRectOut;
+        if (!Number.isFinite(camZ) || camZ <= 0 || !Number.isFinite(cw) || cw <= 0 || !Number.isFinite(ch) || ch <= 0) {
+          target.sx = 0;
+          target.sy = 0;
+          target.sw = 0;
+          target.sh = 0;
+          return target;
+        }
+        const shakePadX = (shake && Number.isFinite(shake.x)) ? Math.abs(shake.x) / camZ : 0;
+        const shakePadY = (shake && Number.isFinite(shake.y)) ? Math.abs(shake.y) / camZ : 0;
+        const halfW = cw / (2 * camZ) + shakePadX + WORLD_BLIT_MARGIN;
+        const halfH = ch / (2 * camZ) + shakePadY + WORLD_BLIT_MARGIN;
+        return computeClampedWorldRect(cullX, cullY, halfW, halfH, worldW, worldH, target);
+      }
+
+      function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
+        const isPortrait = ch > cw;
+        const isCompactLandscape = !isPortrait && ch <= 500;
+        const minX = Math.min(36, cw / 2);
+        const rightPad = isCompactLandscape ? 176 : 36;
+        const maxX = Math.max(minX, cw - rightPad);
+        const topPad = isPortrait ? 138 : (isCompactLandscape ? 102 : 44);
+        const minY = Math.min(topPad, ch / 2);
+        const bottomPad = isPortrait ? Math.max(210, Math.min(235, ch * 0.32)) : 44;
+        const maxY = Math.max(minY, ch - bottomPad);
+        const originX = Math.max(minX, Math.min(maxX, cw / 2));
+        const originY = Math.max(minY, Math.min(maxY, anchorY));
+        const dx = Math.cos(ang), dy = Math.sin(ang);
+        let r = Math.min(160, Math.min(cw, ch) * 0.38);
+        if (dx > 1e-6) r = Math.min(r, (maxX - originX) / dx);
+        else if (dx < -1e-6) r = Math.min(r, (minX - originX) / dx);
+        if (dy > 1e-6) r = Math.min(r, (maxY - originY) / dy);
+        else if (dy < -1e-6) r = Math.min(r, (minY - originY) / dy);
+        if (r < 0) r = 0;
+        const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
+        const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
+        const flipThreshold = isPortrait ? 178 : (isCompactLandscape ? minY + 48 : 76);
+        const flipped = ay < flipThreshold;
+        const halfTextW = Math.ceil(textWidth / 2) + 8;
+        const minLabelX = Math.min(halfTextW, cw / 2);
+        const rightLabelBound = isCompactLandscape ? Math.max(0, cw - 146) : cw;
+        const maxLabelX = Math.max(minLabelX, Math.min(cw - halfTextW, rightLabelBound - halfTextW));
+        out.ax = ax;
+        out.ay = ay;
+        out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
+        out.labelY = flipped ? Math.min(ch - 10, ay + 44) : Math.max(20, ay - 30);
+        out.flipped = flipped;
+        return out;
+      }
+
+      function renderLoop(now) {
+        renderRafId = null;
+        if (!screens.race.classList.contains('active') || document.hidden) return;
+        const dt = Math.min(0.05, Math.max(0, (now - lastFrameTime) / 1000));
+        lastFrameTime = now;
+        const instFps = dt > 0 ? 1 / dt : 0;
+        lastFrameFps = lastFrameFps === 0 ? instFps : lastFrameFps * 0.9 + instFps * 0.1;
+
+        if (keysDown.left) { steeringHeading = normalizeAngle(steeringHeading - 3.2 * dt); updateWheelVisual(); }
+        if (keysDown.right) { steeringHeading = normalizeAngle(steeringHeading + 3.2 * dt); updateWheelVisual(); }
+
+        if (screens.race.classList.contains('active') && trackData) {
+          if (raceCanvasCssW <= 0 || raceCanvasCssH <= 0) resizeRaceCanvas();
+          const dpr = raceCanvasDpr || 1;
+          const cw = raceCanvasCssW || (raceCanvas.width / dpr);
+          const ch = raceCanvasCssH || (raceCanvas.height / dpr);
+          if (cw <= 0 || ch <= 0) { requestAnimationFrame(renderLoop); return; }
+          const ctx = raceCanvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
+          const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+
+          if (snapCount > 0) {
+            const renderT = now - RENDER_DELAY_MS;
+            let snapA = snapAt(snapCount - 1), snapB = snapA;
+            if (renderT <= snapAt(0).t) { snapA = snapB = snapAt(0); }
+            else {
+              for (let i = 0; i < snapCount - 1; i++) {
+                const nextS = snapAt(i + 1);
+                if (renderT <= nextS.t) { snapA = snapAt(i); snapB = nextS; break; }
+              }
+            }
+            const alpha = snapB.t > snapA.t ? Math.max(0, Math.min(1, (renderT - snapA.t) / (snapB.t - snapA.t))) : 0;
+            for (const [id, sc] of snapB.cars) {
+              let rc = renderCars.get(id);
+              if (!rc) { rc = { ...sc }; renderCars.set(id, rc); }
+              const pc = snapA.cars.get(id);
+              if (!pc || snapA === snapB || sc.finished) { rc.x = sc.x; rc.y = sc.y; rc.heading = sc.heading; }
+              else { rc.x = pc.x + (sc.x - pc.x) * alpha; rc.y = pc.y + (sc.y - pc.y) * alpha; rc.heading = lerpAngle(pc.heading, sc.heading, alpha); }
+              rc.name = sc.name; rc.color = sc.color; rc.carModel = sc.carModel; rc.steer = sc.steer || 0; rc.slip = Boolean(sc.slip);
+              rc.lap = sc.lap; rc.lapTime = sc.lapTime;
+              rc.finished = sc.finished; rc.eliminated = sc.eliminated; rc.exploded = sc.exploded;
+              rc.off = sc.off; rc.offSecondsLap = sc.offSecondsLap; rc.speedKmh = sc.speedKmh; rc.rank = sc.rank; rc.wrongWay = Boolean(sc.wrongWay);
+            }
+            for (const existingId of renderCars.keys()) if (!snapB.cars.has(existingId)) renderCars.delete(existingId);
+          }
+
+          ctx.fillStyle = activeBiome === 'desert' ? '#291d11' : activeBiome === 'monaco' ? '#082f49' : (activeWeather === 'rain' ? '#0b1911' : '#142f18');
+          ctx.fillRect(0, 0, cw, ch);
+
+          const myFocusCar = renderCars.get(myId);
+          const isSpectating = Boolean(serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded));
+          const spectateTargetCar = isSpectating ? resolveSpectatorTarget(renderCars) : null;
+          const isOverviewSpectator = Boolean(isSpectating && (spectatorState.mode === 'overview' || !spectateTargetCar));
+          const focusCar = isSpectating
+            ? (isOverviewSpectator ? null : spectateTargetCar)
+            : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
+          let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
+
+          offTrackNearest = null;
+          let isMyCarOnKerb = false;
+          const needKerbScan = Boolean(!isSpectating && myFocusCar && !myFocusCar.off && !myFocusCar.finished && serverState && serverState.phase === 'race' && (Number(myFocusCar.speedKmh) || 0) >= KERB_MIN_SPEED_KMH && bakedTrackCurv && trackData.center && bakedTrackCurv.length === trackData.center.length);
+          if (!isSpectating && myFocusCar && trackData.center && (myFocusCar.off || needKerbScan)) {
+            let bestDSq = Infinity, bestIdx = -1;
+            const centerPts = trackData.center;
+            const carX = myFocusCar.x, carY = myFocusCar.y;
+            for (let i = 0; i < centerPts.length; i++) {
+              const dx = centerPts[i].x - carX, dy = centerPts[i].y - carY;
+              const dSq = dx * dx + dy * dy;
+              if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+            }
+            if (bestIdx >= 0) {
+              if (myFocusCar.off) {
+                const bestPt = centerPts[bestIdx];
+                offTrackNearestBuf.x = bestPt.x;
+                offTrackNearestBuf.y = bestPt.y;
+                offTrackNearestBuf.dist = Math.sqrt(bestDSq);
+                offTrackNearest = offTrackNearestBuf;
+              } else if (isKerbAtPoint(bestIdx, bestDSq, bakedTrackCurv)) {
+                isMyCarOnKerb = true;
+              }
+            }
+          }
+          if (isMyCarOnKerb && !wasMyCarKerb) {
+            triggerTactileFeedback('kerb', { now });
+          }
+          wasMyCarKerb = isMyCarOnKerb;
+
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating);
+          const zoom = computeCameraZoom(cw, ch, viewSpan);
+          const portraitBiasPx = (!isSpectating && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
+          const anchorY = ch / 2 - portraitBiasPx;
+
+          if (isOverviewSpectator) {
+            let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, actFound = false;
+            for (const cc of renderCars.values()) {
+              if (cc.exploded || cc.eliminated || cc.finished) continue;
+              actFound = true;
+              if (cc.x < minX) minX = cc.x; if (cc.x > maxX) maxX = cc.x;
+              if (cc.y < minY) minY = cc.y; if (cc.y > maxY) maxY = cc.y;
+            }
+            if (actFound) {
+              spectateZoom = Math.min(cw / (maxX - minX + 400), ch / (maxY - minY + 400), zoom);
+              spectateX = (minX + maxX) / 2;
+              spectateY = (minY + maxY) / 2;
+              hasSpectate = true;
+            }
+            spectatorState.camX = null;
+            spectatorState.camY = null;
+          }
+
+          let camCenterX = 0, camCenterY = 0;
+          if (focusCar) {
+            clampCameraCenter(focusCar.x, focusCar.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);
+            camCenterX = camCenterOut.x;
+            camCenterY = camCenterOut.y;
+          }
+
+          if (prefersReducedMotion) {
+            camTrauma = 0;
+          } else if (camTrauma > 0) {
+            camTrauma = Math.max(0, camTrauma - CAM_TRAUMA_DECAY * dt);
+            camShakePhase += dt;
+          }
+          computeCameraShake(camTrauma, camShakePhase, prefersReducedMotion, camShakeOut);
+
+          ctx.save();
+          if (camShakeOut.x !== 0 || camShakeOut.y !== 0) ctx.translate(camShakeOut.x, camShakeOut.y);
+          if (hasSpectate) { ctx.translate(cw / 2, ch / 2); ctx.scale(spectateZoom, spectateZoom); ctx.translate(-spectateX, -spectateY); }
+          else if (focusCar) { ctx.translate(cw / 2, anchorY); ctx.scale(zoom, zoom); ctx.translate(-camCenterX, -camCenterY); }
+          else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
+
+          if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          const hasCam = hasSpectate || Boolean(focusCar);
+          const camZ = hasSpectate ? spectateZoom : zoom;
+          const cullX = hasSpectate ? spectateX : camCenterX;
+          const cullY = hasSpectate ? spectateY : (camCenterY + (camZ > 0 ? portraitBiasPx / camZ : 0));
+          const camC = hasCam ? { x: cullX, y: cullY } : null;
+          const shakePadX = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.x)) ? Math.abs(camShakeOut.x) / camZ : 0;
+          const shakePadY = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.y)) ? Math.abs(camShakeOut.y) / camZ : 0;
+          const hw = hasCam ? cw / 2 / camZ + shakePadX + 60 : 1e9, hh = hasCam ? ch / 2 / camZ + shakePadY + 60 : 1e9;
+          if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
+            for (const car of renderCars.values()) paintSkidMark(car);
+          }
+          if (bakedWorldCanvas) {
+            if (camC) {
+              const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
+              if (blitRect.sw > 0 && blitRect.sh > 0) {
+                ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+              }
+            } else {
+              ctx.drawImage(bakedWorldCanvas, 0, 0);
+            }
+          }
+          renderSkidMarks(ctx, camC, hw, hh);
+          ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+          updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
+          const fogHalfSq = (viewSpan / 2) ** 2;
+          let ownCarToDraw = null;
+          for (const car of renderCars.values()) {
+            if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
+            if (activeWeather === 'foggy' && !isSpectating && focusCar && car.id !== focusCar.id) {
+              if ((car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq) continue;
+            }
+            if (car.id === myId) {
+              ownCarToDraw = car;
+              continue;
+            }
+            drawRealistic3DFormula1Car(ctx, car, activeWeather, false);
+          }
+          if (ownCarToDraw) {
+            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);
+          }
+          ctx.restore();
+
+          renderWeatherOverlay(ctx, cw, ch, dt, activeWeather);
+
+          const isMyCarOffActive = Boolean(!isSpectating && myFocusCar && myFocusCar.off && !myFocusCar.finished && !myFocusCar.exploded && !myFocusCar.eliminated && serverState && serverState.phase === 'race');
+          if (isMyCarOffActive) {
+            offTrackVignetteAlpha = prefersReducedMotion ? 0.85 : Math.min(1, offTrackVignetteAlpha + dt * 5.5);
+          } else if (isSpectating || !myFocusCar || myFocusCar.finished || myFocusCar.exploded || myFocusCar.eliminated || !serverState || serverState.phase !== 'race') {
+            offTrackVignetteAlpha = 0;
+          } else {
+            offTrackVignetteAlpha = Math.max(0, offTrackVignetteAlpha - dt * 8.5);
+          }
+          if (offTrackVignetteAlpha > 0.005 && cw > 0 && ch > 0) {
+            const vigPulse = prefersReducedMotion ? 1 : (0.82 + 0.18 * Math.sin(now * 0.008));
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, offTrackVignetteAlpha * vigPulse);
+            ctx.drawImage(getOffTrackVignetteCanvas(cw, ch), 0, 0);
+            ctx.restore();
+          }
+
+          renderTactileRimOverlay(ctx, cw, ch, now);
+
+          if (!isSpectating && offTrackNearest && offTrackNearest.dist > 80 && focusCar) {
+            const ang = Math.atan2(offTrackNearest.y - focusCar.y, offTrackNearest.x - focusCar.x);
+            const distTxt = `Trať ${Math.round(offTrackNearest.dist)} m`;
+            ctx.save(); ctx.font = 'bold 16px sans-serif';
+            const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, ang, ctx.measureText(distTxt).width, arrowPosOut);
+            ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(ang);
+            ctx.fillStyle = '#f5c518'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
+            poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
+            ctx.textAlign = 'center'; ctx.lineWidth = 4;
+            ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
+            ctx.strokeText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
+          } else if (!isSpectating && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
+            const fwdAng = computeTrackForwardAngle(trackData.center, focusCar.x, focusCar.y);
+            if (fwdAng !== null) {
+              const turnTxt = 'OTOČ SE';
+              ctx.save(); ctx.font = 'bold 16px sans-serif';
+              const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, fwdAng, ctx.measureText(turnTxt).width, arrowPosOut);
+              ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(fwdAng);
+              ctx.fillStyle = '#ff4d5a'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
+              poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
+              ctx.textAlign = 'center'; ctx.lineWidth = 4;
+              ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
+              ctx.strokeText(turnTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(turnTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
+            }
+          }
+
+          renderMinimapThrottled(now);
+          updateHUD();
+          if (now - debugLastUpdate > 500) {
+            statesPerSecond = Math.round(stateMsgCount * 1000 / Math.max(1, now - stateMsgWindowStart));
+            stateMsgCount = 0; stateMsgWindowStart = now; debugLastUpdate = now;
+            if (showFpsDebug) $('hudDebug').textContent = `${Math.round(lastFrameFps)} FPS · ${statesPerSecond} stavů/s`;
+          }
+        }
+        if (screens.race.classList.contains('active') && !document.hidden) {
+          renderRafId = requestAnimationFrame(renderLoop);
+        }
+      }
+
+      function renderResultsList(results, isQual) {
+        resultsList.replaceChildren();
+        for (const r of results) {
+          const isRetired = !isQual && (r.status === 'exploded' || r.status === 'eliminated' || r.status === 'unfinished');
+          const podiumCls = (!isRetired && r.position >= 1 && r.position <= 3) ? ` podium-${r.position}` : '';
+          const row = mkEl('li', `result-row${podiumCls}`);
+          const main = mkEl('div', 'result-main');
+          const identity = mkEl('div', 'result-identity');
+          const rankSpan = mkEl('span', 'result-rank', `${r.position}.`);
+          const dot = mkColorDot('color-dot', r.color);
+          const mName = (CAR_MODEL_BY_ID[r.carModel] || CAR_MODELS[0]).name;
+          const driverBox = mkEl('div', 'result-driver');
+          driverBox.append(
+            mkEl('div', 'result-driver-name', r.name || 'Jezdec'),
+            mkEl('div', 'result-driver-model', mName)
+          );
+          identity.append(rankSpan, dot, driverBox);
+
+          const statusSpan = mkEl('span', 'result-status');
+          if (isQual) {
+            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : 'nedojel';
+            if (!r.totalTime) statusSpan.classList.add('is-unfinished');
+          } else if (r.status === 'exploded') {
+            statusSpan.textContent = 'vybouchl';
+            statusSpan.classList.add('is-exploded');
+          } else if (r.status === 'eliminated') {
+            statusSpan.textContent = 'vyřazen';
+            statusSpan.classList.add('is-eliminated');
+          } else if (r.status === 'unfinished') {
+            statusSpan.textContent = 'nedojel';
+            statusSpan.classList.add('is-unfinished');
+          } else {
+            statusSpan.textContent = r.totalTime ? formatRaceTime(r.totalTime) : '—';
+          }
+          main.append(identity, statusSpan);
+          row.appendChild(main);
+
+          if (!isQual) {
+            const metricsGrid = mkEl('div', 'result-metrics');
+            const gapTxt = (r.gapToWinner === null || r.gapToWinner === undefined || !Number.isFinite(r.gapToWinner))
+              ? '—'
+              : ('+' + formatRaceTime(r.gapToWinner));
+            const maxSpeedTxt = `${Number.isFinite(r.maxSpeedKmh) ? Math.round(r.maxSpeedKmh) : (r.maxSpeedKmh || 0)} km/h`;
+            const offTrackTxt = `${r.offSecondsTotal || 0} s`;
+            const bestLapTxt = r.bestLap ? formatRaceTime(r.bestLap) : '—';
+            const metricItems = [
+              ['Nejlepší kolo', bestLapTxt],
+              ['Max rychlost', maxSpeedTxt],
+              ['Mimo trať', offTrackTxt],
+              ['Mezera', gapTxt]
+            ];
+            for (const [label, value] of metricItems) {
+              const cell = mkEl('div', 'result-metric');
+              cell.append(
+                mkEl('div', 'result-metric-label', label),
+                mkEl('div', 'result-metric-value', value)
+              );
+              metricsGrid.appendChild(cell);
+            }
+            row.appendChild(metricsGrid);
+
+            if (Array.isArray(r.lapTimes) && r.lapTimes.length > 0) {
+              const lapsWrap = mkEl('div', 'result-laps');
+              for (let i = 0; i < r.lapTimes.length; i++) {
+                const t = r.lapTimes[i];
+                const isBest = Boolean(r.bestLap) && t === r.bestLap;
+                lapsWrap.appendChild(
+                  mkEl('span', isBest ? 'result-lap-chip is-best' : 'result-lap-chip', `K${i + 1} ${formatRaceTime(t)}`)
+                );
+              }
+              row.appendChild(lapsWrap);
+            }
+          }
+          resultsList.appendChild(row);
+        }
+      }
+
+      const initPrefs = boot.getInitialPrefs ? boot.getInitialPrefs() : null;
+      if (initPrefs) {
+        if (initPrefs.myCarModel && CAR_MODEL_BY_ID[initPrefs.myCarModel]) myCarModel = initPrefs.myCarModel;
+        if (initPrefs.soundPreset && SOUND_PRESETS[initPrefs.soundPreset]) soundPreset = initPrefs.soundPreset;
+        if (typeof initPrefs.soundOn === "boolean") soundOn = initPrefs.soundOn;
+      }
+      applySoundPref(false);
+      applySoundPreset();
       syncClientLoops();
-      if (!document.hidden) recoverConnectionIfNeeded();
-    }
-  };
+      return {
+        joinFromBootstrap() {
+          ensureAudio();
+          connectAndJoin();
+        },
+        autoReconnect() {
+          if (sessionToken) openSocket(true);
+        },
+        onLogout() {
+          trackPointsCache.clear();
+          cloudMyTracks = [];
+          cloudPublicTracks = [];
+          cloudTracksLoadedAt = 0;
+          cloudTracksLoadedAuthKey = null;
+        },
+        activateLobbyTab,
+        onDrawBannerToggled() {
+          if (screens.draw && screens.draw.classList.contains("active")) {
+            if (typeof resizeDrawCanvas === "function") resizeDrawCanvas();
+            if (typeof renderDrawCanvas === "function") renderDrawCanvas();
+          }
+        },
+        getPrefs() {
+          return { myCarModel, soundPreset, soundOn };
+        },
+        syncPrefsFromBootstrap(p) {
+          if (!p) return;
+          if (p.myCarModel && CAR_MODEL_BY_ID[p.myCarModel]) myCarModel = p.myCarModel;
+          if (p.soundPreset && SOUND_PRESETS[p.soundPreset]) soundPreset = p.soundPreset;
+          if (typeof p.soundOn === "boolean") soundOn = p.soundOn;
+          applySoundPref(false);
+          applySoundPreset();
+        }
+      };
 }

@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#0b0f19">
-  <meta name="f1-assets" content="__F1_ASSETS_JSON__">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <title>F1 Driving</title>
+  <meta name="f1-assets" content="__F1_ASSETS_JSON__">
   <style>__CRITICAL_CSS__</style>
   <link rel="stylesheet" href="__JOIN_CSS__">
 </head>
@@ -23,7 +23,7 @@
       <div class="lobby-status-wrap">
         <div id="lobbyStatusPill" class="lobby-status-pill" hidden></div>
       </div>
-      <img class="hero-img" src="/hero.webp" alt="F1 Driving" fetchpriority="high">
+      <img class="hero-img" src="/hero.webp" fetchpriority="high" alt="F1 Driving">
       <div id="joinError" class="error-banner"></div>
       <div id="authStatusRow" class="auth-row" style="display:none;">
         <span id="authStatusText">Přihlášen</span>
@@ -41,8 +41,10 @@
   <section id="lobbyScreen" class="screen">
     <div class="card">
       <h1 id="lobbyTitle" tabindex="-1">F1 Driving</h1>
+      <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
+      <div id="lobbyScrollBody" class="lobby-scroll-body">
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
@@ -74,13 +76,17 @@
             <summary class="settings-details-summary">
               <span class="settings-details-heading">
                 <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
+                <span id="guestPersonalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
               </span>
               <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
               </svg>
             </summary>
             <div class="settings-details-body">
+              <label class="checkbox-row">
+                <input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>
+                <span>Zvuk závodu (motor a efekty)</span>
+              </label>
               <div>
                 <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
                 <div class="segmented-group" role="group" aria-labelledby="guestSoundPresetTitle">
@@ -96,15 +102,16 @@
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                   <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
                 </div>
-                <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+                <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
               </div>
               <div id="hapticsToggleGuest">
-                <h2 class="section-title" id="guestHapticsTitle">Vibrace (jen pro tebe)</h2>
-                <div class="segmented-group" role="group" aria-labelledby="guestHapticsTitle">
+                <h2 class="section-title" id="guestHapticsModeTitle">Vibrace a odezva (jen pro tebe)</h2>
+                <div class="segmented-group" role="group" aria-labelledby="guestHapticsModeTitle">
                   <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
                   <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
                   <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
                 </div>
+                <p class="control-mode-hint">Na iOS bez vibrací řídí intenzitu vizuálních pulzů a kliknutí.</p>
               </div>
               <div>
                 <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
@@ -117,7 +124,7 @@
           </details>
         </div>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
-        <div id="guestLobbyNotice" style="text-align:center; font-size:12.5px; color:#94a3b8; display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
+        <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       </div>
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
@@ -208,13 +215,17 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk motoru: F1 · Volant vlevo · Vibrace: Plné · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
             </svg>
           </summary>
           <div class="settings-details-body">
+            <label class="checkbox-row">
+              <input type="checkbox" id="soundToggleHost" class="sound-toggle-input" checked>
+              <span>Zvuk závodu (motor a efekty)</span>
+            </label>
             <div>
               <h2 class="section-title" id="hostSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostSoundPresetTitle">
@@ -230,15 +241,16 @@
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
               </div>
-              <p class="control-mode-hint">Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: držení volantu přidává plyn, puštění = volnoběh.</p>
+              <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
             </div>
             <div id="hapticsToggleHost">
-              <h2 class="section-title" id="hostHapticsTitle">Vibrace (jen pro tebe)</h2>
-              <div class="segmented-group" role="group" aria-labelledby="hostHapticsTitle">
+              <h2 class="section-title" id="hostHapticsModeTitle">Vibrace a odezva (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostHapticsModeTitle">
                 <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="true" data-haptics-mode="full">Plné</button>
                 <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="light">Jemné</button>
                 <button type="button" class="seg-btn haptics-mode-btn" aria-pressed="false" data-haptics-mode="off">Vypnuto</button>
               </div>
+              <p class="control-mode-hint">Na iOS bez vibrací řídí intenzitu vizuálních pulzů a kliknutí.</p>
             </div>
             <div>
               <h2 class="section-title" id="hostHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
@@ -253,18 +265,8 @@
 
       <!-- TAB 3: TRATĚ (host-only) -->
       <div id="tabTracks" class="tab-pane host-only" role="tabpanel" aria-labelledby="tabBtnTracks" hidden>
-        <section id="lobbyPresetsSection" class="settings-panel" aria-labelledby="lobbyPresetsTitle">
-          <h2 class="settings-panel-title" id="lobbyPresetsTitle">Vestavěné okruhy F1</h2>
-          <p class="track-row-sub">Načti hotový okruh jedním klepnutím — hned se zobrazí v záložce Závod.</p>
-          <div class="preset-row" role="group" aria-labelledby="lobbyPresetsTitle">
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monza" style="width:100%;">Monza</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="monaco" style="width:100%;">Monako</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="silverstone" style="width:100%;">Silverstone</button>
-            <button type="button" class="btn btn-secondary btn-sm lobby-preset-btn" data-preset="redbull" style="width:100%;">Red Bull Ring</button>
-          </div>
-        </section>
         <div id="cloudTracksOfflineNote" class="offline-note" role="note" hidden style="display:none;">
-          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 výše nebo si nakreslit vlastní trať.
+          Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
           <div>
@@ -286,6 +288,7 @@
             <ul id="publicTracksList" class="track-list" role="list" aria-labelledby="publicTracksTitle"></ul>
           </div>
         </div>
+      </div>
       </div>
 
       <div class="lobby-bottom-dock">
@@ -329,6 +332,10 @@
                 <span class="status-dot" aria-hidden="true"></span>
                 <span id="drawStatusText">Nakresli smyčku nebo vyber okruh</span>
               </div>
+              <button id="drawZoomResetChip" type="button" class="draw-zoom-reset-chip" aria-label="1,0× — obnovit přiblížení na 1×" hidden>
+                <span id="drawZoomResetLabel">1,0×</span>
+                <span class="draw-zoom-reset-icon" aria-hidden="true">↺</span>
+              </button>
             </div>
             <div id="drawPanPad" class="draw-pan-pad" role="group" aria-label="Posun plochy" hidden>
               <button id="panUpBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu nahoru" disabled>↑</button>
@@ -352,10 +359,10 @@
           </div>
           <div class="draw-bottom-toolbar">
             <div class="preset-row">
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false" style="width:100%;">Monza</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false" style="width:100%;">Monako</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false" style="width:100%;">Silverstone</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false" style="width:100%;">Red Bull Ring</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false">Monza</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false">Monako</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false">Silverstone</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false">Red Bull Ring</button>
             </div>
           </div>
           <div class="draw-controls">
@@ -372,6 +379,7 @@
   <section id="raceScreen" class="screen" tabindex="-1">
     <h1 class="sr-only">F1 Driving - Závod</h1>
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
+    <div id="steeringZone" aria-hidden="true"></div>
     <div class="race-hud-grid">
       <div class="hud-top">
         <div class="hud-bar">
@@ -403,7 +411,6 @@
         <div id="startLights"><div class="start-lights-row" aria-hidden="true"><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div><div class="light"></div></div><span id="startLightsLabel"></span></div>
         <div id="countdownBanner"></div>
       </div>
-      <div id="steeringZone" aria-hidden="true"></div>
     </div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
@@ -424,6 +431,7 @@
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
+      <circle id="wheelCoastRing" cx="80" cy="80" r="44" fill="rgba(255,185,95,0.08)" stroke="#ffb95f" stroke-width="2.5" stroke-dasharray="6 4" opacity="0"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
       <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
       <circle cx="80" cy="80" r="6" fill="#334155"/>
@@ -436,16 +444,33 @@
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
     </svg>
-    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · DRŽ = PLYN</div>
+    <div id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">VOLNOBĚH · TÁHNI VEN = PLYN</div>
+    <div id="wheelCompassCue" class="wheel-compass-cue" aria-hidden="true">
+      <svg class="wheel-compass-arrow arrow-n" viewBox="0 0 16 16" fill="none"><path d="M3.5 10.5L8 6l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-e" viewBox="0 0 16 16" fill="none"><path d="M5.5 3.5L10 8l-4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-s" viewBox="0 0 16 16" fill="none"><path d="M3.5 5.5L8 10l4.5-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <svg class="wheel-compass-arrow arrow-w" viewBox="0 0 16 16" fill="none"><path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="wheel-compass-hint">Táhni ve směru jízdy</span>
+    </div>
+    <div id="spectatorPill" class="spectator-pill" role="region" aria-label="Přepínání sledovaného jezdce" hidden>
+      <button id="spectatorPrevBtn" type="button" class="spectator-nav-btn" aria-label="Předchozí jezdec">‹</button>
+      <div class="spectator-target">
+        <span id="spectatorDot" class="spectator-dot" aria-hidden="true"></span>
+        <span id="spectatorLabel" class="spectator-label">Sleduješ: —</span>
+      </div>
+      <button id="spectatorNextBtn" type="button" class="spectator-nav-btn" aria-label="Další jezdec">›</button>
+      <span class="spectator-sep" aria-hidden="true"></span>
+      <button id="spectatorOverviewBtn" type="button" class="spectator-overview-btn" aria-pressed="false">Celá trať</button>
+    </div>
     <div id="raceQuickMenu" class="race-quick-menu">
+      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
         <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" aria-pressed="false" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
-        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" aria-label="Vibrace: Plné — přepnout intenzitu" data-haptics-mode="full" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" aria-pressed="false" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
+        <button id="autoGasBtn" type="button" class="hud-sound-btn" data-state="manual" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
+        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" data-state="full" data-haptics-mode="full" aria-label="Vibrace: Plné — přepnout intenzitu" style="pointer-events:auto;">Vibrace: Plné</button>
+        <button id="handLayoutBtn" type="button" class="hud-sound-btn" data-state="left" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
         <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
       </div>
-      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover" aria-haspopup="true">Ovládání</button>
     </div>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
   </section>

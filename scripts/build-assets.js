@@ -310,10 +310,7 @@ function buildAssets() {
   const jsEntries = [
     { key: 'bootstrap', name: 'bootstrap', src: path.join(CLIENT_DIR, 'js', 'bootstrap.js') },
     { key: 'session', name: 'session', src: path.join(CLIENT_DIR, 'js', 'session.js') },
-    { key: 'qr', name: 'qr', src: path.join(CLIENT_DIR, 'js', 'qr.js') },
-    { key: 'drawEditor', name: 'draw-editor', src: path.join(CLIENT_DIR, 'js', 'draw-editor.js') },
-    { key: 'trackBaker', name: 'track-baker', src: path.join(CLIENT_DIR, 'js', 'track-baker.js') },
-    { key: 'raceRenderer', name: 'race-renderer', src: path.join(CLIENT_DIR, 'js', 'race-renderer.js') }
+    { key: 'qr', name: 'qr', src: path.join(CLIENT_DIR, 'js', 'qr.js') }
   ];
 
   const writtenFiles = new Set();
@@ -353,10 +350,7 @@ function buildAssets() {
   const runtimeAssetMap = {
     appCss: assetUrls.appCss,
     session: assetUrls.session,
-    qr: assetUrls.qr,
-    drawEditor: assetUrls.drawEditor,
-    trackBaker: assetUrls.trackBaker,
-    raceRenderer: assetUrls.raceRenderer
+    qr: assetUrls.qr
   };
   const escapedMetaJson = JSON.stringify(runtimeAssetMap).replace(/"/g, '&quot;');
 

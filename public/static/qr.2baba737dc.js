@@ -103,16 +103,3 @@ pathEl.setAttribute('d', d); pathEl.setAttribute('fill', '#090d16');
 svg.appendChild(pathEl);
 return svg;
 }
-export function openQrModal(ctx) {
-const qrModal = document.getElementById('qrModal');
-const closeQrBtn = document.getElementById('closeQrBtn');
-const url = window.location.origin + '/';
-document.getElementById('qrContainer').replaceChildren(buildQrSvg(url));
-document.getElementById('qrUrlLabel').textContent = url;
-if (ctx && typeof ctx.setRestoreQrFocus === 'function') ctx.setRestoreQrFocus(true);
-qrModal.classList.add('open');
-if (typeof qrModal.showModal === 'function' && !qrModal.open) {
-qrModal.showModal();
-}
-closeQrBtn.focus();
-}
