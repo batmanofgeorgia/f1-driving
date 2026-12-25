@@ -551,7 +551,8 @@ function createGameEngine(options) {
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
   let players = [], openWsList = [];
   let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
-  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null;
+  const QUAL_PAUSE_MS = 6000;
+  let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null, qualPauseEndAt = 0;
   let gamePhase = 'lobby', trackData = null, activeTrackSource = { type: 'preset', key: DEFAULT_PRESET_KEY }, countdownT = 0, raceTime = 0;
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
@@ -591,6 +592,7 @@ function createGameEngine(options) {
 
   function clearQualTimer() {
     if (qualTimer) { clearTimeout(qualTimer); qualTimer = null; }
+    qualPauseEndAt = 0;
   }
 
   function clearAllReconnectTimers() {
@@ -951,21 +953,24 @@ function createGameEngine(options) {
       lapTimes: c.lapTimes.map(t => Math.round(t * 100) / 100)
     }));
     setGamePhase('qualPause');
+    clearQualTimer();
+    qualPauseEndAt = Date.now() + QUAL_PAUSE_MS;
     broadcast({
       type: 'qualFinish',
-      results: lastQualResults
+      results: lastQualResults,
+      pauseMs: QUAL_PAUSE_MS
     });
     broadcastLobby();
-    clearQualTimer();
     qualTimer = setTimeout(() => {
       qualTimer = null;
+      qualPauseEndAt = 0;
       if (gamePhase !== 'qualPause') return;
       if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
       broadcastLobby(); broadcast(buildRaceMetaPayload()); broadcastState();
-    }, 6000);
+    }, QUAL_PAUSE_MS);
   }
 
   function checkRaceEndConditions() {
@@ -1511,7 +1516,8 @@ function createGameEngine(options) {
         if (gamePhase === 'finish') {
           sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, reconnected: true });
         } else if (gamePhase === 'qualPause') {
-          sendTo(ws, { type: 'qualFinish', results: lastQualResults, reconnected: true });
+          const remainingMs = qualPauseEndAt > 0 ? Math.max(0, qualPauseEndAt - Date.now()) : QUAL_PAUSE_MS;
+          sendTo(ws, { type: 'qualFinish', results: lastQualResults, pauseMs: remainingMs, reconnected: true });
         }
         return;
       }

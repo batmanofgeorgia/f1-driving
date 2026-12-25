@@ -1357,6 +1357,10 @@
       let lapToastTimer = null;
       const arrowPosOut = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
       let wasMyCarOff = false, wasMyCarSlip = false, wasMyCarKerb = false;
+      const WRONG_WAY_CUE_INTERVAL_MS = 1500;
+      let wasMyCarWrongWay = false, lastWrongWayCueAt = 0;
+      const DEFAULT_QUAL_PAUSE_MS = 6000;
+      let qualCountdownInterval = null, qualCountdownEndAt = 0;
 
       // Zero-GC snapshot ring buffer (SNAP_BUFFER_MAX = 10)
       const snapRing = Array.from({ length: SNAP_BUFFER_MAX }, () => ({ t: 0, cars: new Map() }));
@@ -1837,6 +1841,7 @@
           lap:        { priority: 60,  cooldownMs: 500,  pattern: [30],               rimKey: 'lap',        rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 440, wheelClass: 'tactile-lap' },
           startLight: { priority: 50,  cooldownMs: 150,  pattern: [18],               rimKey: 'startLight', rimRgb: '255,77,90',  borderHex: '#ff4d5a', peakAlpha: 0.65, durationMs: 280 },
           slipstream: { priority: 40,  cooldownMs: 400,  pattern: [18, 24, 18],       rimKey: 'slipstream', rimRgb: '56,189,248', borderHex: '#38bdf8', peakAlpha: 0.68, durationMs: 420, wheelClass: 'tactile-slipstream' },
+          wrongWay:   { priority: 35,  cooldownMs: 1400, pattern: [35, 30, 35],       rimKey: 'wrongWay',   rimRgb: '255,77,90',  borderHex: '#ff4d5a', peakAlpha: 0.78, durationMs: 420 },
           offTrack:   { priority: 30,  cooldownMs: 700,  pattern: [22, 20, 14],       rimKey: 'offTrack',   rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.72, durationMs: 380 },
           kerb:       { priority: 20,  cooldownMs: 250,  pattern: [12, 16, 12],       rimKey: 'kerb',       rimRgb: '245,158,11', borderHex: '#f59e0b', peakAlpha: 0.62, durationMs: 240, wheelClass: 'tactile-kerb' }
         };
@@ -2082,6 +2087,8 @@
         wasMyCarOff = false;
         wasMyCarSlip = false;
         wasMyCarKerb = false;
+        wasMyCarWrongWay = false;
+        lastWrongWayCueAt = 0;
         if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.reset === 'function') {
           Haptics.reset();
         } else {
@@ -3139,7 +3146,37 @@
           hudLapToast.textContent = '';
         }, LAP_TOAST_DURATION_MS);
       }
+      function formatQualNoteText(remainingMs) {
+        const ms = (typeof remainingMs === 'number' && Number.isFinite(remainingMs)) ? remainingMs : DEFAULT_QUAL_PAUSE_MS;
+        const secs = Math.max(0, Math.ceil(ms / 1000));
+        return `Hlavní závod startuje za ${secs} s se startovním roštem podle kvalifikace…`;
+      }
+      function clearQualCountdown() {
+        if (qualCountdownInterval !== null) {
+          clearInterval(qualCountdownInterval);
+          qualCountdownInterval = null;
+        }
+        qualCountdownEndAt = 0;
+      }
+      function startQualCountdown(pauseMs) {
+        clearQualCountdown();
+        const durationMs = (typeof pauseMs === 'number' && Number.isFinite(pauseMs) && pauseMs >= 0) ? pauseMs : DEFAULT_QUAL_PAUSE_MS;
+        qualCountdownEndAt = Date.now() + durationMs;
+        const qualNoteEl = $('qualNote');
+        const updateText = () => {
+          const remaining = Math.max(0, qualCountdownEndAt - Date.now());
+          if (qualNoteEl) qualNoteEl.textContent = formatQualNoteText(remaining);
+          if (remaining <= 0) clearQualCountdown();
+        };
+        updateText();
+        if (durationMs > 0) {
+          qualCountdownInterval = setInterval(updateText, 200);
+        }
+      }
       function resetRaceFeelState() {
+        clearQualCountdown();
+        wasMyCarWrongWay = false;
+        lastWrongWayCueAt = 0;
         lapTrackState.carId = null;
         lapTrackState.lap = null;
         lapTrackState.bestLap = null;
@@ -3427,6 +3464,7 @@
         }
       }
       function resetSessionToJoin(errorMsg) {
+        clearQualCountdown();
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
@@ -3472,6 +3510,7 @@
         });
         sock.addEventListener('close', () => {
           if (ws !== sock || intentionalLeave) return;
+          clearQualCountdown();
           syncClientLoops();
           const canReconnect = isInSessionScreen() && Boolean(sessionToken);
           if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
@@ -3703,6 +3742,7 @@
           }
           updateLobbyUI();
           if (msg.phase === 'lobby') {
+            if (typeof clearQualCountdown === 'function') clearQualCountdown();
             serverState = null;
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
             if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
@@ -3793,7 +3833,8 @@
             clearDrivingInputs();
           }
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
-            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; showScreen('race');
+            if (typeof clearQualCountdown === 'function') clearQualCountdown();
+            renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; wasMyCarWrongWay = false; lastWrongWayCueAt = 0; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
               const pPrev = trackData.center[trackData.center.length - 1], pNext = trackData.center[1];
               steeringHeading = Math.atan2(pNext.y - pPrev.y, pNext.x - pPrev.x);
@@ -3848,14 +3889,20 @@
         } else if (msg.type === 'qualFinish') {
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
-          $('qualNote').style.display = 'block';
+          const qualNoteEl = $('qualNote');
+          if (qualNoteEl) {
+            qualNoteEl.style.display = 'block';
+            if (typeof formatQualNoteText === 'function') qualNoteEl.textContent = formatQualNoteText(msg.pauseMs);
+          }
           updateLobbyUI();
           renderResultsList(msg.results || [], true);
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
         } else if (msg.type === 'finish') {
+          if (typeof clearQualCountdown === 'function') clearQualCountdown();
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
@@ -6092,6 +6139,17 @@
         const lapsTarget = raceMeta.lapsTarget || 3;
         hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
         const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        if (showWrongWay) {
+          if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
+            lastWrongWayCueAt = hudNow;
+            playTone(320, 0.12, 'sawtooth', 0.14, 0);
+            playTone(240, 0.16, 'sawtooth', 0.14, 0.12);
+            triggerTactileFeedback('wrongWay', { now: hudNow });
+          }
+        } else {
+          lastWrongWayCueAt = 0;
+        }
+        wasMyCarWrongWay = showWrongWay;
         hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
         announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
         const hudQualEl = $('hudQual');
@@ -6864,8 +6922,12 @@
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
         const isPortrait = ch > cw;
         const isNarrowPortrait = isPortrait && cw < 500;
+        const isShortLandscape = !isPortrait && ch < 500;
         const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) return baseSpan * (isNarrowPortrait ? 0.65 : 0.5);
+        if (activeWeather === 'foggy' && !isDeadSpectator) {
+          const fogMult = isNarrowPortrait ? 0.65 : (isShortLandscape ? 0.85 : 0.5);
+          return baseSpan * fogMult;
+        }
         return baseSpan / 1.15;
       }
 
@@ -6901,6 +6963,27 @@
           res.y = Math.max(topSpan, Math.min(worldH - bottomSpan, camY));
         }
         return res;
+      }
+
+      function computeTrackForwardAngle(centerPts, x, y) {
+        if (!Array.isArray(centerPts) || centerPts.length < 2) return null;
+        let bestDSq = Infinity, bestIdx = -1;
+        for (let i = 0; i < centerPts.length; i++) {
+          const dx = centerPts[i].x - x, dy = centerPts[i].y - y;
+          const dSq = dx * dx + dy * dy;
+          if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+        }
+        if (bestIdx < 0) return null;
+        const n = centerPts.length;
+        const prev = centerPts[(bestIdx - 1 + n) % n];
+        const next = centerPts[(bestIdx + 1) % n];
+        let tx = next.x - prev.x, ty = next.y - prev.y;
+        if (tx === 0 && ty === 0) {
+          tx = next.x - centerPts[bestIdx].x;
+          ty = next.y - centerPts[bestIdx].y;
+        }
+        if (tx === 0 && ty === 0) return null;
+        return Math.atan2(ty, tx);
       }
 
       function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
@@ -7127,6 +7210,19 @@
             ctx.textAlign = 'center'; ctx.lineWidth = 4;
             ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
             ctx.strokeText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
+          } else if (!isDeadSpectator && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
+            const fwdAng = computeTrackForwardAngle(trackData.center, focusCar.x, focusCar.y);
+            if (fwdAng !== null) {
+              const turnTxt = 'OTOČ SE';
+              ctx.save(); ctx.font = 'bold 16px sans-serif';
+              const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, fwdAng, ctx.measureText(turnTxt).width, arrowPosOut);
+              ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(fwdAng);
+              ctx.fillStyle = '#ff4d5a'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
+              poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
+              ctx.textAlign = 'center'; ctx.lineWidth = 4;
+              ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
+              ctx.strokeText(turnTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(turnTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
+            }
           }
 
           renderMinimap();
