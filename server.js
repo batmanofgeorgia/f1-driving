@@ -32,6 +32,8 @@ const TOTAL_LAPS = 3;
 const TICK_HZ = 60;
 const BROADCAST_HZ = 30;
 const DT = 1 / TICK_HZ;
+const TICK_MS = 1000 / TICK_HZ;
+const TICKS_PER_BROADCAST = Math.max(1, Math.round(TICK_HZ / BROADCAST_HZ));
 const MAX_SPEED = 376;
 const OFF_SPEED = 260;
 const ACCEL = 380;
@@ -2474,28 +2476,55 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS);
   const connectionsByIp = new Map();
   let closed = false;
-  let physTimer = null;
-  let bcastTimer = null;
+  let gameTimer = null;
+  let gameLoopActive = false;
+  let nextTickAt = 0;
+  let ticksSinceBroadcast = 0;
   let pingTimer = null;
+  const MAX_CATCHUP_TICKS = 4;
 
-  function startGameTimers() {
-    if (closed) return;
-    if (!physTimer) {
-      physTimer = setInterval(() => engine.stepPhysics(), 1000 / TICK_HZ);
-      physTimer.unref();
-    }
-    if (!bcastTimer) {
-      bcastTimer = setInterval(() => {
+  function scheduleNextGameTick() {
+    if (closed || !gameLoopActive) return;
+    const delay = Math.max(1, Math.ceil(nextTickAt - performance.now()));
+    gameTimer = setTimeout(runGameTick, delay);
+    gameTimer.unref();
+  }
+
+  function runGameTick() {
+    gameTimer = null;
+    if (closed || !gameLoopActive) return;
+    let steps = 0;
+    while (performance.now() >= nextTickAt && steps < MAX_CATCHUP_TICKS) {
+      engine.stepPhysics();
+      if (closed || !gameLoopActive) return;
+      ticksSinceBroadcast++;
+      nextTickAt += TICK_MS;
+      steps++;
+      if (ticksSinceBroadcast >= TICKS_PER_BROADCAST) {
+        ticksSinceBroadcast = 0;
         const ph = engine.getPhase();
         if (ph === 'countdown' || ph === 'race') engine.broadcastState();
-      }, 1000 / BROADCAST_HZ);
-      bcastTimer.unref();
+      }
     }
+    if (steps === MAX_CATCHUP_TICKS && performance.now() >= nextTickAt) {
+      nextTickAt = performance.now() + TICK_MS;
+    }
+    scheduleNextGameTick();
+  }
+
+  function startGameTimers() {
+    if (closed || gameLoopActive) return;
+    gameLoopActive = true;
+    ticksSinceBroadcast = 0;
+    nextTickAt = performance.now() + TICK_MS;
+    scheduleNextGameTick();
   }
 
   function stopGameTimers() {
-    if (physTimer) { clearInterval(physTimer); physTimer = null; }
-    if (bcastTimer) { clearInterval(bcastTimer); bcastTimer = null; }
+    gameLoopActive = false;
+    ticksSinceBroadcast = 0;
+    nextTickAt = 0;
+    if (gameTimer) { clearTimeout(gameTimer); gameTimer = null; }
   }
 
   function syncGameTimers(phase) {
@@ -2855,7 +2884,7 @@ if (require.main === module) {
 
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
-  TICK_HZ, BROADCAST_HZ, DT, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
+  TICK_HZ, BROADCAST_HZ, DT, TICK_MS, TICKS_PER_BROADCAST, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
   RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,

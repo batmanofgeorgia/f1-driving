@@ -806,14 +806,18 @@ test('PROP-20 [v11 E2E]: Cached static assets, /api/config, carModel/biome sync 
 });
 
 // PROP-20b [perf]: Server timers run only during active race phases and active WS connections
-test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases and pingTimer on WS connections', async () => {
+test('PROP-20b [perf]: Server timers gate unified gameTimer on active phases and pingTimer on WS connections', async () => {
   const origSetInterval = global.setInterval;
   const origClearInterval = global.clearInterval;
   const origSetTimeout = global.setTimeout;
+  const origClearTimeout = global.clearTimeout;
 
   const activeIntervals = new Map();
+  const activeGameTimeouts = new Map();
   let nextIntervalId = 1;
   let intervalCallbacks = 0;
+  let gameCallbacks = 0;
+  let maxActiveGameTimeouts = 0;
   const capturedTimeouts = [];
 
   global.setInterval = (fn, delay, ...args) => {
@@ -830,11 +834,30 @@ test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases 
     return origClearInterval(handle);
   };
   global.setTimeout = (fn, delay, ...args) => {
-    const handle = origSetTimeout(fn, delay, ...args);
+    const isGameTimer = typeof delay === 'number' && delay > 0 && delay <= 50;
+    let handle;
+    const wrapped = isGameTimer
+      ? () => {
+          activeGameTimeouts.delete(handle);
+          gameCallbacks++;
+          return fn(...args);
+        }
+      : () => fn(...args);
+    handle = origSetTimeout(wrapped, delay);
+    if (isGameTimer) {
+      activeGameTimeouts.set(handle, { delay });
+      if (activeGameTimeouts.size > maxActiveGameTimeouts) {
+        maxActiveGameTimeouts = activeGameTimeouts.size;
+      }
+    }
     if (delay === 6000 || delay === srv.RECONNECT_GRACE_MS) {
       capturedTimeouts.push({ delay, fn: () => fn(...args), handle });
     }
     return handle;
+  };
+  global.clearTimeout = (handle) => {
+    activeGameTimeouts.delete(handle);
+    return origClearTimeout(handle);
   };
 
   const sleep = (ms) => new Promise((r) => origSetTimeout(r, ms));
@@ -863,23 +886,29 @@ test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases 
       throw new Error('Timed out waiting for condition');
     };
 
-    // 1. Idle server in lobby: 0 active intervals, 0 callbacks
+    // 1. Idle server in lobby: 0 active intervals, 0 game timeouts, 0 callbacks
     assert.equal(app.engine.getPhase(), 'lobby');
     assert.equal(activeIntervals.size, 0, 'Idle server must not start any intervals at boot');
+    assert.equal(activeGameTimeouts.size, 0, 'Idle server must not start gameTimer at boot');
     intervalCallbacks = 0;
+    gameCallbacks = 0;
     await sleep(80);
-    assert.equal(intervalCallbacks, 0, 'Idle server in lobby must fire zero timer callbacks');
+    assert.equal(intervalCallbacks, 0, 'Idle server in lobby must fire zero interval callbacks');
+    assert.equal(gameCallbacks, 0, 'Idle server in lobby must fire zero gameTimer callbacks');
 
     // 2. pingTimer starts on WS connection and clears when last client disconnects
     const cProbe = await connectWs();
     assert.equal(activeIntervals.size, 1, 'Connecting a client in lobby must start only pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'Connecting a client in lobby must not start gameTimer');
     cProbe.ws.close();
     await waitFor(() => app.wss.clients.size === 0);
     assert.equal(activeIntervals.size, 0, 'Disconnecting last client in lobby must clear pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'Disconnecting last client in lobby must keep gameTimer stopped');
 
     // 3. Join, configure qualifying + bot + track, start -> countdown -> race without duplicating timers
     const c1 = await connectWs();
     assert.equal(activeIntervals.size, 1, 'Connected client in lobby must have only pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'Connected client in lobby must not have gameTimer');
     c1.ws.send(JSON.stringify({ type: 'join', name: 'TimerHost' }));
     await waitFor(() => c1.msgs.find(m => m.type === 'welcome'));
     c1.ws.send(JSON.stringify({ type: 'bots', count: 1 }));
@@ -887,100 +916,114 @@ test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases 
     c1.ws.send(JSON.stringify({ type: 'draw', raw: makeParametricTrack(makeRng(2025)) }));
     await waitFor(() => c1.msgs.find(m => m.type === 'track'));
 
-    intervalCallbacks = 0;
+    gameCallbacks = 0;
     c1.ws.send(JSON.stringify({ type: 'start' }));
     await waitFor(() => c1.msgs.find(m => m.type === 'state' && m.phase === 'countdown'));
-    assert.equal(activeIntervals.size, 3, 'countdown must run pingTimer, physTimer, and bcastTimer');
-    const countdownIds = new Set([...activeIntervals.values()].map(v => v.id));
+    assert.equal(activeIntervals.size, 1, 'countdown must run pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'countdown must run single unified gameTimer');
+    const countdownPingIds = new Set([...activeIntervals.values()].map(v => v.id));
 
     await sleep(60);
-    assert.ok(intervalCallbacks > 0, 'Game timers must tick during countdown');
+    assert.ok(gameCallbacks > 0, 'Unified gameTimer must tick during countdown');
 
     // Transition countdown -> race via stepPhysics; timer handles must not be reset or duplicated
     app.engine.setConfig({ countdownT: 0.01 });
     await waitFor(() => app.engine.getPhase() === 'race');
-    assert.equal(activeIntervals.size, 3, 'countdown -> race must keep exactly 3 active intervals');
-    const raceIds = new Set([...activeIntervals.values()].map(v => v.id));
-    assert.deepEqual(raceIds, countdownIds, 'countdown -> race must not recreate or duplicate intervals');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'countdown -> race must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'countdown -> race must keep single unified gameTimer');
+    assert.equal(maxActiveGameTimeouts, 1, 'gameTimer must never be duplicated across countdown -> race');
+    const racePingIds = new Set([...activeIntervals.values()].map(v => v.id));
+    assert.deepEqual(racePingIds, countdownPingIds, 'countdown -> race must not recreate pingTimer');
+    gameCallbacks = 0;
     await sleep(60);
-    assert.ok(intervalCallbacks > 0, 'Game timers must tick during race');
+    assert.ok(gameCallbacks > 0, 'Unified gameTimer must tick during race');
 
-    // 4. qualPause stops game timers; qualTimer restarts them for main race countdown
+    // 4. qualPause stops gameTimer; qualTimer restarts it for main race countdown
     capturedTimeouts.length = 0;
     app.engine.finishQualifying();
     assert.equal(app.engine.getPhase(), 'qualPause');
-    assert.equal(activeIntervals.size, 1, 'qualPause must stop physTimer and bcastTimer');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'qualPause must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'qualPause must stop gameTimer');
+    gameCallbacks = 0;
     await sleep(80);
-    assert.equal(intervalCallbacks, 0, 'qualPause must fire zero game timer callbacks');
+    assert.equal(gameCallbacks, 0, 'qualPause must fire zero gameTimer callbacks');
 
     const qualEntry = capturedTimeouts.find(t => t.delay === 6000);
     assert.ok(qualEntry, 'finishQualifying must schedule 6000ms qualTimer');
     clearTimeout(qualEntry.handle);
     qualEntry.fn();
     assert.equal(app.engine.getPhase(), 'countdown');
-    assert.equal(activeIntervals.size, 3, 'qualTimer transition to countdown must restart game timers');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'qualTimer transition must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'qualTimer transition to countdown must restart gameTimer');
+    gameCallbacks = 0;
     await sleep(60);
-    assert.ok(intervalCallbacks > 0, 'Game timers must tick after qualTimer starts main race');
+    assert.ok(gameCallbacks > 0, 'Unified gameTimer must tick after qualTimer starts main race');
 
-    // 5. finish stops game timers (zero idle callbacks)
+    // 5. finish stops gameTimer (zero idle callbacks)
     app.engine.finishRace();
     assert.equal(app.engine.getPhase(), 'finish');
-    assert.equal(activeIntervals.size, 1, 'finish must stop physTimer and bcastTimer');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'finish must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'finish must stop gameTimer');
+    gameCallbacks = 0;
     await sleep(80);
-    assert.equal(intervalCallbacks, 0, 'finish must fire zero game timer callbacks');
+    assert.equal(gameCallbacks, 0, 'finish must fire zero gameTimer callbacks');
 
-    // 6. setConfig starts and stops game timers; toLobby stops game timers
+    // 6. setConfig starts and stops gameTimer; toLobby stops gameTimer
     app.engine.setConfig({ gamePhase: 'race' });
-    assert.equal(activeIntervals.size, 3, 'setConfig({ gamePhase: "race" }) must start game timers');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'setConfig({ gamePhase: "race" }) must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'setConfig({ gamePhase: "race" }) must start gameTimer');
+    gameCallbacks = 0;
     await sleep(60);
-    assert.ok(intervalCallbacks > 0, 'Game timers must tick after setConfig("race")');
+    assert.ok(gameCallbacks > 0, 'Unified gameTimer must tick after setConfig("race")');
 
     c1.msgs.length = 0;
     c1.ws.send(JSON.stringify({ type: 'toLobby' }));
     await waitFor(() => c1.msgs.find(m => m.type === 'lobby' && m.phase === 'lobby'));
-    assert.equal(activeIntervals.size, 1, 'toLobby must stop physTimer and bcastTimer');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 1, 'toLobby must keep pingTimer');
+    assert.equal(activeGameTimeouts.size, 0, 'toLobby must stop gameTimer');
+    gameCallbacks = 0;
     await sleep(80);
-    assert.equal(intervalCallbacks, 0, 'lobby after toLobby must fire zero game timer callbacks');
+    assert.equal(gameCallbacks, 0, 'lobby after toLobby must fire zero gameTimer callbacks');
 
-    // 7. Last-human mid-race disconnect keeps game timers alive during RECONNECT_GRACE_MS, then stops on removal
+    // 7. Last-human mid-race disconnect keeps gameTimer alive during RECONNECT_GRACE_MS, then stops on removal
     c1.ws.send(JSON.stringify({ type: 'qualifying', qualifying: false }));
     await waitFor(() => c1.msgs.find(m => m.type === 'lobby' && m.qualifying === false));
     c1.ws.send(JSON.stringify({ type: 'start' }));
     await waitFor(() => app.engine.getPhase() === 'countdown');
-    assert.equal(activeIntervals.size, 3);
+    assert.equal(activeIntervals.size, 1);
+    assert.equal(activeGameTimeouts.size, 1);
 
     capturedTimeouts.length = 0;
     c1.ws.close();
     await waitFor(() => app.wss.clients.size === 0);
-    assert.equal(activeIntervals.size, 2, 'Mid-race disconnect must clear pingTimer while keeping physTimer/bcastTimer during grace window');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 0, 'Mid-race disconnect must clear pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'Mid-race disconnect must keep gameTimer during grace window');
+    gameCallbacks = 0;
     await sleep(60);
-    assert.ok(intervalCallbacks > 0, 'Game timers must keep ticking during RECONNECT_GRACE_MS');
+    assert.ok(gameCallbacks > 0, 'Unified gameTimer must keep ticking during RECONNECT_GRACE_MS');
 
     const graceEntry = capturedTimeouts.find(t => t.delay === srv.RECONNECT_GRACE_MS);
     assert.ok(graceEntry, 'Mid-race disconnect must schedule RECONNECT_GRACE_MS timer');
     clearTimeout(graceEntry.handle);
     graceEntry.fn();
     assert.equal(app.engine.getPhase(), 'lobby');
-    assert.equal(activeIntervals.size, 0, 'Last-human removal must stop all game timers');
-    intervalCallbacks = 0;
+    assert.equal(activeIntervals.size, 0, 'Last-human removal must keep pingTimer cleared');
+    assert.equal(activeGameTimeouts.size, 0, 'Last-human removal must stop gameTimer');
+    gameCallbacks = 0;
     await sleep(80);
-    assert.equal(intervalCallbacks, 0, 'Idle server after last-human disconnect must fire zero callbacks');
+    assert.equal(gameCallbacks, 0, 'Idle server after last-human disconnect must fire zero gameTimer callbacks');
 
     // 8. close() stops active timers and prevents late transitions from restarting them
     app.engine.setConfig({ gamePhase: 'race' });
-    assert.equal(activeIntervals.size, 2, 'setConfig("race") with no clients must start physTimer and bcastTimer');
+    assert.equal(activeIntervals.size, 0, 'setConfig("race") with no clients must not start pingTimer');
+    assert.equal(activeGameTimeouts.size, 1, 'setConfig("race") with no clients must start gameTimer');
     await app.close();
     app = null;
-    assert.equal(activeIntervals.size, 0, 'close() must clear all timers');
+    assert.equal(activeIntervals.size, 0, 'close() must clear all intervals');
+    assert.equal(activeGameTimeouts.size, 0, 'close() must clear gameTimer');
+    assert.equal(maxActiveGameTimeouts, 1, 'At most one gameTimer timeout may ever be active simultaneously');
   } finally {
-    for (const t of capturedTimeouts) clearTimeout(t.handle);
+    for (const t of capturedTimeouts) origClearTimeout(t.handle);
     for (const ws of openSockets) {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
     }
@@ -993,11 +1036,104 @@ test('PROP-20b [perf]: Server timers gate physTimer/bcastTimer on active phases 
     await closedApp.close();
     closedApp.engine.setConfig({ gamePhase: 'race' });
     closedApp.engine.setConfig({ gamePhase: 'countdown' });
-    assert.equal(activeIntervals.size, 0, 'Late phase transitions after close() must never restart timers');
+    assert.equal(activeIntervals.size, 0, 'Late phase transitions after close() must never restart intervals');
+    assert.equal(activeGameTimeouts.size, 0, 'Late phase transitions after close() must never restart gameTimer');
 
     global.setInterval = origSetInterval;
     global.clearInterval = origClearInterval;
     global.setTimeout = origSetTimeout;
+    global.clearTimeout = origClearTimeout;
+  }
+});
+
+// PROP-20c [perf]: Unified scheduler broadcasts every 2 physics ticks and keeps simulation drift <1%
+test('PROP-20c [perf]: Unified game scheduler broadcasts every 2 physics ticks with <1% wall-clock drift', async () => {
+  const app = srv.createAppServer();
+  const openSockets = [];
+  try {
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+
+    const ws = await new Promise((resolve, reject) => {
+      const sock = new WebSocket(`ws://127.0.0.1:${port}`);
+      sock.on('open', () => { openSockets.push(sock); resolve(sock); });
+      sock.on('error', reject);
+    });
+    const msgs = [];
+    ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+
+    ws.send(JSON.stringify({ type: 'join', name: 'CadenceDriver' }));
+    const waitFor = async (pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const res = pred();
+        if (res) return res;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out waiting for condition');
+    };
+    await waitFor(() => msgs.find(m => m.type === 'welcome'));
+    ws.send(JSON.stringify({ type: 'start' }));
+    await waitFor(() => app.engine.getPhase() === 'countdown');
+    app.engine.setConfig({ countdownT: 0.01 });
+    await waitFor(() => app.engine.getPhase() === 'race');
+
+    let physicsTicks = 0;
+    let firstTickAt = 0;
+    let lastTickAt = 0;
+    let lastBroadcastTick = 0;
+    let measuring = false;
+    const ticksPerBroadcast = [];
+
+    const origStepPhysics = app.engine.stepPhysics;
+    const origBroadcastState = app.engine.broadcastState;
+    app.engine.stepPhysics = () => {
+      if (measuring) {
+        const now = performance.now();
+        if (physicsTicks === 0) firstTickAt = now;
+        lastTickAt = now;
+        physicsTicks++;
+      }
+      return origStepPhysics();
+    };
+    app.engine.broadcastState = () => {
+      if (measuring && physicsTicks > 0) {
+        ticksPerBroadcast.push(physicsTicks - lastBroadcastTick);
+        lastBroadcastTick = physicsTicks;
+      } else if (!measuring) {
+        // Align measurement start immediately after a broadcast boundary
+        measuring = true;
+      }
+      return origBroadcastState();
+    };
+
+    await new Promise((r) => setTimeout(r, 1200));
+    measuring = false;
+    app.engine.setConfig({ gamePhase: 'lobby' });
+
+    assert.ok(physicsTicks >= 60, `Expected at least 60 physics ticks over 1.2s, got ${physicsTicks}`);
+    assert.ok(ticksPerBroadcast.length >= 30, `Expected at least 30 broadcasts over 1.2s, got ${ticksPerBroadcast.length}`);
+
+    const nonExpected = ticksPerBroadcast.filter((n) => n !== srv.TICKS_PER_BROADCAST);
+    assert.equal(
+      nonExpected.length,
+      0,
+      `100% of broadcasts must span exactly ${srv.TICKS_PER_BROADCAST} physics ticks; got non-matching deltas: ${JSON.stringify(nonExpected)}`
+    );
+
+    const elapsedMs = lastTickAt - firstTickAt;
+    const simMs = (physicsTicks - 1) * srv.TICK_MS;
+    const driftPct = Math.abs(simMs - elapsedMs) / elapsedMs * 100;
+    assert.ok(
+      driftPct < 1.0,
+      `Simulation drift must stay within 1%; elapsed=${elapsedMs.toFixed(2)}ms sim=${simMs.toFixed(2)}ms drift=${driftPct.toFixed(3)}%`
+    );
+  } finally {
+    for (const ws of openSockets) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
+    }
+    app.server.closeAllConnections?.();
+    await app.close();
   }
 });
 
