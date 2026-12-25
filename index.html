@@ -7540,7 +7540,27 @@
 
       // Sprite-cached 8 distinct top-down car models + dynamic steerable front wheels
       const CAR_SPRITE_W = 96, CAR_SPRITE_H = 64, CAR_SPRITE_CX = 48, CAR_SPRITE_CY = 32;
-      const carSpriteCache = new Map(), labelWidthCache = new Map();
+      const carSpriteCache = new Map(), labelWidthCache = new Map(), carLightGradientCache = new WeakMap();
+      function getCarLightGradients(ctx, needHeadlight = false, needRearRain = false) {
+        let entry = carLightGradientCache.get(ctx);
+        if (!entry) {
+          entry = { headlightBeam: null, rearRainGlow: null };
+          carLightGradientCache.set(ctx, entry);
+        }
+        if (needHeadlight && !entry.headlightBeam) {
+          const beam = ctx.createLinearGradient(20, 0, 62, 0);
+          beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+          beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
+          entry.headlightBeam = beam;
+        }
+        if (needRearRain && !entry.rearRainGlow) {
+          const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
+          rg.addColorStop(0, 'rgba(255,30,30,0.82)');
+          rg.addColorStop(1, 'rgba(255,30,30,0)');
+          entry.rearRainGlow = rg;
+        }
+        return entry;
+      }
       const poly = (c, pts) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); };
 
       function paintWheel(c, x, y, w, h) {
@@ -7781,10 +7801,7 @@
         if (hasPhoto) {
           // Headlight beams in rain, fog, or desert night
           if (!car.exploded && !car.eliminated && modelId !== 'f1' && (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert')) {
-            const beam = ctx.createLinearGradient(20, 0, 62, 0);
-            beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
-            beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
-            ctx.fillStyle = beam;
+            ctx.fillStyle = getCarLightGradients(ctx, true, false).headlightBeam;
             for (const hy of [-7, 7]) {
               ctx.beginPath(); ctx.moveTo(20, hy - 2); ctx.lineTo(62, hy - 10); ctx.lineTo(62, hy + 10); ctx.lineTo(20, hy + 2); ctx.closePath(); ctx.fill();
             }
@@ -7795,9 +7812,7 @@
           if (rainLightOn && !car.exploded) {
             ctx.fillStyle = '#ff1e1e'; ctx.beginPath(); ctx.arc(-21.5, 0, 1.7, 0, TAU); ctx.fill();
             if (weather === 'rain' || weather === 'foggy') {
-              const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
-              rg.addColorStop(0, 'rgba(255,30,30,0.82)'); rg.addColorStop(1, 'rgba(255,30,30,0)');
-              ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
+              ctx.fillStyle = getCarLightGradients(ctx, false, true).rearRainGlow; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
             }
           }
         } else {

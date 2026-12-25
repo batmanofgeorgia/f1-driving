@@ -13882,3 +13882,178 @@ test('PROP-spatial-layout [perf]: Strict row-major cellList layout, bounded cand
     }
   }
 });
+
+// PROP-31 (perf): Car light gradients are lazily cached per CanvasRenderingContext2D (zero steady-state allocations)
+test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gradients per canvas context', () => {
+  const vm = require('node:vm');
+  const startMarker = 'const CAR_SPRITE_W =';
+  const endMarker = 'function spawnParticle(';
+  const startIdx = INDEX_HTML.indexOf(startMarker);
+  const endIdx = INDEX_HTML.indexOf(endMarker);
+  assert.ok(startIdx !== -1 && endIdx > startIdx, 'Could not locate car renderer block in index.html');
+  const carRenderCode = INDEX_HTML.slice(startIdx, endIdx);
+
+  const makeMockCtx = () => {
+    let linearCalls = 0;
+    let radialCalls = 0;
+    let frameLinearCalls = 0;
+    let frameRadialCalls = 0;
+    const linearGrads = [];
+    const radialGrads = [];
+    const fillStylesUsed = [];
+    return {
+      get linearCalls() { return linearCalls; },
+      get radialCalls() { return radialCalls; },
+      get frameLinearCalls() { return frameLinearCalls; },
+      get frameRadialCalls() { return frameRadialCalls; },
+      linearGrads,
+      radialGrads,
+      fillStylesUsed,
+      resetFrame() {
+        frameLinearCalls = 0;
+        frameRadialCalls = 0;
+        fillStylesUsed.length = 0;
+      },
+      createLinearGradient(...args) {
+        linearCalls++;
+        frameLinearCalls++;
+        const stops = [];
+        const grad = { kind: 'linear', args, stops, addColorStop(o, c) { stops.push([o, c]); } };
+        linearGrads.push(grad);
+        return grad;
+      },
+      createRadialGradient(...args) {
+        radialCalls++;
+        frameRadialCalls++;
+        const stops = [];
+        const grad = { kind: 'radial', args, stops, addColorStop(o, c) { stops.push([o, c]); } };
+        radialGrads.push(grad);
+        return grad;
+      },
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      ellipse() {},
+      arc() {},
+      roundRect() {},
+      fill() { fillStylesUsed.push(this.fillStyle); },
+      stroke() {},
+      drawImage() {},
+      measureText() { return { width: 42 }; },
+      fillText() {},
+      fillStyle: null,
+      strokeStyle: null,
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textAlign: ''
+    };
+  };
+
+  const nonF1Models = ['apollo', 'bugatti', 'koenigsegg', 'mercedes', 'bmw', 'ferrari', 'porsche'];
+  const allModels = ['f1', ...nonF1Models];
+  const carImgs = Object.fromEntries(allModels.map((m) => [m, { complete: true, naturalWidth: 256 }]));
+
+  const raceMeta = { biome: 'asphalt' };
+  const sandbox = {
+    Math, Map, WeakMap,
+    TAU: Math.PI * 2,
+    IMG_ASSETS: { cars: carImgs },
+    prefersReducedMotion: true,
+    raceMeta,
+    performance: { now: () => 0 }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    carRenderCode + '\n;globalThis.__api = { drawRealistic3DFormula1Car, getCarLightGradients };',
+    sandbox
+  );
+  const { drawRealistic3DFormula1Car } = sandbox.__api;
+
+  const cars = Array.from({ length: 8 }, (_, idx) => ({
+    x: 120 + idx * 60,
+    y: 300,
+    heading: idx * 0.2,
+    carModel: nonF1Models[idx % nonF1Models.length],
+    color: '#ef4444',
+    name: `Racer${idx + 1}`,
+    exploded: false,
+    eliminated: false,
+    slip: false
+  }));
+
+  // 1. Sunny non-desert race must lazily skip allocating both gradients
+  const sunnyCtx = makeMockCtx();
+  raceMeta.biome = 'asphalt';
+  for (let f = 0; f < 5; f++) {
+    sunnyCtx.resetFrame();
+    for (let i = 0; i < cars.length; i++) {
+      drawRealistic3DFormula1Car(sunnyCtx, cars[i], 'sunny', i === 0);
+    }
+    assert.equal(sunnyCtx.frameLinearCalls, 0, 'Sunny non-desert race must not allocate headlight gradients');
+    assert.equal(sunnyCtx.frameRadialCalls, 0, 'Sunny non-desert race must not allocate rear rain gradients');
+  }
+  assert.equal(sunnyCtx.linearCalls, 0);
+  assert.equal(sunnyCtx.radialCalls, 0);
+
+  // 2. Sunny desert race allocates headlight linear gradient once and never allocates rear rain radial gradient
+  const desertCtx = makeMockCtx();
+  raceMeta.biome = 'desert';
+  for (let f = 0; f < 10; f++) {
+    desertCtx.resetFrame();
+    for (let i = 0; i < cars.length; i++) {
+      drawRealistic3DFormula1Car(desertCtx, cars[i], 'sunny', i === 0);
+    }
+    assert.equal(desertCtx.frameLinearCalls, f === 0 ? 1 : 0, `Desert frame ${f} should allocate linear gradient only on frame 0`);
+    assert.equal(desertCtx.frameRadialCalls, 0, 'Sunny desert race must not allocate rear rain radial gradient');
+  }
+  assert.equal(desertCtx.linearCalls, 1);
+  assert.equal(desertCtx.radialCalls, 0);
+
+  // 3. Rain & fog across 60 frames with 8 visible non-F1 cars: 2 one-time allocations total (down from 960), 0 on subsequent frames
+  const ctx1 = makeMockCtx();
+  raceMeta.biome = 'asphalt';
+  for (let f = 0; f < 60; f++) {
+    ctx1.resetFrame();
+    const weather = f < 30 ? 'rain' : 'foggy';
+    for (let i = 0; i < cars.length; i++) {
+      drawRealistic3DFormula1Car(ctx1, cars[i], weather, i === 0);
+    }
+    assert.equal(ctx1.frameLinearCalls, f === 0 ? 1 : 0, `Frame ${f} (${weather}) allocated unexpected linear gradients`);
+    assert.equal(ctx1.frameRadialCalls, f === 0 ? 1 : 0, `Frame ${f} (${weather}) allocated unexpected radial gradients`);
+    assert.ok(ctx1.fillStylesUsed.includes(ctx1.linearGrads[0]), 'Cached headlight gradient must be used as fillStyle');
+    assert.ok(ctx1.fillStylesUsed.includes(ctx1.radialGrads[0]), 'Cached rear rain gradient must be used as fillStyle');
+  }
+  assert.equal(ctx1.linearCalls, 1, 'Expected exactly 1 createLinearGradient call across 60 frames x 8 cars');
+  assert.equal(ctx1.radialCalls, 1, 'Expected exactly 1 createRadialGradient call across 60 frames x 8 cars');
+  assert.deepEqual(Array.from(ctx1.linearGrads[0].args), [20, 0, 62, 0]);
+  assert.deepEqual(ctx1.linearGrads[0].stops.map((s) => Array.from(s)), [
+    [0, 'rgba(254, 249, 195, 0.28)'],
+    [1, 'rgba(254, 249, 195, 0)']
+  ]);
+  assert.deepEqual(Array.from(ctx1.radialGrads[0].args), [-21.5, 0, 1, -21.5, 0, 11]);
+  assert.deepEqual(ctx1.radialGrads[0].stops.map((s) => Array.from(s)), [
+    [0, 'rgba(255,30,30,0.82)'],
+    [1, 'rgba(255,30,30,0)']
+  ]);
+
+  // 4. Second canvas context gets its own distinct cached gradients (no cross-context reuse)
+  const ctx2 = makeMockCtx();
+  for (let f = 0; f < 5; f++) {
+    ctx2.resetFrame();
+    for (let i = 0; i < cars.length; i++) {
+      drawRealistic3DFormula1Car(ctx2, cars[i], 'rain', i === 0);
+    }
+    assert.equal(ctx2.frameLinearCalls, f === 0 ? 1 : 0);
+    assert.equal(ctx2.frameRadialCalls, f === 0 ? 1 : 0);
+  }
+  assert.equal(ctx2.linearCalls, 1);
+  assert.equal(ctx2.radialCalls, 1);
+  assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
+  assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
+});
