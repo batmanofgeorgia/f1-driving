@@ -213,6 +213,7 @@
     .draw-mode-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.8); color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.15); }
     .draw-mode-btn[aria-pressed="true"]:hover:not(:disabled) { background: rgba(16, 185, 129, 0.24); border-color: #34d399; }
     .draw-pan-pad { position: absolute; right: 10px; bottom: 10px; z-index: 10; display: grid; grid-template-columns: repeat(3, var(--touch-min)); grid-template-rows: repeat(3, var(--touch-min)); gap: 4px; pointer-events: none; }
+    body[data-hand="right"] .draw-pan-pad { right: auto; left: 10px; }
     .draw-pan-pad[hidden] { display: none; }
     .draw-pan-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border-radius: 12px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; }
     .draw-pan-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.96); border-color: #cbd5e1; }
@@ -374,9 +375,9 @@
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.90); background-image: linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(20, 83, 45, 0.94) 100%); color: #ffffff; border: 6px double #f8fafc; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.pressed::before { content: "▲ AKTIVNÍ"; content: "▲ AKTIVNÍ" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #ffffff; letter-spacing: 0.8px; }
-    #gasPedal.coast-mode { background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
-    #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #cbd5e1; letter-spacing: 0.9px; }
-    #gasPedal.coast-mode.coasting { background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
+    #gasPedal.coast-mode { bottom: calc(var(--gas-bottom) + var(--wheel-size) + 12px); width: auto; min-width: 84px; height: auto; min-height: 48px; padding: 6px 12px; gap: 2px; border-radius: var(--radius-hud-md); font-size: clamp(13px, 3.6vmin, 16px); line-height: 1.1; background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
+    #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: 9.5px; line-height: 1.1; font-weight: 800; color: #cbd5e1; letter-spacing: 0.7px; }
+    #gasPedal.coast-mode.coasting { padding: 3px 9px; background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.coast-mode.coasting::before { content: "▼ VOLNOBĚH"; content: "▼ VOLNOBĚH" / ""; color: #fef3c7; }
     #raceScreen.controls-swapped #steeringZone { left: auto; right: 0; }
     #raceScreen.controls-swapped.auto-gas-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
@@ -558,6 +559,9 @@
       .draw-workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(216px, 32%, 272px); gap: 8px; flex: 1; min-height: 0; align-items: stretch; }
       .draw-main { min-width: 0; min-height: 0; gap: 4px; }
       .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
+      body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
+      body[data-hand="right"] .draw-side-rail { grid-column: 1; grid-row: 1; }
+      body[data-hand="right"] .draw-main { grid-column: 2; grid-row: 1; }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
@@ -2577,6 +2581,9 @@
       function applyHandLayoutPref(persist = false, resetSteering = false) {
         handLayout = handLayout === 'right' ? 'right' : 'left';
         const isRight = handLayout === 'right';
+        if (document.body) {
+          document.body.dataset.hand = handLayout;
+        }
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;
