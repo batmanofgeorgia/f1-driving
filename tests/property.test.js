@@ -13769,3 +13769,116 @@ test('PROP-31 [perf]: Vector lobby preview defers race assets, lazy-loads car ca
   for (const img of pendingImages) img.triggerError();
   assert.equal(batchBakeCalls, 1, 'All-failed biome batch must not trigger a redundant rebake');
 });
+
+// PROP-spatial-layout [perf]: Strict row-major cellList layout, bounded candidate spans, and sound cellRoadState across all presets & map sizes
+test('PROP-spatial-layout [perf]: Strict row-major cellList layout, bounded candidate spans, and sound cellRoadState across all presets & map sizes', () => {
+  const presets = Object.keys(srv.PRESET_CIRCUITS);
+  const sizes = Object.keys(srv.MAP_SIZES);
+  const R_MED = 16 * Math.SQRT2;
+  const TWO_R_MED = 2 * R_MED + 1e-5;
+
+  function bruteNearest(td, x, y) {
+    const pts = td.center;
+    let bestIdx = 0, bestSq = Infinity;
+    for (let i = 0; i < srv.TRACK_N; i++) {
+      const dx = x - pts[i].x, dy = y - pts[i].y, dSq = dx * dx + dy * dy;
+      if (dSq < bestSq) { bestSq = dSq; bestIdx = i; }
+    }
+    const prev = (bestIdx + srv.TRACK_N - 1) % srv.TRACK_N;
+    const next = (bestIdx + 1) % srv.TRACK_N;
+    const dPrev = srv.distPointToSegment(x, y, pts[prev].x, pts[prev].y, pts[bestIdx].x, pts[bestIdx].y);
+    const dNext = srv.distPointToSegment(x, y, pts[bestIdx].x, pts[bestIdx].y, pts[next].x, pts[next].y);
+    return { idx: bestIdx, dist: Math.min(Math.sqrt(bestSq), dPrev, dNext) };
+  }
+
+  for (const size of sizes) {
+    const { w, h } = srv.MAP_SIZES[size];
+    const eng = srv.createGameEngine();
+    eng.setConfig({ mapSize: size });
+
+    for (const preset of presets) {
+      const built = eng.buildAndValidateTrack(srv.buildPresetTrackPoints(preset, w, h));
+      assert.ok(built.ok, `Preset ${preset} (${size}) must validate`);
+      const track = built.track;
+      delete track._spatial;
+      eng.setConfig({ trackData: track });
+      const sp = track._spatial;
+      assert.ok(sp && sp.cellRoadState instanceof Uint8Array, `Spatial index for ${preset} (${size}) must expose cellRoadState`);
+
+      const numCells = sp.cols * sp.rows;
+      assert.equal(sp.cellStart.length, numCells + 1, 'cellStart must have numCells + 1 entries');
+      assert.equal(sp.cellStart[0], 0, 'cellStart[0] must start at 0');
+      assert.equal(sp.cellStart[numCells], sp.cellList.length, 'cellStart[numCells] must equal cellList.length');
+      assert.equal(sp.cellRoadState.length, numCells, 'cellRoadState must have numCells entries');
+
+      let multiCells = 0, sumMulti = 0, maxMulti = 0;
+      let onRoadCells = 0, offRoadCells = 0;
+
+      for (let fy = 0; fy < sp.rows; fy++) {
+        const y0 = fy * 16, py = y0 + 8;
+        for (let fx = 0; fx < sp.cols; fx++) {
+          const x0 = fx * 16, px = x0 + 8;
+          const cellIdx = fy * sp.cols + fx;
+          const s = sp.cellStart[cellIdx], e = sp.cellStart[cellIdx + 1];
+          assert.ok(e >= s, `Row-major cellStart must be monotonic at (${fx},${fy}) in ${preset} (${size}): ${s}..${e}`);
+
+          const single = sp.cellSingle[cellIdx];
+          if (single >= 0) {
+            assert.equal(e - s, 0, `Single-candidate cell (${fx},${fy}) must have empty cellList slice`);
+          } else {
+            const len = e - s;
+            assert.ok(len >= 2, `Multi-candidate cell (${fx},${fy}) must have >= 2 candidates, got ${len}`);
+            multiCells++;
+            sumMulti += len;
+            if (len > maxMulti) maxMulti = len;
+
+            // Verify every candidate belongs to this cell's own 2x2 medium block (strict subset of its 8x8 coarse block, no cross-block span bleed)
+            const x0_2 = (fx >> 1) * 32, x1_2 = Math.min(sp.cols * 16, x0_2 + 32), bx2 = (x0_2 + x1_2) * 0.5;
+            const y0_2 = (fy >> 1) * 32, y1_2 = Math.min(sp.rows * 16, y0_2 + 32), by2 = (y0_2 + y1_2) * 0.5;
+            let dMinMedSq = Infinity;
+            for (let k = s; k < e; k++) {
+              const idx = sp.cellList[k];
+              const dx = bx2 - sp.cx[idx], dy = by2 - sp.cy[idx], dSq = dx * dx + dy * dy;
+              if (dSq < dMinMedSq) dMinMedSq = dSq;
+            }
+            const maxAllowedDist = Math.sqrt(dMinMedSq) + TWO_R_MED;
+            for (let k = s; k < e; k++) {
+              const idx = sp.cellList[k];
+              const d = Math.hypot(bx2 - sp.cx[idx], by2 - sp.cy[idx]);
+              assert.ok(
+                d <= maxAllowedDist,
+                `Cell (${fx},${fy}) in ${preset} (${size}) contains out-of-block candidate ${idx} (dist=${d.toFixed(2)} > ${maxAllowedDist.toFixed(2)})`
+              );
+            }
+          }
+
+          const roadState = sp.cellRoadState[cellIdx];
+          assert.ok(roadState === 0 || roadState === 1 || roadState === 2, `Invalid cellRoadState=${roadState}`);
+          if (roadState === 1) onRoadCells++;
+          else if (roadState === 2) offRoadCells++;
+
+          if (roadState !== 0) {
+            for (const [qx, qy] of [[x0, y0], [x0 + 16, y0], [x0, y0 + 16], [x0 + 16, y0 + 16], [px, py]]) {
+              if (qx > w || qy > h) continue;
+              const ref = bruteNearest(track, qx, qy);
+              if (roadState === 1) {
+                assert.ok(ref.dist <= srv.ROAD_HALF + 1e-6, `cellRoadState on-road false positive at (${qx},${qy}) in ${preset} (${size}): dist=${ref.dist}`);
+              } else {
+                assert.ok(ref.dist >= srv.ROAD_HALF - 1e-6, `cellRoadState off-road false positive at (${qx},${qy}) in ${preset} (${size}): dist=${ref.dist}`);
+              }
+            }
+          }
+        }
+      }
+
+      const avgMulti = sumMulti / Math.max(1, multiCells);
+      const strictRatio = (onRoadCells + offRoadCells) / numCells;
+      const onRoadRatio = onRoadCells / numCells;
+      const maxBound = (size === 'standard' && preset === 'redbull') ? 13 : 12;
+      assert.ok(maxMulti <= maxBound, `${preset} (${size}) maxMultiListLen=${maxMulti} exceeded bound ${maxBound}`);
+      assert.ok(avgMulti < 8, `${preset} (${size}) avgMultiListLen=${avgMulti.toFixed(2)} must be < 8`);
+      assert.ok(strictRatio > 0.75, `${preset} (${size}) strict cellRoadState coverage ${(strictRatio * 100).toFixed(1)}% must exceed 75%`);
+      assert.ok(onRoadRatio > 0.10, `${preset} (${size}) interior on-road coverage ${(onRoadRatio * 100).toFixed(1)}% must exceed 10%`);
+    }
+  }
+});
