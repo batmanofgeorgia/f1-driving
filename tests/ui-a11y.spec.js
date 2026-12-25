@@ -736,18 +736,50 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
 
         // 4. Space and Enter on #autoGasBtn cycle through all 3 control modes (manual -> auto_gas -> one_thumb -> manual)
+        //    without binary aria-pressed, while announcing each switch politely in #srStatusAnnouncer
+        await page.evaluate(() => {
+          window.__srAnnouncements = [];
+          const el = document.getElementById('srStatusAnnouncer');
+          if (el) {
+            window.__srObserver = new MutationObserver(() => {
+              const t = (el.textContent || '').trim();
+              if (t) window.__srAnnouncements.push(t);
+            });
+            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
+          }
+        });
         await autoGasBtn.focus();
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Manuální/);
+
         await page.keyboard.press('Space');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'auto_gas');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'auto_gas');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Auto-plyn/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Auto-plyn')))).toBe(true);
+
         await page.keyboard.press('Enter');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'one_thumb');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'one_thumb');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).toBeHidden();
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jedním palcem') && /držení volantu přidává plyn/i.test(t)))).toBe(true);
+
         await page.keyboard.press('Space');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Manuální/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Manuální')))).toBe(true);
 
         // 5. Space and Enter on focused #gasPedal activate throttle regardless of wasdShortcutsEnabled
         await gasPedal.focus();
@@ -803,4 +835,223 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       }
     });
   }
+
+  test('Race menu disclosure ARIA, forward Tab order, toggle focus retention, and Escape focus restore', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MenuFocusTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect(page.locator('#raceMenuBtn')).toBeVisible();
+
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const handLayoutBtn = page.locator('#handLayoutBtn');
+      const hapticsToggleBtn = page.locator('#hapticsToggleBtn');
+
+      // Disclosure trigger must not declare aria-haspopup for a role="group" popover
+      await expect(raceMenuBtn).not.toHaveAttribute('aria-haspopup', /.*/);
+      await expect(raceMenuBtn).toHaveAttribute('aria-controls', 'raceMenuPopover');
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuPopover).toBeHidden();
+
+      // Enter on #raceMenuBtn opens popover and focuses first button (#soundToggleBtn),
+      // and forward Tab visits all five popover buttons before #gasPedal
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+
+      const expectedTabOrder = [
+        'autoGasBtn',
+        'hapticsToggleBtn',
+        'handLayoutBtn',
+        'hudExitBtn',
+        'gasPedal',
+      ];
+      for (const expectedId of expectedTabOrder) {
+        await page.keyboard.press('Tab');
+        const activeId = await page.evaluate(() => document.activeElement?.id || null);
+        expect(activeId).toBe(expectedId);
+      }
+
+      // Space and Enter on #handLayoutBtn preserve focus on the button
+      await handLayoutBtn.focus();
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'left');
+      await page.keyboard.press('Space');
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'right');
+      await expect(handLayoutBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'left');
+      await expect(handLayoutBtn).toBeFocused();
+
+      // Space and Enter on #hapticsToggleBtn preserve focus on the button
+      await hapticsToggleBtn.focus();
+      const initialHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Space');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', initialHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+      const secondHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Enter');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', secondHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+
+      // Escape closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuBtn).toBeFocused();
+
+      // Pointer clicks on #handLayoutBtn and #hapticsToggleBtn still blur the control
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await handLayoutBtn.click();
+      await expect(handLayoutBtn).not.toBeFocused();
+      await hapticsToggleBtn.click();
+      await expect(hapticsToggleBtn).not.toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('race popover cycle buttons expose accurate ARIA, polite announcements, and distinct forced-colors styles', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.emulateMedia({ forcedColors: 'active' });
+      await enterRace(page, server.baseUrl, true);
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+      await page.evaluate(() => {
+        window.__srAnnouncements = [];
+        const el = document.getElementById('srStatusAnnouncer');
+        if (el) {
+          window.__srObserver = new MutationObserver(() => {
+            const t = (el.textContent || '').trim();
+            if (t) window.__srAnnouncements.push(t);
+          });
+          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
+        }
+      });
+
+      const soundBtn = page.locator('#soundToggleBtn');
+      const autoGasBtn = page.locator('#autoGasBtn');
+      const hapticsBtn = page.locator('#hapticsToggleBtn');
+      const handBtn = page.locator('#handLayoutBtn');
+
+      const readStyleSig = (locator) => locator.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          bg: cs.backgroundColor,
+          color: cs.color,
+          borderStyle: cs.borderTopStyle,
+          borderWidth: cs.borderTopWidth,
+          borderColor: cs.borderTopColor,
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: cs.outlineWidth,
+        };
+      });
+
+      // 1. #soundToggleBtn retains binary aria-pressed with fixed accessible name "Zvuk" and distinct forced-colors styles
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+      const soundOnStyle = await readStyleSig(soundBtn);
+      await soundBtn.click();
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
+      const soundOffStyle = await readStyleSig(soundBtn);
+      expect(JSON.stringify(soundOnStyle)).not.toBe(JSON.stringify(soundOffStyle));
+      await soundBtn.click();
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 2. #autoGasBtn omits aria-pressed, cycles 3 modes with distinct forced-colors styles & polite announcements
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
+      const gasManualStyle = await readStyleSig(autoGasBtn);
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'auto_gas');
+      await expect(autoGasBtn).toHaveAttribute('aria-label', /Auto-plyn/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Auto-plyn')))).toBe(true);
+      const gasAutoStyle = await readStyleSig(autoGasBtn);
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'one_thumb');
+      await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /držení volantu přidává plyn/i.test(t)))).toBe(true);
+      const gasOneThumbStyle = await readStyleSig(autoGasBtn);
+
+      expect(gasAutoStyle.borderStyle).toBe('solid');
+      expect(gasOneThumbStyle.borderStyle).toBe('dashed');
+      expect(new Set([
+        JSON.stringify(gasManualStyle),
+        JSON.stringify(gasAutoStyle),
+        JSON.stringify(gasOneThumbStyle),
+      ]).size).toBe(3);
+
+      // 3. #hapticsToggleBtn omits aria-pressed, cycles 3 modes (full -> light -> off) with distinct forced-colors styles
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'full');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'full');
+      const hapticsFullStyle = await readStyleSig(hapticsBtn);
+
+      await hapticsBtn.click();
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
+      await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      const hapticsLightStyle = await readStyleSig(hapticsBtn);
+
+      await hapticsBtn.click();
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'off');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'off');
+      await expect(hapticsBtn).toHaveAttribute('aria-label', /Vypnuto/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Vypnuto')))).toBe(true);
+      const hapticsOffStyle = await readStyleSig(hapticsBtn);
+
+      expect(hapticsFullStyle.borderStyle).toBe('solid');
+      expect(hapticsLightStyle.borderStyle).toBe('dashed');
+      expect(new Set([
+        JSON.stringify(hapticsFullStyle),
+        JSON.stringify(hapticsLightStyle),
+        JSON.stringify(hapticsOffStyle),
+      ]).size).toBe(3);
+
+      // 4. #handLayoutBtn omits aria-pressed, toggles left -> right with distinct forced-colors styles
+      await expect(handBtn).not.toHaveAttribute('aria-pressed');
+      await expect(handBtn).toHaveAttribute('data-state', 'left');
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vlevo/);
+      const handLeftStyle = await readStyleSig(handBtn);
+
+      await handBtn.click();
+      await expect(handBtn).not.toHaveAttribute('aria-pressed');
+      await expect(handBtn).toHaveAttribute('data-state', 'right');
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vpravo/);
+      const handRightStyle = await readStyleSig(handBtn);
+
+      expect(JSON.stringify(handLeftStyle)).not.toBe(JSON.stringify(handRightStyle));
+
+      // 5. :focus-visible outline remains visible in forced-colors mode
+      await page.keyboard.press('Tab');
+      await autoGasBtn.focus();
+      await page.evaluate(() => {
+        const el = document.getElementById('autoGasBtn');
+        el.focus({ focusVisible: true });
+      });
+      const focusStyle = await readStyleSig(autoGasBtn);
+      expect(focusStyle.outlineStyle).toBe('solid');
+      expect(parseFloat(focusStyle.outlineWidth)).toBeGreaterThanOrEqual(3);
+    } finally {
+      await server.close();
+    }
+  });
 });
