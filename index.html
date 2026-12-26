@@ -6795,9 +6795,9 @@
         oneThumbThrottleActive = false;
         oneThumbCoastSteering = false;
         steeringWheel.classList.add('held');
-        const origin = positionFloatingWheel(e.clientX, e.clientY);
-        steeringOriginX = origin.x;
-        steeringOriginY = origin.y;
+        steeringOriginX = e.clientX;
+        steeringOriginY = e.clientY;
+        positionFloatingWheel(steeringOriginX, steeringOriginY);
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
@@ -8273,9 +8273,7 @@
           renderMinimap();
           syncSteeringZoneTop();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
-            const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
-            steeringOriginX = origin.x;
-            steeringOriginY = origin.y;
+            positionFloatingWheel(steeringOriginX, steeringOriginY);
           } else {
             steeringWheel.style.left = '';
             steeringWheel.style.right = '';

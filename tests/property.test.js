@@ -4840,13 +4840,14 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records raw touchdown coordinates as logical origin while clamping visual wheel, without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
-  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
+  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record raw e.clientX as steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record raw e.clientY as steeringOriginY');
+  assert.ok(pdBody.includes('positionFloatingWheel(steeringOriginX, steeringOriginY)'), 'pointerdown must reposition and clamp the floating wheel indicator');
+  assert.ok(!pdBody.includes('steeringOriginX = origin.x') && !pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must not overwrite logical steering origin with clamped wheel center');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4924,12 +4925,12 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   );
   assert.ok(
     resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
-      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
-      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      !resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      !resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
       resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
       resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
       resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
-    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
+    'handleRaceViewportResize must re-clamp active steering wheel without mutating logical origin and reset inline styles when idle'
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
@@ -14057,3 +14058,191 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-36 [mobile touch]: Decoupled logical steering origin on edge/corner/top-of-zone touches and viewport resize
+test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering snaps, false one-thumb throttle, and resize drift', () => {
+  const vm = require('node:vm');
+
+  const wheelBlockMatch = INDEX_HTML.match(/function getActiveViewportSize\(\)\s*\{[\s\S]*?steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(wheelBlockMatch && gasHelpersMatch && resizeFnMatch, 'Steering origin, gas helpers, and handleRaceViewportResize must exist in index.html');
+
+  const viewports = [
+    { name: 'portrait-390x844', width: 390, height: 844, wheelSize: 124.8, hudBottom: 62 },
+    { name: 'portrait-360x740', width: 360, height: 740, wheelSize: 115.2, hudBottom: 62 },
+    { name: 'landscape-844x390', width: 844, height: 390, wheelSize: 108, hudBottom: 48 },
+    { name: 'landscape-640x360', width: 640, height: 360, wheelSize: 96, hudBottom: 46 }
+  ];
+
+  for (const vp of viewports) {
+    let curW = vp.width;
+    let curH = vp.height;
+    let curWheelSize = vp.wheelSize;
+    let curHudBottom = vp.hudBottom;
+    const listeners = {};
+    const raceClasses = new Set(['active', 'one-thumb-active']);
+    const wheelClasses = new Set();
+    const cueClasses = new Set();
+    const compassClasses = new Set();
+    let nubX = 0, nubY = 0;
+
+    const sb = {
+      STEERING_DEADZONE_PX: 10,
+      STEERING_DEADZONE_SQ: 100,
+      STEERING_NUB_MAX_SVG: 54,
+      ONE_THUMB_COAST_RING_SVG_R: 44,
+      ONE_THUMB_HYSTERESIS_PX: 4,
+      STEERING_CUE_SEEN_KEY: 'f1DrivingSteeringCueSeenV1',
+      navigator: { maxTouchPoints: 5 },
+      window: {
+        get innerWidth() { return curW; },
+        get innerHeight() { return curH; },
+        get visualViewport() { return { width: curW, height: curH }; },
+        matchMedia: () => ({ matches: true })
+      },
+      localStorage: { getItem: () => '1', setItem() {} },
+      screens: {
+        race: {
+          classList: { contains: (c) => raceClasses.has(c) },
+          style: { setProperty() {} },
+          querySelector: (sel) => (sel === '.hud-bar' ? { getBoundingClientRect: () => ({ bottom: curHudBottom }) } : null)
+        },
+        draw: { classList: { contains: () => false } },
+        lobby: { classList: { contains: () => false } }
+      },
+      serverState: { phase: 'race' },
+      controlMode: 'one_thumb',
+      autoGasEnabled: false,
+      steeringPointerId: null,
+      steeringOriginX: null,
+      steeringOriginY: null,
+      steeringHeading: 0.75,
+      cachedWheelSize: curWheelSize,
+      oneThumbThrottleActive: false,
+      oneThumbCoastSteering: false,
+      steeringCueSeen: true,
+      gasPressed: false,
+      gasButtonKeyHeld: false,
+      gasPointerIds: new Set(),
+      keysDown: { left: false, right: false, up: false },
+      steeringZone: {
+        addEventListener(type, fn) { listeners[type] = fn; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        hasPointerCapture: () => false
+      },
+      steeringWheel: {
+        style: {},
+        getBoundingClientRect: () => ({ width: curWheelSize, height: curWheelSize }),
+        classList: {
+          add(c) { wheelClasses.add(c); },
+          remove(...cls) { cls.forEach((c) => wheelClasses.delete(c)); },
+          toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); }
+        }
+      },
+      wheelModeCue: {
+        style: {},
+        textContent: '',
+        getBoundingClientRect: () => ({ width: 168, height: 24 }),
+        classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } }
+      },
+      wheelCompassCue: {
+        style: {},
+        classList: {
+          add(c) { compassClasses.add(c); },
+          remove(c) { compassClasses.delete(c); },
+          toggle(c, force) { if (force) compassClasses.add(c); else compassClasses.delete(c); }
+        }
+      },
+      gasPedal: { classList: { toggle() {} }, setAttribute() {} },
+      ensureAudio() {},
+      updateWheelVisual() {},
+      setThumbNubOffset(x, y) { nubX = x; nubY = y; },
+      resizeRaceCanvas() {},
+      resizeMinimapCanvas() {},
+      renderMinimap() {}
+    };
+
+    vm.runInNewContext(
+      `${wheelBlockMatch[0]}\n${gasHelpersMatch[0]}\n${resizeFnMatch[0]}\nthis.updateSteeringFromClientPoint = updateSteeringFromClientPoint; this.resetSteeringInput = resetSteeringInput; this.handleRaceViewportResize = handleRaceViewportResize; this.getOneThumbCoastRadiusPx = getOneThumbCoastRadiusPx;`,
+      sb
+    );
+    assert.equal(typeof listeners.pointerdown, 'function', `${vp.name}: pointerdown listener must register`);
+
+    const probes = [
+      { label: 'left-edge', x: 6, y: Math.round(curH * 0.65), moveDx: 1, moveDy: 0, dragDx: 1, dragDy: 0 },
+      { label: 'right-edge', x: curW - 6, y: Math.round(curH * 0.65), moveDx: -1, moveDy: 0, dragDx: -1, dragDy: 0 },
+      { label: 'bottom-edge', x: Math.round(curW * 0.4), y: curH - 6, moveDx: 0, moveDy: -1, dragDx: 0, dragDy: -1 },
+      { label: 'top-of-zone', x: Math.round(curW * 0.4), y: curHudBottom + 6, moveDx: 0, moveDy: 1, dragDx: 0, dragDy: 1 },
+      { label: 'bottom-left-corner', x: 6, y: curH - 6, moveDx: 1, moveDy: -1, dragDx: 1, dragDy: 0 },
+      { label: 'top-left-corner', x: 6, y: curHudBottom + 6, moveDx: 1, moveDy: 1, dragDx: 1, dragDy: 0 }
+    ];
+
+    for (let i = 0; i < probes.length; i++) {
+      const p = probes[i];
+      sb.steeringHeading = 0.75;
+      listeners.pointerdown({ pointerId: 10 + i, clientX: p.x, clientY: p.y, preventDefault() {} });
+
+      // 1. 0px logical origin shift while visual wheel stays clamped inside safe viewport margins
+      assert.equal(sb.steeringOriginX, p.x, `${vp.name} ${p.label}: steeringOriginX must equal raw clientX`);
+      assert.equal(sb.steeringOriginY, p.y, `${vp.name} ${p.label}: steeringOriginY must equal raw clientY`);
+      const wheelLeft = parseFloat(sb.steeringWheel.style.left);
+      const wheelTop = parseFloat(sb.steeringWheel.style.top);
+      assert.ok(wheelLeft >= 8 - 0.1 && wheelLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name} ${p.label}: visual wheel X must stay clamped inside safe margins`);
+      assert.ok(wheelTop >= curHudBottom + 8 - 0.1 && wheelTop + curWheelSize <= curH - 8 + 0.1, `${vp.name} ${p.label}: visual wheel Y must stay clamped below .hud-bar and inside viewport`);
+
+      // 2. 1px move stays inside 10px deadzone: no heading snap, no false throttle, nub centered
+      sb.updateSteeringFromClientPoint(p.x + p.moveDx, p.y + p.moveDy);
+      assert.equal(sb.steeringHeading, 0.75, `${vp.name} ${p.label}: 1px move must not snap steeringHeading`);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: 1px move must not engage one_thumb throttle`);
+      assert.equal(sb.oneThumbThrottleActive, false, `${vp.name} ${p.label}: oneThumbThrottleActive must remain false on 1px move`);
+      assert.equal(wheelClasses.has('throttle-active'), false, `${vp.name} ${p.label}: .throttle-active must not activate on 1px move`);
+      assert.equal(nubX, 0);
+      assert.equal(nubY, 0);
+
+      // 3. Smooth coast-to-throttle-to-coast transitions relative to raw edge origin
+      const coastRadius = sb.getOneThumbCoastRadiusPx(curWheelSize);
+      const coastDist = 20;
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * coastDist, p.y + p.dragDy * coastDist);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: coast ring drag must keep gas false`);
+      assert.equal(wheelClasses.has('coast-steering'), true, `${vp.name} ${p.label}: coast ring drag must set .coast-steering`);
+
+      const throttleDist = Math.ceil(coastRadius + 8);
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * throttleDist, p.y + p.dragDy * throttleDist);
+      assert.equal(sb.gasPressed, true, `${vp.name} ${p.label}: outer ring drag must engage throttle`);
+      assert.equal(wheelClasses.has('throttle-active'), true, `${vp.name} ${p.label}: outer ring drag must set .throttle-active`);
+
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * coastDist, p.y + p.dragDy * coastDist);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: pulling back to coast ring must release throttle`);
+      assert.equal(wheelClasses.has('coast-steering'), true);
+
+      sb.resetSteeringInput();
+    }
+
+    // 4. Resize origin stability while holding an edge touch
+    const edgeX = 6;
+    const edgeY = curH - 6;
+    sb.steeringHeading = 1.2;
+    listeners.pointerdown({ pointerId: 99, clientX: edgeX, clientY: edgeY, preventDefault() {} });
+    curW = Math.max(320, curW - 30);
+    curH = Math.max(320, curH - 40);
+    curWheelSize = Math.max(88, curWheelSize - 8);
+    sb.handleRaceViewportResize();
+
+    assert.equal(sb.steeringOriginX, edgeX, `${vp.name}: resize must not overwrite steeringOriginX`);
+    assert.equal(sb.steeringOriginY, edgeY, `${vp.name}: resize must not overwrite steeringOriginY`);
+    assert.equal(sb.cachedWheelSize, curWheelSize, `${vp.name}: resize must refresh cachedWheelSize`);
+    const resizedLeft = parseFloat(sb.steeringWheel.style.left);
+    const resizedTop = parseFloat(sb.steeringWheel.style.top);
+    assert.ok(resizedLeft >= 8 - 0.1 && resizedLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name}: resized wheel X must stay clamped`);
+    assert.ok(resizedTop >= curHudBottom + 8 - 0.1 && resizedTop + curWheelSize <= curH - 8 + 0.1, `${vp.name}: resized wheel Y must stay clamped`);
+
+    // 1px move after resize still holds deadzone
+    sb.updateSteeringFromClientPoint(edgeX + 1, edgeY);
+    assert.equal(sb.steeringHeading, 1.2, `${vp.name}: 1px move after resize must not snap steeringHeading`);
+    assert.equal(sb.gasPressed, false, `${vp.name}: 1px move after resize must not engage throttle`);
+    sb.resetSteeringInput();
+  }
+});
+
