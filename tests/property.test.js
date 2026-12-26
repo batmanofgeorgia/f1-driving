@@ -656,19 +656,21 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // HostA disconnects in lobby: retains isHost during LOBBY_RECONNECT_GRACE_MS, then fails over to GuestB on expiry
+    // HostA disconnects in lobby: GuestB is immediately promoted to host while HostA's seat is reserved for LOBBY_RECONNECT_GRACE_MS
     c1.ws.close();
+    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
+    assert.equal(promoted.name, 'GuestB');
     const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
     const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
-    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during lobby grace window');
-    assert.equal(c2.msgs.some(m => m.type === 'welcome' && m.isHost === true), false, 'GuestB must not be promoted before grace expires');
+    const guestBEntry = graceLobby.players.find(p => p.name === 'GuestB');
+    assert.equal(hostAEntry.isHost, false, 'HostA must relinquish isHost immediately when another connected human is present');
+    assert.equal(guestBEntry.isHost, true, 'GuestB must immediately hold isHost in lobby state');
     assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
     const graceEntry = capturedGraceTimers.pop();
     clearTimeout(graceEntry.handle);
     graceEntry.fn();
 
-    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
-    assert.equal(promoted.name, 'GuestB');
+    await waitFor(c2.msgs, m => m.type === 'lobby' && !m.players.some(p => p.name === 'HostA'));
 
     const sample = makeParametricTrack(makeRng(1818));
     c2.ws.send(JSON.stringify({ type: 'bots', count: 3 }));
@@ -6133,7 +6135,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
     eng1.clearAllReconnectTimers();
 
-    // 2. Multi-player finish phase disconnect preserves host until 60s grace expires, then transfers host; expired token returns session_expired
+    // 2. Multi-player finish phase disconnect transfers host immediately to oldest connected human while reserving seat for 60s; expired token returns session_expired
     const eng2 = srv.createGameEngine();
     const h2 = makeMockSocket(eng2);
     const g2 = makeMockSocket(eng2);
@@ -6148,24 +6150,104 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     h2.disconnect();
     assert.equal(captured.length, 1);
     assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
-    const finishGraceLobby = g2.inbox.find(m => m.type === 'lobby');
-    assert.ok(finishGraceLobby, 'Remaining player must receive lobby update on disconnect');
+    const promotedG2Idx = g2.inbox.findIndex(m => m.type === 'welcome' && m.isHost === true);
+    const finishGraceLobbyIdx = g2.inbox.findIndex(m => m.type === 'lobby');
+    assert.ok(promotedG2Idx >= 0, 'Connected guest must immediately receive welcome with isHost: true on finish disconnect');
+    assert.ok(finishGraceLobbyIdx > promotedG2Idx, 'welcome must be sent before broadcastLobby()');
+    const promotedG2 = g2.inbox[promotedG2Idx];
+    assert.equal(promotedG2.id, wg2.id, 'Oldest connected guest must become host immediately');
+    const finishGraceLobby = g2.inbox[finishGraceLobbyIdx];
     const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
-    assert.equal(discHost.isHost, true, 'Host must keep isHost in finish phase during grace');
+    const activeGuest = finishGraceLobby.players.find(p => p.id === wg2.id);
+    assert.equal(discHost.isHost, false, 'Disconnected host must immediately yield isHost when another connected human exists');
     assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
-    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not become host before grace expires');
+    assert.equal(activeGuest.isHost, true, 'Connected guest must have isHost: true in lobby update');
 
-    // Expire finish grace timer -> guest becomes host, old sessionToken is expired
+    // Expire finish grace timer -> disconnected seat removed, old sessionToken is expired, guest remains host
     clearTimeout(captured[0].handle);
     captured[0].fn();
-    const promotedG2 = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(promotedG2 && promotedG2.id === wg2.id, 'Guest must become host once grace expires');
+    assert.equal(eng2.getState().players.find(p => p.id === wg2.id).isHost, true, 'Guest must remain host after former host grace expires');
 
     const expiredSock = makeMockSocket(eng2);
     expiredSock.clientSend({ type: 'reconnect', sessionToken: wh2.sessionToken });
     const expiredErr = expiredSock.inbox.find(m => m.type === 'error');
     assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
     eng2.clearAllReconnectTimers();
+
+    // 2b. Multi-player lobby disconnect hands off to oldest connected human; former host reconnecting within 60s rejoins as guest in preserved seat
+    const eng2b = srv.createGameEngine();
+    const mHost = makeMockSocket(eng2b);
+    const mGuest1 = makeMockSocket(eng2b);
+    const mGuest2 = makeMockSocket(eng2b);
+    mHost.clientSend({ type: 'join', name: 'LobbyHost', carModel: 'porsche' });
+    const wmHost = mHost.inbox.find(m => m.type === 'welcome');
+    mGuest1.clientSend({ type: 'join', name: 'OldestGuest' });
+    const wmGuest1 = mGuest1.inbox.find(m => m.type === 'welcome');
+    mGuest2.clientSend({ type: 'join', name: 'NewerGuest' });
+    const wmGuest2 = mGuest2.inbox.find(m => m.type === 'welcome');
+
+    mGuest1.inbox.length = 0;
+    mGuest2.inbox.length = 0;
+    mHost.disconnect();
+    const mGuest1Promoted = mGuest1.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(mGuest1Promoted && mGuest1Promoted.id === wmGuest1.id, 'Oldest connected human must receive immediate host handoff');
+    assert.equal(mGuest2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Newer guest must not receive host handoff');
+
+    // Former host reconnects within 60s -> rejoins as guest in preserved seat without reclaiming host
+    const mHostRe = makeMockSocket(eng2b);
+    mHostRe.clientSend({ type: 'reconnect', sessionToken: wmHost.sessionToken });
+    const wmHostRe = mHostRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(wmHostRe && wmHostRe.id === wmHost.id && wmHostRe.carModel === 'porsche', 'Former host must reclaim preserved seat');
+    assert.equal(wmHostRe.isHost, false, 'Former host must rejoin as guest while another connected player holds host');
+    assert.equal(eng2b.getState().players.find(p => p.id === wmGuest1.id).isHost, true, 'Current connected host must keep host control');
+    assert.equal(eng2b.getState().players.find(p => p.id === wmGuest2.id).isHost, false);
+    eng2b.clearAllReconnectTimers();
+
+    // 2c. Joining a lobby whose only human is disconnected grants isHost: true and clears isHost on disconnected ghost
+    const eng2c = srv.createGameEngine();
+    const ghostHost = makeMockSocket(eng2c);
+    ghostHost.clientSend({ type: 'join', name: 'GhostHost', carModel: 'bugatti' });
+    const wGhost = ghostHost.inbox.find(m => m.type === 'welcome');
+    assert.equal(wGhost.isHost, true);
+    ghostHost.disconnect();
+
+    const activeJoiner = makeMockSocket(eng2c);
+    activeJoiner.clientSend({ type: 'join', name: 'ActivePlayer' });
+    const wActive = activeJoiner.inbox.find(m => m.type === 'welcome');
+    assert.equal(wActive.isHost, true, 'Joining player must immediately receive isHost: true when only disconnected humans exist');
+    const joinLobby = activeJoiner.inbox.find(m => m.type === 'lobby');
+    assert.equal(joinLobby.players.find(p => p.id === wGhost.id).isHost, false, 'Disconnected ghost must have isHost cleared');
+    assert.equal(joinLobby.players.find(p => p.id === wGhost.id).disconnected, true, 'Disconnected ghost seat must stay reserved');
+    assert.equal(joinLobby.players.find(p => p.id === wActive.id).isHost, true);
+
+    // If GhostHost reconnects later, GhostHost rejoins as guest
+    const ghostRe = makeMockSocket(eng2c);
+    ghostRe.clientSend({ type: 'reconnect', sessionToken: wGhost.sessionToken });
+    const wGhostRe = ghostRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wGhostRe.isHost, false, 'Reconnecting ghost must rejoin as guest when active joiner holds host');
+    eng2c.clearAllReconnectTimers();
+
+    // 2d. Active host leaving when only disconnected humans remain does not promote any disconnected ghost; reconnecting ghost then becomes host
+    const eng2d = srv.createGameEngine();
+    const activeHost = makeMockSocket(eng2d);
+    const discGuest = makeMockSocket(eng2d);
+    activeHost.clientSend({ type: 'join', name: 'ActiveHost' });
+    discGuest.clientSend({ type: 'join', name: 'DiscGuest' });
+    const wDiscGuest = discGuest.inbox.find(m => m.type === 'welcome');
+    discGuest.disconnect();
+
+    activeHost.clientSend({ type: 'leave' });
+    const stAfterLeave = eng2d.getState();
+    const remainingGhost = stAfterLeave.players.find(p => p.id === wDiscGuest.id);
+    assert.ok(remainingGhost, 'Disconnected human seat must remain during grace');
+    assert.equal(remainingGhost.isHost, false, 'Disconnected ghost must never be promoted to host when active host leaves');
+
+    // Reconnecting that ghost when no connected human holds host promotes them to host
+    const discGuestRe = makeMockSocket(eng2d);
+    discGuestRe.clientSend({ type: 'reconnect', sessionToken: wDiscGuest.sessionToken });
+    const wDiscGuestRe = discGuestRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wDiscGuestRe.isHost, true, 'Reconnecting player must receive isHost: true when no connected human holds host');
+    eng2d.clearAllReconnectTimers();
 
     // 3. Active race disconnect still uses RECONNECT_GRACE_MS (15000 ms)
     const eng3 = srv.createGameEngine();
