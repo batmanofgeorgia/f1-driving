@@ -107,9 +107,11 @@
     .color-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 2px solid rgba(255, 255, 255, 0.8); }
     .host-badge { margin-left: auto; font-size: 10px; background: linear-gradient(180deg, #fde047, #eab308); color: #0f172a; padding: 2px 5px; border-radius: 4px; font-weight: 800; flex-shrink: 0; }
     .car-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-    .car-card { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 500; text-align: center; }
+    .car-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 500; text-align: center; }
     .car-card.selected { border: 3px solid #f5c518; padding: 4.5px 2.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #fff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .car-card.selected span::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
+    .car-card-color-dot { display: none; position: absolute; top: 5px; right: 5px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.85); pointer-events: none; }
+    .car-card.selected .car-card-color-dot { display: block; }
     .car-card canvas { width: 54px; height: 30px; display: block; }
     .car-card img { width: 66px; height: 36px; object-fit: contain; display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72)); }
     .segmented-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -471,6 +473,7 @@
       .car-grid::-webkit-scrollbar { display: none; }
       .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
       .car-grid .car-card.selected { padding: 3.5px 2.5px; }
+      .car-grid .car-card-color-dot { top: 4px; right: 4px; width: 9px; height: 9px; }
       .car-grid .car-card img { width: 56px; height: 28px; }
       .car-grid .car-card canvas { width: 48px; height: 26px; }
       #lobbyTrackCanvas { max-width: 300px; }
@@ -1526,7 +1529,7 @@
 
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', hasExplicitCarModel = false, sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitConfirm = null;
       let lobbyExitConfirm = null;
@@ -2870,13 +2873,18 @@
         const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
         let sound_enabled = true;
         try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
+        let explicitCar = true;
+        try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
+        const prefs = {
+          display_name,
+          sound_preset: soundPreset,
+          sound_enabled
+        };
+        if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+          prefs.car_model = myCarModel;
+        }
         try {
-          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
-            display_name,
-            car_model: myCarModel,
-            sound_preset: soundPreset,
-            sound_enabled
-          }));
+          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify(prefs));
         } catch {}
       }
 
@@ -2884,9 +2892,13 @@
         writeLocalPrefs();
         if (!authToken || !appConfig.authEnabled) return;
         try {
+          let explicitCar = true;
+          try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
+          const body = { display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20), sound_preset: soundPreset };
+          if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) body.car_model = myCarModel;
           await apiFetch('/api/profile', {
             method: 'PUT',
-            body: JSON.stringify({ display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20), car_model: myCarModel, sound_preset: soundPreset })
+            body: JSON.stringify(body)
           });
         } catch {}
       }
@@ -2899,6 +2911,7 @@
           }
           if (typeof localPrefs.car_model === 'string' && CAR_MODEL_BY_ID[localPrefs.car_model]) {
             myCarModel = localPrefs.car_model;
+            try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
           }
           if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESETS[localPrefs.sound_preset]) {
             soundPreset = localPrefs.sound_preset;
@@ -2947,7 +2960,10 @@
             }
             authUser = prof;
             if (prof.display_name) playerNameInput.value = prof.display_name;
-            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) myCarModel = prof.car_model;
+            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+              myCarModel = prof.car_model;
+              try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+            }
             if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
           } catch {
             authToken = null; authUser = null;
@@ -4059,7 +4075,11 @@
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
             const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-            sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
+            const joinPayload = { type: 'join', name: rawName };
+            if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+              joinPayload.carModel = myCarModel;
+            }
+            sock.send(JSON.stringify(joinPayload));
           }
           syncClientLoops();
         });
@@ -4296,7 +4316,7 @@
           }
           $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
           const me = (msg.players || []).find(p => p.id === myId);
-          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
+          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; if (me.color) myColor = me.color; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
@@ -4503,14 +4523,17 @@
             const btn = mkEl('button', 'car-card');
             btn.type = 'button';
             btn.dataset.carModel = m.id;
+            const dot = mkEl('i', 'car-card-color-dot');
+            dot.setAttribute('aria-hidden', 'true');
             const img = document.createElement('img');
             img.src = `/assets/cars/${m.id}.webp`;
             img.alt = '';
             img.loading = 'lazy';
             img.decoding = 'async';
-            btn.append(img, mkEl('span', '', m.name));
+            btn.append(dot, img, mkEl('span', '', m.name));
             btn.addEventListener('click', () => {
               myCarModel = m.id;
+              hasExplicitCarModel = true;
               renderCarModelGrid();
               sendMsg({ type: 'carModel', carModel: m.id });
               saveProfilePrefs();
@@ -4519,7 +4542,10 @@
           }
         }
         for (const btn of grid.children) {
-          setPressedState(btn, btn.dataset.carModel === myCarModel);
+          const isSelected = btn.dataset.carModel === myCarModel;
+          setPressedState(btn, isSelected);
+          const dot = btn.querySelector('.car-card-color-dot');
+          if (dot) dot.style.backgroundColor = isSelected ? myColor : '';
         }
       }
 
