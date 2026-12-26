@@ -316,7 +316,13 @@
     .hud-chip.lap-toast.visible { display: inline-flex; align-items: center; opacity: 1; transform: translateY(0); }
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
     .hud-chip.lap-toast.record { background: linear-gradient(90deg, rgba(161, 98, 7, 0.95), rgba(15, 23, 42, 0.94)); border-color: #fde047; color: #fef9c3; box-shadow: 0 6px 20px rgba(245, 197, 24, 0.28); }
+    .hud-chip.lap-toast.elimination { background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(30, 15, 22, 0.96)); border-color: #f87171; color: #fef2f2; box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35); }
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
+    .hud-chip.elim-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; letter-spacing: 0.3px; box-shadow: 0 0 12px rgba(239, 68, 68, 0.42); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    .hud-chip.elim-safe { background: rgba(20, 83, 45, 0.92); border-color: #4ade80; color: #f0fdf4; letter-spacing: 0.2px; }
+    .hud-chip.off-tier-warn { background: rgba(146, 64, 14, 0.95); border: 1.5px solid #fbbf24; color: #fef3c7; }
+    .hud-chip.off-tier-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; box-shadow: 0 0 12px rgba(239, 68, 68, 0.38); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    @keyframes dangerChipPulse { 0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 0 16px rgba(248, 113, 113, 0.72); } }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
@@ -326,10 +332,17 @@
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 3px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; color: #fee2e2; }
+    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; }
+    #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
+    #leaderboard .lb-cutline::before,
+    #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
     #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-status.is-off-target { color: #fde047; font-weight: 800; }
+    #leaderboard .lb-status.is-off-self-danger { color: #fca5a5; font-weight: 800; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
@@ -497,7 +510,8 @@
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8.5px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
@@ -545,7 +559,8 @@
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
@@ -708,6 +723,15 @@
       .race-menu-pill[aria-expanded="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
       .race-menu-popover { background: Canvas; border: 2px solid CanvasText; }
       .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .hud-chip.elim-danger,
+      .hud-chip.off-tier-danger { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .hud-chip.elim-safe,
+      .hud-chip.off-tier-warn { background: Canvas; color: CanvasText; border: 2px dashed CanvasText; box-shadow: none; }
+      #leaderboard .lb-cutline { color: CanvasText; }
+      #leaderboard .lb-cutline::before,
+      #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
+      #leaderboard .lb-row.is-drop-zone,
+      #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
@@ -1098,9 +1122,10 @@
         </div>
         <div class="hud-alerts">
           <div id="hudLapToast" class="hud-chip lap-toast"></div>
+          <div id="hudElimStatus" class="hud-chip" style="display:none;"></div>
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
           <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
-          <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
+          <div id="hudOffLap" class="hud-chip" aria-live="off" data-threat-tier="safe" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
           <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
           <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
           <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
@@ -1557,7 +1582,8 @@
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
-      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
+      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95, ELIMINATION_TRAUMA = 0.7;
+      const EXPLOSION_OFF_THRESHOLD = 0.05;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
@@ -1700,7 +1726,7 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
@@ -1724,7 +1750,7 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -2067,8 +2093,9 @@
         const FALLBACK_MODE_LABELS = { off: 'Vypnuto', light: 'Jemná', full: 'Plná' };
         const MODE_ORDER = ['full', 'light', 'off'];
         const EVENTS = {
-          explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',  rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
-          finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
+          explosion:   { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',   rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
+          elimination: { priority: 95,  cooldownMs: 600,  pattern: [90, 45, 130],      rimKey: 'elimination', rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.9,  durationMs: 520 },
+          finish:      { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
           collision:  { priority: 80,  cooldownMs: 250,  pattern: [28],               rimKey: 'collision',  rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
           startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70],               rimKey: 'startGo',    rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
           lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50],       rimKey: 'lapRecord',  rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.82, durationMs: 480, wheelClass: 'tactile-lap-record' },
@@ -3423,7 +3450,7 @@
       let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
       let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
-      const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
+      const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
 
       function makeDistortionCurve(k = 2.5) {
         const curve = new Float32Array(256);
@@ -3534,6 +3561,12 @@
       }
       function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
       function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
+      function playEliminationSound() {
+        if (!soundOn || !audioCtx) return;
+        playTone(440, 0.16, 'triangle', 0.18, 0);
+        playTone(330, 0.18, 'triangle', 0.18, 0.13);
+        playTone(220, 0.30, 'sawtooth', 0.16, 0.27);
+      }
       function playLapCue(kind) {
         if (!soundOn || !audioCtx) return;
         if (kind === 'record') {
@@ -3646,14 +3679,19 @@
           lapToastTimer = null;
         }
         hudLapToast.textContent = text;
-        hudLapToast.classList.remove('final', 'record');
+        hudLapToast.classList.remove('final', 'record', 'elimination');
         if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
         if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
+        if (variant === 'elimination') hudLapToast.classList.add('elimination');
         hudLapToast.classList.add('visible');
-        announceStatus(text, 'polite', { repeat: true });
+        if (variant === 'elimination') {
+          announceStatus(text, 'assertive', { repeat: true });
+        } else {
+          announceStatus(text, 'polite', { repeat: true });
+        }
         lapToastTimer = setTimeout(() => {
           lapToastTimer = null;
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }, LAP_TOAST_DURATION_MS);
       }
@@ -3698,7 +3736,7 @@
           lapToastTimer = null;
         }
         if (hudLapToast) {
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }
         camTrauma = 0;
@@ -4396,6 +4434,7 @@
           const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
+            if (typeof playedEliminatedIds !== 'undefined') playedEliminatedIds.clear();
             clearSkidMarks();
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
@@ -4431,6 +4470,7 @@
 
           if (msg.phase === 'race') {
             const nowMs = performance.now();
+            const newlyEliminated = [];
             for (let i = 0; i < cars.length; i++) {
               const sc = cars[i];
               if (sc.exploded && !playedExplodedIds.has(sc.id)) {
@@ -4439,6 +4479,24 @@
                 spawnExplosionBurst(sc.x, sc.y);
                 if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
               }
+              if (sc.eliminated && !playedEliminatedIds.has(sc.id)) {
+                playedEliminatedIds.add(sc.id);
+                newlyEliminated.push(sc);
+              }
+            }
+            if (newlyEliminated.length > 0) {
+              playEliminationSound();
+              const myEliminated = newlyEliminated.some(sc => sc.id === myId);
+              if (myEliminated) {
+                if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('elimination');
+                addCameraTrauma(ELIMINATION_TRAUMA);
+              }
+              const elimNames = newlyEliminated.map(sc => sc.name || `#${sc.id}`);
+              const toastText = myEliminated
+                ? (elimNames.length > 1 ? `VYŘAZEN! Vypadli: ${elimNames.join(', ')}` : 'VYŘAZEN Z KOLA!')
+                : (elimNames.length > 1 ? `VYŘAZENI: ${elimNames.join(', ')}` : `VYŘAZEN: ${elimNames[0]}`);
+              showLapToast(toastText, 'elimination');
+              lastHudUpdate = 0;
             }
             for (let i = 0; i < cars.length; i++) {
               const a = cars[i];
@@ -7340,6 +7398,76 @@
       let leaderboardActiveCount = 0;
       const leaderboardSortBuf = [];
       let leaderboardListEl = null;
+      let leaderboardCutlineEl = null;
+
+      function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {
+        const dropIds = new Set();
+        if (mode !== 'elimination' || isQualifying || !Array.isArray(cars) || cars.length === 0) {
+          return { active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds };
+        }
+        const activeCars = [];
+        let anyFinished = false;
+        let maxActiveLap = 1;
+        for (let i = 0; i < cars.length; i++) {
+          const c = cars[i];
+          if (!c) continue;
+          if (c.finished) { anyFinished = true; continue; }
+          if (c.eliminated || c.exploded) continue;
+          activeCars.push(c);
+          const lapNum = Math.max(1, Number(c.lap) || 1);
+          if (lapNum > maxActiveLap) maxActiveLap = lapNum;
+        }
+        if (anyFinished || activeCars.length <= 1) {
+          return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds };
+        }
+        activeCars.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+        const actLen = activeCars.length;
+        const targetLaps = Math.max(1, Number(lapsTarget) || 3);
+        const nextCutLap = Math.min(targetLaps, maxActiveLap);
+        const victimCount = Math.min(actLen - 1, Math.ceil((actLen - 1) / Math.max(1, targetLaps - nextCutLap + 1)));
+        const safeCount = actLen - victimCount;
+        for (let i = safeCount; i < actLen; i++) {
+          dropIds.add(activeCars[i].id);
+        }
+        return { active: victimCount > 0, victimCount, activeCount: actLen, safeCount, nextCutLap, activeCars, dropIds };
+      }
+
+      function computeExplosionThreat(myCar, cars) {
+        if (!myCar || myCar.finished || myCar.eliminated || myCar.exploded || !Array.isArray(cars)) {
+          return { tier: 'safe', myOff: 0, vulnerableToCount: 0, activeRivalCount: 0 };
+        }
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myOff = Math.max(0, Number(myCar.offSecondsLap) || 0);
+        let activeRivalCount = 0;
+        let vulnerableToCount = 0;
+        let maxRivalOff = 0;
+        for (let i = 0; i < cars.length; i++) {
+          const r = cars[i];
+          if (!r || r.id === myCar.id || r.finished || r.eliminated || r.exploded) continue;
+          activeRivalCount++;
+          const rOff = Math.max(0, Number(r.offSecondsLap) || 0);
+          if (rOff > maxRivalOff) maxRivalOff = rOff;
+          if (myOff - rOff > offThresh) vulnerableToCount++;
+        }
+        let tier = 'safe';
+        if (activeRivalCount > 0 && vulnerableToCount > 0) {
+          if (vulnerableToCount === activeRivalCount || (myOff - maxRivalOff) > offThresh) {
+            tier = 'danger';
+          } else {
+            tier = 'warn';
+          }
+        }
+        return { tier, myOff, vulnerableToCount, activeRivalCount };
+      }
+
+      function ensureLeaderboardCutline() {
+        if (!leaderboardCutlineEl) {
+          leaderboardCutlineEl = mkEl('li', 'lb-cutline');
+          leaderboardCutlineEl.setAttribute('aria-hidden', 'true');
+          leaderboardCutlineEl.appendChild(mkEl('span', '', 'VYŘAZENÍ'));
+        }
+        return leaderboardCutlineEl;
+      }
 
       function ensureLeaderboardList() {
         if (!leaderboardEl) return null;
@@ -7368,6 +7496,21 @@
         const lbList = ensureLeaderboardList();
         if (!lbList) return;
         const cars = serverState.cars;
+        const meta = typeof raceMeta !== 'undefined' && raceMeta ? raceMeta : null;
+        const lobby = typeof lobbyState !== 'undefined' && lobbyState ? lobbyState : null;
+        const activeMode = (meta && meta.mode) || (lobby && lobby.mode) || 'time';
+        const isQualifying = Boolean(serverState.isQualifying);
+        const lapsTarget = serverState.lapsTarget || (meta && meta.lapsTarget) || 3;
+        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying) : null;
+        const showElimCutline = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0);
+        const isExplosionMode = activeMode === 'explosion' && !isQualifying;
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myCar = cars.find(c => c.id === myId) || null;
+        const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+        const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
+        const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
+
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
         leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
@@ -7379,7 +7522,7 @@
           const nameEl = mkEl('span', 'lb-name', '');
           const statusEl = mkEl('span', 'lb-status', '');
           row.append(dot, nameEl, statusEl);
-          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
+          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
         }
 
         if (count > leaderboardActiveCount) {
@@ -7393,13 +7536,31 @@
         }
         leaderboardActiveCount = count;
 
+        let firstDropRow = null;
         for (let i = 0; i < count; i++) {
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
-          const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
+          const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+          const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
+          const status = car.finished
+            ? 'DOJEL'
+            : car.eliminated
+              ? 'VYŘAZEN'
+              : car.exploded
+                ? 'VYBOUCHL'
+                : isExplosionMode
+                  ? `${offSec.toFixed(1)}s`
+                  : 'K' + Math.min(lapsTarget, car.lap || 1);
           const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
           const color = car.color || '#fff';
           const isMe = car.id === myId;
+          const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
+          if (isDropZone && !firstDropRow) firstDropRow = entry.row;
+          const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
+          const statusMod = isRivalVuln
+            ? 'is-off-target'
+            : (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
+
           if (entry.nameText !== nameText) {
             entry.nameEl.textContent = nameText;
             entry.nameText = nameText;
@@ -7416,6 +7577,30 @@
             entry.row.style.fontWeight = isMe ? '900' : '';
             entry.isMe = isMe;
           }
+          if (entry.isDropZone !== isDropZone) {
+            if (entry.row.classList) entry.row.classList.toggle('is-drop-zone', isDropZone);
+            entry.isDropZone = isDropZone;
+          }
+          if (entry.isRivalVuln !== isRivalVuln) {
+            if (entry.row.classList) entry.row.classList.toggle('is-rival-vulnerable', isRivalVuln);
+            entry.isRivalVuln = isRivalVuln;
+          }
+          if (entry.statusMod !== statusMod) {
+            if (entry.statusEl.classList) {
+              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+              if (statusMod) entry.statusEl.classList.add(statusMod);
+            }
+            entry.statusMod = statusMod;
+          }
+        }
+
+        if (firstDropRow) {
+          const cutEl = ensureLeaderboardCutline();
+          if (cutEl.parentNode !== lbList || cutEl.nextSibling !== firstDropRow) {
+            lbList.insertBefore(cutEl, firstDropRow);
+          }
+        } else if (leaderboardCutlineEl && leaderboardCutlineEl.parentNode) {
+          leaderboardCutlineEl.remove();
         }
       }
 
@@ -7461,9 +7646,54 @@
         hudSlipEl.style.display = showSlip ? 'block' : 'none';
         announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
-        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
+        const activeMode = raceMeta.mode || lobbyState.mode;
+        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
+        if (hudElimStatus) {
+          const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+          if (showElimChip) {
+            const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
+            const inDropZone = elimCtx.dropIds.has(myCar.id);
+            const nextElimText = inDropZone
+              ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
+              : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
+            if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
+            hudElimStatus.classList.toggle('elim-danger', inDropZone);
+            hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+            hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+            hudElimStatus.style.display = 'block';
+            announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+          } else {
+            hudElimStatus.style.display = 'none';
+            hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+            delete hudElimStatus.dataset.elimZone;
+            announceStatus('', 'assertive', { key: 'hudElimStatus' });
+          }
+        }
+
+        const showOffLap = activeMode === 'explosion' && !serverState.isQualifying;
+        const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
-        if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+        if (showOffLap && expThreat) {
+          const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+          const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
+          const nextOffLapText = baseOffLapText + tierSuffix;
+          if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
+          hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+          hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+          hudOffLap.dataset.threatTier = expThreat.tier;
+          if (expThreat.tier === 'danger') {
+            announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+          } else if (expThreat.tier === 'warn') {
+            announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+          } else {
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
+        } else {
+          hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+          hudOffLap.dataset.threatTier = 'safe';
+          announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+        }
 
         const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
