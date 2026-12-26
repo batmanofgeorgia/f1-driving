@@ -82,7 +82,14 @@
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
     .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
+    .btn[aria-busy="true"] { background: #1e293b; color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); cursor: progress; }
+    .btn-blue[aria-busy="true"] { background: rgba(37, 99, 235, 0.38); color: #dbeafe; border-color: rgba(147, 197, 253, 0.35); }
+    .btn-green[aria-busy="true"] { background: rgba(21, 128, 61, 0.38); color: #dcfce7; border-color: rgba(134, 239, 172, 0.35); }
+    @keyframes btnBusySpin { to { transform: rotate(360deg); } }
+    .btn[aria-busy="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; flex-shrink: 0; animation: btnBusySpin 0.8s linear infinite; }
     .btn-secondary { background: linear-gradient(180deg, #475569 0%, #334155 100%); color: #f3f4f6; border-color: var(--btn-border); }
+    .btn-track-del { background: rgba(127, 29, 29, 0.42); color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }
+    .btn-track-del:not(:disabled):hover { background: rgba(153, 27, 27, 0.65); }
     .btn-blue { background: var(--btn-blue-bg); border-color: var(--btn-blue-border); }
     .btn-blue:not(:disabled):hover { background: var(--btn-blue-hover); }
     .btn-green { background: var(--btn-green-bg); border-color: var(--btn-green-border); }
@@ -148,6 +155,10 @@
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-row-sub { font-size: 11px; color: #94a3b8; }
+    .track-loading-row { display: flex; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #cbd5e1; }
+    .track-error-row { justify-content: space-between; gap: 10px; padding: 10px 12px; }
+    .track-error-text { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: #cbd5e1; }
+    .track-retry-btn { flex-shrink: 0; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
     .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
     .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
@@ -1765,10 +1776,35 @@
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
       }
 
+      const busyButtons = new WeakSet();
+      function isButtonBusy(button) {
+        return Boolean(button && busyButtons.has(button));
+      }
+
+      async function runAsyncButtonAction(button, pendingLabel, actionFn, options = {}) {
+        if (!button || busyButtons.has(button) || button.disabled) return undefined;
+        const origText = button.textContent;
+        busyButtons.add(button);
+        button.disabled = true;
+        button.setAttribute('aria-busy', 'true');
+        if (pendingLabel) button.textContent = pendingLabel;
+        try {
+          return await actionFn();
+        } finally {
+          busyButtons.delete(button);
+          if (typeof button.removeAttribute === 'function') button.removeAttribute('aria-busy');
+          if (!options.preserveLabel) button.textContent = origText;
+          button.disabled = typeof options.shouldDisableAfter === 'function'
+            ? Boolean(options.shouldDisableAfter())
+            : false;
+        }
+      }
+
       function createInlineConfirm(config) {
         const button = config && config.button;
-        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+        if (!button) return { isArmed: () => false, reset() {}, cancel() {}, destroy() {} };
         let armed = false;
+        let destroyed = false;
 
         function applyDefaultState() {
           button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
@@ -1798,7 +1834,8 @@
           if (msg) announceStatus(msg, 'polite', { repeat: true });
         }
 
-        button.addEventListener('click', () => {
+        function onClick() {
+          if (destroyed || button.disabled) return;
           if (!armed) {
             if (typeof config.canArm === 'function' && !config.canArm()) return;
             arm();
@@ -1806,29 +1843,51 @@
           }
           reset(false);
           if (typeof config.onConfirm === 'function') config.onConfirm();
-        });
+        }
 
-        button.addEventListener('blur', () => {
-          if (armed) reset(true);
-        });
+        function onBlur() {
+          if (!destroyed && armed) reset(true);
+        }
 
-        window.addEventListener('keydown', (e) => {
-          if (armed && e.key === 'Escape') {
+        function onKeyDown(e) {
+          if (!destroyed && armed && e.key === 'Escape') {
             e.preventDefault();
             reset(true);
           }
-        });
+        }
 
-        document.addEventListener('pointerdown', (e) => {
-          if (armed && e.target && !button.contains(e.target)) {
+        function onPointerDown(e) {
+          if (!destroyed && armed && e.target && !button.contains(e.target)) {
             reset(true);
           }
-        }, true);
+        }
+
+        button.addEventListener('click', onClick);
+        button.addEventListener('blur', onBlur);
+        window.addEventListener('keydown', onKeyDown);
+        document.addEventListener('pointerdown', onPointerDown, true);
+
+        function destroy() {
+          if (destroyed) return;
+          destroyed = true;
+          armed = false;
+          if (typeof button.removeEventListener === 'function') {
+            button.removeEventListener('click', onClick);
+            button.removeEventListener('blur', onBlur);
+          }
+          if (typeof window.removeEventListener === 'function') {
+            window.removeEventListener('keydown', onKeyDown);
+          }
+          if (typeof document.removeEventListener === 'function') {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+          }
+        }
 
         return {
           isArmed: () => armed,
           reset,
-          cancel: () => reset(true)
+          cancel: () => reset(true),
+          destroy
         };
       }
 
@@ -3091,12 +3150,38 @@
       async function fetchCloudTracks() {
         const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
         const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
+        const destroyConfirms = (container) => {
+          if (container && Array.isArray(container._inlineConfirms)) {
+            for (const ctrl of container._inlineConfirms) {
+              if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+            }
+            container._inlineConfirms = [];
+          }
+        };
+        const renderLoadingRow = (container) => {
+          destroyConfirms(container);
+          const li = mkEl('li', 'track-row-sub track-loading-row', 'Načítám tratě…');
+          li.setAttribute('aria-busy', 'true');
+          container.replaceChildren(li);
+        };
+        const renderErrorRow = (container, message) => {
+          destroyConfirms(container);
+          const li = mkEl('li', 'track-row track-error-row');
+          const msgEl = mkEl('span', 'track-error-text', message);
+          const retryBtn = mkEl('button', 'btn btn-secondary btn-sm track-retry-btn', 'Zkusit znovu');
+          retryBtn.type = 'button';
+          retryBtn.addEventListener('click', () => { fetchCloudTracks(); });
+          li.append(msgEl, retryBtn);
+          container.replaceChildren(li);
+        };
         if (!appConfig.authEnabled) {
           if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
           if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
           if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
           if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
           if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+          destroyConfirms(myTracksListEl);
+          destroyConfirms(publicTracksListEl);
           myTracksListEl.replaceChildren();
           publicTracksListEl.replaceChildren();
           return;
@@ -3106,6 +3191,8 @@
         if (typeof cloudTracksInFlight !== 'undefined' && cloudTracksInFlight) {
           return cloudTracksInFlight;
         }
+        renderLoadingRow(myTracksListEl);
+        renderLoadingRow(publicTracksListEl);
         const run = (async () => {
           try {
             const data = await apiFetch('/api/tracks');
@@ -3118,7 +3205,8 @@
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
           } catch (err) {
-            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+            renderErrorRow(myTracksListEl, 'Nepodařilo se načíst tvoje uložené tratě.');
+            renderErrorRow(publicTracksListEl, 'Nepodařilo se načíst veřejnou galerii.');
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
@@ -3138,6 +3226,15 @@
             action: activeEl.dataset.action || '',
             rowIndex: rowEl ? rows.indexOf(rowEl) : -1
           };
+        } else if (container._pendingFocus) {
+          prevFocus = container._pendingFocus;
+        }
+        container._pendingFocus = null;
+        if (Array.isArray(container._inlineConfirms)) {
+          for (const ctrl of container._inlineConfirms) {
+            if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+          }
+          container._inlineConfirms = [];
         }
         container.replaceChildren();
         if (isOwnerList && !authUser) {
@@ -3163,27 +3260,33 @@
               if (!isHost || loadBtn.disabled) return;
               let points = trackPointsCache.get(t.id);
               if (!points) {
-                loadBtn.disabled = true;
-                try {
+                const fetchPoints = async () => {
                   const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-                  points = data && data.track && data.track.points;
-                  if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
-                  trackPointsCache.set(t.id, points);
+                  const pts = data && data.track && data.track.points;
+                  if (!Array.isArray(pts) || !pts.length) throw new Error('Trať neobsahuje platnou geometrii.');
+                  trackPointsCache.set(t.id, pts);
+                  return pts;
+                };
+                try {
+                  points = typeof runAsyncButtonAction === 'function'
+                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints)
+                    : await (async () => {
+                        loadBtn.disabled = true;
+                        try { return await fetchPoints(); }
+                        finally { loadBtn.disabled = false; }
+                      })();
+                  if (!points) return;
                 } catch (e) {
                   showBannerError(lobbyError, e.message);
                   return;
-                } finally {
-                  loadBtn.disabled = false;
                 }
               }
               if (!isHost) return;
               showBannerError(lobbyError, '');
               if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-              const doDraw = () => sendMsg({ type: 'draw', raw: points });
-              if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-                sendMsg({ type: 'mapSize', mapSize: t.map_size });
-                setTimeout(doDraw, 350);
-              } else doDraw();
+              const drawPayload = { type: 'draw', raw: points };
+              if (t.map_size) drawPayload.mapSize = t.map_size;
+              sendMsg(drawPayload);
               activateLobbyTab('race');
             });
             row.append(info, loadBtn);
@@ -3194,33 +3297,82 @@
               pubBtn.dataset.trackId = String(t.id);
               pubBtn.dataset.action = 'toggle-public';
               pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-              pubBtn.addEventListener('click', async () => {
-                try {
-                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
-                  if (typeof applyCloudTrackUpsert === 'function') {
-                    applyCloudTrackUpsert(patchedTrack);
-                  } else {
-                    fetchCloudTracks();
+              const captureFocusIntent = (btn) => {
+                if (document.activeElement === btn) {
+                  const rows = Array.from(container.querySelectorAll('.track-row'));
+                  container._pendingFocus = {
+                    trackId: btn.dataset.trackId,
+                    action: btn.dataset.action || '',
+                    rowIndex: rows.indexOf(row)
+                  };
+                }
+              };
+              pubBtn.addEventListener('click', () => {
+                const doToggle = async () => {
+                  try {
+                    const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
+                    const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
+                    if (typeof applyCloudTrackUpsert === 'function') {
+                      applyCloudTrackUpsert(patchedTrack);
+                    } else {
+                      fetchCloudTracks();
+                    }
+                  } catch (e) {
+                    container._pendingFocus = null;
+                    showBannerError(lobbyError, e.message);
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
+                };
+                captureFocusIntent(pubBtn);
+                return typeof runAsyncButtonAction === 'function'
+                  ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
+                  : doToggle();
               });
-              const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
+              const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
               delBtn.type = 'button';
               delBtn.dataset.trackId = String(t.id);
               delBtn.dataset.action = 'delete';
               delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-              delBtn.addEventListener('click', async () => {
-                try {
-                  await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-                  trackPointsCache.delete(t.id);
-                  if (typeof applyCloudTrackDelete === 'function') {
-                    applyCloudTrackDelete(t.id);
-                  } else {
-                    fetchCloudTracks();
+              const runDelete = () => {
+                const doDelete = async () => {
+                  try {
+                    await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                    trackPointsCache.delete(t.id);
+                    if (typeof applyCloudTrackDelete === 'function') {
+                      applyCloudTrackDelete(t.id);
+                    } else {
+                      fetchCloudTracks();
+                    }
+                  } catch (e) {
+                    container._pendingFocus = null;
+                    showBannerError(lobbyError, e.message);
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
-              });
+                };
+                captureFocusIntent(delBtn);
+                return typeof runAsyncButtonAction === 'function'
+                  ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
+                  : doDelete();
+              };
+              if (typeof createInlineConfirm === 'function') {
+                const ctrl = createInlineConfirm({
+                  button: delBtn,
+                  armedClass: 'btn-confirm-danger',
+                  armedText: 'Potvrdit?',
+                  getDefaultText: () => 'Smazat',
+                  getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+                  getArmedAriaLabel: () => trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě',
+                  getArmAnnouncement: () => trackName
+                    ? `Potvrď smazání tratě ${trackName} dalším stiskem, nebo zruš klávesou Escape.`
+                    : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.',
+                  getCancelAnnouncement: () => trackName
+                    ? `Smazání tratě ${trackName} zrušeno.`
+                    : 'Smazání tratě zrušeno.',
+                  canArm: () => !delBtn.disabled,
+                  onConfirm: runDelete
+                });
+                (container._inlineConfirms ||= []).push(ctrl);
+              } else {
+                delBtn.addEventListener('click', runDelete);
+              }
               row.append(pubBtn, delBtn);
             }
             container.appendChild(row);
@@ -3250,29 +3402,36 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
-        try {
-          const created = await apiFetch('/api/tracks', {
-            method: 'POST',
-            body: JSON.stringify({
-              name,
-              map_size: lobbyState.mapSize || 'standard',
-              biome: lobbyState.biome || 'europe',
-              points: trackData.center,
-              is_public: Boolean(favTrackPublicEl.checked),
-              owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
-            })
-          });
-          favTrackNameEl.value = '';
-          showBannerError(lobbyError, '');
-          showLobbyInfo(`Trať „${name}“ uložena.`);
-          if (created && created.track && created.track.id) {
-            trackPointsCache.set(created.track.id, trackData.center);
-            applyCloudTrackUpsert(created.track);
-          } else {
-            fetchCloudTracks();
+        const doSave = async () => {
+          try {
+            const created = await apiFetch('/api/tracks', {
+              method: 'POST',
+              body: JSON.stringify({
+                name,
+                map_size: lobbyState.mapSize || 'standard',
+                biome: lobbyState.biome || 'europe',
+                points: trackData.center,
+                is_public: Boolean(favTrackPublicEl.checked),
+                owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
+              })
+            });
+            favTrackNameEl.value = '';
+            showBannerError(lobbyError, '');
+            showLobbyInfo(`Trať „${name}“ uložena.`);
+            if (created && created.track && created.track.id) {
+              trackPointsCache.set(created.track.id, trackData.center);
+              applyCloudTrackUpsert(created.track);
+            } else {
+              fetchCloudTracks();
+            }
+          } catch (err) {
+            showBannerError(lobbyError, err.message);
           }
-        } catch (err) {
-          showBannerError(lobbyError, err.message);
+        };
+        if (typeof runAsyncButtonAction === 'function') {
+          await runAsyncButtonAction(saveFavBtn, 'Ukládám…', doSave);
+        } else {
+          await doSave();
         }
       });
 
@@ -3930,6 +4089,8 @@
         if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
       function leaveMultiplayerSession() {
+        releaseJoinPending();
+        releaseStartRacePending();
         Haptics.stop();
         intentionalLeave = true;
         clearTimeout(reconnectTimer);
@@ -4022,7 +4183,34 @@
           announceStatus('', 'assertive', { key: 'hudReconnect' });
         }
       }
+      let joinPendingResolve = null;
+      let joinPendingTimer = null;
+      let startRacePendingResolve = null;
+      let startRacePendingTimer = null;
+      const WS_ACTION_TIMEOUT_MS = 10000;
+
+      function releaseJoinPending() {
+        if (joinPendingTimer) { clearTimeout(joinPendingTimer); joinPendingTimer = null; }
+        const resolve = joinPendingResolve;
+        joinPendingResolve = null;
+        if (typeof resolve === 'function') resolve();
+      }
+
+      function releaseStartRacePending() {
+        if (startRacePendingTimer) { clearTimeout(startRacePendingTimer); startRacePendingTimer = null; }
+        const resolve = startRacePendingResolve;
+        startRacePendingResolve = null;
+        if (typeof resolve === 'function') resolve();
+      }
+
+      function canStartRace() {
+        const list = lobbyState.players || [];
+        return Boolean(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+      }
+
       function resetSessionToJoin(errorMsg) {
+        releaseJoinPending();
+        releaseStartRacePending();
         clearQualCountdown();
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -4069,6 +4257,8 @@
         });
         sock.addEventListener('close', () => {
           if (ws !== sock || intentionalLeave) return;
+          releaseJoinPending();
+          releaseStartRacePending();
           clearQualCountdown();
           syncClientLoops();
           const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -4087,6 +4277,8 @@
         });
         sock.addEventListener('error', () => {
           if (ws !== sock) return;
+          releaseJoinPending();
+          releaseStartRacePending();
           if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
         });
       }
@@ -4113,18 +4305,27 @@
       window.addEventListener('online', refreshJoinLobbyStatusIfActive);
       window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
-        showBannerError(joinError, '');
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-        reconnectAttempts = 0;
-        clearSessionToken();
-        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-          const oldWs = ws;
-          ws = null;
-          try { oldWs.close(); } catch {}
-        }
-        saveProfilePrefs();
-        openSocket(false);
+        if (isButtonBusy(joinBtn) || joinPendingResolve) return;
+        runAsyncButtonAction(joinBtn, 'Připojuji…', () => new Promise((resolve) => {
+          joinPendingResolve = resolve;
+          clearTimeout(joinPendingTimer);
+          joinPendingTimer = setTimeout(() => {
+            joinPendingTimer = null;
+            releaseJoinPending();
+          }, WS_ACTION_TIMEOUT_MS);
+          showBannerError(joinError, '');
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+          reconnectAttempts = 0;
+          clearSessionToken();
+          if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            const oldWs = ws;
+            ws = null;
+            try { oldWs.close(); } catch {}
+          }
+          saveProfilePrefs();
+          openSocket(false);
+        }));
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
       playerNameInput.addEventListener('input', writeLocalPrefs);
@@ -4232,6 +4433,8 @@
 
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
@@ -4243,6 +4446,8 @@
             renderDrawCanvas();
           }
         } else if (msg.type === 'error') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
             resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
@@ -4269,6 +4474,7 @@
           resetRaceFeelState();
           if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
         } else if (msg.type === 'lobby') {
+          if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
@@ -4344,6 +4550,8 @@
             }
           }
         } else if (msg.type === 'trackError') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           pendingTrackSave = false;
           const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
           showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
@@ -4617,7 +4825,7 @@
             : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
         }
         syncLobbyNoticeAnnouncements();
-        startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+        startRaceBtn.disabled = isButtonBusy(startRaceBtn) || !canStartRace();
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
         finishGuestWait.style.display = isHost ? 'none' : 'block';
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
@@ -4679,7 +4887,21 @@
           showScreen('draw');
         }
       });
-      startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
+      startRaceBtn.addEventListener('click', () => {
+        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
+          startRacePendingResolve = resolve;
+          clearTimeout(startRacePendingTimer);
+          startRacePendingTimer = setTimeout(() => {
+            startRacePendingTimer = null;
+            releaseStartRacePending();
+          }, WS_ACTION_TIMEOUT_MS);
+          stopSoundPresetPreview();
+          ensureAudio();
+          sendMsg({ type: 'start' });
+        }), { shouldDisableAfter: () => !canStartRace() });
+      });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
