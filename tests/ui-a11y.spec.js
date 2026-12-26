@@ -1331,4 +1331,101 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
       await closeServer();
     }
   });
+
+  test('normal race entry performs exactly 1 full-world bake with batched curb strokes and zero world-canvas radial gradients', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    await page.addInitScript(() => {
+      window.__bakeMetrics = {
+        bakes: [],
+        worldRadialGradients: 0,
+        floodlightSpriteGradients: 0
+      };
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag, opts) {
+        const el = origCreate(tag, opts);
+        if (String(tag).toLowerCase() === 'canvas') {
+          const origGetCtx = el.getContext.bind(el);
+          el.getContext = function (type, ctxOpts) {
+            const ctx = origGetCtx(type, ctxOpts);
+            if (type === '2d' && ctx && !ctx.__metricsHooked) {
+              ctx.__metricsHooked = true;
+              let activeBake = null;
+              const isWorld = () => !el.isConnected && ((el.width === 1600 && el.height === 900) || (el.width === 2400 && el.height === 1350));
+              const origFillRect = ctx.fillRect.bind(ctx);
+              ctx.fillRect = function (x, y, w, h) {
+                if (isWorld() && x === 0 && y === 0 && w === el.width && h === el.height && !activeBake) {
+                  activeBake = { strokes: 0, fills: 0, radialGradients: 0 };
+                  queueMicrotask(() => {
+                    if (activeBake) {
+                      window.__bakeMetrics.bakes.push(activeBake);
+                      activeBake = null;
+                    }
+                  });
+                }
+                return origFillRect(x, y, w, h);
+              };
+              const origStroke = ctx.stroke.bind(ctx);
+              ctx.stroke = function (...args) {
+                if (activeBake) activeBake.strokes++;
+                return origStroke(...args);
+              };
+              const origFill = ctx.fill.bind(ctx);
+              ctx.fill = function (...args) {
+                if (activeBake) activeBake.fills++;
+                return origFill(...args);
+              };
+              const origCRG = ctx.createRadialGradient.bind(ctx);
+              ctx.createRadialGradient = function (...args) {
+                if (activeBake) {
+                  activeBake.radialGradients++;
+                  window.__bakeMetrics.worldRadialGradients++;
+                } else if (!el.isConnected && el.width === 164 && el.height === 164) {
+                  window.__bakeMetrics.floodlightSpriteGradients++;
+                }
+                return origCRG(...args);
+              };
+            }
+            return ctx;
+          };
+        }
+        return el;
+      };
+    });
+
+    try {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'BatchTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.click('#tabBtnSettings');
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.waitForTimeout(80);
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(1000);
+
+      const metrics = await page.evaluate(() => window.__bakeMetrics);
+      expect(metrics.bakes.length).toBe(1);
+      expect(metrics.bakes[0].strokes).toBeLessThan(25);
+      expect(metrics.bakes[0].radialGradients).toBe(0);
+      expect(metrics.worldRadialGradients).toBe(0);
+      expect(metrics.floodlightSpriteGradients).toBeLessThanOrEqual(1);
+    } finally {
+      await closeServer();
+    }
+  });
 });

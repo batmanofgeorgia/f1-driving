@@ -1265,6 +1265,14 @@
       let raceAssetBatchBiome = null;
       let biomeBatchHasLoadedAsset = false;
       let biomeBatchRegistering = false;
+      function hasPendingBiomeAssets(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        const batchAssets = getBiomeAssetUrls(b);
+        for (let i = 0; i < batchAssets.length; i++) {
+          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return true;
+        }
+        return false;
+      }
       function scheduleTrackRebake(bucket, key, didLoad = true) {
         if (!trackData) return;
         const inRace = Boolean(screens.race && screens.race.classList.contains('active'));
@@ -1275,12 +1283,10 @@
         }
         if (biomeBatchRegistering) return;
         if (!inRace && raceAssetBatchBiome !== b) return;
-        const batchAssets = getBiomeAssetUrls(b);
-        for (let i = 0; i < batchAssets.length; i++) {
-          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return;
-        }
+        if (hasPendingBiomeAssets(b)) return;
         if (!biomeBatchHasLoadedAsset) return;
         biomeBatchHasLoadedAsset = false;
+        if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
         bakedWorldKey = null;
         const w = (raceMeta.weather || lobbyState.weather) || 'sunny';
         bakeRealistic3DTrack(trackData, w, b);
@@ -1382,6 +1388,7 @@
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
           if (typeof resetSpectatorState === 'function') resetSpectatorState();
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
@@ -1420,10 +1427,10 @@
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
           if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
         } else if (name === 'race') {
-          ensureCarSpritesLoaded();
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           ensureBiomeAssetsLoaded(activeBiome);
+          ensureCarSpritesLoaded();
           if (trackData && typeof ensureTrackBaked === 'function') ensureTrackBaked(trackData, activeWeather, activeBiome, false);
           resizeRaceCanvas();
           if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
@@ -1536,7 +1543,10 @@
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
-      let bakedTrackCurv = null, bakedKerbIndices = null;
+      let bakedTrackCurv = null, bakedKerbIndices = null, bakedTrackCurvSource = null;
+      let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
+      const TRACK_BAKE_FALLBACK_MS = 500;
+      const FLOODLIGHT_GLOW_RADIUS = 82;
       let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
@@ -4263,8 +4273,8 @@
           raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
-          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome);
+          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           clearSkidMarks();
           resetRaceFeelState();
           if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
@@ -4279,13 +4289,15 @@
             drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
             if (typeof clampDrawCursor === 'function') clampDrawCursor();
             if (!msg.hasTrack) {
-              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
               rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
+              if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackDataMapSize = lobbyState.mapSize || 'standard';
-              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
               drawTrackPreview(lobbyTrackCanvas, trackData);
               renderMinimap();
             }
@@ -4298,6 +4310,7 @@
           const me = (msg.players || []).find(p => p.id === myId);
           if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
+            if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
@@ -4319,7 +4332,8 @@
           drawBackdropSuppressed = false;
           showBannerError(drawError, '');
           clearSkidMarks();
-          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
           if (screens.race && screens.race.classList.contains('active')) {
             const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
             const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
@@ -4390,8 +4404,8 @@
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
           if (isRacePhase) {
-            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
             ensureBiomeAssetsLoaded(activeBiome);
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           }
           const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
@@ -6142,11 +6156,90 @@
         return asphaltPatternCanvas;
       }
 
+      function getFloodlightGlowSprite() {
+        if (floodlightGlowCanvas) return floodlightGlowCanvas;
+        const r = FLOODLIGHT_GLOW_RADIUS;
+        const size = r * 2;
+        floodlightGlowCanvas = document.createElement('canvas');
+        floodlightGlowCanvas.width = size;
+        floodlightGlowCanvas.height = size;
+        const c = floodlightGlowCanvas.getContext('2d');
+        const lg = c.createRadialGradient(r, r, 4, r, r, r);
+        lg.addColorStop(0, 'rgba(254,243,199,0.34)');
+        lg.addColorStop(1, 'rgba(254,243,199,0)');
+        c.fillStyle = lg;
+        c.beginPath();
+        c.arc(r, r, r, 0, TAU);
+        c.fill();
+        return floodlightGlowCanvas;
+      }
+
+      function ensureTrackCurvature(td) {
+        if (!td || !td.center || td.center.length < 3) return null;
+        const center = td.center, N = center.length;
+        if (bakedTrackCurvSource === td && bakedTrackCurv && bakedTrackCurv.length === N && bakedKerbIndices) {
+          return bakedTrackCurv;
+        }
+        const curv = new Float32Array(N);
+        let kerbCount = 0;
+        for (let i = 0; i < N; i++) {
+          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          curv[i] = normalizeAngle(a2 - a1);
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
+        }
+        bakedTrackCurv = curv;
+        bakedKerbIndices = new Uint16Array(kerbCount);
+        for (let i = 0, k = 0; i < N; i++) {
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
+        }
+        bakedTrackCurvSource = td;
+        return curv;
+      }
+
+      function cancelTrackBakeFallbackTimer() {
+        if (trackBakeFallbackTimer !== null) {
+          clearTimeout(trackBakeFallbackTimer);
+          trackBakeFallbackTimer = null;
+        }
+        trackBakeFallbackKey = null;
+      }
+
+      function scheduleDeferredTrackBake(td, weather, biome) {
+        if (!td || !td.center || td.center.length < 3) return;
+        const w = weather || 'sunny', b = biome || 'europe';
+        const key = `${w}|${b}|${WORLD_W}`;
+        if (trackBakeFallbackTimer !== null && trackBakeFallbackKey === key) return;
+        cancelTrackBakeFallbackTimer();
+        trackBakeFallbackKey = key;
+        trackBakeFallbackTimer = setTimeout(() => {
+          trackBakeFallbackTimer = null;
+          const expectedKey = trackBakeFallbackKey;
+          trackBakeFallbackKey = null;
+          if (!trackData || !trackData.center || trackData.center.length < 3) return;
+          const inRaceScreen = Boolean(screens.race && screens.race.classList.contains('active'));
+          const inRacePhase = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+          if (!inRaceScreen && !inRacePhase && raceAssetBatchBiome !== b) return;
+          const curW = (raceMeta.weather || lobbyState.weather) || w;
+          const curB = (inRaceScreen ? getActiveBiome() : (raceMeta.biome || raceAssetBatchBiome || lobbyState.biome)) || b;
+          const curKey = `${curW}|${curB}|${WORLD_W}`;
+          if (expectedKey && curKey !== expectedKey) return;
+          if (bakedWorldCanvas && bakedWorldKey === curKey && !bakedWorldDirty) return;
+          bakeRealistic3DTrack(trackData, curW, curB);
+        }, TRACK_BAKE_FALLBACK_MS);
+      }
+
       function ensureTrackBaked(td, weather, biome, clearSkids = false) {
         if (!td || !td.center || td.center.length < 3) return false;
+        if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(td);
         const w = weather || 'sunny', b = biome || 'europe';
         const key = `${w}|${b}|${WORLD_W}`;
         if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+          if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(b) && !(bakedWorldCanvas && bakedWorldKey === key && clearSkids && bakedWorldDirty)) {
+            if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(td, w, b);
+            return false;
+          }
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
           bakeRealistic3DTrack(td, w, b);
           return true;
         }
@@ -6163,6 +6256,7 @@
         const w = weather || 'sunny', b = biome || 'europe';
         bakedWorldKey = `${w}|${b}|${WORLD_W}`;
         bakedWorldDirty = false;
+        if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
         const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
         const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
         const ready = img => img && img.complete && img.naturalWidth > 0;
@@ -6220,57 +6314,68 @@
           ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
           ctx.restore();
         } else if (b === 'europe') {
-          // Subtle mowed racetrack lawn stripes
+          // Subtle mowed racetrack lawn stripes (batched into a single fill pass)
           ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          ctx.beginPath();
           for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
-            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0); ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H); ctx.closePath(); ctx.fill();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x + 48, 0);
+            ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H);
+            ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
+            ctx.closePath();
           }
+          ctx.fill();
         }
 
-        // Compute local curvature per point for smart curbs, kerb haptics & gravel traps
-        const curv = new Float32Array(N);
-        let kerbCount = 0;
-        for (let i = 0; i < N; i++) {
-          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
-          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-          curv[i] = normalizeAngle(a2 - a1);
-          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
-        }
-        bakedTrackCurv = curv;
-        bakedKerbIndices = new Uint16Array(kerbCount);
-        for (let i = 0, k = 0; i < N; i++) {
-          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
-        }
+        // Compute or reuse local curvature per point for smart curbs, kerb haptics & gravel traps
+        const curv = ensureTrackCurvature(td);
 
-        // 2. Photographic gravel traps on outer side of sharp corners
+        // 2. Photographic gravel traps on outer side of sharp corners (batched into two paths)
         if (td.left && td.right) {
           const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
-          ctx.save();
-          // Soft dark recessed rim under gravel bed
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          const rimPath = new Path2D();
+          const gravelPath = new Path2D();
+          let hasGravel = false;
           for (let i = 0; i < N; i += 2) {
             if (Math.abs(curv[i]) < 0.16) continue;
             const edge = curv[i] > 0 ? td.right[i] : td.left[i];
             const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
             const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-            ctx.beginPath(); ctx.arc(gx, gy, 29, 0, TAU); ctx.fill();
+            rimPath.moveTo(gx + 29, gy);
+            rimPath.arc(gx, gy, 29, 0, TAU);
+            gravelPath.moveTo(gx + 26, gy);
+            gravelPath.arc(gx, gy, 26, 0, TAU);
+            hasGravel = true;
           }
-          ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
-          for (let i = 0; i < N; i += 2) {
-            if (Math.abs(curv[i]) < 0.16) continue;
-            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
-            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-            ctx.beginPath(); ctx.arc(gx, gy, 26, 0, TAU); ctx.fill();
+          if (hasGravel) {
+            ctx.save();
+            // Soft dark recessed rim under gravel bed
+            ctx.fillStyle = 'rgba(0,0,0,0.28)';
+            ctx.fill(rimPath);
+            ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
+            ctx.fill(gravelPath);
+            ctx.restore();
           }
-          ctx.restore();
         }
 
+        const centerPath = new Path2D();
+        centerPath.moveTo(center[0].x, center[0].y);
+        for (let i = 1; i < N; i++) centerPath.lineTo(center[i].x, center[i].y);
+        centerPath.closePath();
+
         const strokeTrack = (ox, oy, style, width, dash) => {
-          ctx.beginPath(); ctx.moveTo(center[0].x + ox, center[0].y + oy);
-          for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
-          ctx.closePath(); ctx.strokeStyle = style; ctx.lineWidth = width;
-          if (dash) ctx.setLineDash(dash); ctx.stroke(); if (dash) ctx.setLineDash([]);
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          if (dash) ctx.setLineDash(dash);
+          if (ox !== 0 || oy !== 0) {
+            ctx.save();
+            ctx.translate(ox, oy);
+            ctx.stroke(centerPath);
+            ctx.restore();
+          } else {
+            ctx.stroke(centerPath);
+          }
+          if (dash) ctx.setLineDash([]);
         };
 
         ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -6281,19 +6386,31 @@
         strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
         strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
 
-        // Curvature-aware curbs only in corners
+        // Curvature-aware curbs only in corners (batched into two Path2D strokes)
         const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
         const curbB = '#f8fafc';
-        ctx.lineWidth = 10;
+        const curbPathA = new Path2D();
+        const curbPathB = new Path2D();
+        let hasCurbA = false, hasCurbB = false;
         for (let i = 0; i < N; i++) {
           if (Math.abs(curv[i]) < 0.11) continue;
           const next = (i + 1) % N;
-          ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
-          for (const side of [td.left, td.right]) {
-            if (!side) continue;
-            ctx.beginPath(); ctx.moveTo(side[i].x, side[i].y); ctx.lineTo(side[next].x, side[next].y); ctx.stroke();
+          const useA = ((i >> 1) & 1) === 0;
+          const path = useA ? curbPathA : curbPathB;
+          if (td.left) {
+            path.moveTo(td.left[i].x, td.left[i].y);
+            path.lineTo(td.left[next].x, td.left[next].y);
+            if (useA) hasCurbA = true; else hasCurbB = true;
+          }
+          if (td.right) {
+            path.moveTo(td.right[i].x, td.right[i].y);
+            path.lineTo(td.right[next].x, td.right[next].y);
+            if (useA) hasCurbA = true; else hasCurbB = true;
           }
         }
+        ctx.lineWidth = 10;
+        if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+        if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
 
         // Main asphalt base + photographic tarmac texture + rubbered racing groove
         const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
@@ -6309,29 +6426,34 @@
         if (td.left && td.right && td.left.length > 2) {
           ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
           ctx.lineWidth = 2.4;
+          ctx.beginPath();
           for (const edge of [td.left, td.right]) {
-            ctx.beginPath(); ctx.moveTo(edge[0].x, edge[0].y);
+            ctx.moveTo(edge[0].x, edge[0].y);
             for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
-            ctx.closePath(); ctx.stroke();
+            ctx.closePath();
           }
+          ctx.stroke();
         }
 
-        // Starting grid boxes painted on asphalt behind start line
+        // Starting grid boxes painted on asphalt behind start line (batched into 1 stroke)
         if (td.left && td.right) {
           const rowBehind = (N - 16) % N;
           const lats = [-42, -14, 14, 42];
           ctx.strokeStyle = 'rgba(248,250,252,0.75)'; ctx.lineWidth = 2;
+          ctx.beginPath();
           for (const rowIdx of [0, rowBehind]) {
             const cPt = center[rowIdx], nPt = center[(rowIdx + 1) % N];
             const ang = Math.atan2(nPt.y - cPt.y, nPt.x - cPt.x);
             const tx = Math.cos(ang), ty = Math.sin(ang);
             for (const lat of lats) {
               const bx = cPt.x - ty * lat - tx * 8, by = cPt.y + tx * lat - ty * 8;
-              ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-              ctx.beginPath(); ctx.moveTo(10, -8); ctx.lineTo(14, -8); ctx.lineTo(14, 8); ctx.lineTo(10, 8); ctx.stroke();
-              ctx.restore();
+              ctx.moveTo(bx + 10 * tx + 8 * ty, by + 10 * ty - 8 * tx);
+              ctx.lineTo(bx + 14 * tx + 8 * ty, by + 14 * ty - 8 * tx);
+              ctx.lineTo(bx + 14 * tx - 8 * ty, by + 14 * ty + 8 * tx);
+              ctx.lineTo(bx + 10 * tx - 8 * ty, by + 10 * ty + 8 * tx);
             }
           }
+          ctx.stroke();
         }
 
         // Start/finish checkered line & gantry
@@ -6358,6 +6480,27 @@
         }
 
         // Biome decorations (photographic top-down trees, palms, floodlights, yachts & rooftops)
+        // Precompute coarse spatial grid for O(1) exact prop-to-road proximity checks (cellSize 150 > sqrt(21500))
+        const propCellSize = 150;
+        const propGridCols = Math.ceil(WORLD_W / propCellSize);
+        const propGridRows = Math.ceil(WORLD_H / propCellSize);
+        const propRoadGrid = new Array(propGridCols * propGridRows);
+        for (let ci = 0; ci < N; ci += 3) {
+          const cx = Math.max(0, Math.min(propGridCols - 1, Math.floor(center[ci].x / propCellSize)));
+          const cy = Math.max(0, Math.min(propGridRows - 1, Math.floor(center[ci].y / propCellSize)));
+          const cellIdx = cy * propGridCols + cx;
+          if (!propRoadGrid[cellIdx]) propRoadGrid[cellIdx] = [ci];
+          else propRoadGrid[cellIdx].push(ci);
+        }
+
+        const floodlightGlowSprite = b === 'desert' ? getFloodlightGlowSprite() : null;
+        const floodlightPolePath = b === 'desert' ? new Path2D() : null;
+        const floodlightBulbPath = b === 'desert' ? new Path2D() : null;
+        const propShadowPath = (b === 'europe' || b === 'desert') ? new Path2D() : null;
+        const deferredProps = (b === 'europe' || b === 'desert') ? [] : null;
+        let hasFloodlights = false;
+        let hasPropShadows = false;
+
         const step = b === 'europe' ? 92 : 112;
         for (let gx = 58; gx < WORLD_W - 58; gx += step) {
           for (let gy = 58; gy < WORLD_H - 58; gy += step) {
@@ -6368,8 +6511,23 @@
             const px = gx + (((h >> 3) % 44) - 22);
             const py = gy + (((h >> 8) % 44) - 22);
             let nearRoad = false;
-            for (let ci = 0; ci < N; ci += 3) {
-              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { nearRoad = true; break; }
+            const pcx = Math.max(0, Math.min(propGridCols - 1, Math.floor(px / propCellSize)));
+            const pcy = Math.max(0, Math.min(propGridRows - 1, Math.floor(py / propCellSize)));
+            const minNy = pcy > 0 ? pcy - 1 : 0;
+            const maxNy = pcy < propGridRows - 1 ? pcy + 1 : propGridRows - 1;
+            const minNx = pcx > 0 ? pcx - 1 : 0;
+            const maxNx = pcx < propGridCols - 1 ? pcx + 1 : propGridCols - 1;
+            for (let ny = minNy; ny <= maxNy && !nearRoad; ny++) {
+              const rowBase = ny * propGridCols;
+              for (let nx = minNx; nx <= maxNx && !nearRoad; nx++) {
+                const cell = propRoadGrid[rowBase + nx];
+                if (!cell) continue;
+                for (let k = 0; k < cell.length; k++) {
+                  const pt = center[cell[k]];
+                  const dx = pt.x - px, dy = pt.y - py;
+                  if (dx * dx + dy * dy < 21500) { nearRoad = true; break; }
+                }
+              }
             }
             if (nearRoad) continue;
             const rot = ((h >> 12) % 360) * (Math.PI / 180);
@@ -6378,31 +6536,28 @@
             if (b === 'europe') {
               const treeImg = ((h & 3) === 0 ? props.tree2 : props.tree1);
               const sz = 66 * scale;
-              // Soft directional ground shadow
-              ctx.fillStyle = 'rgba(0,0,0,0.38)';
-              ctx.beginPath(); ctx.ellipse(px + 7 * scale, py + 9 * scale, sz * 0.42, sz * 0.36, 0.25, 0, TAU); ctx.fill();
-              if (ready(treeImg)) {
-                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-                ctx.drawImage(treeImg, -sz / 2, -sz / 2, sz, sz);
-                ctx.restore();
-              } else {
-                ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(px, py, 20 * scale, 0, TAU); ctx.fill();
-              }
+              // Soft directional ground shadow (batched into single fill pass)
+              const sx = px + 7 * scale, sy = py + 9 * scale, rx = sz * 0.42, ry = sz * 0.36;
+              propShadowPath.moveTo(sx + rx * Math.cos(0.25), sy + rx * Math.sin(0.25));
+              propShadowPath.ellipse(sx, sy, rx, ry, 0.25, 0, TAU);
+              hasPropShadows = true;
+              deferredProps.push({ img: ready(treeImg) ? treeImg : null, px, py, rot, sz, scale });
             } else if (b === 'desert') {
               if ((h & 3) === 0 && ready(props.palm)) {
                 const sz = 62 * scale;
-                ctx.fillStyle = 'rgba(0,0,0,0.34)';
-                ctx.beginPath(); ctx.ellipse(px + 8 * scale, py + 10 * scale, sz * 0.38, sz * 0.30, 0.3, 0, TAU); ctx.fill();
-                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
-                ctx.restore();
+                const sx = px + 8 * scale, sy = py + 10 * scale, rx = sz * 0.38, ry = sz * 0.30;
+                propShadowPath.moveTo(sx + rx * Math.cos(0.3), sy + rx * Math.sin(0.3));
+                propShadowPath.ellipse(sx, sy, rx, ry, 0.3, 0, TAU);
+                hasPropShadows = true;
+                deferredProps.push({ img: props.palm, px, py, rot, sz, scale });
               } else {
-                // Stadium floodlight tower & warm pool of light
-                const lg = ctx.createRadialGradient(px, py, 4, px, py, 82);
-                lg.addColorStop(0, 'rgba(254,243,199,0.34)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
-                ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(px, py, 82, 0, TAU); ctx.fill();
-                ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(px, py, 5.5, 0, TAU); ctx.fill();
-                ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+                // Stadium floodlight tower & warm pool of light (cached glow sprite + batched poles/bulbs)
+                ctx.drawImage(floodlightGlowSprite, px - FLOODLIGHT_GLOW_RADIUS, py - FLOODLIGHT_GLOW_RADIUS);
+                floodlightPolePath.moveTo(px + 5.5, py);
+                floodlightPolePath.arc(px, py, 5.5, 0, TAU);
+                floodlightBulbPath.moveTo(px + 3, py);
+                floodlightBulbPath.arc(px, py, 3, 0, TAU);
+                hasFloodlights = true;
               }
             } else if (b === 'monaco') {
               if (py > WORLD_H * 0.77) {
@@ -6438,6 +6593,36 @@
               }
             }
           }
+        }
+
+        if (hasPropShadows) {
+          ctx.fillStyle = b === 'europe' ? 'rgba(0,0,0,0.38)' : 'rgba(0,0,0,0.34)';
+          ctx.fill(propShadowPath);
+          let fallbackTreePath = null;
+          for (let i = 0; i < deferredProps.length; i++) {
+            const p = deferredProps[i];
+            if (p.img) {
+              ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(p.rot);
+              ctx.drawImage(p.img, -p.sz / 2, -p.sz / 2, p.sz, p.sz);
+              ctx.restore();
+            } else {
+              if (!fallbackTreePath) fallbackTreePath = new Path2D();
+              const tr = 20 * p.scale;
+              fallbackTreePath.moveTo(p.px + tr, p.py);
+              fallbackTreePath.arc(p.px, p.py, tr, 0, TAU);
+            }
+          }
+          if (fallbackTreePath) {
+            ctx.fillStyle = '#14532d';
+            ctx.fill(fallbackTreePath);
+          }
+        }
+
+        if (hasFloodlights) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fill(floodlightPolePath);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill(floodlightBulbPath);
         }
 
         // Desert night vignette
@@ -6480,12 +6665,13 @@
           ctx.restore();
         } else if (b === 'europe') {
           ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          ctx.beginPath();
           for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
-            ctx.beginPath();
             ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0);
             ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
-            ctx.closePath(); ctx.fill();
+            ctx.closePath();
           }
+          ctx.fill();
         }
 
         const center = td && td.center;
@@ -6509,10 +6695,14 @@
         strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
         strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
 
-        // Curvature-aware curbs in corners
+        // Curvature-aware curbs in corners (batched into 2 strokes)
         if (td.left && td.right && td.left.length === N && td.right.length === N) {
           const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
           const curbB = '#f8fafc';
+          const hasPath2D = typeof Path2D === 'function';
+          const curbPathA = hasPath2D ? new Path2D() : null;
+          const curbPathB = hasPath2D ? new Path2D() : null;
+          let hasCurbA = false, hasCurbB = false;
           ctx.lineWidth = 10;
           for (let i = 0; i < N; i++) {
             const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
@@ -6522,9 +6712,21 @@
             while (da < -Math.PI) da += TAU;
             if (Math.abs(da) < 0.11) continue;
             const next = (i + 1) % N;
-            ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
-            ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+            const useA = ((i >> 1) & 1) === 0;
+            if (hasPath2D) {
+              const path = useA ? curbPathA : curbPathB;
+              path.moveTo(td.left[i].x, td.left[i].y); path.lineTo(td.left[next].x, td.left[next].y);
+              path.moveTo(td.right[i].x, td.right[i].y); path.lineTo(td.right[next].x, td.right[next].y);
+              if (useA) hasCurbA = true; else hasCurbB = true;
+            } else {
+              ctx.strokeStyle = useA ? curbA : curbB;
+              ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+            }
+          }
+          if (hasPath2D) {
+            if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+            if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
           }
         }
 
@@ -8564,7 +8766,15 @@
           else if (focusCar) { ctx.translate(cw / 2, anchorY); ctx.scale(zoom, zoom); ctx.translate(-camCenterX, -camCenterY); }
           else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
 
-          if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          const expectedBakeKey = `${activeWeather}|${activeBiome}|${WORLD_W}`;
+          if (!bakedWorldCanvas || bakedWorldKey !== expectedBakeKey) {
+            if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(trackData);
+            if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(activeBiome)) {
+              if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(trackData, activeWeather, activeBiome);
+            } else {
+              bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+            }
+          }
           const hasCam = hasSpectate || Boolean(focusCar);
           const camZ = hasSpectate ? spectateZoom : zoom;
           const cullX = hasSpectate ? spectateX : camCenterX;
@@ -8577,14 +8787,20 @@
             for (const car of renderCars.values()) paintSkidMark(car);
           }
           if (bakedWorldCanvas) {
-            if (camC) {
-              const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
-              if (blitRect.sw > 0 && blitRect.sh > 0) {
-                ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+            if (bakedWorldKey === expectedBakeKey) {
+              if (camC) {
+                const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
+                if (blitRect.sw > 0 && blitRect.sh > 0) {
+                  ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+                }
+              } else {
+                ctx.drawImage(bakedWorldCanvas, 0, 0);
               }
-            } else {
-              ctx.drawImage(bakedWorldCanvas, 0, 0);
+            } else if (typeof drawVectorTrack === 'function') {
+              drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
             }
+          } else if (typeof drawVectorTrack === 'function') {
+            drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
           }
           renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
