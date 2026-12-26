@@ -1724,7 +1724,19 @@
       const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
       const srAnnounceState = new Map();
       const srAnnounceRaf = { assertive: 0, polite: 0 };
+      const srAnnounceQueue = { assertive: [], polite: [] };
       const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+
+      function scheduleSrAnnouncement(level, target, text) {
+        srAnnounceRaf[level] = requestAnimationFrame(() => {
+          srAnnounceRaf[level] = 0;
+          target.textContent = text;
+          if (srAnnounceQueue[level].length > 0) {
+            const nextText = srAnnounceQueue[level].shift();
+            scheduleSrAnnouncement(level, target, nextText);
+          }
+        });
+      }
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
@@ -1741,17 +1753,18 @@
           srAnnounceState.set(opts.key, text);
         }
         if (!target) return false;
-        if (srAnnounceRaf[level] && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(srAnnounceRaf[level]);
-          srAnnounceRaf[level] = 0;
+        if (srAnnounceRaf[level] && typeof requestAnimationFrame === 'function') {
+          const queue = srAnnounceQueue[level];
+          if (queue[queue.length - 1] !== text) {
+            if (queue.length >= 4) queue.shift();
+            queue.push(text);
+          }
+          return true;
         }
         if (opts.repeat || target.textContent === text) {
           target.textContent = '';
           if (typeof requestAnimationFrame === 'function') {
-            srAnnounceRaf[level] = requestAnimationFrame(() => {
-              srAnnounceRaf[level] = 0;
-              target.textContent = text;
-            });
+            scheduleSrAnnouncement(level, target, text);
           } else {
             target.textContent = text;
           }
@@ -6795,9 +6808,9 @@
         oneThumbThrottleActive = false;
         oneThumbCoastSteering = false;
         steeringWheel.classList.add('held');
-        const origin = positionFloatingWheel(e.clientX, e.clientY);
-        steeringOriginX = origin.x;
-        steeringOriginY = origin.y;
+        steeringOriginX = e.clientX;
+        steeringOriginY = e.clientY;
+        positionFloatingWheel(steeringOriginX, steeringOriginY);
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
@@ -8273,9 +8286,7 @@
           renderMinimap();
           syncSteeringZoneTop();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
-            const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
-            steeringOriginX = origin.x;
-            steeringOriginY = origin.y;
+            positionFloatingWheel(steeringOriginX, steeringOriginY);
           } else {
             steeringWheel.style.left = '';
             steeringWheel.style.right = '';
