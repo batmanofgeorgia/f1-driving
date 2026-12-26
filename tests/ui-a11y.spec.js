@@ -1192,7 +1192,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         expect(targetSizeViolations).toEqual([]);
       }
 
-      // Verify short landscape viewport (max-height: 500px) restores full-card scrolling with static dock in document flow
+      // Verify short landscape viewport (max-height: 500px) keeps viewport-bounded card with internal scroll and pinned right-hand side rail
       await page.setViewportSize({ width: 667, height: 375 });
       await page.click('#tabBtnSettings');
       await expect(page.locator('#tabSettings.active')).toBeVisible();
@@ -1200,18 +1200,157 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         const lobby = document.getElementById('lobbyScreen');
         const scrollBody = document.getElementById('lobbyScrollBody');
         const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        const scrollRect = scrollBody.getBoundingClientRect();
+        const dockRect = dock.getBoundingClientRect();
         return {
           lobbyOverflowY: getComputedStyle(lobby).overflowY,
           scrollBodyOverflowY: getComputedStyle(scrollBody).overflowY,
-          dockPosition: getComputedStyle(dock).position,
-          lobbyCanScroll: lobby.scrollHeight > lobby.clientHeight,
+          scrollBodyCanScroll: scrollBody.scrollHeight > scrollBody.clientHeight,
+          dockTop: dockRect.top,
+          dockBottom: dockRect.bottom,
+          dockLeft: dockRect.left,
+          scrollRight: scrollRect.right,
+          viewportHeight: window.innerHeight,
+          hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(landscape.lobbyOverflowY).toBe('auto');
-      expect(landscape.scrollBodyOverflowY).toBe('visible');
-      expect(landscape.dockPosition).toBe('static');
-      expect(landscape.lobbyCanScroll).toBe(true);
+      expect(landscape.lobbyOverflowY).toBe('hidden');
+      expect(landscape.scrollBodyOverflowY).toBe('auto');
+      expect(landscape.scrollBodyCanScroll).toBe(true);
+      expect(landscape.dockTop).toBeGreaterThanOrEqual(0);
+      expect(landscape.dockBottom).toBeLessThanOrEqual(landscape.viewportHeight + 1);
+      expect(landscape.dockLeft).toBeGreaterThanOrEqual(landscape.scrollRight - 1);
+      expect(landscape.hasHorizontalOverflow).toBe(false);
     } finally {
+      await server.close();
+    }
+  });
+
+  test('landscape host side rail and pinned top guest status banner stay above fold across mobile viewports', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'RailHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Host landscape checks at 844x390 and 640x360
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        const hostMetrics = await hostPage.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const tabs = document.getElementById('hostTabsBar');
+          const controls = document.getElementById('hostLobbyControls');
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const tabsRect = tabs.getBoundingClientRect();
+          const controlsRect = controls.getBoundingClientRect();
+          const buttons = ['#tabBtnRace', '#tabBtnSettings', '#openDrawBtn', '#startRaceBtn'].map((sel) => {
+            const el = document.querySelector(sel);
+            const r = el.getBoundingClientRect();
+            return {
+              sel,
+              width: r.width,
+              height: r.height,
+              top: r.top,
+              bottom: r.bottom,
+              right: r.right,
+              clipped: el.scrollWidth > el.clientWidth + 1,
+            };
+          });
+          return {
+            visibleAboveFold: dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+            scrollDistanceToSeeDock: Math.max(0, Math.round(dockRect.bottom - window.innerHeight)),
+            noOverlap: dockRect.left >= scrollRect.right - 1,
+            tabsAboveControls: tabsRect.bottom <= controlsRect.top + 1,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            buttons,
+          };
+        });
+        expect(hostMetrics.visibleAboveFold).toBe(true);
+        expect(hostMetrics.scrollDistanceToSeeDock).toBe(0);
+        expect(hostMetrics.noOverlap).toBe(true);
+        expect(hostMetrics.tabsAboveControls).toBe(true);
+        expect(hostMetrics.hasHorizontalOverflow).toBe(false);
+        for (const btn of hostMetrics.buttons) {
+          expect(btn.height, `${btn.sel} height at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
+          expect(btn.bottom, `${btn.sel} above fold at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportHeight + 1);
+          expect(btn.right, `${btn.sel} within viewport at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportWidth + 1);
+          expect(btn.clipped, `${btn.sel} label not clipped at ${vp.width}x${vp.height}`).toBe(false);
+        }
+      }
+
+      // Guest joins and host opens track editor
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'BannerGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+
+      await hostPage.click('#openDrawBtn');
+      await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
+
+      for (const vp of [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 640, height: 360 },
+        { width: 844, height: 390 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const notice = document.getElementById('guestLobbyNotice');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const card = document.querySelector('#lobbyScreen > .card');
+          const noticeRect = notice.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          return {
+            visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
+            aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
+            dockHidden: getComputedStyle(dock).display === 'none',
+            scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockHidden, `guest dock hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Scrolling #lobbyScrollBody to the bottom on 360x640 keeps #guestLobbyNotice pinned at the top
+      await guestPage.setViewportSize({ width: 360, height: 640 });
+      const pinnedAfterScroll = await guestPage.evaluate(() => {
+        const notice = document.getElementById('guestLobbyNotice');
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const beforeTop = notice.getBoundingClientRect().top;
+        scrollBody.scrollTop = scrollBody.scrollHeight;
+        const afterRect = notice.getBoundingClientRect();
+        return {
+          didScroll: scrollBody.scrollTop > 0,
+          topDelta: Math.abs(afterRect.top - beforeTop),
+          stillVisible: afterRect.top >= 0 && afterRect.bottom <= window.innerHeight + 1,
+        };
+      });
+      expect(pinnedAfterScroll.didScroll).toBe(true);
+      expect(pinnedAfterScroll.topDelta).toBeLessThanOrEqual(1);
+      expect(pinnedAfterScroll.stillVisible).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
       await server.close();
     }
   });

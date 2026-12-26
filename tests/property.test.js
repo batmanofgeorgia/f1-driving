@@ -11315,16 +11315,28 @@ test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .contr
     '.seg-btn.control-mode-btn must prevent wrapping with white-space: nowrap'
   );
 
-  // 2. CSS: compact horizontal .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px)
+  // 2. CSS & markup: pinned landscape side-rail .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px), and #guestLobbyNotice pinned above #lobbyScrollBody
   const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(landscapeMatch, 'Landscape compact media query must exist');
   assert.ok(
-    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*row/.test(landscapeMatch[1]),
-    'Landscape .lobby-bottom-dock must lay out #hostTabsBar and #hostLobbyControls in a single horizontal row'
+    /#lobbyScreen\.active\s*\{[^}]*overflow-y:\s*hidden/.test(landscapeMatch[1]),
+    'Landscape #lobbyScreen.active must stay viewport-bounded with overflow-y: hidden'
+  );
+  assert.ok(
+    /#lobbyScreen\.is-host\s*>\s*\.card\s*\{[^}]*grid-template-columns:/.test(landscapeMatch[1]),
+    'Landscape host lobby card must arrange scroll body and side rail in a two-column split pane'
+  );
+  assert.ok(
+    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock must stack #hostTabsBar and #hostLobbyControls vertically in the side rail'
   );
   assert.ok(
     /\.lobby-bottom-dock\s*>\s*\.sticky-footer\s*\{[^}]*padding:\s*0/.test(landscapeMatch[1]),
     'Landscape .lobby-bottom-dock > .sticky-footer must remove redundant vertical padding'
+  );
+  assert.ok(
+    /<div id="lobbyInfo" class="info-banner"><\/div>\s*<div id="guestLobbyNotice" class="guest-lobby-notice"[^>]*>[^<]*<\/div>\s*<div id="lobbyScrollBody" class="lobby-scroll-body">/.test(INDEX_HTML),
+    '#guestLobbyNotice must be placed directly below #lobbyInfo and above #lobbyScrollBody'
   );
 
   // 3. JS: toggle listeners bound to both #personalPrefsDetails and #guestPersonalPrefsDetails
