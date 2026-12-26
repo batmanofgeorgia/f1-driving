@@ -1332,3 +1332,309 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
     }
   });
 });
+
+test.describe('Spectator mode focus transfer & arrow-key guards', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function setupSpectatorRace(page, baseUrl) {
+    await page.addInitScript(() => {
+      const OrigWS = window.WebSocket;
+      const bridge = {
+        myId: null,
+        players: [],
+        freezeIncomingState: false,
+        listeners: [],
+        inject(msg) {
+          const ev = new MessageEvent('message', { data: JSON.stringify(msg) });
+          for (const fn of this.listeners.slice()) fn(ev);
+        },
+      };
+      window.__wsTestBridge = bridge;
+      window.WebSocket = function (...args) {
+        const ws = new OrigWS(...args);
+        const origAdd = ws.addEventListener.bind(ws);
+        ws.addEventListener = function (type, listener, options) {
+          if (type === 'message' && typeof listener === 'function') {
+            const wrapped = function (ev) {
+              try {
+                const parsed = JSON.parse(ev.data);
+                if (parsed.type === 'welcome') bridge.myId = parsed.id;
+                if (parsed.type === 'raceMeta' && Array.isArray(parsed.players)) {
+                  bridge.players = parsed.players;
+                }
+                if (bridge.freezeIncomingState && parsed.type === 'state') {
+                  return;
+                }
+              } catch {}
+              return listener.call(this, ev);
+            };
+            bridge.listeners.push(listener);
+            return origAdd(type, wrapped, options);
+          }
+          return origAdd(type, listener, options);
+        };
+        return ws;
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      window.WebSocket.CONNECTING = OrigWS.CONNECTING;
+      window.WebSocket.OPEN = OrigWS.OPEN;
+      window.WebSocket.CLOSING = OrigWS.CLOSING;
+      window.WebSocket.CLOSED = OrigWS.CLOSED;
+    });
+
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.fill('#playerNameInput', 'SpecTester');
+    await page.click('#joinBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+    // Add 2 bots so we have 2 active spectator targets
+    await page.click('#tabBtnSettings');
+    await expect(page.locator('#tabSettings.active')).toBeVisible();
+    await page.click('.bot-count-btn[data-bots="2"]');
+    await page.click('#tabBtnRace');
+    await expect(page.locator('#tabRace.active')).toBeVisible();
+    if (await page.locator('#startRaceBtn').isDisabled()) {
+      await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+    }
+    await expect(page.locator('#startRaceBtn')).toBeEnabled();
+    await page.click('#startRaceBtn');
+    await expect(page.locator('#raceScreen.active')).toBeVisible();
+    await expect(page.locator('#gasPedal')).toBeVisible();
+
+    await expect.poll(() => page.evaluate(() => {
+      const b = window.__wsTestBridge;
+      return b && b.myId !== null && b.players.length >= 3;
+    })).toBe(true);
+
+    // Freeze live server state ticks so synthetic transitions are 100% deterministic
+    const ids = await page.evaluate(() => {
+      window.__wsTestBridge.freezeIncomingState = true;
+      const myId = window.__wsTestBridge.myId;
+      const botIds = window.__wsTestBridge.players.filter((p) => p.id !== myId).map((p) => p.id);
+      return { myId, bot1: botIds[0], bot2: botIds[1] };
+    });
+
+    const sendState = async (phase, cars) => {
+      await page.evaluate(({ p, c }) => {
+        window.__wsTestBridge.inject({
+          type: 'state',
+          phase: p,
+          cd: p === 'countdown' ? 3 : 0,
+          isQualifying: false,
+          lapsTarget: 3,
+          delta: false,
+          cars: c,
+        });
+      }, { p: phase, c: cars });
+    };
+
+    const carTuple = (id, flags, rank) => [id, 400 + rank * 20, 300, 0, 0, 1, 10, flags, flags ? 0 : 180, rank, 0];
+    return { ids, sendState, carTuple };
+  }
+
+  test('transfers focus cleanly across all spectator transitions without dropping to document.body', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const { ids, sendState, carTuple } = await setupSpectatorRace(page, server.baseUrl);
+      const FLAG_EXPLODED = 4;
+
+      const gasPedal = page.locator('#gasPedal');
+      const spectatorPill = page.locator('#spectatorPill');
+      const prevBtn = page.locator('#spectatorPrevBtn');
+      const nextBtn = page.locator('#spectatorNextBtn');
+      const overviewBtn = page.locator('#spectatorOverviewBtn');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+
+      // Ensure active race phase with local player still driving
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(gasPedal).toBeVisible();
+      await expect(spectatorPill).toBeHidden();
+
+      // 1. Focus #gasPedal, then enter spectator mode with 2 active bots -> focus transfers to #spectatorPrevBtn
+      await gasPedal.focus();
+      await expect(gasPedal).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(gasPedal).toBeHidden();
+      await expect(prevBtn).toBeEnabled();
+      await expect(prevBtn).toBeFocused();
+
+      // 2. Active cars drop from 2 to 1 while #spectatorPrevBtn is focused -> focus moves to #spectatorOverviewBtn
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(prevBtn).toBeDisabled();
+      await expect(nextBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 3. Enter on #spectatorNextBtn from 1-bot overview mode -> returns to follow mode, disables nav buttons, moves focus to #spectatorOverviewBtn
+      await page.keyboard.press('Enter');
+      await expect(overviewBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(nextBtn).toBeEnabled();
+      await nextBtn.focus();
+      await expect(nextBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(overviewBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(nextBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 4. Countdown reset while #spectatorOverviewBtn is focused (manual mode) -> moves focus to #gasPedal
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await expect(gasPedal).toBeVisible();
+      await expect(gasPedal).toBeFocused();
+
+      // 5. Enter spectator mode with only 1 active bot while #gasPedal is focused -> skips disabled prev/next and focuses #spectatorOverviewBtn
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(prevBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 6. Switch to one_thumb mode, return focus to #spectatorOverviewBtn, then countdown reset -> falls back to #raceMenuBtn
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#autoGasBtn')).toBeVisible();
+      await page.click('#autoGasBtn'); // auto_gas
+      await page.click('#autoGasBtn'); // one_thumb
+      await expect(page.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'one_thumb');
+      await page.keyboard.press('Escape');
+      await overviewBtn.focus();
+      await expect(overviewBtn).toBeFocused();
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await expect(gasPedal).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 7. Menu open during background spectator entry does not steal focus from #raceMenuPopover
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('guards global spectator ArrowLeft/ArrowRight when race menu or interactive controls are active', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const { ids, sendState, carTuple } = await setupSpectatorRace(page, server.baseUrl);
+      const FLAG_EXPLODED = 4;
+
+      const spectatorPill = page.locator('#spectatorPill');
+      const spectatorLabel = page.locator('#spectatorLabel');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const soundToggleBtn = page.locator('#soundToggleBtn');
+      const raceScreen = page.locator('#raceScreen');
+
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      const initialLabel = await spectatorLabel.textContent();
+
+      const dispatchArrow = (targetSel, key) => page.evaluate(({ sel, k }) => {
+        const el = document.querySelector(sel);
+        el.focus();
+        const ev = new KeyboardEvent('keydown', { key: k, code: k, cancelable: true, bubbles: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      }, { sel: targetSel, k: key });
+
+      // 1. Blocked while #raceMenuBtn is focused (menu closed)
+      expect(await dispatchArrow('#raceMenuBtn', 'ArrowRight')).toBe(false);
+      expect(await dispatchArrow('#raceMenuBtn', 'ArrowLeft')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // 2. Blocked while #raceMenuPopover is open and #soundToggleBtn is focused
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(soundToggleBtn).toBeFocused();
+      expect(await dispatchArrow('#soundToggleBtn', 'ArrowRight')).toBe(false);
+      expect(await dispatchArrow('#soundToggleBtn', 'ArrowLeft')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // Even if focus moves to #raceScreen while menu is still open, raceMenuOpen blocks global arrows
+      expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // Escape still closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 3. Working when #raceScreen is focused and #raceMenuPopover is closed
+      expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(true);
+      await expect(spectatorLabel).not.toHaveText(initialLabel);
+      const afterRightLabel = await spectatorLabel.textContent();
+      expect(await dispatchArrow('#raceScreen', 'ArrowLeft')).toBe(true);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+      expect(afterRightLabel).not.toBe(initialLabel);
+      await expect(raceScreen).toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+});
+

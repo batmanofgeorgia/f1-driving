@@ -1360,6 +1360,17 @@
         if (style.display === 'none' || style.visibility === 'hidden') return false;
         return el.getClientRects().length > 0;
       }
+      function focusFirstFocusable(candidates) {
+        if (!Array.isArray(candidates)) return null;
+        for (let i = 0; i < candidates.length; i++) {
+          const el = candidates[i];
+          if (isElementFocusable(el)) {
+            el.focus();
+            return el;
+          }
+        }
+        return null;
+      }
       const SCREEN_FOCUS_TARGETS = {
         join: () => $('playerNameInput'),
         lobby: () => screens.lobby.querySelector('h1'),
@@ -6991,6 +7002,16 @@
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
         if (typeof isLocalSpectating === 'function' && isLocalSpectating(serverState)) {
+          const inRaceMenu = Boolean(
+            raceMenuOpen ||
+            (raceMenuPopover && (
+              (e.target instanceof Node && raceMenuPopover.contains(e.target)) ||
+              (document.activeElement instanceof Node && raceMenuPopover.contains(document.activeElement))
+            ))
+          );
+          if (inRaceMenu || isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
+            return;
+          }
           if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
             e.preventDefault();
             if (!e.repeat) cycleSpectatorTarget(-1);
@@ -7090,8 +7111,15 @@
       function updateSpectatorPillUI(carsCollection) {
         if (!spectatorPill) return;
         const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
-        spectatorPill.hidden = !isActive;
-        if (!isActive) return;
+        if (!isActive) {
+          const hadPillFocus = Boolean(typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
+          if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          }
+          spectatorPill.hidden = true;
+          return;
+        }
+        spectatorPill.hidden = false;
 
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
         const target = resolveSpectatorTarget(activeCars);
@@ -7113,6 +7141,9 @@
           }
         }
         const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
+        if (!canCycle && (document.activeElement === spectatorPrevBtn || document.activeElement === spectatorNextBtn) && typeof focusFirstFocusable === 'function') {
+          focusFirstFocusable([spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+        }
         if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
         if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
       }
@@ -7160,6 +7191,7 @@
 
       function resetSpectatorState() {
         const wasActive = spectatorState.active;
+        const hadPillFocus = Boolean(spectatorPill && typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
         spectatorState.active = false;
         spectatorState.reason = null;
         spectatorState.mode = 'follow';
@@ -7167,7 +7199,6 @@
         spectatorState.camX = null;
         spectatorState.camY = null;
         if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
-        if (spectatorPill) spectatorPill.hidden = true;
         if (hudExplodedWarn) {
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
@@ -7176,6 +7207,10 @@
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
           gasPedal.hidden = isOneThumb;
         }
+        if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+          focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+        }
+        if (spectatorPill) spectatorPill.hidden = true;
         if (typeof announceStatus === 'function') {
           announceStatus('', 'polite', { key: 'spectatorTarget' });
           announceStatus('', 'polite', { key: 'hudExplodedWarn' });
@@ -7186,6 +7221,7 @@
         const reason = getLocalSpectatorReason(state, myId);
         const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
         const wasActive = spectatorState.active;
+        let hadGasFocus = false;
         spectatorState.active = nowActive;
         spectatorState.reason = reason;
 
@@ -7198,10 +7234,7 @@
           spectatorState.targetId = null;
           spectatorState.camX = null;
           spectatorState.camY = null;
-          if (typeof gasPedal !== 'undefined' && gasPedal) {
-            if (document.activeElement === gasPedal && typeof gasPedal.blur === 'function') gasPedal.blur();
-            gasPedal.hidden = true;
-          }
+          hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
           clearDrivingInputs();
         } else if (!nowActive && wasActive) {
           resetSpectatorState();
@@ -7210,6 +7243,12 @@
 
         if (nowActive) {
           updateSpectatorPillUI(state && state.cars);
+          if (hadGasFocus && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          }
+          if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
+            gasPedal.hidden = true;
+          }
         }
       }
 
