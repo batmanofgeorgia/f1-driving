@@ -14057,3 +14057,82 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+test('PROP-33 [hud]: Mode-aware elimination cut-line formula, explosion threat tiers, and elimination alert wiring', () => {
+  const vm = require('vm');
+  const elimMatch = INDEX_HTML.match(/function computeEliminationContext\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const threatMatch = INDEX_HTML.match(/function computeExplosionThreat\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(elimMatch, 'computeEliminationContext must exist in index.html');
+  assert.ok(threatMatch, 'computeExplosionThreat must exist in index.html');
+
+  const sandbox = { EXPLOSION_OFF_THRESHOLD: 0.05 };
+  vm.runInNewContext(`
+    ${elimMatch[0]}
+    ${threatMatch[0]}
+    this.computeEliminationContext = computeEliminationContext;
+    this.computeExplosionThreat = computeExplosionThreat;
+  `, sandbox);
+
+  // 1. 7-car elimination Lap 1 (3 laps total): P6 & P7 drop (victims = 2)
+  const makeCars = (n, lap = 1) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1, name: `Car ${i + 1}`, rank: i + 1, lap,
+    finished: false, eliminated: false, exploded: false, offSecondsLap: 0
+  }));
+  const lap1 = sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', false);
+  assert.equal(lap1.active, true);
+  assert.equal(lap1.victimCount, 2);
+  assert.equal(lap1.safeCount, 5);
+  assert.deepEqual(Array.from(lap1.dropIds), [6, 7]);
+
+  // 2. Lap 2 with 5 active + 2 already eliminated: P4 & P5 drop (victims = 2)
+  const lap2Cars = makeCars(7, 2);
+  lap2Cars[5].eliminated = true;
+  lap2Cars[6].eliminated = true;
+  const lap2 = sandbox.computeEliminationContext(lap2Cars, 3, 'elimination', false);
+  assert.equal(lap2.active, true);
+  assert.equal(lap2.activeCount, 5);
+  assert.equal(lap2.victimCount, 2);
+  assert.deepEqual(Array.from(lap2.dropIds), [4, 5]);
+
+  // 3. Lap 3 with 3 active: P2 & P3 drop (victims = 2)
+  const lap3Cars = makeCars(7, 3);
+  for (let i = 3; i < 7; i++) lap3Cars[i].eliminated = true;
+  const lap3 = sandbox.computeEliminationContext(lap3Cars, 3, 'elimination', false);
+  assert.equal(lap3.active, true);
+  assert.equal(lap3.victimCount, 2);
+  assert.deepEqual(Array.from(lap3.dropIds), [2, 3]);
+
+  // 4. Qualifying, non-elimination, solo, or finished race disables cut-line
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', true).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'time', false).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(1, 1), 3, 'elimination', false).active, false);
+  const finCars = makeCars(3, 3);
+  finCars[0].finished = true;
+  assert.equal(sandbox.computeEliminationContext(finCars, 3, 'elimination', false).active, false);
+
+  // 5. Explosion threat tiers with 0.05s server threshold
+  const expCars = [
+    { id: 1, offSecondsLap: 0.04, finished: false, eliminated: false, exploded: false },
+    { id: 2, offSecondsLap: 0.0, finished: false, eliminated: false, exploded: false },
+    { id: 3, offSecondsLap: 0.8, finished: false, eliminated: false, exploded: false }
+  ];
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', '<= 0.05s gap must stay safe');
+
+  expCars[0].offSecondsLap = 0.2; // > 0.05s above Car 2 (0.0), below Car 3 (0.8) => warn
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'warn', 'Vulnerable to some rivals must be warn');
+
+  expCars[0].offSecondsLap = 0.9; // > 0.05s above all rivals => danger
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'danger', 'Above all active rivals by > 0.05s must be danger');
+
+  expCars[0].exploded = true;
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', 'Eliminated/exploded car must stay safe');
+
+  // 6. Wiring checks in index.html
+  assert.ok(INDEX_HTML.includes('id="hudElimStatus"'), '#hudElimStatus chip must exist in index.html');
+  assert.ok(INDEX_HTML.includes('playedEliminatedIds'), 'playedEliminatedIds tracking set must exist in index.html');
+  assert.ok(INDEX_HTML.includes('function playEliminationSound()'), 'playEliminationSound must exist in index.html');
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('elimination')"), 'Elimination must trigger tactile feedback');
+  assert.ok(INDEX_HTML.includes('addCameraTrauma(ELIMINATION_TRAUMA)'), 'Elimination must add camera trauma');
+  assert.ok(INDEX_HTML.includes("'hudElimStatus'") && INDEX_HTML.includes("'hudOffLapThreat'"), 'HUD_ANNOUNCE_KEYS must include hudElimStatus and hudOffLapThreat');
+});
+
