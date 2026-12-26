@@ -12214,10 +12214,11 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.ok(/#raceScreen\.spectator-mode\s+#steeringWheel\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #steeringWheel');
   assert.ok(/#raceScreen\.spectator-mode\s+#gasPedal\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #gasPedal');
   assert.ok(/#raceScreen\.spectator-mode\s+#wheelModeCue\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #wheelModeCue');
+  assert.ok(/#raceScreen\.spectator-mode\s+#wheelCompassCue\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode must hide #wheelCompassCue');
   assert.ok(/#raceScreen\.spectator-mode\s+#steeringZone\s*\{[^}]*pointer-events:\s*none/.test(styleBlock), 'spectator-mode must disable pointer-events on #steeringZone');
   assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
   assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
-  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*66px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of #spectatorPill');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*122px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of two-row #spectatorPill');
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*$/);
   assert.ok(forcedMatch && forcedMatch[0].includes('.spectator-pill') && forcedMatch[0].includes('.spectator-overview-btn[aria-pressed="true"]'), 'forced-colors must style .spectator-pill and overview toggle');
 
@@ -12370,13 +12371,13 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
     assert.equal(sb.gasPedal.hidden, true, `#gasPedal must be hidden in ${flag} state`);
     assert.equal(sb.spectatorPill.hidden, false, `#spectatorPill must be visible in ${flag} state`);
     assert.equal(sb.spectatorState.targetId, 'b1', `Default spectator target must be highest-ranked active car (b1) in ${flag} state`);
-    assert.equal(sb.spectatorLabel.textContent, 'Sleduješ: P2 · Bot 1');
+    assert.equal(sb.spectatorLabel.textContent, 'P2 · Bot 1');
   }
 
   // Cycling next / prev cycles in rank order (b1 -> b2 -> b3 -> b1)
   sb.cycleSpectatorTarget(1);
   assert.equal(sb.spectatorState.targetId, 'b2');
-  assert.equal(sb.spectatorLabel.textContent, 'Sleduješ: P3 · Bot 2');
+  assert.equal(sb.spectatorLabel.textContent, 'P3 · Bot 2');
   sb.cycleSpectatorTarget(1);
   assert.equal(sb.spectatorState.targetId, 'b3');
   sb.cycleSpectatorTarget(-1);
@@ -12410,6 +12411,210 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.equal(sb.spectatorPill.hidden, true);
   assert.equal(sb.gasPedal.hidden, false, '#gasPedal must be restored on new race in manual mode');
   assert.equal(activeIntervals.size, 1, 'Input loop must resume on new race');
+});
+
+// PROP-32 (spectator-telemetry): Dedicated spectator HUD telemetry, overview readout, wheelCompassCue hiding, two-row switcher, and filtered race menu
+test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overview state, suppresses local alerts/audio, hides wheelCompassCue and driving menu toggles, and restores cleanly', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. CSS & markup checks for two-row switcher, driving-only menu hiding, and spectator HUD styling
+  assert.ok(/#raceScreen\.spectator-mode\s+#wheelCompassCue\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode CSS must hide #wheelCompassCue');
+  assert.ok(/#raceScreen\.spectator-mode\s+#autoGasBtn,\s*#raceScreen\.spectator-mode\s+#hapticsToggleBtn,\s*#raceScreen\.spectator-mode\s+#handLayoutBtn\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode CSS must hide driving-only quick-menu toggles');
+  assert.ok(styleBlock.includes('.hud-bar.spectator-telemetry'), 'CSS must style .hud-bar.spectator-telemetry');
+  assert.ok(styleBlock.includes('.hud-bar.spectator-overview'), 'CSS must style .hud-bar.spectator-overview');
+  assert.ok(INDEX_HTML.includes('class="spectator-nav-row"') && INDEX_HTML.includes('class="spectator-actions-row"'), 'spectatorPill must use compact two-row markup');
+
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  }
+
+  function makeClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      set,
+      contains(c) { return set.has(c); },
+      add(c) { set.add(c); },
+      remove(c) { set.delete(c); },
+      toggle(c, force) {
+        if (force === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+        if (force) set.add(c); else set.delete(c);
+        return Boolean(force);
+      }
+    };
+  }
+
+  const raceCL = makeClassList(['active']);
+  const hudBarCL = makeClassList();
+  const compassCL = makeClassList(['visible']);
+  const explodedCL = makeClassList();
+  const tones = [];
+  const haptics = [];
+  const engineCalls = [];
+  const hudQualEl = { style: { display: 'none' }, textContent: 'KVALIFIKACE – 1 kolo' };
+  const hudSlipEl = { style: { display: 'none' }, textContent: 'ZÁVĚTŘÍ +7%' };
+  let nowMs = 1000;
+
+  const sb = {
+    performance: { now: () => nowMs },
+    document: { activeElement: null },
+    $: (id) => (id === 'hudQual' ? hudQualEl : id === 'hudSlipBadge' ? hudSlipEl : null),
+    myId: 'p1',
+    controlMode: 'manual',
+    steeringCueSeen: false,
+    isTouchSteeringDevice: () => true,
+    screens: { race: { classList: raceCL } },
+    serverState: null,
+    renderCars: new Map(),
+    raceMeta: { lapsTarget: 3, mode: 'explosion', weather: 'sunny' },
+    lobbyState: { mode: 'explosion', weather: 'sunny' },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null },
+    spectatorPill: { hidden: true },
+    spectatorPrevBtn: { disabled: false },
+    spectatorNextBtn: { disabled: false },
+    spectatorOverviewBtn: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+    spectatorLabel: { textContent: '' },
+    spectatorDot: { hidden: false, style: { backgroundColor: '' } },
+    wheelCompassCue: { classList: compassCL },
+    gasPedal: { hidden: false, blur() {} },
+    autoGasBtn: { hidden: false, blur() {} },
+    hapticsToggleBtn: { hidden: false, blur() {} },
+    handLayoutBtn: { hidden: false, blur() {} },
+    hudBar: { classList: hudBarCL },
+    hudSpectatorTag: { hidden: true },
+    hudPos: { textContent: '' },
+    hudLap: { textContent: '' },
+    hudLapTime: { textContent: '' },
+    hudSpeed: { textContent: '' },
+    hudSpeedFill: { style: { width: '0%' } },
+    hudOffLap: { style: { display: 'none' }, textContent: '' },
+    hudOffWarn: { style: { display: 'none' }, textContent: '' },
+    hudWrongWay: { style: { display: 'none' }, textContent: 'ŠPATNÝ SMĚR' },
+    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
+    startLightsEl: { style: { display: 'none' }, querySelectorAll: () => [], removeAttribute() {}, setAttribute() {} },
+    startLightsLabel: { textContent: '' },
+    countdownBanner: { style: { display: 'none' }, textContent: '' },
+    goBannerUntil: 0,
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastCountdownNum: -1,
+    lastWrongWayCueAt: 0,
+    WRONG_WAY_CUE_INTERVAL_MS: 2000,
+    wasMyCarWrongWay: false,
+    wasMyCarSlip: false,
+    wasMyCarOff: false,
+    offTrackNearest: null,
+    gasPressed: true,
+    clearDrivingInputs: () => {},
+    announceStatus: () => {},
+    playTone: (...args) => tones.push(args),
+    triggerTactileFeedback: (...args) => haptics.push(args),
+    updateLeaderboard: () => {},
+    updateEngineSound: (...args) => engineCalls.push(args),
+    updateRainSound: () => {}
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('formatRaceTime')}
+    ${extractFn('getLocalSpectatorReason')}
+    ${extractFn('isLocalSpectating')}
+    ${extractFn('getActiveSpectatorCars')}
+    ${extractFn('resolveSpectatorTarget')}
+    ${extractFn('syncSteeringOnboardingCue')}
+    ${extractFn('updateSpectatorPillUI')}
+    ${extractFn('cycleSpectatorTarget')}
+    ${extractFn('toggleSpectatorOverview')}
+    ${extractFn('syncSpectatorMenuItems')}
+    ${extractFn('resetSpectatorState')}
+    ${extractFn('syncSpectatorMode')}
+    ${extractFn('updateHUD')}
+    this.syncSteeringOnboardingCue = syncSteeringOnboardingCue;
+    this.cycleSpectatorTarget = cycleSpectatorTarget;
+    this.toggleSpectatorOverview = toggleSpectatorOverview;
+    this.resetSpectatorState = resetSpectatorState;
+    this.syncSpectatorMode = syncSpectatorMode;
+    this.updateHUD = updateHUD;
+  `, sb);
+
+  // Enter spectator mode as eliminated player with local car frozen at 0 km/h and stale alerts
+  sb.serverState = {
+    phase: 'race',
+    isQualifying: false,
+    cars: [
+      { id: 'p1', name: 'Hráč', rank: 3, lap: 1, lapTime: 12.3, speedKmh: 0, offSecondsLap: 4.5, wrongWay: true, slip: true, off: true, eliminated: true, exploded: false, finished: false, color: '#f59e0b' },
+      { id: 'b1', name: '[BOT] Verstappen', rank: 1, lap: 2, lapTime: 21.4, speedKmh: 178, offSecondsLap: 0.6, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false, color: '#ef4444' },
+      { id: 'b2', name: '[BOT] Hamilton', rank: 2, lap: 2, lapTime: 22.9, speedKmh: 164, offSecondsLap: 1.2, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false, color: '#38bdf8' }
+    ]
+  };
+  nowMs = 1500;
+  sb.syncSpectatorMode(sb.serverState);
+
+  // Requirement 1: wheelCompassCue hidden immediately, onboarding cue eligibility preserved (not dismissed)
+  assert.equal(compassCL.contains('visible'), false, '#wheelCompassCue must hide immediately on entering spectator mode');
+  assert.equal(compassCL.contains('dismissed'), false, 'Spectating must not permanently dismiss onboarding cue');
+
+  // Requirement 5: driving-only toggles hidden semantically
+  assert.equal(sb.autoGasBtn.hidden, true);
+  assert.equal(sb.hapticsToggleBtn.hidden, true);
+  assert.equal(sb.handLayoutBtn.hidden, true);
+
+  // Requirement 2 & 3: HUD reflects followed car b1, shows spectator styling, suppresses local alerts/haptics/tones/engine
+  assert.equal(hudBarCL.contains('spectator-telemetry'), true);
+  assert.equal(hudBarCL.contains('spectator-overview'), false);
+  assert.equal(sb.hudSpectatorTag.hidden, false);
+  assert.equal(sb.hudPos.textContent, 'P1/3');
+  assert.equal(sb.hudLap.textContent, 'Kolo 2/3');
+  assert.equal(sb.hudLapTime.textContent, '0:21.4');
+  assert.equal(sb.hudSpeed.textContent, '178 km/h');
+  assert.equal(sb.hudSpeedFill.style.width, '89%');
+  assert.equal(sb.hudOffLap.style.display, 'block');
+  assert.equal(sb.hudOffLap.textContent, 'Mimo trať (výbuch): 0.6 s');
+  assert.equal(sb.hudWrongWay.style.display, 'none');
+  assert.equal(sb.hudOffWarn.style.display, 'none');
+  assert.equal(hudSlipEl.style.display, 'none');
+  assert.equal(tones.length, 0, 'No warning tones may fire while spectating');
+  assert.equal(haptics.length, 0, 'No driving haptics may fire while spectating');
+  assert.deepEqual(engineCalls[engineCalls.length - 1], [0, false, false], 'Engine audio must be silenced while spectating');
+
+  // Immediate HUD update on target switch (without advancing nowMs beyond 100ms throttle!)
+  sb.cycleSpectatorTarget(1);
+  assert.equal(sb.spectatorLabel.textContent, 'P2 · [BOT] Hamilton');
+  assert.equal(sb.hudPos.textContent, 'P2/3');
+  assert.equal(sb.hudLapTime.textContent, '0:22.9');
+  assert.equal(sb.hudSpeed.textContent, '164 km/h');
+  assert.equal(sb.hudOffLap.textContent, 'Mimo trať (výbuch): 1.2 s');
+
+  // Overview mode shows neutral overview readout instead of 0 km/h
+  sb.toggleSpectatorOverview();
+  assert.equal(hudBarCL.contains('spectator-overview'), true);
+  assert.equal(hudBarCL.contains('spectator-telemetry'), false);
+  assert.equal(sb.hudSpectatorTag.hidden, true);
+  assert.equal(sb.hudPos.textContent, 'Celá trať');
+  assert.equal(sb.hudLap.textContent, 'Aktivní: 2/3');
+  assert.equal(sb.hudSpeed.textContent, '—');
+  assert.equal(sb.hudOffLap.style.display, 'none');
+
+  // Reset restores driving toggles, onboarding cue eligibility, and local-car HUD
+  sb.serverState = {
+    phase: 'race',
+    isQualifying: false,
+    cars: [
+      { id: 'p1', name: 'Hráč', rank: 1, lap: 1, lapTime: 5.0, speedKmh: 120, offSecondsLap: 0, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false, color: '#f59e0b' }
+    ]
+  };
+  sb.resetSpectatorState();
+  assert.equal(sb.autoGasBtn.hidden, false);
+  assert.equal(sb.hapticsToggleBtn.hidden, false);
+  assert.equal(sb.handLayoutBtn.hidden, false);
+  assert.equal(hudBarCL.contains('spectator-telemetry'), false);
+  assert.equal(hudBarCL.contains('spectator-overview'), false);
+  assert.equal(sb.hudSpectatorTag.hidden, true);
+  assert.equal(compassCL.contains('visible'), true, 'Onboarding cue eligibility must be restored on new race');
+  sb.updateHUD(true);
+  assert.equal(sb.hudPos.textContent, 'Sólo');
+  assert.equal(sb.hudSpeed.textContent, '120 km/h');
 });
 
 
