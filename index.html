@@ -1665,6 +1665,14 @@
       const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
       const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
       const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
+      const ONE_THUMB_MODE_GUIDANCE = 'blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.';
+      const CONTROL_MODE_COPY = {
+        oneThumbGuidance: ONE_THUMB_MODE_GUIDANCE,
+        lobbyHint: `Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: ${ONE_THUMB_MODE_GUIDANCE}`,
+        oneThumbCueIdle: 'VOLNOBĚH · TÁHNI VEN = PLYN',
+        oneThumbCueCoast: 'VOLNOBĚH · BLÍZKO STŘEDU',
+        oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
+      };
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
       let steeringOriginX = null, steeringOriginY = null;
@@ -2840,12 +2848,93 @@
         }
       }
 
+      const TECHNICAL_ERROR_RE = /\b(?:HTTP\s*\d{3}|Supabase|API\s+endpoint|PostgREST|PGRST\w*|TypeError|SyntaxError|ReferenceError|Failed to fetch|NetworkError|Load failed|fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ERR_[A-Z_]+|AbortError|TimeoutError|Bad Gateway|Service Unavailable|Internal Server Error|Gateway Timeout|Unauthorized|Forbidden|Not Found|Too Many Requests)\b|<\/?[a-z][\s\S]*>/i;
+
+      function isSafeCzechErrorMessage(msg) {
+        if (typeof msg !== 'string') return false;
+        const trimmed = msg.trim();
+        if (!trimmed || trimmed.length > 240) return false;
+        return !TECHNICAL_ERROR_RE.test(trimmed);
+      }
+
+      function mapApiErrorMessage(errOrMessage, status) {
+        const isObj = errOrMessage && typeof errOrMessage === 'object';
+        const errName = isObj && typeof errOrMessage.name === 'string' ? errOrMessage.name : '';
+        const rawMsg = isObj
+          ? (typeof errOrMessage.message === 'string' ? errOrMessage.message.trim() : '')
+          : (typeof errOrMessage === 'string' ? errOrMessage.trim() : '');
+        let code = Number.isInteger(status) ? status : (isObj && Number.isInteger(errOrMessage.status) ? errOrMessage.status : 0);
+        if (!code && rawMsg) {
+          const httpMatch = rawMsg.match(/^HTTP\s+(\d{3})\b/i);
+          if (httpMatch) code = Number(httpMatch[1]);
+        }
+
+        if (errName === 'AbortError' || errName === 'TimeoutError' || /\b(?:timeout|timed out|aborted)\b/i.test(rawMsg)) {
+          return 'Požadavek vypršel. Zkontroluj připojení a zkus to znovu.';
+        }
+
+        if (!code) {
+          const isNetworkErr =
+            errName === 'TypeError' ||
+            /(?:Failed to fetch|NetworkError|Load failed|fetch failed|ECONNREFUSED|ENOTFOUND|ERR_NETWORK|ERR_INTERNET_DISCONNECTED)/i.test(rawMsg) ||
+            (typeof navigator !== 'undefined' && navigator && navigator.onLine === false);
+          if (isNetworkErr) {
+            return 'Nepodařilo se připojit k serveru. Zkontroluj připojení a zkus to znovu.';
+          }
+          return isSafeCzechErrorMessage(rawMsg)
+            ? rawMsg
+            : 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.';
+        }
+
+        if (code === 401) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Přihlášení vypršelo. Přihlas se prosím znovu.';
+        }
+        if (code === 403) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'K této akci nemáš oprávnění.';
+        }
+        if (code === 404) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Požadovaná položka nebyla nalezena.';
+        }
+        if (code === 429) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Příliš mnoho požadavků. Zkus to prosím za chvíli znovu.';
+        }
+        if (code === 503) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Cloudové ukládání tratí je momentálně nedostupné. Zkus to prosím později.';
+        }
+        if (code >= 500) {
+          return 'Server má momentálně potíže. Zkus to prosím za chvíli znovu.';
+        }
+        if (code >= 400 && code < 500) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Požadavek se nepodařilo zpracovat. Zkontroluj zadané údaje a zkus to znovu.';
+        }
+        return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.';
+      }
+
+      function formatApiErrorMessage(err) {
+        if (err && err.isUserMessage === true && typeof err.message === 'string' && err.message.trim()) {
+          return err.message.trim();
+        }
+        return mapApiErrorMessage(err, err && err.status);
+      }
+
       async function apiFetch(url, opts = {}) {
         const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        const res = await fetch(url, { ...opts, headers });
+        let res;
+        try {
+          res = await fetch(url, { ...opts, headers });
+        } catch (err) {
+          const mapped = new Error(mapApiErrorMessage(err, 0));
+          mapped.isUserMessage = true;
+          throw mapped;
+        }
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!res.ok) {
+          const mapped = new Error(mapApiErrorMessage(data && data.error, res.status));
+          mapped.status = res.status;
+          mapped.isUserMessage = true;
+          throw mapped;
+        }
         return data;
       }
 
@@ -3118,7 +3207,10 @@
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
           } catch (err) {
-            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+            const msg = typeof formatApiErrorMessage === 'function'
+              ? formatApiErrorMessage(err)
+              : ((err && err.message) || 'Nepodařilo se připojit k serveru. Zkontroluj připojení a zkus to znovu.');
+            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', msg));
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
@@ -3170,7 +3262,10 @@
                   if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
                   trackPointsCache.set(t.id, points);
                 } catch (e) {
-                  showBannerError(lobbyError, e.message);
+                  const msg = typeof formatApiErrorMessage === 'function'
+                    ? formatApiErrorMessage(e)
+                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                  showBannerError(lobbyError, msg);
                   return;
                 } finally {
                   loadBtn.disabled = false;
@@ -3203,7 +3298,12 @@
                   } else {
                     fetchCloudTracks();
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
+                } catch (e) {
+                  const msg = typeof formatApiErrorMessage === 'function'
+                    ? formatApiErrorMessage(e)
+                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                  showBannerError(lobbyError, msg);
+                }
               });
               const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
               delBtn.type = 'button';
@@ -3219,7 +3319,12 @@
                   } else {
                     fetchCloudTracks();
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
+                } catch (e) {
+                  const msg = typeof formatApiErrorMessage === 'function'
+                    ? formatApiErrorMessage(e)
+                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                  showBannerError(lobbyError, msg);
+                }
               });
               row.append(pubBtn, delBtn);
             }
@@ -3272,7 +3377,10 @@
             fetchCloudTracks();
           }
         } catch (err) {
-          showBannerError(lobbyError, err.message);
+          const msg = typeof formatApiErrorMessage === 'function'
+            ? formatApiErrorMessage(err)
+            : ((err && err.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+          showBannerError(lobbyError, msg);
         }
       });
 
@@ -3907,7 +4015,7 @@
         applyAutoGasPref(true);
         const modeLabel = CONTROL_MODE_LABELS[nextMode] || 'Manuální';
         const announcement = nextMode === 'one_thumb'
-          ? `Plyn: ${modeLabel} — držení volantu přidává plyn, puštění je volnoběh.`
+          ? `Plyn: ${modeLabel} — ${CONTROL_MODE_COPY.oneThumbGuidance}`
           : `Plyn: ${modeLabel}`;
         announceStatus(announcement, 'polite', { repeat: true });
       });
@@ -4523,6 +4631,13 @@
         }
       }
 
+      function formatCzechCount(count, one, few, many) {
+        const n = Number.isFinite(Number(count)) ? Number(count) : 0;
+        const abs = Math.abs(n);
+        const word = abs === 1 ? one : (Number.isInteger(abs) && abs >= 2 && abs <= 4 ? few : many);
+        return `${n} ${word}`;
+      }
+
       function updateLobbyUI() {
         showBannerError(lobbyError, '');
         const list = lobbyState.players || [];
@@ -4561,7 +4676,7 @@
           mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
           mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
           mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
-          mkEl('span', 'pill', `${currentBotCount} botů`)
+          mkEl('span', 'pill', typeof formatCzechCount === 'function' ? formatCzechCount(currentBotCount, 'bot', 'boti', 'botů') : `${currentBotCount} botů`)
         ];
         if (currentBotCount > 0) {
           summaryPillEls.push(mkEl('span', 'pill', `AI: ${BOT_DIFF_NAMES[lobbyState.botDifficulty] || 'Střední'}`));
@@ -6858,8 +6973,10 @@
               wheelModeCue.classList.toggle('coast-steering', coastSteeringVisual);
             }
             const cueText = gasPressed
-              ? 'PLYN · STŘED = VOLNOBĚH'
-              : (coastSteeringVisual ? 'VOLNOBĚH · BLÍZKO STŘEDU' : 'VOLNOBĚH · TÁHNI VEN = PLYN');
+              ? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueThrottle : 'PLYN · STŘED = VOLNOBĚH')
+              : (coastSteeringVisual
+                ? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueCoast : 'VOLNOBĚH · BLÍZKO STŘEDU')
+                : (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueIdle : 'VOLNOBĚH · TÁHNI VEN = PLYN'));
             if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
           }
         } else {
