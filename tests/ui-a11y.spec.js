@@ -278,6 +278,253 @@ async function runContrastAudit(page, stateName, rootSelector) {
   );
 }
 
+async function runBorderContrastAudit(page, stateName, targets) {
+  return page.evaluate(
+    ({ state, specs }) => {
+      function parseRgba(str) {
+        if (!str || str === 'transparent' || str === 'none') return null;
+        const hex = str.match(/^#([0-9a-f]{6})$/i);
+        if (hex) {
+          const n = parseInt(hex[1], 16);
+          return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+        }
+        const m = str.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return {
+          r: Math.max(0, Math.min(255, Number(m[1]))),
+          g: Math.max(0, Math.min(255, Number(m[2]))),
+          b: Math.max(0, Math.min(255, Number(m[3]))),
+          a: m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4]))),
+        };
+      }
+
+      function extractGradientColors(bgImage) {
+        if (!bgImage || !bgImage.includes('gradient(')) return [];
+        const matches = bgImage.match(/rgba?\([^)]+\)/gi) || [];
+        return matches.map(parseRgba).filter(Boolean);
+      }
+
+      function composite(fg, bg) {
+        const a = fg.a + bg.a * (1 - fg.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+          g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+          b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+          a,
+        };
+      }
+
+      function luminance({ r, g, b }) {
+        const toLin = (c) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      }
+
+      function contrastRatio(c1, c2) {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        const lighter = Math.max(l1, l2);
+        const darker = Math.min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+      }
+
+      function fmtColor(c) {
+        return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+      }
+
+      function isVisible(el) {
+        if (!el || el.nodeType !== 1) return false;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          const cs = getComputedStyle(cur);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+            return false;
+          }
+          cur = cur.parentElement;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      }
+
+      function resolveAncestorSurfaces(el) {
+        const chain = [];
+        let cur = el.parentElement;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let surfaces = [{ r: 11, g: 15, b: 25, a: 1 }]; // #0b0f19 page backdrop
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const bg = parseRgba(cs.backgroundColor);
+          const grads = extractGradientColors(cs.backgroundImage);
+          if (grads.length > 0) {
+            const next = [];
+            for (const base of surfaces) {
+              const withBg = bg && bg.a > 0 ? composite(bg, base) : base;
+              for (const stop of grads) {
+                next.push(composite(stop, withBg));
+              }
+            }
+            surfaces = next;
+          } else if (bg && bg.a > 0) {
+            surfaces = surfaces.map((base) => composite(bg, base));
+          }
+        }
+        return surfaces;
+      }
+
+      const checked = [];
+      const failures = [];
+
+      for (const spec of specs) {
+        const {
+          selector,
+          mode = 'border',
+          minRatio = 3.0,
+          extraSurfaces = [],
+        } = spec;
+
+        const el = document.querySelector(selector);
+        if (!el || !isVisible(el)) {
+          const missing = {
+            key: `border-contrast::${state}::${selector}`,
+            state,
+            selector,
+            mode,
+            ratio: 0,
+            required: minRatio,
+            color: 'none',
+            adjacentSurface: 'element-not-visible',
+            surfaceRatios: [],
+            pass: false,
+          };
+          checked.push(missing);
+          failures.push(missing);
+          continue;
+        }
+
+        const cs = getComputedStyle(el);
+        const opacity = parseFloat(cs.opacity || '1');
+        let boundaryRaw = null;
+        if (mode === 'border') {
+          const width = parseFloat(cs.borderTopWidth) || 0;
+          if (cs.borderTopStyle !== 'none' && width >= 1) {
+            boundaryRaw = parseRgba(cs.borderTopColor);
+          }
+        } else {
+          boundaryRaw = parseRgba(cs.backgroundColor);
+        }
+
+        if (!boundaryRaw) {
+          const missingColor = {
+            key: `border-contrast::${state}::${selector}`,
+            state,
+            selector,
+            mode,
+            ratio: 0,
+            required: minRatio,
+            color: 'none',
+            adjacentSurface: 'no-visible-border',
+            surfaceRatios: [],
+            pass: false,
+          };
+          checked.push(missingColor);
+          failures.push(missingColor);
+          continue;
+        }
+
+        const ancestorSurfaces = resolveAncestorSurfaces(el);
+        const candidateSurfaces = ancestorSurfaces.map((c, idx) => ({
+          label: `ancestor[${idx}]`,
+          color: c,
+        }));
+
+        if (mode === 'border') {
+          const selfBg = parseRgba(cs.backgroundColor);
+          if (selfBg && selfBg.a > 0) {
+            for (const anc of ancestorSurfaces) {
+              candidateSurfaces.push({
+                label: 'inner-fill',
+                color: composite(selfBg, anc),
+              });
+            }
+          }
+        }
+
+        for (const extra of extraSurfaces) {
+          if (extra.color) {
+            const parsed = parseRgba(extra.color);
+            if (parsed) candidateSurfaces.push({ label: extra.label || extra.color, color: parsed });
+          } else if (extra.selector) {
+            const refEl = document.querySelector(extra.selector);
+            if (refEl) {
+              const refBg = parseRgba(getComputedStyle(refEl).backgroundColor);
+              if (refBg && refBg.a > 0) {
+                candidateSurfaces.push({ label: extra.label || extra.selector, color: refBg });
+                if (mode === 'border') {
+                  const selfBg = parseRgba(cs.backgroundColor);
+                  if (selfBg && selfBg.a > 0) {
+                    candidateSurfaces.push({
+                      label: `inner-fill-over-${extra.label || extra.selector}`,
+                      color: composite(selfBg, refBg),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        let worstRatio = Infinity;
+        let worstSurface = candidateSurfaces[0];
+        let worstBoundary = boundaryRaw;
+        const surfaceRatios = [];
+
+        for (const surf of candidateSurfaces) {
+          const effBoundary = composite({ ...boundaryRaw, a: boundaryRaw.a * opacity }, surf.color);
+          const ratio = contrastRatio(effBoundary, surf.color);
+          const rounded = Math.round(ratio * 100) / 100;
+          surfaceRatios.push({
+            label: surf.label,
+            surface: fmtColor(surf.color),
+            boundary: fmtColor(effBoundary),
+            ratio: rounded,
+          });
+          if (ratio < worstRatio) {
+            worstRatio = ratio;
+            worstSurface = surf;
+            worstBoundary = effBoundary;
+          }
+        }
+
+        const roundedWorst = Math.round(worstRatio * 100) / 100;
+        const pass = worstRatio >= minRatio;
+        const entry = {
+          key: `border-contrast::${state}::${selector}`,
+          state,
+          selector,
+          mode,
+          ratio: roundedWorst,
+          required: minRatio,
+          color: fmtColor(worstBoundary),
+          adjacentSurface: `${worstSurface.label} (${fmtColor(worstSurface.color)})`,
+          surfaceRatios,
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
+      }
+
+      return { checked, failures };
+    },
+    { state: stateName, specs: targets }
+  );
+}
+
 async function checkFocusVisible(page, stateName, selector) {
   const locator = page.locator(selector);
   await expect(locator).toBeVisible();
@@ -1329,6 +1576,160 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
       expect(afterRaceBakes).toBeLessThanOrEqual(2);
     } finally {
       await closeServer();
+    }
+  });
+});
+
+test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('enforces >= 3.0:1 SC 1.4.11 border & divider contrast in Lobby, Track Editor, and Spectator HUD', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'BorderAuditHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 1. Lobby: expand #personalPrefsDetails (.settings-details + .settings-details-body)
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      const prefsSummary = page.locator('#personalPrefsDetails > summary');
+      await prefsSummary.scrollIntoViewIfNeeded();
+      await prefsSummary.click();
+      await expect(page.locator('#personalPrefsDetails')).toHaveAttribute('open', '');
+      await expect(page.locator('#personalPrefsDetails .settings-details-body')).toBeVisible();
+
+      const lobbyBorders = await runBorderContrastAudit(page, 'lobby_settings', [
+        {
+          selector: '#personalPrefsDetails.settings-details',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'card-top', color: '#1e293b' },
+            { label: 'card-bottom', color: '#0f172a' },
+            { label: 'details-inner', color: '#0c1220' },
+          ],
+        },
+        {
+          selector: '#personalPrefsDetails .settings-details-body',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'details-inner', color: '#0c1220' },
+          ],
+        },
+      ]);
+      expect(lobbyBorders.failures, `Lobby SC 1.4.11 border contrast failures: ${JSON.stringify(lobbyBorders.failures)}`).toEqual([]);
+      expect(lobbyBorders.checked[0].ratio).toBeGreaterThanOrEqual(4.28);
+      expect(lobbyBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
+
+      const summaryFocus = await checkFocusVisible(page, 'lobby_settings', '#personalPrefsDetails > .settings-details-summary');
+      expect(summaryFocus.pass, `Expected :focus-visible on .settings-details-summary: ${JSON.stringify(summaryFocus.details)}`).toBe(true);
+
+      // 2. Track Editor: zoom in to reveal #drawZoomResetChip
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeVisible();
+
+      const editorBorders = await runBorderContrastAudit(page, 'track_editor', [
+        {
+          selector: '#drawZoomResetChip',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'draw-canvas-grass', selector: '#drawCanvas' },
+            { label: 'dark-surface', color: '#0f172a' },
+          ],
+        },
+      ]);
+      expect(editorBorders.failures, `Track Editor SC 1.4.11 border contrast failures: ${JSON.stringify(editorBorders.failures)}`).toEqual([]);
+      expect(editorBorders.checked[0].ratio).toBeGreaterThanOrEqual(4.94);
+
+      const chipFocus = await checkFocusVisible(page, 'track_editor', '#drawZoomResetChip');
+      expect(chipFocus.pass, `Expected :focus-visible on #drawZoomResetChip: ${JSON.stringify(chipFocus.details)}`).toBe(true);
+
+      // Return to lobby and start race
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill + .spectator-sep
+      await page.evaluate(() => {
+        const raceScreen = document.getElementById('raceScreen');
+        const pill = document.getElementById('spectatorPill');
+        const label = document.getElementById('spectatorLabel');
+        if (raceScreen) raceScreen.classList.add('spectator-mode');
+        if (label) label.textContent = 'Sleduješ: P1 · Jezdec 1';
+        if (pill) pill.hidden = false;
+      });
+      await expect(page.locator('#spectatorPill')).toBeVisible();
+      await expect(page.locator('#spectatorPill .spectator-sep')).toBeVisible();
+
+      const spectatorBorders = await runBorderContrastAudit(page, 'spectator_hud', [
+        {
+          selector: '#spectatorPill',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'slate-backdrop', color: '#1e293b' },
+            { label: 'pill-inner', color: '#090d16' },
+          ],
+        },
+        {
+          selector: '#spectatorPill .spectator-sep',
+          mode: 'background',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'pill-inner', color: '#090d16' },
+          ],
+        },
+      ]);
+      expect(spectatorBorders.failures, `Spectator HUD SC 1.4.11 border contrast failures: ${JSON.stringify(spectatorBorders.failures)}`).toEqual([]);
+      expect(spectatorBorders.checked[0].ratio).toBeGreaterThanOrEqual(5.71);
+      expect(spectatorBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
+
+      const spectatorFocus = await checkFocusVisible(page, 'spectator_hud', '#spectatorOverviewBtn');
+      expect(spectatorFocus.pass, `Expected :focus-visible on #spectatorOverviewBtn: ${JSON.stringify(spectatorFocus.details)}`).toBe(true);
+    } finally {
+      await server.close();
     }
   });
 });
