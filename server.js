@@ -2082,6 +2082,9 @@ const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
 const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
+const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_TTL_MS = 60 * 1000;
+const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_MAX_ENTRIES = 128;
+const PUBLIC_TRACK_DETAIL_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
 
 function normalizeSupabaseUser(id, email, userMetadata) {
   const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
@@ -2677,6 +2680,65 @@ function sendJson(req, res, status, obj, options = {}) {
   res.end(body);
 }
 
+function createPublicTrackDetailCacheEntry(track) {
+  const raw = Buffer.from(JSON.stringify({ track }), 'utf8');
+  const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
+  return {
+    raw,
+    digest,
+    etags: {
+      br: `"${digest}-br"`,
+      gzip: `"${digest}-gzip"`,
+      identity: `"${digest}-identity"`
+    },
+    br: null,
+    gzip: null,
+    expiresAt: 0
+  };
+}
+
+function sendCachedPublicTrackDetail(req, res, entry) {
+  const encoding = negotiateJsonEncoding(req);
+  const etag = entry.etags[encoding];
+  if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
+    res.writeHead(304, withSecurityHeaders(req, {
+      'Cache-Control': PUBLIC_TRACK_DETAIL_CACHE_CONTROL,
+      ETag: etag,
+      Vary: 'Accept-Encoding'
+    }));
+    res.end();
+    return;
+  }
+
+  let body = entry.raw;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': PUBLIC_TRACK_DETAIL_CACHE_CONTROL,
+    Vary: 'Accept-Encoding',
+    ETag: etag
+  };
+  if (encoding === 'br') {
+    if (!entry.br) {
+      entry.br = zlib.brotliCompressSync(entry.raw, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+        }
+      });
+    }
+    body = entry.br;
+    headers['Content-Encoding'] = 'br';
+  } else if (encoding === 'gzip') {
+    if (!entry.gzip) {
+      entry.gzip = zlib.gzipSync(entry.raw, { level: 6 });
+    }
+    body = entry.gzip;
+    headers['Content-Encoding'] = 'gzip';
+  }
+  res.writeHead(200, withSecurityHeaders(req, headers));
+  res.end(body);
+}
+
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
 
 function computeHtmlEtags(htmlCache, htmlCsp = '') {
@@ -2995,6 +3057,74 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     publicTracksInflight = promise;
     return promise;
   }
+  const publicTrackDetailCacheTtlMs = Number.isFinite(opts.publicTrackDetailCacheTtlMs) && opts.publicTrackDetailCacheTtlMs >= 0
+    ? opts.publicTrackDetailCacheTtlMs
+    : DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_TTL_MS;
+  const publicTrackDetailCacheMaxEntries = Number.isInteger(opts.publicTrackDetailCacheMaxEntries) && opts.publicTrackDetailCacheMaxEntries >= 0
+    ? opts.publicTrackDetailCacheMaxEntries
+    : DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_MAX_ENTRIES;
+  const isPublicTrackDetailCacheEnabled = publicTrackDetailCacheTtlMs > 0 && publicTrackDetailCacheMaxEntries > 0;
+  const publicTrackDetailCache = new Map();
+  const publicTrackDetailInflight = new Map();
+  let publicTrackDetailCacheVersion = 0;
+
+  function getCachedPublicTrackDetail(cacheKey) {
+    if (!isPublicTrackDetailCacheEnabled) return null;
+    const entry = publicTrackDetailCache.get(cacheKey);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      publicTrackDetailCache.delete(cacheKey);
+      return null;
+    }
+    publicTrackDetailCache.delete(cacheKey);
+    publicTrackDetailCache.set(cacheKey, entry);
+    return entry;
+  }
+
+  function setCachedPublicTrackDetail(cacheKey, entry, version) {
+    if (!isPublicTrackDetailCacheEnabled || publicTrackDetailCacheVersion !== version) return;
+    entry.expiresAt = Date.now() + publicTrackDetailCacheTtlMs;
+    publicTrackDetailCache.delete(cacheKey);
+    publicTrackDetailCache.set(cacheKey, entry);
+    while (publicTrackDetailCache.size > publicTrackDetailCacheMaxEntries) {
+      const oldestKey = publicTrackDetailCache.keys().next().value;
+      publicTrackDetailCache.delete(oldestKey);
+    }
+  }
+
+  function invalidatePublicTrackDetailCache(id) {
+    publicTrackDetailCacheVersion++;
+    const cacheKey = typeof id === 'string' ? id.toLowerCase() : '';
+    if (cacheKey) {
+      publicTrackDetailCache.delete(cacheKey);
+      publicTrackDetailInflight.delete(cacheKey);
+    } else {
+      publicTrackDetailCache.clear();
+      publicTrackDetailInflight.clear();
+    }
+  }
+
+  async function fetchPublicTrackDetailCoalesced(id, cacheKey, trackFullSelect) {
+    const existing = publicTrackDetailInflight.get(cacheKey);
+    if (existing) return existing;
+    const version = publicTrackDetailCacheVersion;
+    const promise = (async () => {
+      try {
+        const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
+        const track = Array.isArray(rows) ? rows[0] : rows;
+        if (!track || track.is_public !== true) return null;
+        const entry = createPublicTrackDetailCacheEntry(track);
+        setCachedPublicTrackDetail(cacheKey, entry, version);
+        return entry;
+      } finally {
+        if (publicTrackDetailInflight.get(cacheKey) === promise) {
+          publicTrackDetailInflight.delete(cacheKey);
+        }
+      }
+    })();
+    publicTrackDetailInflight.set(cacheKey, promise);
+    return promise;
+  }
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -3173,20 +3303,41 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
       if (trackIdMatch) {
         const id = trackIdMatch[1];
+        const cacheKey = id.toLowerCase();
         if (method === 'GET') {
-          const user = token ? await sb.verifyUser(token, { allowRlsPassThrough: true }) : null;
-          const filter = user
-            ? `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`
-            : `id=eq.${encodeURIComponent(id)}&is_public=eq.true`;
-          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token: user ? token : undefined });
+          const cached = getCachedPublicTrackDetail(cacheKey);
+          if (cached) {
+            return sendCachedPublicTrackDetail(req, res, cached);
+          }
+          if (!token) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const inflightPublic = publicTrackDetailInflight.get(cacheKey);
+          if (inflightPublic) {
+            const entry = await inflightPublic;
+            if (entry) return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const version = publicTrackDetailCacheVersion;
+          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+          if (!user) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
           const track = Array.isArray(rows) ? rows[0] : rows;
-          if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
+          if (!track || (!track.is_public && track.owner_id !== user.id)) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          const trackCacheControl = track.is_public
-            ? 'public, max-age=300, stale-while-revalidate=60'
-            : 'no-store';
-          return sendJson(req, res, 200, { track }, { cacheControl: trackCacheControl, etag: true });
+          if (track.is_public === true) {
+            const entry = createPublicTrackDetailCacheEntry(track);
+            setCachedPublicTrackDetail(cacheKey, entry, version);
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          return sendJson(req, res, 200, { track }, { cacheControl: 'no-store', etag: true });
         }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
@@ -3200,6 +3351,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           invalidatePublicTracksCache();
+          invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
         }
         if (method === 'DELETE') {
@@ -3207,6 +3359,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
           invalidatePublicTracksCache();
+          invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { ok: true });
         }
       }
@@ -3359,6 +3512,8 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       stopGameTimers();
       stopPingTimer();
       connectionsByIp.clear();
+      publicTrackDetailCache.clear();
+      publicTrackDetailInflight.clear();
       engine.clearQualTimer(); engine.clearAllReconnectTimers(); engine.clearAllUnjoinedTimers();
       wss.close(() => server.close(() => resolve()));
     })

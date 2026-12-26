@@ -14057,3 +14057,395 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-33 [perf]: Bounded public track detail LRU+TTL cache with pre-encoded buffers, in-flight coalescing, 304 short-circuit, private isolation & version-guarded invalidation
+test('PROP-33 [perf]: Bounded public track detail cache coalesces misses, reuses pre-encoded buffers, short-circuits 304, isolates private tracks, evicts LRU/TTL & guards mutations', async () => {
+  const zlibMod = require('zlib');
+  const rawHttpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    req.on('error', reject);
+  });
+
+  const makeJwt = (payloadObj) => {
+    const b64u = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u(payloadObj)}.sig`;
+  };
+
+  const OWNER_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const OTHER_ID = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const TRACK_A = '11111111-aaaa-4111-8111-111111111111';
+  const TRACK_B = '22222222-bbbb-4222-8222-222222222222';
+  const TRACK_C = '33333333-cccc-4333-8333-333333333333';
+  const TRACK_PRIV = '44444444-dddd-4444-8444-444444444444';
+  const TRACK_MISSING = '55555555-eeee-4555-8555-555555555555';
+
+  let OWNER_JWT = '';
+  let OTHER_JWT = '';
+
+  const preset = srv.getCachedPresetTrack('monza', 'standard');
+  const presetTrack = preset.track || preset;
+  const makeTrackRow = (id, name, isPublic, ownerId = OWNER_ID) => ({
+    id,
+    owner_id: ownerId,
+    owner_name: 'Owner',
+    name,
+    map_size: 'standard',
+    biome: 'europe',
+    length: presetTrack.length,
+    is_public: isPublic,
+    created_at: '2026-01-01T00:00:00.000Z',
+    points: presetTrack.center
+  });
+
+  const db = new Map([
+    [TRACK_A, makeTrackRow(TRACK_A, 'Track A', true)],
+    [TRACK_B, makeTrackRow(TRACK_B, 'Track B', true)],
+    [TRACK_C, makeTrackRow(TRACK_C, 'Track C', true)],
+    [TRACK_PRIV, makeTrackRow(TRACK_PRIV, 'Secret Track', false)]
+  ]);
+
+  let detailQueryCalls = 0;
+  let holdNextGetForId = null;
+  let releaseHeldGet = null;
+  let heldGetStarted = null;
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === OWNER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_ID, email: 'owner@f1.cz', user_metadata: { name: 'Owner' } }));
+        return;
+      }
+      if (bearer === OTHER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OTHER_ID, email: 'other@f1.cz', user_metadata: { name: 'Other' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '').toLowerCase();
+
+      if (req.method === 'PATCH') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = db.get(idParam);
+          if (existing) {
+            if (typeof patch.name === 'string') existing.name = patch.name;
+            if (typeof patch.is_public === 'boolean') existing.is_public = patch.is_public;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(existing ? [existing] : []));
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        db.delete(idParam);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET') {
+        detailQueryCalls += 1;
+        const row = db.get(idParam);
+        const orParam = u.searchParams.get('or') || '';
+        const isPublicOnly = u.searchParams.get('is_public') === 'eq.true';
+        let visible = null;
+        if (row) {
+          if (row.is_public === true) {
+            visible = { ...row };
+          } else if (!isPublicOnly && orParam.includes(`owner_id.eq.${row.owner_id}`) && bearer === OWNER_JWT) {
+            visible = { ...row };
+          }
+        }
+        const finish = () => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(visible ? [visible] : []));
+        };
+        if (holdNextGetForId && holdNextGetForId === idParam) {
+          holdNextGetForId = null;
+          releaseHeldGet = () => {
+            releaseHeldGet = null;
+            finish();
+          };
+          if (heldGetStarted) {
+            const notify = heldGetStarted;
+            heldGetStarted = null;
+            notify();
+          }
+          return;
+        }
+        setTimeout(finish, 15);
+        return;
+      }
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  OWNER_JWT = makeJwt({ sub: OWNER_ID, email: 'owner@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+  OTHER_JWT = makeJwt({ sub: OTHER_ID, email: 'other@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+
+  // App 1: LRU maxEntries = 2, normal TTL
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60 * 1000,
+    publicTrackDetailCacheMaxEntries: 2
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  // App 2: Short TTL (60 ms) for expiration test
+  const appShortTtl = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appShortTtl.server.listen(0, '127.0.0.1', r));
+  const baseShortTtl = `http://127.0.0.1:${appShortTtl.server.address().port}`;
+
+  // App 3: Disabled cache (ttl = 0)
+  const appDisabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 0,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appDisabled.server.listen(0, '127.0.0.1', r));
+  const baseDisabled = `http://127.0.0.1:${appDisabled.server.address().port}`;
+
+  const origBrotli = zlibMod.brotliCompressSync;
+  const origGzip = zlibMod.gzipSync;
+  let brotliCalls = 0;
+  let gzipCalls = 0;
+  zlibMod.brotliCompressSync = (...args) => { brotliCalls += 1; return origBrotli(...args); };
+  zlibMod.gzipSync = (...args) => { gzipCalls += 1; return origGzip(...args); };
+
+  try {
+    // 1. Concurrent miss coalescing (10 concurrent requests including mixed-case UUID -> 1 Supabase query, 1 brotli compression)
+    detailQueryCalls = 0; brotliCalls = 0; gzipCalls = 0;
+    const concReqs = Array.from({ length: 10 }, (_, idx) => {
+      const idVariant = idx % 2 === 0 ? TRACK_A : TRACK_A.toUpperCase();
+      return rawHttpGet(`${base}/api/tracks/${idVariant}`, { 'Accept-Encoding': 'br' });
+    });
+    const concRes = await Promise.all(concReqs);
+    assert.equal(detailQueryCalls, 1, '10 concurrent misses for same public track must coalesce into 1 Supabase query');
+    assert.equal(brotliCalls, 1, 'Pre-encoded brotli buffer must be compressed only once across concurrent hits');
+    const etagBr = concRes[0].headers.etag;
+    assert.ok(etagBr && etagBr.endsWith('-br"'), `Expected brotli ETag, got ${etagBr}`);
+    for (const r of concRes) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['content-encoding'], 'br');
+      assert.equal(r.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.equal(r.headers.etag, etagBr);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      const parsed = JSON.parse(zlib.brotliDecompressSync(r.body).toString('utf8'));
+      assert.equal(parsed.track.id, TRACK_A);
+      assert.equal(parsed.track.name, 'Track A');
+    }
+
+    // 2. Sequential cache hits across br, gzip, identity & authenticated requests (0 extra Supabase queries, lazy 1x gzip)
+    for (let i = 0; i < 5; i++) {
+      const r = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        Authorization: i % 2 === 0 ? `Bearer ${OWNER_JWT}` : `Bearer ${OTHER_JWT}`
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.etag, etagBr);
+    }
+    assert.equal(detailQueryCalls, 1, 'Sequential anonymous & authenticated hits must trigger 0 extra Supabase queries');
+    assert.equal(brotliCalls, 1, 'Sequential brotli hits must reuse cached buffer without re-compressing');
+
+    const gz1 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    const gz2 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz1.status, 200);
+    assert.equal(gz2.status, 200);
+    assert.equal(gz1.headers['content-encoding'], 'gzip');
+    assert.equal(gzipCalls, 1, 'Gzip buffer must be compressed lazily once and reused on subsequent hits');
+    assert.equal(detailQueryCalls, 1);
+    assert.equal(JSON.parse(zlib.gunzipSync(gz1.body).toString('utf8')).track.id, TRACK_A);
+
+    const idRes = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'identity' });
+    assert.equal(idRes.status, 200);
+    assert.equal(idRes.headers['content-encoding'], undefined);
+    assert.equal(JSON.parse(idRes.body.toString('utf8')).track.id, TRACK_A);
+    assert.equal(detailQueryCalls, 1);
+
+    // 3. HTTP 304 short-circuit without Supabase reads or compression
+    const brBefore304 = brotliCalls;
+    const gzBefore304 = gzipCalls;
+    for (let i = 0; i < 5; i++) {
+      const r304 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        'If-None-Match': etagBr
+      });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.etag, etagBr);
+      assert.equal(r304.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r304.headers.vary, 'Accept-Encoding');
+      assert.equal(r304.headers['x-content-type-options'], 'nosniff');
+    }
+    assert.equal(detailQueryCalls, 1, 'Conditional 304 responses must not query Supabase');
+    assert.equal(brotliCalls, brBefore304, 'Conditional 304 responses must not run brotli compression');
+    assert.equal(gzipCalls, gzBefore304, 'Conditional 304 responses must not run gzip compression');
+
+    // 4. Private track cache isolation & 404 non-caching
+    detailQueryCalls = 0;
+    const privOwner1 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner1.status, 200);
+    assert.equal(privOwner1.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 1);
+
+    const privOwner2 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner2.status, 200);
+    assert.equal(privOwner2.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 2, 'Private track must never be served from public cache');
+
+    const privAnon = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`);
+    assert.equal(privAnon.status, 404, 'Anonymous user must never receive private track from cache');
+    const privOther = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, { Authorization: `Bearer ${OTHER_JWT}` });
+    assert.equal(privOther.status, 404, 'Other authenticated user must never receive private track from cache');
+
+    detailQueryCalls = 0;
+    const miss1 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    const miss2 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    assert.equal(miss1.status, 404);
+    assert.equal(miss2.status, 404);
+    assert.equal(detailQueryCalls, 2, 'HTTP 404 misses must never be cached');
+
+    // 5. LRU eviction at publicTrackDetailCacheMaxEntries = 2
+    // Currently cache has [TRACK_A]. Fetch TRACK_B -> [TRACK_A, TRACK_B].
+    // Access TRACK_A -> promotes TRACK_A -> [TRACK_B, TRACK_A].
+    // Fetch TRACK_C -> evicts TRACK_B -> [TRACK_A, TRACK_C].
+    detailQueryCalls = 0;
+    const resB1 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB1.status, 200);
+    assert.equal(detailQueryCalls, 1);
+
+    const resAHit = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(resAHit.status, 200);
+    assert.equal(detailQueryCalls, 1, 'TRACK_A must still be cached and promoted to MRU');
+
+    const resC1 = await rawHttpGet(`${base}/api/tracks/${TRACK_C}`, { Authorization: `Bearer ${OWNER_JWT}` });
+    assert.equal(resC1.status, 200);
+    assert.equal(detailQueryCalls, 2, 'Authenticated miss for public TRACK_C queries Supabase once and populates cache');
+
+    // TRACK_A and TRACK_C must both be cached hits; TRACK_B must have been evicted
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_C}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'TRACK_A and TRACK_C must remain cached after TRACK_B eviction');
+
+    const resB2 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB2.status, 200);
+    assert.equal(detailQueryCalls, 3, 'Evicted LRU entry TRACK_B must trigger a fresh Supabase query');
+
+    // 6. TTL expiration & disabled-cache mode
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 1, 'Second request within TTL must hit cache');
+    await new Promise((r) => setTimeout(r, 85));
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Request after TTL expiration must re-fetch from Supabase');
+
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Disabled cache (ttl=0) must query Supabase on every sequential request');
+
+    // 7. Version-guarded invalidation on PATCH (rename + in-flight stale GET race)
+    // First ensure TRACK_B is cached, then start a held GET for TRACK_A (currently evicted)
+    detailQueryCalls = 0;
+    const heldStartedPromise = new Promise((resolve) => { heldGetStarted = resolve; });
+    holdNextGetForId = TRACK_A;
+    const staleGetPromise = rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    await heldStartedPromise;
+
+    // While stale GET is in flight, PATCH renames TRACK_A
+    const renameRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Track A Renamed' })
+    });
+    assert.equal(renameRes.status, 200);
+
+    // Release stale GET; version guard must prevent it from repopulating cache with old name
+    releaseHeldGet();
+    const staleRes = await staleGetPromise;
+    assert.equal(staleRes.status, 200);
+    assert.equal(JSON.parse(staleRes.body.toString('utf8')).track.name, 'Track A');
+
+    const freshAfterRename = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(freshAfterRename.status, 200);
+    assert.equal(JSON.parse(freshAfterRename.body.toString('utf8')).track.name, 'Track A Renamed', 'Stale in-flight GET must not repopulate cache after PATCH rename');
+
+    // 8. PATCH is_public: false immediately evicts from public cache so anonymous users get 404
+    const unpubRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(unpubRes.status, 200);
+    const anonAfterUnpub = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(anonAfterUnpub.status, 404, 'PATCH is_public=false must immediately evict track from public cache');
+
+    // 9. DELETE immediately evicts cached track and blocks stale in-flight GET
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_B}`)).status, 200);
+    const delRes = await fetch(`${base}/api/tracks/${TRACK_B}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${OWNER_JWT}` }
+    });
+    assert.equal(delRes.status, 200);
+    const afterDel = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(afterDel.status, 404, 'DELETE must immediately evict track from public cache');
+  } finally {
+    if (releaseHeldGet) {
+      const fn = releaseHeldGet;
+      releaseHeldGet = null;
+      fn();
+    }
+    zlibMod.brotliCompressSync = origBrotli;
+    zlibMod.gzipSync = origGzip;
+    for (const inst of [app, appShortTtl, appDisabled]) {
+      if (typeof inst.server.closeAllConnections === 'function') inst.server.closeAllConnections();
+      await inst.close();
+    }
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await new Promise((r) => mockSb.close(r));
+  }
+});
