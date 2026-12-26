@@ -46,6 +46,7 @@
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
     #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
     .portrait-bottom-action { margin-top: 10px; }
+    .finish-cancel-hint { text-align: center; font-size: 11.5px; color: #94a3b8; margin-bottom: 8px; }
     #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; overflow-y: hidden; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen > .card { position: relative; display: flex; flex-direction: column; max-height: calc(100% - 24px - env(safe-area-inset-bottom, 0px)); min-height: 0; overflow: hidden; margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
@@ -1186,7 +1187,8 @@
       <div class="finish-checkered-divider" aria-hidden="true"></div>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
-      <div class="portrait-bottom-action">
+      <div id="finishBottomAction" class="portrait-bottom-action">
+        <div id="finishCancelHint" class="finish-cancel-hint" style="display:none;">Vyžaduje potvrzení dalším stiskem</div>
         <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
         <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
       </div>
@@ -1373,6 +1375,7 @@
         }
         if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
         if (typeof resetLobbyExitConfirm === 'function') resetLobbyExitConfirm();
+        if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
         if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name === 'join' || name === 'lobby' || name === 'finish') {
           serverState = null;
@@ -1404,6 +1407,7 @@
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
         if (name !== 'finish') {
+          finishScreenMode = null;
           if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
         }
         if (name === 'join') {
@@ -1530,6 +1534,8 @@
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitConfirm = null;
       let lobbyExitConfirm = null;
+      let backToLobbyConfirm = null;
+      let finishScreenMode = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -1702,7 +1708,7 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
       let raceMenuOpen = false;
@@ -1799,6 +1805,11 @@
         }
 
         button.addEventListener('click', () => {
+          if (typeof config.shouldConfirm === 'function' && !config.shouldConfirm()) {
+            reset(false);
+            if (typeof config.onConfirm === 'function') config.onConfirm();
+            return;
+          }
           if (!armed) {
             if (typeof config.canArm === 'function' && !config.canArm()) return;
             arm();
@@ -3992,6 +4003,25 @@
           }
         }
       });
+      function isQualPauseFinishMode() {
+        return finishScreenMode === 'qualPause' || Boolean(lobbyState && lobbyState.phase === 'qualPause');
+      }
+      function resetBackToLobbyConfirm(announce = false) {
+        if (backToLobbyConfirm) backToLobbyConfirm.reset(announce);
+      }
+      backToLobbyConfirm = createInlineConfirm({
+        button: backToLobbyBtn,
+        armedClass: 'btn-confirm-danger',
+        armedText: 'Potvrdit?',
+        shouldConfirm: () => isQualPauseFinishMode(),
+        canArm: () => isHost && isQualPauseFinishMode(),
+        getDefaultText: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+        getDefaultAriaLabel: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+        getArmedAriaLabel: () => 'Potvrdit zrušení závodu',
+        getArmAnnouncement: () => 'Potvrď zrušení závodu dalším stiskem, nebo zruš klávesou Escape.',
+        getCancelAnnouncement: () => 'Zrušení závodu zrušeno.',
+        onConfirm: () => { if (isHost) sendMsg({ type: 'toLobby' }); }
+      });
 
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
@@ -4301,6 +4331,15 @@
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
+          if (msg.phase === 'qualPause') {
+            finishScreenMode = 'qualPause';
+          } else if (msg.phase === 'finish') {
+            finishScreenMode = 'finish';
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
+          } else {
+            finishScreenMode = null;
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
+          }
           updateLobbyUI();
           if (msg.phase === 'lobby') {
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
@@ -4406,6 +4445,8 @@
             clearDrivingInputs();
           }
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+            finishScreenMode = null;
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; wasMyCarWrongWay = false; lastWrongWayCueAt = 0; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
@@ -4462,6 +4503,8 @@
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
+          finishScreenMode = 'qualPause';
+          if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           const qualNoteEl = $('qualNote');
@@ -4477,6 +4520,8 @@
           if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
         } else if (msg.type === 'finish') {
+          finishScreenMode = 'finish';
+          if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           if (typeof clearQualCountdown === 'function') clearQualCountdown();
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
@@ -4618,8 +4663,14 @@
         }
         syncLobbyNoticeAnnouncements();
         startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+        const isQualPauseFinish = isQualPauseFinishMode();
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-        finishGuestWait.style.display = isHost ? 'none' : 'block';
+        backToLobbyBtn.classList.toggle('btn-secondary', isQualPauseFinish);
+        backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
+        if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
+        finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
+        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
+        if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
       }
@@ -4680,7 +4731,6 @@
         }
       });
       startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
-      backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
@@ -7461,7 +7511,7 @@
         hudSlipEl.style.display = showSlip ? 'block' : 'none';
         announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
-        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
+        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
         if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
 

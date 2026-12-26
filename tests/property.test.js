@@ -3296,7 +3296,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
   assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
   assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
-  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?finishGuestWait\.style\.display = isHost \? 'none' : 'block';\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'updateLobbyUI must call syncFinishStatusAnnouncement() after toggling #finishGuestWait');
+  assert.match(INDEX_HTML, /function updateLobbyUI\(\)[\s\S]*?finishGuestWait\.style\.display = \(!isHost && !isQualPauseFinish\) \? 'block' : 'none';[\s\S]*?(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'updateLobbyUI must call syncFinishStatusAnnouncement() after toggling #finishGuestWait');
   const finishExitShowScreen = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(finishExitShowScreen, 'showScreen must exist');
   assert.match(finishExitShowScreen[0], /if \(name !== 'finish'\)[\s\S]*?announceStatus\('',\s*'polite',\s*\{\s*key:\s*'finishStatus'\s*\}\)/, 'showScreen must clear finishStatus key when leaving finish screen');
@@ -14057,3 +14057,170 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-33: Phase-aware qualifying intermission controls, guest copy gating, and Explosion qualifying HUD/tuple gating
+test('PROP-33 [qualifying]: Phase-aware qualPause button/guest gating, two-tap cancel confirmation, and Explosion qualifying HUD/tuple gating', () => {
+  const vm = require('node:vm');
+
+  // 1. Server: Explosion mode omits offSecondsLap during qualifying and includes it during main race
+  const rng = makeRng(3301);
+  const eng = srv.createGameEngine({ enableTimers: false });
+  const host = makeMockSocket(eng);
+  const guest = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Hostik' });
+  guest.clientSend({ type: 'join', name: 'Karel' });
+  host.clientSend({ type: 'bots', count: 0 });
+  host.clientSend({ type: 'track', points: makeParametricTrack(rng) });
+  host.clientSend({ type: 'mode', mode: 'explosion' });
+  host.clientSend({ type: 'qualifying', qualifying: true });
+  host.inbox.length = 0;
+  guest.inbox.length = 0;
+
+  host.clientSend({ type: 'start' });
+  assert.equal(eng.getPhase(), 'countdown');
+  const qualMeta = host.inbox.find((m) => m.type === 'raceMeta');
+  assert.equal(qualMeta.mode, 'explosion');
+  assert.equal(qualMeta.isQualifying, true);
+
+  const qualCdState = host.inbox.find((m) => m.type === 'state' && m.phase === 'countdown');
+  assert.ok(qualCdState && qualCdState.cars.length === 2);
+  assert.equal(qualCdState.cars[0].length, 10, 'Explosion qualifying countdown tuple must omit offSecondsLap');
+
+  // Advance into qualifying race ticks and set offSecondsLap > 0
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const qualPlayers = eng.getState().players;
+  qualPlayers[0].car.offSecondsLap = 2.75;
+  host.inbox.length = 0;
+  eng.broadcastState(); // phase-change full state
+  eng.broadcastState(); // subsequent race tick state
+  const qualRaceStates = host.inbox.filter((m) => m.type === 'state' && m.phase === 'race');
+  assert.equal(qualRaceStates.length, 2);
+  assert.equal(qualRaceStates[0].cars[0].length, 10, 'Explosion qualifying full race state tuple must omit offSecondsLap');
+  assert.equal(qualRaceStates[1].cars[0].length, 10, 'Explosion qualifying subsequent race tick tuple must omit offSecondsLap');
+
+  // Verify Explosion main race (non-qualifying) includes offSecondsLap in both countdown/full and race tick broadcasts
+  const engMain = srv.createGameEngine({ enableTimers: false });
+  const h2 = makeMockSocket(engMain);
+  const g2 = makeMockSocket(engMain);
+  h2.clientSend({ type: 'join', name: 'Hostik' });
+  g2.clientSend({ type: 'join', name: 'Karel' });
+  h2.clientSend({ type: 'bots', count: 0 });
+  h2.clientSend({ type: 'track', points: makeParametricTrack(rng) });
+  h2.clientSend({ type: 'mode', mode: 'explosion' });
+  h2.clientSend({ type: 'qualifying', qualifying: false });
+  h2.inbox.length = 0;
+  h2.clientSend({ type: 'start' });
+  const mainCdState = h2.inbox.find((m) => m.type === 'state' && m.phase === 'countdown');
+  assert.equal(mainCdState.cars[0].length, 11, 'Explosion main race countdown tuple must include offSecondsLap');
+  engMain.setConfig({ gamePhase: 'race', countdownT: 0 });
+  engMain.getState().players[0].car.offSecondsLap = 1.45;
+  h2.inbox.length = 0;
+  engMain.broadcastState(); // phase-change full state
+  engMain.broadcastState(); // subsequent race tick state
+  const mainRaceStates = h2.inbox.filter((m) => m.type === 'state' && m.phase === 'race');
+  assert.equal(mainRaceStates.length, 2);
+  assert.equal(mainRaceStates[0].cars[0].length, 11, 'Explosion main race full state tuple must include offSecondsLap');
+  assert.equal(mainRaceStates[0].cars[0][10], 1.45);
+  assert.equal(mainRaceStates[1].cars[0].length, 11, 'Explosion main race tick tuple must include offSecondsLap');
+  assert.equal(mainRaceStates[1].cars[0][10], 1.45);
+
+  // 2. Client static checks for Explosion qualifying HUD gating & finish screen wiring
+  assert.match(
+    INDEX_HTML,
+    /const showOffLap = \(raceMeta\.mode \|\| lobbyState\.mode\) === 'explosion' && !serverState\.isQualifying;/,
+    'updateHUD must gate #hudOffLap on !serverState.isQualifying'
+  );
+  assert.ok(
+    INDEX_HTML.includes('backToLobbyConfirm = createInlineConfirm({'),
+    '#backToLobbyBtn must be wired through createInlineConfirm'
+  );
+  assert.ok(
+    !INDEX_HTML.includes("backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });"),
+    'Direct one-click toLobby listener on #backToLobbyBtn must be removed'
+  );
+
+  // 3. Client behavioral VM test: createInlineConfirm with shouldConfirm in qualPause vs finish
+  const helperMatch = INDEX_HTML.match(/function createInlineConfirm\(config\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(helperMatch, 'createInlineConfirm helper must exist');
+
+  const listeners = new Map();
+  const classSet = new Set(['btn', 'btn-green']);
+  const attrs = new Map();
+  const mockBtn = {
+    textContent: 'Zpět do lobby',
+    style: { display: 'inline-flex' },
+    classList: {
+      add: (c) => classSet.add(c),
+      remove: (c) => classSet.delete(c),
+      toggle: (c, force) => { if (force) classSet.add(c); else classSet.delete(c); },
+      contains: (c) => classSet.has(c)
+    },
+    setAttribute: (k, v) => attrs.set(k, v),
+    removeAttribute: (k) => attrs.delete(k),
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    click() { for (const fn of (listeners.get('click') || [])) fn(); },
+    contains: () => false
+  };
+  const sentMsgs = [];
+  const announcements = [];
+  const sandbox = {
+    isHost: true,
+    finishScreenMode: 'qualPause',
+    lobbyState: { phase: 'qualPause' },
+    sendMsg: (m) => sentMsgs.push(m),
+    announceStatus: (msg) => announcements.push(msg),
+    window: { addEventListener() {} },
+    document: { addEventListener() {} },
+    backToLobbyBtn: mockBtn
+  };
+  vm.runInNewContext(
+    `${helperMatch[0]}
+    function isQualPauseFinishMode() { return finishScreenMode === 'qualPause' || Boolean(lobbyState && lobbyState.phase === 'qualPause'); }
+    const ctrl = createInlineConfirm({
+      button: backToLobbyBtn,
+      armedClass: 'btn-confirm-danger',
+      armedText: 'Potvrdit?',
+      shouldConfirm: () => isQualPauseFinishMode(),
+      canArm: () => isHost && isQualPauseFinishMode(),
+      getDefaultText: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+      getDefaultAriaLabel: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+      getArmedAriaLabel: () => 'Potvrdit zrušení závodu',
+      getArmAnnouncement: () => 'Potvrď zrušení závodu dalším stiskem, nebo zruš klávesou Escape.',
+      getCancelAnnouncement: () => 'Zrušení závodu zrušeno.',
+      onConfirm: () => { if (isHost) sendMsg({ type: 'toLobby' }); }
+    });
+    this.ctrl = ctrl;`,
+    sandbox
+  );
+
+  // qualPause: reset sets 'Zrušit závod'; 1st tap arms 'Potvrdit?' without sending toLobby; 2nd tap sends toLobby
+  sandbox.ctrl.reset(false);
+  assert.equal(mockBtn.textContent, 'Zrušit závod');
+  assert.equal(sandbox.ctrl.isArmed(), false);
+  mockBtn.click();
+  assert.equal(sandbox.ctrl.isArmed(), true, 'First tap in qualPause must arm confirmation');
+  assert.equal(mockBtn.textContent, 'Potvrdit?');
+  assert.equal(classSet.has('btn-confirm-danger'), true);
+  assert.equal(sentMsgs.length, 0, 'First tap in qualPause must not send toLobby');
+  assert.ok(announcements.some((a) => a.includes('Potvrď zrušení závodu')));
+
+  mockBtn.click();
+  assert.equal(sandbox.ctrl.isArmed(), false, 'Second tap must disarm and confirm');
+  assert.equal(sentMsgs.length, 1);
+  assert.equal(sentMsgs[0].type, 'toLobby');
+
+  // Leaving qualPause / entering final finish: restores one-tap 'Zpět do lobby'
+  sandbox.finishScreenMode = 'finish';
+  sandbox.lobbyState.phase = 'finish';
+  sandbox.ctrl.reset(false);
+  assert.equal(mockBtn.textContent, 'Zpět do lobby');
+  assert.equal(classSet.has('btn-confirm-danger'), false);
+  mockBtn.click();
+  assert.equal(sandbox.ctrl.isArmed(), false, 'Final finish must not require two-tap confirmation');
+  assert.equal(sentMsgs.length, 2, 'Final finish must send toLobby on one tap');
+  assert.equal(sentMsgs[1].type, 'toLobby');
+});
+
