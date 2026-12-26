@@ -14057,3 +14057,96 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+test('PROP-32 [dedup]: Human default joins, same-model switches, bot yielding, reconnect, and client identity color sync', () => {
+  // 1. Unit test pickCarModelColor deduplication
+  assert.equal(srv.pickCarModelColor('f1', 0), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 0, new Set()), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 1, new Set(['#e11d2e'])), '#2563eb');
+  assert.equal(srv.pickCarModelColor('f1', 2, new Set(['#e11d2e', '#2563eb'])), '#f5c518');
+  assert.equal(srv.pickCarModelColor('apollo', 1, new Set(['#e11d2e'])), '#a855f7');
+
+  // 2. Default multi-human joins (omitting carModel) auto-assign distinct models & colors and bots yield both
+  {
+    const engine = srv.createGameEngine();
+    const s1 = makeMockSocket(engine);
+    const s2 = makeMockSocket(engine);
+    s1.clientSend({ type: 'join', name: 'Hostik' });
+    s2.clientSend({ type: 'join', name: 'Host_Guest' });
+
+    const w1 = s1.inbox.find(m => m.type === 'welcome');
+    const w2 = s2.inbox.find(m => m.type === 'welcome');
+    assert.equal(w1.carModel, 'f1');
+    assert.equal(w1.color, '#e11d2e');
+    assert.equal(w2.carModel, 'apollo');
+    assert.equal(w2.color, '#a855f7');
+    assert.notEqual(w1.carModel, w2.carModel);
+    assert.notEqual(w1.color, w2.color);
+
+    const lastLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    assert.ok(lastLobby && lastLobby.players.length >= 4);
+    const allColors = lastLobby.players.map(p => p.color);
+    const allModels = lastLobby.players.map(p => p.carModel);
+    assert.equal(new Set(allColors).size, allColors.length, 'Zero color collisions across humans + bots on default join');
+    assert.equal(new Set(allModels).size, allModels.length, 'Bots must yield models taken by joining humans');
+
+    // 3. Same-model car switch keeps carModel for both humans and assigns non-colliding color; bots yield taken colors
+    s2.clientSend({ type: 'carModel', carModel: 'f1' });
+    const afterSwitchLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    const h1 = afterSwitchLobby.players.find(p => p.id === w1.id);
+    const h2 = afterSwitchLobby.players.find(p => p.id === w2.id);
+    assert.equal(h1.carModel, 'f1');
+    assert.equal(h2.carModel, 'f1');
+    assert.equal(h1.color, '#e11d2e');
+    assert.notEqual(h2.color, h1.color);
+    assert.ok(srv.PLAYER_COLORS.includes(h2.color), 'Fallback color must come from PLAYER_COLORS');
+    const switchColors = afterSwitchLobby.players.map(p => p.color);
+    assert.equal(new Set(switchColors).size, switchColors.length, 'Zero color collisions across humans + bots after car switch');
+
+    // 4. Reconnect retains each player's assigned carModel and deduplicated color
+    s2.disconnect();
+    const s2Re = makeMockSocket(engine);
+    s2Re.clientSend({ type: 'reconnect', sessionToken: w2.sessionToken });
+    const w2Re = s2Re.inbox.find(m => m.type === 'welcome');
+    assert.equal(w2Re.reconnected, true);
+    assert.equal(w2Re.carModel, 'f1');
+    assert.equal(w2Re.color, h2.color);
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 5. Up to 8 humans on default joins and all switching to Formula 1 have zero color collisions
+  {
+    const engine = srv.createGameEngine();
+    const sockets = [];
+    const welcomes = [];
+    for (let i = 0; i < 8; i++) {
+      const s = makeMockSocket(engine);
+      s.clientSend({ type: 'join', name: `Player${i + 1}` });
+      const w = s.inbox.find(m => m.type === 'welcome');
+      sockets.push(s);
+      welcomes.push(w);
+    }
+    assert.equal(new Set(welcomes.map(w => w.carModel)).size, 8, '8 default human joins must receive 8 distinct car models');
+    assert.equal(new Set(welcomes.map(w => w.color)).size, 8, '8 default human joins must receive 8 distinct colors');
+
+    for (const s of sockets) {
+      s.clientSend({ type: 'carModel', carModel: 'f1' });
+    }
+    const finalLobby = [...sockets[7].inbox].reverse().find(m => m.type === 'lobby');
+    assert.equal(finalLobby.players.length, 8);
+    assert.ok(finalLobby.players.every(p => p.carModel === 'f1'));
+    assert.equal(new Set(finalLobby.players.map(p => p.color)).size, 8, '8 humans sharing Formula 1 must have 8 distinct colors');
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 6. Client index.html hooks: explicit car selection gating, myColor sync from lobby, and active car card dot
+  assert.ok(INDEX_HTML.includes('hasExplicitCarModel = false'), 'Client must track explicit car model selection');
+  assert.ok(/if \(hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID\[myCarModel\]\)\s*\{\s*joinPayload\.carModel = myCarModel;\s*\}/.test(INDEX_HTML), 'Client join payload must omit carModel unless explicitly chosen');
+  assert.ok(/if \(me\.color\) myColor = me\.color;/.test(INDEX_HTML), 'Client lobby handler must sync myColor from server');
+  assert.ok(INDEX_HTML.includes('car-card-color-dot'), 'Client must render identity color indicator dot on active car card');
+});
+

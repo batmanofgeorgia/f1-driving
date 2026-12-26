@@ -826,9 +826,11 @@ function fastSegDistSq(sp, segI, px, py) {
   return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
 }
 
-function pickCarModelColor(modelId, fallbackIdx) {
+function pickCarModelColor(modelId, fallbackIdx, usedColors) {
   const m = CAR_MODEL_MAP[modelId];
-  return m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
+  const preferred = m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
+  if (!usedColors || !usedColors.has(preferred)) return preferred;
+  return PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
 }
 
 function createGameEngine(options) {
@@ -1032,7 +1034,11 @@ function createGameEngine(options) {
       } else {
         bot.botSlotIdx = i;
         bot.botProfile = getBotProfileForIndex(i);
-        if (!bot.carModel || !CAR_MODEL_MAP[bot.carModel]) bot.carModel = CAR_MODELS[(humans.length + i) % CAR_MODELS.length].id;
+        if (!bot.carModel || !CAR_MODEL_MAP[bot.carModel] || usedModels.has(bot.carModel)) {
+          const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
+          bot.carModel = modelObj.id;
+          if (!usedColors.has(modelObj.color)) bot.color = modelObj.color;
+        }
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
         if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
       }
@@ -1828,8 +1834,9 @@ function createGameEngine(options) {
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
         const usedModels = new Set(humanPlayers.map(p => p.carModel));
+        const usedHumanColors = new Set(humanPlayers.map(p => p.color));
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
-        const color = pickCarModelColor(carModel, humanPlayers.length);
+        const color = pickCarModelColor(carModel, humanPlayers.length, usedHumanColors);
         const sessionToken = crypto.randomBytes(16).toString('hex');
         joinedPlayer = {
           id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
@@ -1856,8 +1863,9 @@ function createGameEngine(options) {
         return;
       }
       if (msg.type === 'carModel' && gamePhase === 'lobby' && VALID_CAR_MODELS.includes(msg.carModel)) {
+        const usedHumanColors = new Set(players.filter(p => !p.isBot && p.id !== joinedPlayer.id).map(p => p.color));
         joinedPlayer.carModel = msg.carModel;
-        joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id);
+        joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id, usedHumanColors);
         syncBots();
         broadcastLobby();
         return;
@@ -3388,6 +3396,7 @@ module.exports = {
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
+  pickCarModelColor,
   PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
