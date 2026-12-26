@@ -3293,6 +3293,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
 
+  // Same-frame polite updates (e.g. countdown start lights) queue behind a pending repeat: true announcement instead of dropping it
+  const prevStatusWrites = statusWrites.length;
+  assert.equal(announceSandbox.announceStatus('Vibrace: Jemné', 'polite', { repeat: true }), true);
+  assert.equal(statusText, '');
+  assert.equal(announceSandbox.announceStatus('Startovní světla 3 z 5', 'polite', { key: 'startLights' }), true);
+  flushRaf();
+  assert.equal(statusText, 'Vibrace: Jemné');
+  flushRaf();
+  assert.equal(statusText, 'Startovní světla 3 z 5');
+  assert.deepEqual(statusWrites.slice(prevStatusWrites), ['', 'Vibrace: Jemné', 'Startovní světla 3 z 5']);
+
   // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
   assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
   assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
