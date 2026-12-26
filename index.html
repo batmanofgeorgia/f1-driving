@@ -72,7 +72,18 @@
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
     .hero-img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(245, 197, 24, 0.25); background: #090d16; }
-    .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner { background: linear-gradient(180deg, #3b111a 0%, #2c0f16 100%); border: 1px solid rgba(239, 68, 68, 0.85); color: #ffe4e6; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 10px; display: none; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .error-banner-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
+    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #fecdd3; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .error-banner-close:hover { background: rgba(239, 68, 68, 0.22); color: #ffffff; }
+    .error-banner-close:active { background: rgba(239, 68, 68, 0.34); }
+    .error-banner-close:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
+    .error-banner-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 8px; }
+    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+    .error-banner-action:hover { background: rgba(239, 68, 68, 0.28); border-color: #fca5a5; }
+    .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
+    .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
@@ -712,6 +723,12 @@
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+      .error-banner { background: Canvas; background-image: none; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .error-banner-msg { color: CanvasText; }
+      .error-banner-close,
+      .error-banner-action { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .error-banner-close:focus-visible,
+      .error-banner-action:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .spectator-overview-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
     }
   </style>
@@ -1403,6 +1420,9 @@
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
+        if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
+          showBannerError(lobbyError, '');
+        }
         if (name !== 'finish') {
           if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
         }
@@ -1890,17 +1910,55 @@
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
         clearBannerFieldError(el);
-        el.textContent = msg || '';
-        el.style.display = msg ? 'block' : 'none';
+        const text = msg ? String(msg) : '';
+        const opts = options || {};
+        const canBuildDom = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceChildren === 'function';
+        if (canBuildDom) {
+          if (!text) {
+            el.replaceChildren();
+          } else {
+            const row = document.createElement('div');
+            row.className = 'error-banner-row';
+            const msgEl = document.createElement('p');
+            msgEl.className = 'error-banner-msg';
+            msgEl.textContent = text;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'error-banner-close';
+            closeBtn.setAttribute('aria-label', 'Zavřít upozornění');
+            closeBtn.textContent = '×';
+            closeBtn.addEventListener('click', () => {
+              showBannerError(el, '');
+            });
+            row.append(msgEl, closeBtn);
+            if (opts.actionLabel && typeof opts.onAction === 'function') {
+              const actions = document.createElement('div');
+              actions.className = 'error-banner-actions';
+              const actionBtn = document.createElement('button');
+              actionBtn.type = 'button';
+              actionBtn.className = 'error-banner-action';
+              actionBtn.textContent = String(opts.actionLabel);
+              actionBtn.addEventListener('click', () => {
+                opts.onAction();
+              });
+              actions.appendChild(actionBtn);
+              el.replaceChildren(row, actions);
+            } else {
+              el.replaceChildren(row);
+            }
+          }
+        } else {
+          el.textContent = text;
+        }
+        el.style.display = text ? 'block' : 'none';
         const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
-        const isVisible = Boolean(msg);
+        const isVisible = Boolean(text);
         if (isDrawBanner && (wasVisible || isVisible) && typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
         }
-        if (!msg) return;
+        if (!text) return;
         announceStatus(msg, 'assertive', { repeat: true });
-        const opts = options || {};
         const field = opts.field || null;
         if (field) {
           field.setAttribute('aria-invalid', 'true');
@@ -2956,6 +3014,18 @@
         }
         updateAuthUI();
         applySoundPreset();
+        if (callbackStatus === 'error' || callbackStatus === 'rejected') {
+          const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+          const oauthMsg = callbackStatus === 'error'
+            ? 'Přihlášení přes Google bylo zrušeno nebo se nezdařilo. Zkus to znovu, nebo pokračuj jako host.'
+            : 'Přihlášení přes Google se nepodařilo ověřit. Zkus to znovu.';
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, oauthMsg, {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleLogin(); }
+            });
+          }
+        }
       }
 
       const LOBBY_PHASE_LABELS = {
@@ -3011,8 +3081,23 @@
         }
       }
 
-      $('googleLoginBtn').addEventListener('click', async () => {
-        if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
+      async function startGoogleLogin() {
+        const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+        if (!appConfig.supabaseUrl) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google není na tomto serveru dostupné. Můžeš hrát jako host.');
+          }
+          return;
+        }
+        if (!window.crypto || !window.crypto.subtle) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google vyžaduje zabezpečené připojení (HTTPS). Jako host ale můžeš hrát i tak.');
+          }
+          return;
+        }
+        if (typeof showBannerError === 'function' && errEl) {
+          showBannerError(errEl, '');
+        }
         try {
           const codeVerifier = randomBase64Url(32);
           const state = randomBase64Url(24);
@@ -3026,8 +3111,16 @@
           authorizeUrl.searchParams.set('code_challenge_method', 'S256');
           authorizeUrl.searchParams.set('state', state);
           window.location.href = authorizeUrl.toString();
-        } catch {}
-      });
+        } catch {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google se nepodařilo spustit. Zkontroluj povolení úložiště prohlížeče a zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleLogin(); }
+            });
+          }
+        }
+      }
+      $('googleLoginBtn').addEventListener('click', startGoogleLogin);
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
@@ -3161,6 +3254,7 @@
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.disabled) return;
+              showBannerError(lobbyError, '');
               let points = trackPointsCache.get(t.id);
               if (!points) {
                 loadBtn.disabled = true;
@@ -3195,6 +3289,7 @@
               pubBtn.dataset.action = 'toggle-public';
               pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
               pubBtn.addEventListener('click', async () => {
+                showBannerError(lobbyError, '');
                 try {
                   const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
                   const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
@@ -3211,6 +3306,7 @@
               delBtn.dataset.action = 'delete';
               delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
               delBtn.addEventListener('click', async () => {
+                showBannerError(lobbyError, '');
                 try {
                   await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
                   trackPointsCache.delete(t.id);
@@ -3250,6 +3346,7 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+        showBannerError(lobbyError, '');
         try {
           const created = await apiFetch('/api/tracks', {
             method: 'POST',
@@ -4042,6 +4139,13 @@
         showScreen('join');
         if (errorMsg) showBannerError(joinError, errorMsg);
       }
+      function formatWs1013Message(reason) {
+        const text = String(reason || '').toLowerCase();
+        if (text.includes('ip') || text.includes('too many')) {
+          return 'Z tvé sítě nebo zařízení je otevřeno příliš mnoho spojení. Zavři nepotřebné záložky a zkus to znovu.';
+        }
+        return 'Server je momentálně plný spojení. Zkus to za chvíli znovu.';
+      }
       function openSocket(isReconnect) {
         if (!isReconnect) intentionalLeave = false;
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
@@ -4051,10 +4155,6 @@
           if (ws !== sock) { try { sock.close(); } catch {} return; }
           reconnectAttempts = 0;
           if (!isReconnect) setReconnectStatusVisible(false);
-          else {
-            $('hudReconnect').style.display = 'none';
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-          }
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -4067,7 +4167,7 @@
           if (ws !== sock) return;
           try { handleServerMessage(JSON.parse(ev.data)); } catch {}
         });
-        sock.addEventListener('close', () => {
+        sock.addEventListener('close', (ev) => {
           if (ws !== sock || intentionalLeave) return;
           clearQualCountdown();
           syncClientLoops();
@@ -4083,11 +4183,22 @@
             }, delayMs);
           } else if (myId !== null || sessionToken) {
             resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+          } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+            showBannerError(joinError, formatWs1013Message(ev.reason), {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
           }
         });
         sock.addEventListener('error', () => {
           if (ws !== sock) return;
-          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          if (screens.join.classList.contains('active')) {
+            showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+          }
         });
       }
       function recoverConnectionIfNeeded() {
@@ -4524,7 +4635,6 @@
       }
 
       function updateLobbyUI() {
-        showBannerError(lobbyError, '');
         const list = lobbyState.players || [];
         const humanCount = list.filter(p => !p.isBot).length;
         const maxBotsAllowed = Math.max(0, 8 - humanCount);
@@ -4624,7 +4734,12 @@
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
       }
 
-      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
+      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(lobbyError, '');
+          sendMsg(build(b));
+        }
+      }));
       bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
       bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
       bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
@@ -4635,6 +4750,7 @@
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
       bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
       const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
@@ -4679,7 +4795,14 @@
           showScreen('draw');
         }
       });
-      startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
+      startRaceBtn.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(lobbyError, '');
+          stopSoundPresetPreview();
+          ensureAudio();
+          sendMsg({ type: 'start' });
+        }
+      });
       backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)

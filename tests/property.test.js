@@ -14057,3 +14057,300 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle
+test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle', async () => {
+  const vm = require('node:vm');
+
+  // 1. showBannerError builds dismissible DOM with optional retry button and clears linked field aria-invalid on dismiss
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist');
+
+  function makeDomEl(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      id: '',
+      className: '',
+      type: '',
+      textContent: '',
+      children: [],
+      style: { display: 'none' },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (listeners.has(ev)) listeners.get(ev).delete(fn);
+      },
+      dispatch(ev) {
+        for (const fn of Array.from(listeners.get(ev) || [])) fn();
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      findByClass(cls) {
+        if (this.className === cls) return this;
+        for (const c of this.children) {
+          const hit = c.findByClass(cls);
+          if (hit) return hit;
+        }
+        return null;
+      }
+    };
+    return el;
+  }
+
+  const announced = [];
+  const bannerSandbox = {
+    document: { createElement: (tag) => makeDomEl(tag) },
+    prefersReducedMotion: true,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(bannerSandbox);
+  vm.runInContext(`${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError };`, bannerSandbox);
+
+  const joinBanner = makeDomEl('div');
+  joinBanner.id = 'joinError';
+  const linkedField = makeDomEl('input');
+  let retryCalls = 0;
+
+  bannerSandbox.__exports.showBannerError(joinBanner, 'Test chyba', {
+    field: linkedField,
+    actionLabel: 'Zkusit znovu',
+    onAction: () => { retryCalls++; }
+  });
+
+  assert.equal(joinBanner.style.display, 'block');
+  const msgEl = joinBanner.findByClass('error-banner-msg');
+  const closeBtn = joinBanner.findByClass('error-banner-close');
+  const actionBtn = joinBanner.findByClass('error-banner-action');
+  assert.ok(msgEl && msgEl.textContent === 'Test chyba', 'Message body must render text');
+  assert.ok(closeBtn && closeBtn.getAttribute('aria-label') === 'Zavřít upozornění', 'Close button must expose Czech aria-label');
+  assert.ok(actionBtn && actionBtn.textContent === 'Zkusit znovu', 'Retry action button must render label');
+  assert.equal(linkedField.getAttribute('aria-invalid'), 'true');
+  assert.equal(announced[announced.length - 1].level, 'assertive');
+
+  actionBtn.dispatch('click');
+  assert.equal(retryCalls, 1, 'Clicking retry action must invoke onAction');
+
+  closeBtn.dispatch('click');
+  assert.equal(joinBanner.style.display, 'none', 'Clicking close button must hide banner');
+  assert.equal(joinBanner.children.length, 0, 'Clicking close button must clear banner DOM');
+  assert.equal(linkedField.getAttribute('aria-invalid'), null, 'Dismissing banner must clear linked field aria-invalid');
+
+  // 2. OAuth callback ('error' / 'rejected') and missing crypto.subtle / storage failure surface errors in #joinError
+  const authStart = INDEX_HTML.indexOf('// Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)');
+  const authEnd = INDEX_HTML.indexOf('// Cloud tracks (myTracks + publicTracks gallery)');
+  assert.ok(authStart !== -1 && authEnd > authStart, 'OAuth block markers must exist');
+  const authBlockSrc = INDEX_HTML.slice(authStart, authEnd);
+
+  function createAuthTestCtx(initialPath, { hasSubtle = true, throwOnStorage = false } = {}) {
+    const bannerCalls = [];
+    let currentUrl = new URL(initialPath, 'http://192.168.1.5:3000');
+    const elements = {
+      googleLoginBtn: { style: { display: 'none' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+      authStatusRow: { style: { display: 'none' } },
+      authStatusText: { textContent: '' },
+      logoutBtn: { listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+      joinError: { id: 'joinError', style: { display: 'none' } }
+    };
+    const storageMap = new Map();
+    const sessionStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { if (throwOnStorage) throw new Error('QuotaExceededError'); storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); }
+    };
+    const localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    const locationObj = {
+      get origin() { return currentUrl.origin; },
+      get pathname() { return currentUrl.pathname; },
+      get search() { return currentUrl.search; },
+      get hash() { return currentUrl.hash; },
+      get href() { return currentUrl.href; },
+      set href(val) { currentUrl = new URL(val, 'http://192.168.1.5:3000'); }
+    };
+    const cryptoObj = hasSubtle
+      ? globalThis.crypto
+      : { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) };
+    const sandbox = {
+      window: {
+        location: locationObj,
+        history: { replaceState(_s, _t, next) { currentUrl = new URL(next, 'http://192.168.1.5:3000'); } },
+        crypto: cryptoObj
+      },
+      crypto: cryptoObj,
+      localStorage,
+      sessionStorage,
+      TextEncoder,
+      btoa,
+      URL,
+      URLSearchParams,
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({ authEnabled: true, supabaseUrl: 'https://demo.supabase.co', supabaseAnonKey: 'anon' })
+      }),
+      $: (id) => elements[id],
+      joinError: elements.joinError,
+      showBannerError: (el, msg, opts) => bannerCalls.push({ el, msg, opts }),
+      appConfig: { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      CAR_MODEL_BY_ID: { f1: true },
+      SOUND_PRESETS: { f1: true },
+      applySoundPreset: () => {},
+      renderCarModelGrid: () => {}
+    };
+    vm.runInNewContext(authBlockSrc, sandbox);
+    return { sandbox, elements, bannerCalls, getHref: () => currentUrl.href };
+  }
+
+  // 2a. ?error=access_denied surfaces joinError with Zkusit znovu retry
+  const hOAuthErr = createAuthTestCtx('/?error=access_denied');
+  await hOAuthErr.sandbox.initConfigAndAuth();
+  assert.equal(hOAuthErr.bannerCalls.length, 1);
+  assert.equal(hOAuthErr.bannerCalls[0].el, hOAuthErr.elements.joinError);
+  assert.match(hOAuthErr.bannerCalls[0].msg, /Google/i);
+  assert.equal(hOAuthErr.bannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+  assert.equal(typeof hOAuthErr.bannerCalls[0].opts.onAction, 'function');
+
+  // 2b. Invalid OAuth state (?code=x&state=bad) surfaces joinError with Zkusit znovu retry
+  const hOAuthRej = createAuthTestCtx('/?code=abc&state=bad');
+  await hOAuthRej.sandbox.initConfigAndAuth();
+  assert.equal(hOAuthRej.bannerCalls.length, 1);
+  assert.match(hOAuthRej.bannerCalls[0].msg, /ověřit/i);
+  assert.equal(hOAuthRej.bannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+
+  // 2c. Missing window.crypto.subtle shows HTTPS notice in #joinError
+  const hHttp = createAuthTestCtx('/', { hasSubtle: false });
+  await hHttp.sandbox.initConfigAndAuth();
+  await hHttp.elements.googleLoginBtn.listeners.click();
+  assert.equal(hHttp.bannerCalls.length, 1);
+  assert.match(hHttp.bannerCalls[0].msg, /HTTPS/i);
+  assert.match(hHttp.bannerCalls[0].msg, /host/i);
+
+  // 2d. sessionStorage exception in googleLoginBtn shows Czech error with retry
+  const hStorageErr = createAuthTestCtx('/', { hasSubtle: true, throwOnStorage: true });
+  await hStorageErr.sandbox.initConfigAndAuth();
+  await hStorageErr.elements.googleLoginBtn.listeners.click();
+  const lastStorageCall = hStorageErr.bannerCalls[hStorageErr.bannerCalls.length - 1];
+  assert.match(lastStorageCall.msg, /úložiště|nepodařilo/i);
+  assert.equal(lastStorageCall.opts.actionLabel, 'Zkusit znovu');
+
+  // 3. openSocket: WebSocket 1013 close on #joinScreen shows Czech limit copy + retry + refreshes loadLobbyStatus,
+  //    and reconnect open leaves #hudReconnect visible until welcome
+  const wsHelperMatch = INDEX_HTML.match(
+    /function formatWs1013Message\(reason\)\s*\{[\s\S]*?\n      \}\n      function openSocket\(isReconnect\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(wsHelperMatch, 'formatWs1013Message and openSocket must exist');
+
+  const sockets = [];
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners[ev]) this.listeners[ev] = [];
+      this.listeners[ev].push(fn);
+    }
+    emit(ev, payload) {
+      for (const fn of (this.listeners[ev] || [])) fn(payload);
+    }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() {}
+  }
+
+  const wsBannerCalls = [];
+  let lobbyStatusRefreshes = 0;
+  let connectAndJoinCalls = 0;
+  let reconnectStatusCalls = [];
+  const hudReconnectEl = { style: { display: 'block' } };
+
+  const wsSandbox = {
+    WebSocket: FakeWebSocket,
+    window: { location: { protocol: 'http:', host: '127.0.0.1:3000' } },
+    $: (id) => (id === 'hudReconnect' ? hudReconnectEl : null),
+    ws: null,
+    myId: null,
+    sessionToken: '',
+    intentionalLeave: false,
+    reconnectAttempts: 0,
+    MAX_RECONNECT_ATTEMPTS: 5,
+    reconnectTimer: null,
+    playerNameInput: { value: 'Tester' },
+    myCarModel: 'f1',
+    joinError: { id: 'joinError' },
+    screens: {
+      join: { classList: { contains: (c) => c === 'active' } },
+      race: { classList: { contains: () => false } }
+    },
+    isInSessionScreen: () => false,
+    clearQualCountdown: () => {},
+    syncClientLoops: () => {},
+    setReconnectStatusVisible: (v) => { reconnectStatusCalls.push(v); },
+    resetSessionToJoin: () => {},
+    showBannerError: (el, msg, opts) => { wsBannerCalls.push({ el, msg, opts }); },
+    loadLobbyStatus: () => { lobbyStatusRefreshes++; },
+    connectAndJoin: () => { connectAndJoinCalls++; },
+    handleServerMessage: () => {},
+    clearTimeout,
+    setTimeout
+  };
+  vm.createContext(wsSandbox);
+  vm.runInContext(`${wsHelperMatch[0]}\nthis.openSocket = openSocket;`, wsSandbox);
+
+  // 3a. Server global limit 1013 close
+  wsSandbox.openSocket(false);
+  sockets[0].emit('close', { code: 1013, reason: 'Server connection limit reached' });
+  assert.equal(wsBannerCalls.length, 1);
+  assert.match(wsBannerCalls[0].msg, /plný spojení/i);
+  assert.equal(wsBannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+  assert.equal(lobbyStatusRefreshes, 1, '1013 close must refresh loadLobbyStatus');
+  wsBannerCalls[0].opts.onAction();
+  assert.equal(connectAndJoinCalls, 1, 'Retry action on 1013 banner must call connectAndJoin');
+
+  // 3b. Per-IP limit 1013 close
+  wsSandbox.openSocket(false);
+  sockets[1].emit('close', { code: 1013, reason: 'Too many connections from this IP' });
+  assert.equal(wsBannerCalls.length, 2);
+  assert.match(wsBannerCalls[1].msg, /příliš mnoho spojení/i);
+  assert.equal(lobbyStatusRefreshes, 2);
+
+  // 3c. Reconnect open does NOT hide #hudReconnect before welcome
+  wsSandbox.sessionToken = 'tok-123';
+  hudReconnectEl.style.display = 'block';
+  reconnectStatusCalls = [];
+  wsSandbox.openSocket(true);
+  sockets[2].emit('open');
+  assert.equal(hudReconnectEl.style.display, 'block', '#hudReconnect must stay visible on reconnect open until welcome');
+  assert.equal(reconnectStatusCalls.length, 0, 'Reconnect open must not call setReconnectStatusVisible(false)');
+
+  // 4. updateLobbyUI must not unconditionally clear #lobbyError; showScreen clears #lobbyError when leaving lobby
+  const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateLobbyMatch, 'updateLobbyUI must exist');
+  assert.equal(
+    updateLobbyMatch[0].includes("showBannerError(lobbyError, '')"),
+    false,
+    'updateLobbyUI must not clear #lobbyError on incoming lobby/track broadcasts'
+  );
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\(name, focusTarget\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.match(
+    showScreenMatch[0],
+    /name !== 'lobby'[\s\S]*?showBannerError\(lobbyError,\s*''\)/,
+    'showScreen must clear #lobbyError when navigating away from lobby'
+  );
+});
+
