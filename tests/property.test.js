@@ -10712,25 +10712,38 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(INDEX_HTML.includes('<div class="draw-side-rail">'), '#drawScreen must include .draw-side-rail');
 });
 
-// PROP-30 (mobile lobby): Unpinned invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
-test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
+// PROP-30 (mobile lobby): Docked Race-tab invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
+test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. .invite-row and #inviteStatus live inline inside #tabRace directly below #playersList, not inside .lobby-bottom-dock
+  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives at the top of .lobby-bottom-dock, not inline inside #tabRace
   const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
   assert.ok(tabRaceMatch, '#tabRace must exist');
   assert.ok(
-    /<ul id="playersList" class="players-list" role="list"><\/ul>\s*<\/div>\s*<div class="invite-row">[\s\S]*?<div id="inviteStatus"/.test(tabRaceMatch[0]),
-    '.invite-row and #inviteStatus must sit inline inside #tabRace directly below #playersList'
+    !tabRaceMatch[0].includes('invite-row') && !tabRaceMatch[0].includes('inviteStatus'),
+    '#tabRace must not contain inline .invite-row or #inviteStatus'
   );
   const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
   assert.ok(dockMatch, '.lobby-bottom-dock must exist');
-  assert.ok(!dockMatch[1].includes('invite-row') && !dockMatch[1].includes('inviteStatus'), '.lobby-bottom-dock must not contain .invite-row or #inviteStatus');
+  assert.ok(
+    /<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<div id="hostTabsBar"/.test(dockMatch[1]),
+    '.lobby-bottom-dock must place #lobbyInviteDock (.invite-row + #inviteStatus) above #hostTabsBar'
+  );
   assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
 
-  // 2. Guest .lobby-bottom-dock is hidden and guest scroll-padding-bottom is reduced
-  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden with display: none');
-  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
+  // 2. Race-tab scoping in activateLobbyTab, guest dock visibility, and guest scroll-padding-bottom
+  const activateTabMatch = INDEX_HTML.match(/function activateLobbyTab\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(activateTabMatch, 'activateLobbyTab must exist');
+  assert.ok(
+    /lobbyInviteDock\.hidden\s*=\s*\(target !== 'race'\)/.test(activateTabMatch[0]),
+    'activateLobbyTab must scope #lobbyInviteDock visibility to the race tab'
+  );
+  assert.ok(!/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must remain visible for #lobbyInviteDock');
+  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(76px/.test(styleBlock), 'Guest #lobbyScreen.active must match ~62px invite dock scroll-padding-bottom');
+  const landscapeDockMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
+  assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-wrap:\s*wrap/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must allow wrapping for #lobbyInviteDock');
+  assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*1 0 100%/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must span full row width above host tabs and controls');
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
   assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
