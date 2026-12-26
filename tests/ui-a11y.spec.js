@@ -1332,3 +1332,197 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
     }
   });
 });
+
+test.describe('View title sync, Lobby heading, and Settings h3 hierarchy', () => {
+  test('syncs unique Czech document.title across Join, Lobby tabs, Guest Lobby, Draw, Race, and Finish, and nests Settings subsections under h3', async ({ browser }) => {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+
+    const hostCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const guestCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const hostPage = await hostCtx.newPage();
+    const guestPage = await guestCtx.newPage();
+
+    try {
+      // 1. Initial Join screen
+      await hostPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(hostPage.locator('#joinScreen.active')).toBeVisible();
+      const joinTitle = await hostPage.title();
+      expect(joinTitle).toBe('Připojení - F1 Driving');
+      const joinH1 = (await hostPage.locator('#joinScreen h1').textContent() || '').trim();
+      expect(joinH1).toBe('F1 Driving');
+
+      // 2. Host joins Lobby
+      await hostPage.fill('#playerNameInput', 'TitleHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+
+      const lobbyRaceTitle = await hostPage.title();
+      expect(lobbyRaceTitle).toBe('Lobby: Závod - F1 Driving');
+
+      const lobbyHeadingInfo = await hostPage.evaluate(() => {
+        const titleEl = document.getElementById('lobbyTitle');
+        const exitBtn = document.getElementById('lobbyExitBtn');
+        const range = document.createRange();
+        range.selectNodeContents(titleEl);
+        const lineRects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+        const textRect = range.getBoundingClientRect();
+        const exitRect = exitBtn.getBoundingClientRect();
+        return {
+          text: (titleEl.textContent || '').trim(),
+          isFocused: document.activeElement === titleEl,
+          lineCount: lineRects.length,
+          overlapsExitBtn: textRect.right > exitRect.left - 1,
+        };
+      });
+      expect(lobbyHeadingInfo.text).toBe('Závodní lobby');
+      expect(lobbyHeadingInfo.text).not.toBe(joinH1);
+      expect(lobbyHeadingInfo.isFocused).toBe(true);
+      expect(lobbyHeadingInfo.lineCount).toBe(1);
+      expect(lobbyHeadingInfo.overlapsExitBtn).toBe(false);
+
+      // 3. Host Lobby: Settings tab & h2 -> h3 heading hierarchy
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      const lobbySettingsTitle = await hostPage.title();
+      expect(lobbySettingsTitle).toBe('Lobby: Nastavení - F1 Driving');
+
+      const settingsPanels = await hostPage.evaluate(() => {
+        return Array.from(document.querySelectorAll('#tabSettings section.settings-panel')).map((panel) => {
+          const panelH2s = Array.from(panel.querySelectorAll('h2.settings-panel-title')).map((el) => el.id);
+          const siblingH2Sections = panel.querySelectorAll('h2.section-title').length;
+          const h3Sections = Array.from(panel.querySelectorAll('h3.section-title')).map((el) => ({
+            id: el.id,
+            hasLinkedGroup: Boolean(panel.querySelector(`[role="group"][aria-labelledby="${el.id}"]`)),
+          }));
+          return { panelH2s, siblingH2Sections, h3Sections };
+        });
+      });
+      expect(settingsPanels).toHaveLength(2);
+      for (const panel of settingsPanels) {
+        expect(panel.panelH2s).toHaveLength(1);
+        expect(panel.siblingH2Sections).toBe(0);
+        expect(panel.h3Sections).toHaveLength(4);
+        for (const sub of panel.h3Sections) {
+          expect(sub.id).toBeTruthy();
+          expect(sub.hasLinkedGroup).toBe(true);
+        }
+      }
+
+      // 4. Host Lobby: Tracks tab
+      await hostPage.click('#tabBtnTracks');
+      await expect(hostPage.locator('#tabTracks.active')).toBeVisible();
+      const lobbyTracksTitle = await hostPage.title();
+      expect(lobbyTracksTitle).toBe('Lobby: Tratě - F1 Driving');
+
+      // 5. Guest joins Lobby (no host tabs)
+      await guestPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(guestPage.locator('#joinScreen.active')).toBeVisible();
+      expect(await guestPage.title()).toBe('Připojení - F1 Driving');
+      await guestPage.fill('#playerNameInput', 'TitleGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      const guestLobbyTitle = await guestPage.title();
+      expect(guestLobbyTitle).toBe('Lobby - F1 Driving');
+      expect((await guestPage.locator('#lobbyTitle').textContent() || '').trim()).toBe('Závodní lobby');
+
+      // 6. Track Editor (Draw screen)
+      await hostPage.click('#openDrawBtn');
+      await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
+      const drawTitle = await hostPage.title();
+      expect(drawTitle).toBe('Editor tratě - F1 Driving');
+
+      // Background lobby update while host is in Draw must not overwrite Draw title
+      await guestPage.click('.car-card[data-car-model="ferrari"]');
+      await hostPage.waitForTimeout(100);
+      expect(await hostPage.title()).toBe('Editor tratě - F1 Driving');
+
+      // Return to Lobby and start Race
+      await hostPage.click('#cancelDrawBtn');
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible();
+      expect(await hostPage.title()).toBe('Lobby: Tratě - F1 Driving');
+
+      await hostPage.click('#startRaceBtn');
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#raceScreen.active')).toBeVisible();
+      const raceTitle = await hostPage.title();
+      expect(raceTitle).toBe('Závod - F1 Driving');
+      expect(await guestPage.title()).toBe('Závod - F1 Driving');
+
+      // 7. Qualification Finish (also exercises updateLobbyUI -> activateLobbyTab('race') on guest)
+      const qualPayload = JSON.stringify({
+        type: 'qualFinish',
+        pauseMs: 4000,
+        results: [
+          { position: 1, name: 'TitleHost', color: '#e11d2e', carModel: 'f1', totalTime: 12.34 },
+          { position: 2, name: 'TitleGuest', color: '#2563eb', carModel: 'ferrari', totalTime: 13.45 },
+        ],
+      });
+      for (const client of app.wss.clients) {
+        if (client.readyState === 1) client.send(qualPayload);
+      }
+      await expect(hostPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+      const qualFinishTitle = await hostPage.title();
+      expect(qualFinishTitle).toBe('Kvalifikace, startovní rošt - F1 Driving');
+      expect(await guestPage.title()).toBe('Kvalifikace, startovní rošt - F1 Driving');
+
+      // 8. Race Finish
+      const raceFinishPayload = JSON.stringify({
+        type: 'finish',
+        results: [
+          { position: 1, name: 'TitleHost', color: '#e11d2e', carModel: 'f1', totalTime: 38.12, bestLap: 12.34, maxSpeedKmh: 280, offSecondsTotal: 0, lapTimes: [12.34, 12.88, 12.90] },
+          { position: 2, name: 'TitleGuest', color: '#2563eb', carModel: 'ferrari', totalTime: 39.50, gapToWinner: 1.38, bestLap: 13.01, maxSpeedKmh: 274, offSecondsTotal: 1, lapTimes: [13.01, 13.20, 13.29] },
+        ],
+      });
+      for (const client of app.wss.clients) {
+        if (client.readyState === 1) client.send(raceFinishPayload);
+      }
+      await expect(hostPage.locator('#finishTitle')).toContainText('Výsledky závodu');
+      const raceFinishTitle = await hostPage.title();
+      expect(raceFinishTitle).toBe('Výsledky závodu - F1 Driving');
+      expect(await guestPage.title()).toBe('Výsledky závodu - F1 Driving');
+
+      // All 9 view titles are distinct
+      const allTitles = [
+        joinTitle,
+        guestLobbyTitle,
+        lobbyRaceTitle,
+        lobbySettingsTitle,
+        lobbyTracksTitle,
+        drawTitle,
+        raceTitle,
+        qualFinishTitle,
+        raceFinishTitle,
+      ];
+      expect(new Set(allTitles).size).toBe(allTitles.length);
+    } finally {
+      await hostCtx.close();
+      await guestCtx.close();
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    }
+  });
+});
