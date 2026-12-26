@@ -1215,6 +1215,109 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await server.close();
     }
   });
+
+  test('anchors #inviteBtn and #qrBtn in the lower-55% portrait thumb zone across default host, solo host, and guest lobbies', async ({ page, browser }) => {
+    const server = await startFreshServer();
+    let guestContext = null;
+    try {
+      const portraitViewports = [
+        { width: 390, height: 844 },
+        { width: 360, height: 740 },
+        { width: 360, height: 640 },
+      ];
+
+      async function assertInviteThumbReach(targetPage, vp) {
+        await targetPage.setViewportSize(vp);
+        const metrics = await targetPage.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const inviteBtn = document.getElementById('inviteBtn');
+          const qrBtn = document.getElementById('qrBtn');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const ir = inviteBtn.getBoundingClientRect();
+          const qr = qrBtn.getBoundingClientRect();
+          const sr = scrollBody.getBoundingClientRect();
+          const dr = dock.getBoundingClientRect();
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            inviteInDock: Boolean(dock.contains(inviteBtn) && dock.contains(qrBtn)),
+            invite: { width: ir.width, height: ir.height, cy: ir.top + ir.height / 2, bottom: ir.bottom },
+            qr: { width: qr.width, height: qr.height, cy: qr.top + qr.height / 2, bottom: qr.bottom },
+            scrollBottom: sr.bottom,
+            dockTop: dr.top,
+            dockHeight: dr.height,
+          };
+        });
+        expect(metrics.inviteDockHidden).toBe(false);
+        expect(metrics.inviteInDock).toBe(true);
+        for (const btn of [metrics.invite, metrics.qr]) {
+          expect(btn.width).toBeGreaterThanOrEqual(44);
+          expect(btn.height).toBeGreaterThanOrEqual(44);
+          expect(btn.cy).toBeGreaterThanOrEqual(0.45 * vp.height);
+          expect(btn.bottom).toBeLessThanOrEqual(vp.height + 1);
+        }
+        expect(metrics.scrollBottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        return metrics;
+      }
+
+      // 1. Default host lobby
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ThumbHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+        // Settings tab hides #lobbyInviteDock and keeps compact dock height
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        const settingsDock = await page.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            dockHeight: dock.getBoundingClientRect().height,
+          };
+        });
+        expect(settingsDock.inviteDockHidden).toBe(true);
+        expect(settingsDock.dockHeight).toBeLessThanOrEqual(135);
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+      }
+
+      // 2. Solo host lobby (0 bots)
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('button.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#playerCountLabel')).toHaveText('1');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+      }
+
+      // 3. Guest lobby
+      guestContext = await browser.newContext({ viewport: portraitViewports[0] });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'ThumbGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+      await expect(guestPage.locator('#hostTabsBar')).toBeHidden();
+      await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
+
+      for (const vp of portraitViewports) {
+        const guestMetrics = await assertInviteThumbReach(guestPage, vp);
+        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(80);
+      }
+    } finally {
+      if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
 });
 
 test.describe('Vector lobby preview & deferred race asset loading', () => {
