@@ -307,6 +307,7 @@
     #spectatorPrevBtn:focus-visible,
     #spectatorNextBtn:focus-visible,
     #spectatorOverviewBtn:focus-visible,
+    #audioUnlockPill:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -322,6 +323,12 @@
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
     .hud-chip.finished-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; animation: spectatorPulse 1.8s ease-in-out infinite; }
     @keyframes spectatorPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    .hud-chip.audio-unlock-pill { display: inline-flex; align-items: center; gap: 7px; min-height: var(--touch-min, 44px); padding: 0 12px; border-radius: 999px; background: rgba(9, 13, 22, 0.94); border: 1.5px solid #f5c518; color: #fef3c7; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; line-height: 1; white-space: nowrap; cursor: pointer; pointer-events: auto; touch-action: manipulation; flex: 0 0 auto; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(245, 197, 24, 0.22); transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; animation: audioUnlockPulse 2.2s ease-in-out infinite; }
+    .hud-chip.audio-unlock-pill[hidden] { display: none; }
+    .hud-chip.audio-unlock-pill:hover { background: rgba(15, 23, 42, 0.98); border-color: #fde047; }
+    .hud-chip.audio-unlock-pill:active { transform: scale(0.98); }
+    .audio-unlock-icon { width: 16px; height: 16px; flex-shrink: 0; color: #f5c518; }
+    @keyframes audioUnlockPulse { 0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 0 rgba(245, 197, 24, 0.36); } 50% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 5px rgba(245, 197, 24, 0); } }
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
@@ -619,6 +626,7 @@
       #countdownBanner.tactile-go { border: 3px solid #22c55e; box-shadow: none; }
       #finishScreen.tactile-finish > .card { border: 3px solid #f5c518; box-shadow: none; }
       .wheel-mode-cue.cue-highlight { animation: none; }
+      .hud-chip.audio-unlock-pill { animation: none; transition: none; }
     }
     @media (forced-colors: active) {
       .lobby-tabs { background: Canvas; border: 1px solid CanvasText; }
@@ -702,12 +710,14 @@
       #spectatorOverviewBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
+      #audioUnlockPill:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .race-menu-pill { background: ButtonFace; color: ButtonText; border: 2px solid ButtonText; }
       .race-menu-pill[aria-expanded="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
       .race-menu-popover { background: Canvas; border: 2px solid CanvasText; }
       .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .hud-chip.audio-unlock-pill { background: ButtonFace; color: ButtonText; border: 2px solid Highlight; box-shadow: none; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
@@ -1097,6 +1107,7 @@
           </span>
         </div>
         <div class="hud-alerts">
+          <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
           <div id="hudLapToast" class="hud-chip lap-toast"></div>
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
           <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
@@ -1396,6 +1407,7 @@
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
           if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (name !== 'draw') {
           drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
@@ -1700,7 +1712,7 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
@@ -3439,6 +3451,75 @@
       }
       let audioGestureResumeArmed = false;
       const AUDIO_RESUME_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
+      function isRaceAudioActivePhase() {
+        return Boolean(
+          typeof screens !== 'undefined' &&
+          screens &&
+          screens.race &&
+          screens.race.classList &&
+          screens.race.classList.contains('active') &&
+          typeof serverState !== 'undefined' &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        );
+      }
+      function shouldShowAudioUnlockPill() {
+        return Boolean(
+          soundOn &&
+          isRaceAudioActivePhase() &&
+          (!audioCtx || audioCtx.state !== 'running')
+        );
+      }
+      function syncActiveRaceAudio() {
+        if (!soundOn || !audioCtx || audioCtx.state !== 'running') return;
+        if (!isRaceAudioActivePhase()) return;
+        const activeWeather = (typeof raceMeta !== 'undefined' && raceMeta && raceMeta.weather) || (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.weather) || 'sunny';
+        if (typeof updateRainSound === 'function') updateRainSound(activeWeather, true);
+        if (typeof updateEngineSound === 'function' && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId) || serverState.cars[0];
+          if (myCar) {
+            updateEngineSound(
+              myCar.speedKmh,
+              Boolean(typeof gasPressed !== 'undefined' && gasPressed),
+              serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated
+            );
+          }
+        }
+      }
+      function syncAudioUnlockUI() {
+        const showPill = shouldShowAudioUnlockPill();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
+          const wasHidden = Boolean(audioUnlockPill.hidden);
+          audioUnlockPill.hidden = !showPill;
+          if (wasHidden !== audioUnlockPill.hidden && typeof syncSteeringZoneTop === 'function') {
+            syncSteeringZoneTop();
+          }
+        }
+        if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
+          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          const raceScreenActive = Boolean(
+            typeof screens !== 'undefined' &&
+            screens &&
+            screens.race &&
+            screens.race.classList &&
+            screens.race.classList.contains('active')
+          );
+          const audioLockedOnRace = Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+          if (!soundOn) {
+            if (stateEl) stateEl.textContent = ': VYP';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          } else if (audioLockedOnRace) {
+            if (stateEl) stateEl.textContent = ': Čeká na klepnutí';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            soundToggleBtn.setAttribute('data-audio-locked', 'true');
+          } else {
+            if (stateEl) stateEl.textContent = ': ZAP';
+            soundToggleBtn.setAttribute('aria-pressed', 'true');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          }
+        }
+      }
       function clearAudioGestureResume() {
         if (!audioGestureResumeArmed) return;
         audioGestureResumeArmed = false;
@@ -3446,33 +3527,79 @@
           AUDIO_RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, onAudioResumeGesture, true));
         }
       }
-      function onAudioResumeGesture() {
+      function onAudioResumeGesture(e) {
+        if (
+          e &&
+          e.target &&
+          typeof audioUnlockPill !== 'undefined' &&
+          audioUnlockPill &&
+          !audioUnlockPill.hidden &&
+          typeof audioUnlockPill.contains === 'function' &&
+          audioUnlockPill.contains(e.target)
+        ) {
+          return;
+        }
         clearAudioGestureResume();
-        if (!soundOn || !audioCtx) return;
+        if (!soundOn) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
+        if (!audioCtx) {
+          if (typeof ensureAudio === 'function') ensureAudio();
+          if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
             if (p && typeof p.then === 'function') {
               p.then(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running')) {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
           }
+        } else if (audioCtx.state === 'running') {
+          if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+        } else {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function armAudioGestureResume() {
-        if (audioGestureResumeArmed || !soundOn || !audioCtx || audioCtx.state === 'running') return;
+        if (audioGestureResumeArmed || !soundOn || (audioCtx && audioCtx.state === 'running')) return;
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
         audioGestureResumeArmed = true;
         AUDIO_RESUME_EVENTS.forEach(ev => window.addEventListener(ev, onAudioResumeGesture, { capture: true, passive: true }));
       }
       function ensureAudio() {
         if (!soundOn) return;
-        if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
+        if (!audioCtx) {
+          try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx && typeof audioCtx.addEventListener === 'function') {
+              audioCtx.addEventListener('statechange', () => {
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+              });
+            }
+          } catch { return; }
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
@@ -3480,17 +3607,20 @@
               p.then(() => {
                 if (audioCtx && audioCtx.state === 'running') {
                   if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
               armAudioGestureResume();
             }
           }
@@ -3516,6 +3646,10 @@
           rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
           rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
         }
+        if (audioCtx && audioCtx.state === 'running' && typeof syncActiveRaceAudio === 'function') {
+          syncActiveRaceAudio();
+        }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
         if (!soundOn || !audioCtx) return;
@@ -3597,7 +3731,13 @@
               if (p && typeof p.catch === 'function') p.catch(() => {});
             } catch {}
           }
-        } else if (soundOn && audioCtx) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+        } else if (soundOn) {
+          if (!audioCtx) {
+            if (typeof armAudioGestureResume === 'function') armAudioGestureResume();
+            if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+            return;
+          }
           if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
             try {
               const p = audioCtx.resume();
@@ -3605,13 +3745,16 @@
                 p.then(() => {
                   if (audioCtx && audioCtx.state === 'running') {
                     if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                  } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                  } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 }).catch(() => {
-                  if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 });
               }
             } catch {
@@ -3621,6 +3764,7 @@
           if (audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
             armAudioGestureResume();
           }
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         }
       }
       function addCameraTrauma(amount) {
@@ -3885,12 +4029,30 @@
           }
         } else if (unlock) {
           ensureAudio();
+        } else if ((!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist && typeof writeLocalPrefs === 'function') writeLocalPrefs();
         if (announce && typeof announceStatus === 'function') {
           announceStatus(soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP', 'polite', { repeat: true });
         }
+      }
+      if (audioUnlockPill) {
+        audioUnlockPill.addEventListener('touchstart', (e) => {
+          e.stopPropagation();
+        }, { passive: true });
+        audioUnlockPill.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
+        audioUnlockPill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
       }
       document.querySelectorAll('.sound-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
         soundOn = Boolean(e.target.checked);
@@ -4459,6 +4621,7 @@
             }
           }
           if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
@@ -6623,7 +6786,13 @@
       }
       function syncSteeringZoneTop() {
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
-        const hudBottom = getHudBarBottom();
+        let hudBottom = getHudBarBottom();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill && !audioUnlockPill.hidden && typeof audioUnlockPill.getBoundingClientRect === 'function') {
+          const pillRect = audioUnlockPill.getBoundingClientRect();
+          if (Number.isFinite(pillRect.bottom) && pillRect.bottom > hudBottom) {
+            hudBottom = pillRect.bottom;
+          }
+        }
         if (hudBottom > 0) {
           screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
         }
@@ -7495,6 +7664,7 @@
         updateLeaderboard();
         updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         updateRainSound(activeWeather, serverState.phase === 'countdown' || serverState.phase === 'race');
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
 
         if (serverState.phase === 'countdown') {
           startLightsEl.style.display = 'flex';
