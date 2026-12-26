@@ -2420,7 +2420,8 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 23, 'All 23 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -10733,7 +10734,7 @@ test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, colla
   assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
-  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
+  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>Závodní lobby<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1" and text Závodní lobby');
   assert.ok(/lobby:\s*\(\)\s*=>\s*screens\.lobby\.querySelector\('h1'\)/.test(INDEX_HTML), 'SCREEN_FOCUS_TARGETS.lobby must target #lobbyScreen h1');
   const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(showScreenMatch, 'showScreen must exist');
