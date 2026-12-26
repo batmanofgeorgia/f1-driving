@@ -1985,11 +1985,30 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
+        const prevMapSize = mapSize;
+        const prevWorldW = worldW;
+        const prevWorldH = worldH;
         const prevTrack = trackData;
         const prevTrackSource = activeTrackSource;
+        const restorePrevDrawState = () => {
+          mapSize = prevMapSize;
+          worldW = prevWorldW;
+          worldH = prevWorldH;
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+        };
         try {
+          if (msg.mapSize !== undefined && isValidMapSize(msg.mapSize) && msg.mapSize !== mapSize) {
+            mapSize = msg.mapSize;
+            worldW = MAP_SIZES[mapSize].w;
+            worldH = MAP_SIZES[mapSize].h;
+          }
           const v = buildAndValidateTrack(msg.raw);
-          if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          if (!v.ok) {
+            restorePrevDrawState();
+            sendTo(ws, { type: 'trackError', errors: v.errors });
+            return;
+          }
           const normalized = [];
           for (let i = 0; i < msg.raw.length; i++) {
             const p = msg.raw[i];
@@ -2000,8 +2019,7 @@ function createGameEngine(options) {
           trackData = v.track;
           activeTrackSource = { type: 'custom', normalized };
         } catch (err) {
-          trackData = prevTrack;
-          activeTrackSource = prevTrackSource;
+          restorePrevDrawState();
           console.error('Failed to validate or index drawn track:', err);
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkus ji nakreslit znovu.'] });
           return;

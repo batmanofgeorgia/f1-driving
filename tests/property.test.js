@@ -3058,9 +3058,15 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
   apiFetchImpl = async () => { throw new Error('Síťová chyba'); };
   await sandbox.fetchCloudTracks();
   assert.equal(myTracksListEl.children.length, 1);
-  assert.equal(myTracksListEl.children[0].tag, 'li', 'Fetch error message must be an <li>');
-  assert.equal(myTracksListEl.children[0].className, 'track-row-sub');
-  assert.equal(myTracksListEl.children[0].textContent, 'Síťová chyba');
+  assert.equal(myTracksListEl.children[0].tag, 'li', 'Fetch error row must be an <li>');
+  assert.equal(myTracksListEl.children[0].className, 'track-row track-error-row');
+  assert.equal(myTracksListEl.children[0].children[0].textContent, 'Nepodařilo se načíst tvoje uložené tratě.');
+  assert.equal(myTracksListEl.children[0].children[1].textContent, 'Zkusit znovu');
+  assert.equal(publicTracksListEl.children.length, 1);
+  assert.equal(publicTracksListEl.children[0].tag, 'li', 'Public fetch error row must be an <li>');
+  assert.equal(publicTracksListEl.children[0].className, 'track-row track-error-row');
+  assert.equal(publicTracksListEl.children[0].children[0].textContent, 'Nepodařilo se načíst veřejnou galerii.');
+  assert.equal(publicTracksListEl.children[0].children[1].textContent, 'Zkusit znovu');
 
   // 4. renderTrackList unauthenticated & empty states render <li> children
   sandbox.authUser = null;
@@ -14057,3 +14063,299 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-33 (robustness): Unified async button guard, createInlineConfirm.destroy() leak prevention,
+// cloud track inline delete confirm + loading/retry states, and atomic draw with mapSize rollback
+test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cleanup, cloud track states, and atomic draw mapSize rollback', async () => {
+  const vm = require('node:vm');
+
+  // 1. runAsyncButtonAction disables button, sets aria-busy="true", updates label, blocks re-entrant clicks, restores in finally
+  const guardMatch = INDEX_HTML.match(/const busyButtons = new WeakSet\(\);[\s\S]*?async function runAsyncButtonAction\([\s\S]*?\n      \}/);
+  assert.ok(guardMatch, 'runAsyncButtonAction helper must exist in index.html');
+  const guardSandbox = { WeakSet };
+  vm.runInNewContext(`${guardMatch[0]}\nthis.runAsyncButtonAction = runAsyncButtonAction;\nthis.isButtonBusy = isButtonBusy;`, guardSandbox);
+
+  const btnAttrs = new Map();
+  const mockBtn = {
+    disabled: false,
+    textContent: 'Uložit trať',
+    setAttribute(k, v) { btnAttrs.set(k, String(v)); },
+    removeAttribute(k) { btnAttrs.delete(k); },
+    getAttribute(k) { return btnAttrs.has(k) ? btnAttrs.get(k) : null; }
+  };
+  let actionCalls = 0;
+  let releaseAction;
+  const p1 = guardSandbox.runAsyncButtonAction(mockBtn, 'Ukládám…', () => {
+    actionCalls++;
+    return new Promise((resolve) => { releaseAction = resolve; });
+  });
+  assert.equal(mockBtn.disabled, true);
+  assert.equal(mockBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(mockBtn.textContent, 'Ukládám…');
+  assert.equal(guardSandbox.isButtonBusy(mockBtn), true);
+
+  // Re-entrant call while in flight must be ignored
+  const p2 = await guardSandbox.runAsyncButtonAction(mockBtn, 'Ukládám…', () => {
+    actionCalls++;
+    return Promise.resolve('duplicate');
+  });
+  assert.equal(p2, undefined);
+  assert.equal(actionCalls, 1);
+
+  releaseAction('ok');
+  assert.equal(await p1, 'ok');
+  assert.equal(mockBtn.disabled, false);
+  assert.equal(mockBtn.getAttribute('aria-busy'), null);
+  assert.equal(mockBtn.textContent, 'Uložit trať');
+  assert.equal(guardSandbox.isButtonBusy(mockBtn), false);
+
+  // Restores state on rejection too
+  await assert.rejects(
+    () => guardSandbox.runAsyncButtonAction(mockBtn, 'Ukládám…', async () => { throw new Error('boom'); }),
+    /boom/
+  );
+  assert.equal(mockBtn.disabled, false);
+  assert.equal(mockBtn.getAttribute('aria-busy'), null);
+  assert.equal(mockBtn.textContent, 'Uložit trať');
+
+  // 2. createInlineConfirm.destroy() removes all button, window, and document listeners
+  const confirmMatch = INDEX_HTML.match(/function createInlineConfirm\(config\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(confirmMatch, 'createInlineConfirm must exist');
+  const winCounts = { keydown: new Set() };
+  const docCounts = { pointerdown: new Set() };
+  const makeTrackedEl = (tag, cls = '', txt = '') => {
+    const clsSet = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
+    const attrs = new Map();
+    const listeners = {};
+    const el = {
+      tag,
+      className: cls,
+      textContent: txt == null ? '' : String(txt),
+      type: '',
+      disabled: false,
+      dataset: {},
+      children: [],
+      parent: null,
+      classList: {
+        add: (c) => { clsSet.add(c); el.className = Array.from(clsSet).join(' '); },
+        remove: (c) => { clsSet.delete(c); el.className = Array.from(clsSet).join(' '); },
+        contains: (c) => clsSet.has(c)
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      addEventListener: (ev, fn) => { (listeners[ev] ||= new Set()).add(fn); },
+      removeEventListener: (ev, fn) => { if (listeners[ev]) listeners[ev].delete(fn); },
+      dispatch: (ev, arg) => { for (const fn of Array.from(listeners[ev] || [])) fn(arg); },
+      listenerCount: (ev) => (listeners[ev] ? listeners[ev].size : 0),
+      appendChild(ch) { ch.parent = this; this.children.push(ch); return ch; },
+      append(...nodes) { nodes.forEach((n) => this.appendChild(n)); },
+      replaceChildren(...nodes) { this.children.forEach((c) => { c.parent = null; }); this.children = []; nodes.forEach((n) => this.appendChild(n)); },
+      contains(target) { let cur = target; while (cur) { if (cur === this) return true; cur = cur.parent; } return false; },
+      closest(sel) { const c = sel.startsWith('.') ? sel.slice(1) : null; let cur = this; while (cur) { if (c && cur.className.split(/\s+/).includes(c)) return cur; cur = cur.parent; } return null; },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const ch of n.children) {
+            if (sel === '.track-row' && ch.className.split(/\s+/).includes('track-row')) out.push(ch);
+            if (sel === 'button[data-track-id]' && ch.tag === 'button' && ch.dataset.trackId !== undefined) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      focus() { cloudSandbox.document.activeElement = this; }
+    };
+    return el;
+  };
+
+  const fetchMatch = INDEX_HTML.match(/async function fetchCloudTracks\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMatch = INDEX_HTML.match(/function renderTrackList\(container, list, isOwnerList\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fetchMatch && renderMatch);
+
+  const myList = makeTrackedEl('ul', 'track-list');
+  const pubList = makeTrackedEl('ul', 'track-list');
+  const sentMsgs = [];
+  const apiRequests = [];
+  let pendingFetchResolve = null;
+  let shouldFailFetch = false;
+  let pendingDeleteResolve = null;
+
+  const cloudSandbox = {
+    WeakSet,
+    appConfig: { authEnabled: true },
+    authUser: { id: 'u1', display_name: 'Karel' },
+    isHost: true,
+    lobbyState: { biome: 'europe', mapSize: 'standard' },
+    lobbyError: makeTrackedEl('div'),
+    MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+    BIOME_NAMES: { europe: 'Evropa', desert: 'Poušť', monaco: 'Monako' },
+    trackPointsCache: new Map([['t-large', [{ x: 100, y: 100 }, { x: 200, y: 200 }, { x: 150, y: 300 }]]]),
+    myTracksListEl: myList,
+    publicTracksListEl: pubList,
+    saveFavBtn: makeTrackedEl('button', 'btn'),
+    favTrackNameEl: makeTrackedEl('input'),
+    window: {
+      addEventListener: (ev, fn) => { (winCounts[ev] ||= new Set()).add(fn); },
+      removeEventListener: (ev, fn) => { if (winCounts[ev]) winCounts[ev].delete(fn); }
+    },
+    document: {
+      activeElement: null,
+      addEventListener: (ev, fn) => { (docCounts[ev] ||= new Set()).add(fn); },
+      removeEventListener: (ev, fn) => { if (docCounts[ev]) docCounts[ev].delete(fn); }
+    },
+    announceStatus: () => true,
+    mkEl: (tag, cls, txt) => makeTrackedEl(tag, cls || '', txt),
+    showBannerError: () => {},
+    sendMsg: (m) => sentMsgs.push(m),
+    activateLobbyTab: () => {},
+    isElementFocusable: (el) => Boolean(el),
+    apiFetch: (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      apiRequests.push({ method, url });
+      if (url === '/api/tracks' && method === 'GET') {
+        return new Promise((resolve, reject) => {
+          pendingFetchResolve = () => {
+            if (shouldFailFetch) reject(new Error('500 internal'));
+            else resolve({
+              myTracks: [
+                { id: 't-large', name: 'Moje Monza', map_size: 'large', biome: 'europe', length: 3420, is_public: false },
+                { id: 't-2', name: 'Noční Poušť', map_size: 'standard', biome: 'desert', length: 2890, is_public: true }
+              ],
+              publicTracks: []
+            });
+          };
+        });
+      }
+      if (method === 'DELETE') {
+        return new Promise((resolve) => { pendingDeleteResolve = () => resolve({ ok: true }); });
+      }
+      return Promise.resolve({ ok: true });
+    }
+  };
+  vm.runInNewContext(
+    `${guardMatch[0]}\n${confirmMatch[0]}\n${fetchMatch[0]}\n${renderMatch[0]}\nthis.fetchCloudTracks = fetchCloudTracks;\nthis.renderTrackList = renderTrackList;`,
+    cloudSandbox
+  );
+
+  // 3. Loading state renders Načítám tratě… in both lists while /api/tracks is in flight
+  shouldFailFetch = true;
+  const failFetchPromise = cloudSandbox.fetchCloudTracks();
+  assert.equal(myList.children[0].textContent, 'Načítám tratě…');
+  assert.equal(pubList.children[0].textContent, 'Načítám tratě…');
+  pendingFetchResolve();
+  await failFetchPromise;
+
+  // Error state renders plain Czech message + Zkusit znovu in both lists (no raw err.message)
+  assert.ok(!myList.children[0].children[0].textContent.includes('500 internal'));
+  assert.equal(myList.children[0].children[1].textContent, 'Zkusit znovu');
+  assert.equal(pubList.children[0].children[1].textContent, 'Zkusit znovu');
+
+  // Clicking Zkusit znovu retries and loads tracks
+  shouldFailFetch = false;
+  const retryBtn = pubList.children[0].children[1];
+  retryBtn.dispatch('click');
+  assert.equal(myList.children[0].textContent, 'Načítám tratě…');
+  pendingFetchResolve();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(myList.querySelectorAll('.track-row').length, 2);
+  assert.equal(winCounts.keydown.size, 2, 'Two track rows must register exactly 2 window keydown listeners');
+  assert.equal(docCounts.pointerdown.size, 2, 'Two track rows must register exactly 2 document pointerdown listeners');
+
+  // 4. Rerendering cleans up old inline confirm listeners (zero listener leak)
+  cloudSandbox.renderTrackList(myList, [
+    { id: 't-large', name: 'Moje Monza', map_size: 'large', biome: 'europe', length: 3420, is_public: false },
+    { id: 't-2', name: 'Noční Poušť', map_size: 'standard', biome: 'desert', length: 2890, is_public: true }
+  ], true);
+  assert.equal(winCounts.keydown.size, 2, 'Rerender must destroy old keydown listeners before creating new ones');
+  assert.equal(docCounts.pointerdown.size, 2, 'Rerender must destroy old pointerdown listeners before creating new ones');
+
+  // 5. Cross-map-size loadBtn sends one atomic { type: 'draw', raw, mapSize: 'large' } without setTimeout or separate mapSize
+  assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
+  const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
+  const loadBtn = row1Btns[0];
+  const delBtn = row1Btns[2];
+  loadBtn.dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sentMsgs.length, 1, 'Cross-map-size load must send exactly one WS message when biome matches');
+  assert.equal(sentMsgs[0].type, 'draw');
+  assert.equal(sentMsgs[0].mapSize, 'large');
+  assert.ok(Array.isArray(sentMsgs[0].raw) && sentMsgs[0].raw.length === 3);
+
+  // 6. One tap on Smazat arms Potvrdit? without calling DELETE; second tap disables with Mažu… and calls DELETE once
+  delBtn.dispatch('click');
+  assert.equal(delBtn.textContent, 'Potvrdit?');
+  assert.equal(delBtn.classList.contains('btn-confirm-danger'), true);
+  assert.equal(apiRequests.filter((r) => r.method === 'DELETE').length, 0, 'First tap must not call DELETE');
+
+  // Second tap confirms delete and guards with disabled + aria-busy + Mažu…
+  delBtn.dispatch('click');
+  assert.equal(delBtn.disabled, true);
+  assert.equal(delBtn.getAttribute('aria-busy'), 'true');
+  assert.equal(delBtn.textContent, 'Mažu…');
+  assert.equal(apiRequests.filter((r) => r.method === 'DELETE').length, 1);
+  // Rapid third click while deleting is ignored
+  delBtn.dispatch('click');
+  assert.equal(apiRequests.filter((r) => r.method === 'DELETE').length, 1);
+  pendingDeleteResolve();
+  await new Promise((r) => setImmediate(r));
+
+  // 7. connectAndJoin() guards #joinBtn with Připojuji… and never closes a connecting socket on double-tap
+  assert.match(
+    INDEX_HTML,
+    /function connectAndJoin\(\)\s*\{\s*if \(isButtonBusy\(joinBtn\) \|\| joinPendingResolve\) return;\s*runAsyncButtonAction\(joinBtn, 'Připojuji…'/,
+    'connectAndJoin must guard #joinBtn via runAsyncButtonAction and ignore repeat taps while connecting'
+  );
+  assert.match(
+    INDEX_HTML,
+    /startRaceBtn\.addEventListener\('click', \(\) => \{\s*if \(!isHost \|\| isButtonBusy\(startRaceBtn\) \|\| startRaceBtn\.disabled\) return;[\s\S]*?runAsyncButtonAction\(startRaceBtn, 'Spouštím…'/,
+    '#startRaceBtn must guard race start via runAsyncButtonAction'
+  );
+  assert.ok(
+    INDEX_HTML.includes('startRaceBtn.disabled = isButtonBusy(startRaceBtn) || !canStartRace();'),
+    'updateLobbyUI must keep #startRaceBtn disabled while busy'
+  );
+
+  // 8. Server atomic draw with mapSize: valid large track resizes & validates in one round-trip; invalid points roll back mapSize & track
+  const engine = srv.createGameEngine();
+  const host = makeMockSocket(engine);
+  host.clientSend({ type: 'join', name: 'Host' });
+  host.inbox.length = 0;
+
+  const initialLargeTrack = makeParametricTrack(makeRng(3301), 2400, 1350);
+  host.clientSend({ type: 'draw', raw: initialLargeTrack, mapSize: 'large' });
+  const trackMsgs = host.inbox.filter((m) => m.type === 'track');
+  const lobbyMsgs = host.inbox.filter((m) => m.type === 'lobby');
+  assert.equal(trackMsgs.length, 1, 'Atomic draw with mapSize must broadcast track');
+  assert.equal(lobbyMsgs.length, 1, 'Atomic draw with mapSize must broadcast lobby');
+  assert.equal(lobbyMsgs[0].mapSize, 'large');
+  assert.equal(lobbyMsgs[0].worldW, 2400);
+  assert.equal(lobbyMsgs[0].worldH, 1350);
+  const savedLargeLen = trackMsgs[0].length;
+
+  // Invalid points with mapSize: 'standard' must return trackError and roll back mapSize/worldW/worldH/trackData
+  host.inbox.length = 0;
+  host.clientSend({ type: 'draw', raw: [{ x: 10, y: 10 }, { x: 20, y: 20 }], mapSize: 'standard' });
+  const errMsgs = host.inbox.filter((m) => m.type === 'trackError');
+  assert.equal(errMsgs.length, 1, 'Invalid atomic draw must emit trackError');
+  assert.equal(host.inbox.filter((m) => m.type === 'track').length, 0, 'Invalid atomic draw must not broadcast track');
+
+  // Verify server state was rolled back to 'large' (2400x1350) with previous track intact
+  host.inbox.length = 0;
+  host.clientSend({ type: 'weather', weather: 'rain' });
+  const afterLobby = host.inbox.find((m) => m.type === 'lobby');
+  assert.ok(afterLobby);
+  assert.equal(afterLobby.mapSize, 'large', 'Failed atomic draw must roll back mapSize to large');
+  assert.equal(afterLobby.worldW, 2400, 'Failed atomic draw must roll back worldW to 2400');
+  assert.equal(afterLobby.worldH, 1350, 'Failed atomic draw must roll back worldH to 1350');
+  assert.equal(afterLobby.hasTrack, true, 'Failed atomic draw must preserve previous track');
+
+  // Backward compatibility: draw without mapSize still works on current mapSize
+  host.inbox.length = 0;
+  const anotherLargeTrack = makeParametricTrack(makeRng(3302), 2400, 1350);
+  host.clientSend({ type: 'draw', raw: anotherLargeTrack });
+  const compatTrack = host.inbox.find((m) => m.type === 'track');
+  assert.ok(compatTrack && compatTrack.length !== savedLargeLen, 'Legacy draw without mapSize must continue working');
+});
+
