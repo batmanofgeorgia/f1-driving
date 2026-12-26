@@ -14057,3 +14057,45 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-32 (a11y): Shared border & divider tokens cover .settings-details, .settings-details-body, .draw-zoom-reset-chip, .spectator-pill, and .spectator-sep (WCAG 2.2 SC 1.4.11)
+test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure, zoom reset chip, and spectator pill', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  const rootMatch = styleBlock.match(/:root\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(rootMatch, ':root block must exist');
+  const rootBlock = rootMatch[1];
+  for (const [token, hex] of [
+    ['--hud-control-border', '#94a3b8'],
+    ['--control-border', '#7c8ca3'],
+    ['--divider-border', '#64748b'],
+  ]) {
+    assert.match(rootBlock, new RegExp(`${token}:\\s*${hex};`), `:root must define ${token}: ${hex}`);
+  }
+
+  const settingsDetailsRule = styleBlock.match(/(?:^|\n)\s*\.settings-details\s*\{[^}]*\}/)[0];
+  assert.match(settingsDetailsRule, /border:\s*1\.5px solid var\(--control-border\);/, '.settings-details must use 1.5px solid var(--control-border)');
+
+  const settingsBodyRule = styleBlock.match(/(?:^|\n)\s*\.settings-details-body\s*\{[^}]*\}/)[0];
+  assert.match(settingsBodyRule, /border-top:\s*1px solid var\(--divider-border\);/, '.settings-details-body must use 1px solid var(--divider-border)');
+
+  const zoomChipRule = styleBlock.match(/(?:^|\n)\s*\.draw-zoom-reset-chip\s*\{[^}]*\}/)[0];
+  assert.match(zoomChipRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.draw-zoom-reset-chip must use 1.5px solid var(--hud-control-border)');
+  assert.doesNotMatch(zoomChipRule, /border:\s*[^;]*rgba\(/, '.draw-zoom-reset-chip must not use a translucent border');
+
+  const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
+  assert.match(spectatorPillRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.spectator-pill must use 1.5px solid var(--hud-control-border)');
+  assert.doesNotMatch(spectatorPillRule, /border:\s*[^;]*rgba\(/, '.spectator-pill must not use a translucent border');
+
+  const spectatorSepRule = styleBlock.match(/(?:^|\n)\s*\.spectator-sep\s*\{[^}]*\}/)[0];
+  assert.match(spectatorSepRule, /background:\s*var\(--divider-border\);/, '.spectator-sep must use background: var(--divider-border)');
+  assert.doesNotMatch(spectatorSepRule, /background:\s*[^;]*rgba\(/, '.spectator-sep must not use a translucent background');
+
+  // Existing :focus-visible selectors remain intact
+  assert.ok(styleBlock.includes('.settings-details-summary:focus-visible'), '.settings-details-summary:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#drawZoomResetChip:focus-visible'), '#drawZoomResetChip:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorPrevBtn:focus-visible'), '#spectatorPrevBtn:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorNextBtn:focus-visible'), '#spectatorNextBtn:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorOverviewBtn:focus-visible'), '#spectatorOverviewBtn:focus-visible must be preserved');
+});
+
