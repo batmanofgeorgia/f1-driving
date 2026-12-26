@@ -1332,3 +1332,334 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
     }
   });
 });
+
+test.describe('Focus-safe hide and disable handoff across all 5 control families', () => {
+  async function startMockedServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function readActiveElement(page) {
+    return page.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        tagName: el ? el.tagName : null,
+        id: el ? el.id : null,
+        className: el && typeof el.className === 'string' ? el.className : '',
+        dataBots: el && el.dataset ? el.dataset.bots || null : null,
+        ariaPressed: el ? el.getAttribute('aria-pressed') : null,
+        dataTrackId: el && el.dataset ? el.dataset.trackId || null : null,
+      };
+    });
+  }
+
+  test('Join #logoutBtn and Lobby #addOneBotBtn preserve logical focus on keyboard activation', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.addInitScript(() => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'FocusDriver' },
+            prefs: {},
+          }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+      await expect(page.locator('#authStatusRow')).toBeVisible();
+      await expect(page.locator('#logoutBtn')).toBeVisible();
+
+      // 1. #logoutBtn activated with Enter transfers focus to #googleLoginBtn (never BODY)
+      await page.locator('#logoutBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#authStatusRow')).toBeHidden();
+      await expect(page.locator('#googleLoginBtn')).toBeVisible();
+      const afterLogout = await readActiveElement(page);
+      expect(afterLogout.tagName).not.toBe('BODY');
+      expect(afterLogout.id).toBe('googleLoginBtn');
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'FocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Switch to Settings tab and set 0 bots so #soloSettingsBanner and #addOneBotBtn are visible
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#soloSettingsBanner')).toBeVisible();
+      await expect(page.locator('#addOneBotBtn')).toBeVisible();
+
+      // 2. #addOneBotBtn activated with Space hides #soloSettingsBanner and focuses active .bot-count-btn
+      await page.locator('#addOneBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloSettingsBanner')).toBeHidden();
+      const afterAddBot = await readActiveElement(page);
+      expect(afterAddBot.tagName).not.toBe('BODY');
+      expect(afterAddBot.className).toContain('bot-count-btn');
+      expect(afterAddBot.dataBots).toBe('1');
+      expect(afterAddBot.ariaPressed).toBe('true');
+
+      // Non-stealing check: resetting bots to 0 and adding a bot while focus is on #tabBtnSettings must not steal focus
+      await page.click('.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#soloSettingsBanner')).toBeVisible();
+      await page.locator('#tabBtnSettings').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloSettingsBanner')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnSettings');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      const samplePoints = [
+        { x: 400, y: 250 }, { x: 800, y: 200 }, { x: 1200, y: 260 },
+        { x: 1300, y: 500 }, { x: 1100, y: 720 }, { x: 650, y: 740 },
+        { x: 350, y: 560 },
+      ];
+      let resolveFailFetch;
+      let resolveOkFetch;
+      let failFetchCount = 0;
+      let okFetchCount = 0;
+
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks: [],
+            publicTracks: [
+              { id: 'track-err', name: 'Broken Circuit', map_size: 'standard', biome: 'europe', length: 2100, owner_name: 'Tester', is_public: true },
+              { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', length: 2400, owner_name: 'Tester', is_public: true },
+            ],
+          }),
+        });
+      });
+
+      await page.route('**/api/tracks/track-err', async (route) => {
+        failFetchCount++;
+        await new Promise((r) => { resolveFailFetch = r; });
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Server error loading track' }),
+        });
+      });
+
+      await page.route('**/api/tracks/track-ok', async (route) => {
+        okFetchCount++;
+        await new Promise((r) => { resolveOkFetch = r; });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', points: samplePoints },
+          }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'CloudHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
+      const errBtn = page.locator('#publicTracksList button[data-action="load"][data-track-id="track-err"]');
+      const okBtn = page.locator('#publicTracksList button[data-action="load"][data-track-id="track-ok"]');
+      await expect(errBtn).toBeVisible();
+      await expect(okBtn).toBeVisible();
+
+      // 3a. Error path: Enter on errBtn keeps focus during fetch with aria-disabled & aria-busy, blocks duplicate fetch, and keeps focus on error
+      await errBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(errBtn).toHaveAttribute('aria-disabled', 'true');
+      await expect(errBtn).toHaveAttribute('aria-busy', 'true');
+      expect(await errBtn.evaluate((el) => el.disabled)).toBe(false);
+      const duringErrFetch = await readActiveElement(page);
+      expect(duringErrFetch.tagName).not.toBe('BODY');
+      expect(duringErrFetch.dataTrackId).toBe('track-err');
+
+      // Pressing Enter again while busy must not trigger a second request
+      await page.keyboard.press('Enter');
+      expect(failFetchCount).toBe(1);
+
+      resolveFailFetch();
+      await expect(errBtn).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(errBtn).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      const afterErrFetch = await readActiveElement(page);
+      expect(afterErrFetch.tagName).not.toBe('BODY');
+      expect(afterErrFetch.dataTrackId).toBe('track-err');
+
+      // 3b. Success path: Space on okBtn keeps focus during fetch and moves focus to #tabBtnRace when #tabTracks closes
+      await okBtn.focus();
+      await page.keyboard.press('Space');
+      await expect(okBtn).toHaveAttribute('aria-disabled', 'true');
+      await expect(okBtn).toHaveAttribute('aria-busy', 'true');
+      const duringOkFetch = await readActiveElement(page);
+      expect(duringOkFetch.tagName).not.toBe('BODY');
+      expect(duringOkFetch.dataTrackId).toBe('track-ok');
+      expect(okFetchCount).toBe(1);
+
+      resolveOkFetch();
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      const afterOkFetch = await readActiveElement(page);
+      expect(afterOkFetch.tagName).not.toBe('BODY');
+      expect(afterOkFetch.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track Editor zoom and action buttons hand off focus cleanly when reaching disabled states', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'EditorHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      const zoomInBtn = page.locator('#zoomInBtn');
+      const zoomOutBtn = page.locator('#zoomOutBtn');
+      const resetZoomBtn = page.locator('#resetZoomBtn');
+      const drawZoomResetChip = page.locator('#drawZoomResetChip');
+      const clearTrackBtn = page.locator('#clearTrackBtn');
+      const undoTrackBtn = page.locator('#undoTrackBtn');
+
+      // 4. #zoomInBtn pressed with Enter until max zoom disables it -> moves focus to enabled sibling (#zoomOutBtn)
+      await zoomInBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await zoomInBtn.isDisabled()) break;
+        await page.keyboard.press('Enter');
+      }
+      await expect(zoomInBtn).toBeDisabled();
+      const afterMaxZoom = await readActiveElement(page);
+      expect(afterMaxZoom.tagName).not.toBe('BODY');
+      expect(['zoomOutBtn', 'drawPanModeBtn', 'drawCanvas']).toContain(afterMaxZoom.id);
+      expect(afterMaxZoom.id).toBe('zoomOutBtn');
+
+      // 5. #resetZoomBtn activated with Space at max zoom -> moves focus to #zoomInBtn
+      await resetZoomBtn.focus();
+      await page.keyboard.press('Space');
+      await expect(resetZoomBtn).toBeDisabled();
+      const afterResetZoom = await readActiveElement(page);
+      expect(afterResetZoom.tagName).not.toBe('BODY');
+      expect(afterResetZoom.id).toBe('zoomInBtn');
+
+      // 6. #zoomOutBtn activated with Enter at 1.5x -> reaches 1.0x min zoom, disables, moves focus to #zoomInBtn
+      await zoomInBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(zoomOutBtn).toBeEnabled();
+      await zoomOutBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(zoomOutBtn).toBeDisabled();
+      const afterMinZoom = await readActiveElement(page);
+      expect(afterMinZoom.tagName).not.toBe('BODY');
+      expect(afterMinZoom.id).toBe('zoomInBtn');
+
+      // Consolidated guard check: #drawZoomResetChip activated with Enter -> moves focus to #zoomInBtn
+      await zoomInBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(drawZoomResetChip).toBeVisible();
+      await drawZoomResetChip.focus();
+      await page.keyboard.press('Enter');
+      await expect(drawZoomResetChip).toBeHidden();
+      const afterChipReset = await readActiveElement(page);
+      expect(afterChipReset.tagName).not.toBe('BODY');
+      expect(afterChipReset.id).toBe('zoomInBtn');
+
+      // 7. #clearTrackBtn activated with Enter twice (inline confirm) -> disables and moves focus to #undoTrackBtn
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await expect(clearTrackBtn).toBeEnabled();
+      await clearTrackBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(clearTrackBtn).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(clearTrackBtn).toBeDisabled();
+      await expect(undoTrackBtn).toBeEnabled();
+      const afterClear = await readActiveElement(page);
+      expect(afterClear.tagName).not.toBe('BODY');
+      expect(afterClear.id).toBe('undoTrackBtn');
+
+      // 8a. #undoTrackBtn pressed with Space until disabled (with points still on canvas) -> moves focus to #clearTrackBtn or #drawCanvas
+      await undoTrackBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await undoTrackBtn.isDisabled()) break;
+        await page.keyboard.press('Space');
+      }
+      await expect(undoTrackBtn).toBeDisabled();
+      const afterUndo = await readActiveElement(page);
+      expect(afterUndo.tagName).not.toBe('BODY');
+      expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndo.id);
+
+      // 8b. When both #undoTrackBtn and #clearTrackBtn become disabled simultaneously -> focus moves to #drawCanvas
+      if (await clearTrackBtn.isEnabled()) {
+        await clearTrackBtn.focus();
+        await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
+        await expect(clearTrackBtn).toBeDisabled();
+      }
+      // Undo back to empty canvas if undo is enabled, or draw 1 point via keyboard and undo it
+      await page.locator('#drawCanvas').focus();
+      await page.keyboard.press('Space');
+      await expect(undoTrackBtn).toBeEnabled();
+      await undoTrackBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await undoTrackBtn.isDisabled()) break;
+        await page.keyboard.press('Enter');
+      }
+      await expect(undoTrackBtn).toBeDisabled();
+      const afterUndoToEmpty = await readActiveElement(page);
+      expect(afterUndoToEmpty.tagName).not.toBe('BODY');
+      expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndoToEmpty.id);
+    } finally {
+      await server.close();
+    }
+  });
+});
