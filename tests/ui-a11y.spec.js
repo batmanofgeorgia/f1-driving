@@ -538,8 +538,9 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     // 5. lobby_tracks
     await page.click('#tabBtnTracks');
     await expect(page.locator('#tabTracks.active')).toBeVisible();
+    await expect(page.locator('#favTrackName')).toBeHidden();
     await auditState('lobby_tracks', '#lobbyScreen.active', [
-      () => checkFocusVisible(page, 'lobby_tracks', '#favTrackName'),
+      () => checkFocusVisible(page, 'lobby_tracks', '#tracksGoogleLoginBtn'),
     ]);
 
     // 6. track_editor

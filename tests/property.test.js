@@ -14057,3 +14057,160 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-32 [ux]: Inline Google sign-in card on #tabTracks, OAuth return draft persistence & cleanup, and #tabRace +1 bot button
+test('PROP-32 [ux]: Inline Google sign-in on #tabTracks with OAuth return draft recovery and #tabRace +1 bot action', async () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS checks for #tabTracks sign-in card, #trackDraftRecoveryBanner, and #soloNote +1 bot button
+  assert.ok(INDEX_HTML.includes('id="tracksSignInCard"'), '#tabTracks must include #tracksSignInCard');
+  assert.ok(INDEX_HTML.includes('id="tracksGoogleLoginBtn"'), '#tracksSignInCard must include #tracksGoogleLoginBtn');
+  assert.ok(INDEX_HTML.includes('id="cloudTrackSaveBlock"'), '#cloudTracksSection must wrap save form in #cloudTrackSaveBlock');
+  assert.ok(INDEX_HTML.includes('id="myTracksBlock"'), '#cloudTracksSection must wrap My Saved Tracks in #myTracksBlock');
+  assert.ok(INDEX_HTML.includes('id="trackDraftRecoveryBanner"'), '#lobbyScreen must include #trackDraftRecoveryBanner');
+  assert.ok(INDEX_HTML.includes('id="restoreTrackDraftBtn"'), '#trackDraftRecoveryBanner must include #restoreTrackDraftBtn');
+  assert.ok(INDEX_HTML.includes('id="soloAddBotBtn"'), '#soloNote on #tabRace must include #soloAddBotBtn');
+  assert.ok(
+    INDEX_HTML.includes("soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"),
+    '#soloAddBotBtn must send bots: 1 when host clicks'
+  );
+  assert.ok(
+    INDEX_HTML.includes('<button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>'),
+    '#soloAddBotBtn must reuse .solo-add-bot-btn with --touch-min sizing'
+  );
+
+  // 2. Behavioral VM check on extracted OAuth block: updateAuthUI, startGoogleOAuthLogin, draft save & cleanup
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'OAuth PKCE block not found in index.html');
+
+  const sessionMap = new Map();
+  const localMap = new Map();
+  let leaveCalled = false;
+  let currentUrl = new URL('http://127.0.0.1:3000/');
+  const makeNode = (display = 'none') => ({
+    hidden: display === 'none',
+    style: { display },
+    textContent: '',
+    value: '',
+    checked: false,
+    listeners: {},
+    classList: { contains: () => false },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  });
+  const elements = {
+    googleLoginBtn: makeNode('none'),
+    tracksGoogleLoginBtn: makeNode('inline-flex'),
+    authStatusRow: makeNode('none'),
+    authStatusText: makeNode(''),
+    logoutBtn: makeNode('inline-flex'),
+    tabBtnTracks: makeNode('none'),
+    tabTracks: makeNode('none'),
+    cloudTracksSection: makeNode('none'),
+    cloudTracksOfflineNote: makeNode('none'),
+    tracksSignInCard: makeNode('none'),
+    cloudTrackSaveBlock: makeNode(''),
+    myTracksBlock: makeNode(''),
+    favTrackName: Object.assign(makeNode(''), { value: 'Moje Test Trať' }),
+    favTrackPublic: Object.assign(makeNode(''), { checked: true })
+  };
+
+  const sandbox = {
+    window: {
+      location: {
+        get origin() { return currentUrl.origin; },
+        get pathname() { return currentUrl.pathname; },
+        get search() { return currentUrl.search; },
+        get hash() { return currentUrl.hash; },
+        get href() { return currentUrl.href; },
+        set href(v) { currentUrl = new URL(v, 'http://127.0.0.1:3000'); }
+      },
+      history: { replaceState(_s, _t, next) { currentUrl = new URL(next, 'http://127.0.0.1:3000'); } },
+      crypto: globalThis.crypto
+    },
+    localStorage: {
+      getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+      setItem: (k, v) => localMap.set(String(k), String(v)),
+      removeItem: (k) => localMap.delete(k)
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+      setItem: (k, v) => sessionMap.set(String(k), String(v)),
+      removeItem: (k) => sessionMap.delete(k)
+    },
+    crypto: globalThis.crypto,
+    TextEncoder,
+    btoa,
+    URL,
+    URLSearchParams,
+    Date,
+    Number,
+    Array,
+    Boolean,
+    JSON,
+    Math,
+    $: (id) => elements[id],
+    appConfig: { authEnabled: true, supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'anon-key' },
+    authToken: null,
+    authUser: null,
+    playerNameInput: { value: 'Hráč' },
+    myCarModel: 'f1',
+    soundPreset: 'f1',
+    CAR_MODEL_BY_ID: { f1: true },
+    SOUND_PRESETS: { f1: true },
+    applySoundPreset: () => {},
+    trackPointsCache: new Map(),
+    cloudMyTracks: [],
+    cloudPublicTracks: [],
+    cloudTracksLoadedAt: 0,
+    cloudTracksLoadedAuthKey: null,
+    trackData: { center: [{ x: 10, y: 20 }, { x: 100, y: 20 }, { x: 100, y: 120 }, { x: 10, y: 120 }, { x: 10, y: 80 }, { x: 10, y: 40 }] },
+    lobbyState: { biome: 'monaco', mapSize: 'large' },
+    leaveMultiplayerSession: () => { leaveCalled = true; }
+  };
+
+  vm.runInNewContext(authBlockMatch[0], sandbox);
+
+  // Signed-out host with authEnabled=true sees #tracksSignInCard and hides save form & my tracks
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, false);
+  assert.equal(elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(elements.cloudTrackSaveBlock.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.style.display, 'none');
+  assert.equal(elements.myTracksBlock.hidden, true);
+  assert.equal(elements.myTracksBlock.style.display, 'none');
+
+  // Clicking #tracksGoogleLoginBtn launches PKCE OAuth, saves return draft, and does NOT call leaveMultiplayerSession()
+  await elements.tracksGoogleLoginBtn.listeners.click();
+  assert.equal(leaveCalled, false, 'Inline Google login must not call leaveMultiplayerSession()');
+  assert.equal(currentUrl.origin, 'https://example.supabase.co');
+  assert.equal(currentUrl.pathname, '/auth/v1/authorize');
+  assert.equal(currentUrl.searchParams.get('code_challenge_method'), 'S256');
+  const savedDraft = JSON.parse(sessionMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Moje Test Trať');
+  assert.equal(savedDraft.isPublic, true);
+  assert.equal(savedDraft.track.biome, 'monaco');
+  assert.equal(savedDraft.track.mapSize, 'large');
+  assert.equal(savedDraft.track.points.length, 6);
+
+  // Signed-in host sees save form & my tracks and hides #tracksSignInCard
+  sandbox.authUser = { id: 'u-1', display_name: 'Karel' };
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.hidden, false);
+  assert.equal(elements.myTracksBlock.hidden, false);
+
+  // Explicit logout clears return draft
+  elements.logoutBtn.listeners.click();
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'Explicit logout must clear OAuth return draft');
+
+  // OAuth error clears return draft
+  sessionMap.set('f1DrivingOAuthReturnDraftV11', JSON.stringify({ tab: 'tracks', savedAt: Date.now() }));
+  currentUrl = new URL('http://127.0.0.1:3000/?error=access_denied');
+  const errStatus = await sandbox.handleOAuthCallback();
+  assert.equal(errStatus, 'error');
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'OAuth error must clear OAuth return draft');
+});
+

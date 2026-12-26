@@ -165,6 +165,17 @@
     .settings-details-body { border-top: 1px solid #222c40; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
     .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
     .cloud-tracks-section[hidden] { display: none; }
+    .tracks-signin-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .tracks-signin-card[hidden] { display: none; }
+    .tracks-signin-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; margin: 0; }
+    .tracks-signin-copy { font-size: 13px; line-height: 1.45; color: #cbd5e1; margin: 0; }
+    .tracks-google-btn { margin-bottom: 0; background: #ffffff; color: #0f172a; border-color: #e2e8f0; gap: 10px; }
+    .tracks-google-btn:hover { background: #f1f5f9; }
+    .google-g-icon { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+    .track-draft-recovery-banner { display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; background: rgba(37, 99, 235, 0.16); border: 1px solid rgba(96, 165, 250, 0.6); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; }
+    .track-draft-recovery-banner[hidden] { display: none; }
+    .track-draft-recovery-text { flex: 1 1 180px; font-size: 12px; line-height: 1.35; color: #dbeafe; font-weight: 600; margin: 0; }
+    .track-draft-recovery-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .offline-note { background: #0c1220; border: 1px solid #242f45; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
     .offline-note[hidden] { display: none; }
     .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
@@ -749,6 +760,13 @@
       <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
+      <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" hidden style="display:none;">
+        <p id="trackDraftRecoveryText" class="track-draft-recovery-text">Rozpracovaná trať před přihlášením je připravena k obnovení.</p>
+        <div class="track-draft-recovery-actions">
+          <button id="restoreTrackDraftBtn" type="button" class="btn btn-blue btn-sm">Obnovit trať</button>
+          <button id="dismissTrackDraftBtn" type="button" class="btn btn-secondary btn-sm">Zavřít</button>
+        </div>
+      </div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
@@ -828,7 +846,10 @@
             </div>
           </details>
         </div>
-        <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
+        <div id="soloNote" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI bota pro další režimy.</p>
+          <button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        </div>
         <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       </div>
 
@@ -974,7 +995,20 @@
           Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
-          <div>
+          <section id="tracksSignInCard" class="tracks-signin-card" aria-labelledby="tracksSignInTitle" hidden style="display:none;">
+            <h2 id="tracksSignInTitle" class="tracks-signin-title">Uložení tratě do účtu</h2>
+            <p class="tracks-signin-copy">Přihlas se přes Google pro uložení vlastní tratě a přístup k Moje uložené tratě. Tvůj pokoj i rozpracovaná trať zůstanou po návratu zachovány.</p>
+            <button id="tracksGoogleLoginBtn" type="button" class="btn btn-google tracks-google-btn">
+              <svg aria-hidden="true" class="google-g-icon" viewBox="0 0 24 24">
+                <path d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z" fill="#4285F4"/>
+                <path d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" fill="#34A853"/>
+                <path d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" fill="#FBBC05"/>
+                <path d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" fill="#EA4335"/>
+              </svg>
+              <span>Přihlásit se přes Google</span>
+            </button>
+          </section>
+          <div id="cloudTrackSaveBlock">
             <h2 class="section-title">Uložit aktuální trať do účtu</h2>
             <label for="favTrackName">Název tratě:</label>
             <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
@@ -984,7 +1018,7 @@
             </label>
             <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
           </div>
-          <div>
+          <div id="myTracksBlock">
             <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
             <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
           </div>
@@ -1851,8 +1885,9 @@
         const soloEl = $('soloNote');
         const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
         const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+        const soloTextEl = soloEl && typeof soloEl.querySelector === 'function' ? soloEl.querySelector('.solo-settings-text') : null;
         announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
-        announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+        announceStatus(soloVisible ? (soloTextEl ? soloTextEl.textContent : soloEl.textContent) : '', 'polite', { key: 'lobbySoloNote' });
       }
 
       const bannerErrorFields = new WeakMap();
@@ -2715,6 +2750,43 @@
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
+      const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
+      const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+
+      function clearOAuthReturnDraft() {
+        try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
+      }
+
+      function saveOAuthReturnDraft(draft) {
+        if (!draft || typeof draft !== 'object') return;
+        try {
+          sessionStorage.setItem(OAUTH_RETURN_DRAFT_KEY, JSON.stringify({
+            ...draft,
+            savedAt: Date.now()
+          }));
+        } catch {}
+      }
+
+      function readOAuthReturnDraft() {
+        try {
+          const raw = sessionStorage.getItem(OAUTH_RETURN_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          const savedAt = Number(parsed.savedAt);
+          if (!Number.isFinite(savedAt) || (Date.now() - savedAt) > OAUTH_RETURN_DRAFT_TTL_MS) {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          return parsed;
+        } catch {
+          clearOAuthReturnDraft();
+          return null;
+        }
+      }
 
       function base64UrlEncode(bytes) {
         let bin = '';
@@ -2766,6 +2838,7 @@
 
         if (oauthError) {
           clearOAuthSessionState();
+          clearOAuthReturnDraft();
           clearOAuthQueryParams();
           return 'error';
         }
@@ -2780,9 +2853,11 @@
         clearOAuthQueryParams();
 
         if (!code || !returnedState || !expectedState || !codeVerifier || returnedState !== expectedState) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
         if (!appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
 
@@ -2795,7 +2870,10 @@
             },
             body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
           });
-          if (!res.ok) return 'rejected';
+          if (!res.ok) {
+            clearOAuthReturnDraft();
+            return 'rejected';
+          }
           const data = await res.json().catch(() => ({}));
           if (data && typeof data.access_token === 'string' && data.access_token) {
             authToken = data.access_token;
@@ -2803,6 +2881,7 @@
             return 'exchanged';
           }
         } catch {}
+        clearOAuthReturnDraft();
         return 'rejected';
       }
 
@@ -2810,6 +2889,9 @@
         const loginBtn = $('googleLoginBtn'), row = $('authStatusRow');
         const tracksBtn = $('tabBtnTracks'), tracksPane = $('tabTracks');
         const cloudSec = $('cloudTracksSection'), offlineNote = $('cloudTracksOfflineNote');
+        const tracksSignInCard = $('tracksSignInCard');
+        const cloudTrackSaveBlock = $('cloudTrackSaveBlock');
+        const myTracksBlock = $('myTracksBlock');
         const enabled = Boolean(appConfig.authEnabled);
         if (tracksBtn) {
           tracksBtn.hidden = !enabled;
@@ -2829,14 +2911,27 @@
           offlineNote.hidden = enabled;
           if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
         }
-        if (!enabled) { loginBtn.style.display = 'none'; row.style.display = 'none'; return; }
+        if (!enabled) {
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
+          loginBtn.style.display = 'none';
+          row.style.display = 'none';
+          return;
+        }
         if (authUser) {
           loginBtn.style.display = 'none';
           row.style.display = 'flex';
           $('authStatusText').textContent = `Účet: ${authUser.display_name || authUser.email}`;
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = false; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = ''; }
+          if (myTracksBlock) { myTracksBlock.hidden = false; if (myTracksBlock.style) myTracksBlock.style.display = ''; }
         } else {
           loginBtn.style.display = 'inline-flex';
           row.style.display = 'none';
+          if (tracksSignInCard) { tracksSignInCard.hidden = false; if (tracksSignInCard.style) tracksSignInCard.style.display = 'flex'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
         }
       }
 
@@ -2956,6 +3051,9 @@
         }
         updateAuthUI();
         applySoundPreset();
+        if (typeof tryApplyOAuthReturnInLobby === 'function') {
+          tryApplyOAuthReturnInLobby();
+        }
       }
 
       const LOBBY_PHASE_LABELS = {
@@ -3011,9 +3109,32 @@
         }
       }
 
-      $('googleLoginBtn').addEventListener('click', async () => {
+      function buildTracksOAuthReturnDraft() {
+        const nameEl = typeof favTrackNameEl !== 'undefined' ? favTrackNameEl : $('favTrackName');
+        const pubEl = typeof favTrackPublicEl !== 'undefined' ? favTrackPublicEl : $('favTrackPublic');
+        const name = nameEl && typeof nameEl.value === 'string' ? nameEl.value.trim().slice(0, 30) : '';
+        const isPublic = Boolean(pubEl && pubEl.checked);
+        let track = null;
+        if (typeof trackData !== 'undefined' && trackData && Array.isArray(trackData.center) && trackData.center.length >= 6) {
+          const pts = trackData.center.map((p) => ({
+            x: Math.round(Number(p.x) * 10) / 10,
+            y: Math.round(Number(p.y) * 10) / 10
+          }));
+          const biome = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.biome) ? lobbyState.biome : 'europe';
+          const mapSize = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.mapSize) ? lobbyState.mapSize : 'standard';
+          track = { points: pts, biome, mapSize };
+        }
+        return { tab: 'tracks', name, isPublic, track };
+      }
+
+      async function startGoogleOAuthLogin(options = {}) {
         if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
         try {
+          if (options && options.fromTracksTab) {
+            saveOAuthReturnDraft(buildTracksOAuthReturnDraft());
+          } else {
+            clearOAuthReturnDraft();
+          }
           const codeVerifier = randomBase64Url(32);
           const state = randomBase64Url(24);
           const codeChallenge = await sha256Base64Url(codeVerifier);
@@ -3027,7 +3148,13 @@
           authorizeUrl.searchParams.set('state', state);
           window.location.href = authorizeUrl.toString();
         } catch {}
-      });
+      }
+
+      $('googleLoginBtn').addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: false }));
+      const tracksGoogleLoginBtn = $('tracksGoogleLoginBtn');
+      if (tracksGoogleLoginBtn) {
+        tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
+      }
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
@@ -3037,6 +3164,8 @@
         cloudTracksLoadedAuthKey = null;
         try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
         clearOAuthSessionState();
+        clearOAuthReturnDraft();
+        if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
         updateAuthUI();
       });
 
@@ -3926,6 +4055,98 @@
         });
       }
 
+      let lastWelcomeReconnected = false;
+      const trackDraftRecoveryBannerEl = $('trackDraftRecoveryBanner');
+      const restoreTrackDraftBtnEl = $('restoreTrackDraftBtn');
+      const dismissTrackDraftBtnEl = $('dismissTrackDraftBtn');
+
+      function hideTrackDraftRecoveryBanner() {
+        if (!trackDraftRecoveryBannerEl) return;
+        trackDraftRecoveryBannerEl.hidden = true;
+        trackDraftRecoveryBannerEl.style.display = 'none';
+      }
+
+      function showTrackDraftRecoveryBanner(draft) {
+        if (!trackDraftRecoveryBannerEl || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+        const textEl = $('trackDraftRecoveryText');
+        if (textEl) {
+          const nameSuffix = draft.name ? ` („${draft.name}“)` : '';
+          textEl.textContent = `Rozpracovaná trať${nameSuffix} z předchozí relace je připravena k obnovení.`;
+        }
+        trackDraftRecoveryBannerEl.hidden = false;
+        trackDraftRecoveryBannerEl.style.display = 'flex';
+      }
+
+      function applyDraftFormFields(draft) {
+        if (!draft) return;
+        if (typeof draft.name === 'string' && draft.name && favTrackNameEl && !favTrackNameEl.value) {
+          favTrackNameEl.value = draft.name.slice(0, 30);
+        }
+        if (typeof draft.isPublic === 'boolean' && favTrackPublicEl) {
+          favTrackPublicEl.checked = draft.isPublic;
+        }
+      }
+
+      function tryApplyOAuthReturnInLobby(opts = {}) {
+        const draft = readOAuthReturnDraft();
+        if (!draft || draft.tab !== 'tracks') {
+          hideTrackDraftRecoveryBanner();
+          return;
+        }
+        if (!appConfig.authEnabled || !authUser) return;
+        if (myId === null || !isHost || !screens.lobby || !screens.lobby.classList.contains('active')) return;
+        const reconnected = opts.reconnected !== undefined ? Boolean(opts.reconnected) : lastWelcomeReconnected;
+        if (reconnected) {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+          return;
+        }
+        if (draft.track && Array.isArray(draft.track.points) && draft.track.points.length >= 6) {
+          showTrackDraftRecoveryBanner(draft);
+        } else {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+        }
+      }
+
+      if (restoreTrackDraftBtnEl) {
+        restoreTrackDraftBtnEl.addEventListener('click', () => {
+          const draft = readOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+          if (!isHost || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+          showBannerError(lobbyError, '');
+          if (draft.track.biome && draft.track.biome !== lobbyState.biome) {
+            sendMsg({ type: 'biome', biome: draft.track.biome });
+          }
+          const doDraw = () => sendMsg({ type: 'draw', raw: draft.track.points });
+          if (draft.track.mapSize && draft.track.mapSize !== (lobbyState.mapSize || 'standard')) {
+            sendMsg({ type: 'mapSize', mapSize: draft.track.mapSize });
+            setTimeout(doDraw, 350);
+          } else {
+            doDraw();
+          }
+          applyDraftFormFields(draft);
+          if (appConfig.authEnabled && authUser) {
+            cloudTracksLoadedAt = 0;
+            activateLobbyTab('tracks');
+          }
+          showLobbyInfo('Rozpracovaná trať obnovena.');
+        });
+      }
+      if (dismissTrackDraftBtnEl) {
+        dismissTrackDraftBtnEl.addEventListener('click', () => {
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+        });
+      }
+
       function resetHudExitConfirm(announce = false) {
         if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
@@ -3938,6 +4159,8 @@
         pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         myId = null;
         isHost = false;
         lobbyState.biome = null;
@@ -4031,6 +4254,8 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         clearSessionToken();
         lobbyState.biome = null; raceMeta.biome = null;
         knownCars.clear(); lastStateQual = null;
@@ -4233,6 +4458,7 @@
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+          lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
@@ -4242,10 +4468,16 @@
             restoreDrawDraftIfNeeded();
             renderDrawCanvas();
           }
+          tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
         } else if (msg.type === 'error') {
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
+            const savedDraft = readOAuthReturnDraft();
+            const hasSavedTrack = Boolean(savedDraft && savedDraft.track && Array.isArray(savedDraft.track.points) && savedDraft.track.points.length >= 6);
+            const expiredMsg = hasSavedTrack
+              ? 'Relace vypršela. Připoj se znovu — rozpracovaná trať zůstala uložená pro obnovení.'
+              : (msg.message || 'Relace vypršela. Připoj se znovu.');
+            resetSessionToJoin(expiredMsg);
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -4605,7 +4837,7 @@
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
         const qualSoloNoteEl = $('qualSoloNote');
@@ -4636,6 +4868,8 @@
       bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
       const addOneBotBtn = $('addOneBotBtn');
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
+      const soloAddBotBtn = $('soloAddBotBtn');
+      if (soloAddBotBtn) soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
