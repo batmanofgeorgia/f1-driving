@@ -720,6 +720,7 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="reconnectBanner" class="reconnect-banner" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
@@ -1721,15 +1722,56 @@
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
       }
-      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer'), srActionAnnouncer = $('srActionAnnouncer');
       const srAnnounceState = new Map();
-      const srAnnounceRaf = { assertive: 0, polite: 0 };
+      const srAnnounceRaf = { assertive: 0, status: 0, action: 0 };
+      const SR_ACTION_QUEUE_MAX = 8;
+      const SR_ACTION_DELAY_MS = 50;
+      const srActionQueue = [];
       const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+
+      function pumpActionAnnouncer(target) {
+        if (!target || srActionQueue.length === 0) {
+          srAnnounceRaf.action = 0;
+          return;
+        }
+        const nextText = srActionQueue.shift();
+        const commit = () => {
+          target.textContent = nextText;
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(() => {
+              srAnnounceRaf.action = 0;
+              if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+            }, SR_ACTION_DELAY_MS);
+          } else {
+            srAnnounceRaf.action = 0;
+            if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+          }
+        };
+        if (target.textContent === nextText) {
+          target.textContent = '';
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(commit, SR_ACTION_DELAY_MS);
+          } else {
+            commit();
+          }
+          return;
+        }
+        commit();
+      }
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
         const level = politeness === 'assertive' ? 'assertive' : 'polite';
-        const target = level === 'assertive' ? srAlertAnnouncer : srStatusAnnouncer;
+        const channel = level === 'assertive'
+          ? 'assertive'
+          : (opts.channel === 'action' || opts.channel === 'status'
+              ? opts.channel
+              : (opts.repeat ? 'action' : 'status'));
+        const actionTarget = typeof srActionAnnouncer !== 'undefined' ? srActionAnnouncer : srStatusAnnouncer;
+        const target = channel === 'assertive'
+          ? srAlertAnnouncer
+          : (channel === 'action' ? actionTarget : srStatusAnnouncer);
         const text = msg == null ? '' : String(msg).trim();
         const hasKey = typeof opts.key === 'string' && opts.key.length > 0;
         if (!text) {
@@ -1741,15 +1783,21 @@
           srAnnounceState.set(opts.key, text);
         }
         if (!target) return false;
-        if (srAnnounceRaf[level] && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(srAnnounceRaf[level]);
-          srAnnounceRaf[level] = 0;
+        if (channel === 'action') {
+          if (srActionQueue.length >= SR_ACTION_QUEUE_MAX) srActionQueue.shift();
+          srActionQueue.push(text);
+          if (!srAnnounceRaf.action) pumpActionAnnouncer(target);
+          return true;
+        }
+        if (srAnnounceRaf[channel] && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(srAnnounceRaf[channel]);
+          srAnnounceRaf[channel] = 0;
         }
         if (opts.repeat || target.textContent === text) {
           target.textContent = '';
           if (typeof requestAnimationFrame === 'function') {
-            srAnnounceRaf[level] = requestAnimationFrame(() => {
-              srAnnounceRaf[level] = 0;
+            srAnnounceRaf[channel] = requestAnimationFrame(() => {
+              srAnnounceRaf[channel] = 0;
               target.textContent = text;
             });
           } else {

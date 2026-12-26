@@ -736,10 +736,10 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
 
         // 4. Space and Enter on #autoGasBtn cycle through all 3 control modes (manual -> auto_gas -> one_thumb -> manual)
-        //    without binary aria-pressed, while announcing each switch politely in #srStatusAnnouncer
+        //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
         await page.evaluate(() => {
           window.__srAnnouncements = [];
-          const el = document.getElementById('srStatusAnnouncer');
+          const el = document.getElementById('srActionAnnouncer');
           if (el) {
             window.__srObserver = new MutationObserver(() => {
               const t = (el.textContent || '').trim();
@@ -931,7 +931,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       await page.evaluate(() => {
         window.__srAnnouncements = [];
-        const el = document.getElementById('srStatusAnnouncer');
+        const el = document.getElementById('srActionAnnouncer');
         if (el) {
           window.__srObserver = new MutationObserver(() => {
             const t = (el.textContent || '').trim();
@@ -1050,6 +1050,110 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       const focusStyle = await readStyleSig(autoGasBtn);
       expect(focusStyle.outlineStyle).toBe('solid');
       expect(parseFloat(focusStyle.outlineWidth)).toBeGreaterThanOrEqual(3);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('dedicated #srActionAnnouncer isolates user control confirmations from HUD updates and queues same-frame actions', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await enterRace(page, server.baseUrl, true);
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+      // 1. Verify #srActionAnnouncer DOM attributes alongside #srStatusAnnouncer
+      const liveRegionMeta = await page.evaluate(() => {
+        const status = document.getElementById('srStatusAnnouncer');
+        const action = document.getElementById('srActionAnnouncer');
+        return {
+          hasStatus: Boolean(status),
+          hasAction: Boolean(action),
+          actionClass: action ? action.className : '',
+          actionRole: action ? action.getAttribute('role') : null,
+          actionLive: action ? action.getAttribute('aria-live') : null,
+          actionAtomic: action ? action.getAttribute('aria-atomic') : null,
+          followsStatus: Boolean(status && action && status.nextElementSibling === action),
+        };
+      });
+      expect(liveRegionMeta).toEqual({
+        hasStatus: true,
+        hasAction: true,
+        actionClass: 'sr-only',
+        actionRole: 'status',
+        actionLive: 'polite',
+        actionAtomic: 'true',
+        followsStatus: true,
+      });
+
+      // Attach observers to both polite live regions
+      await page.evaluate(() => {
+        window.__statusMutations = [];
+        window.__actionMutations = [];
+        const statusEl = document.getElementById('srStatusAnnouncer');
+        const actionEl = document.getElementById('srActionAnnouncer');
+        if (statusEl && statusEl.textContent) window.__statusMutations.push(statusEl.textContent);
+        window.__statusObs = new MutationObserver(() => {
+          window.__statusMutations.push(statusEl.textContent || '');
+        });
+        window.__actionObs = new MutationObserver(() => {
+          window.__actionMutations.push(actionEl.textContent || '');
+        });
+        window.__statusObs.observe(statusEl, { childList: true, characterData: true, subtree: true });
+        window.__actionObs.observe(actionEl, { childList: true, characterData: true, subtree: true });
+      });
+
+      // 2. Same-frame rapid #autoGasBtn + #soundToggleBtn clicks during active countdown
+      //    commit both control confirmations in order to #srActionAnnouncer while HUD updates stay on #srStatusAnnouncer
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+        document.getElementById('autoGasBtn').click();
+        document.getElementById('soundToggleBtn').click();
+      });
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.filter(Boolean));
+      }).toEqual(['Plyn: Auto-plyn', 'Zvuk: VYP']);
+
+      // Confirm live countdown/HUD updates arrived on #srStatusAnnouncer and never leaked into #srActionAnnouncer
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__statusMutations.some((t) => /Startovní světla|START!/.test(t)));
+      }).toBe(true);
+      const leakedIntoStatus = await page.evaluate(() =>
+        window.__statusMutations.some((t) => t.includes('Auto-plyn') || t.includes('Zvuk: VYP'))
+      );
+      expect(leakedIntoStatus).toBe(false);
+
+      // 3. Repeating identical control confirmation twice in a row triggers a fresh clear+rewrite DOM mutation each time
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+        const fullBtn = document.querySelector('.haptics-mode-btn[data-haptics-mode="full"]');
+        fullBtn.click();
+        fullBtn.click();
+      });
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.slice());
+      }).toEqual(['Vibrace: Plné', '', 'Vibrace: Plné']);
+
+      // 4. Inline confirm arm/cancel (#hudExitBtn) announces to #srActionAnnouncer reliably across repeated cycles
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+      });
+      const hudExitBtn = page.locator('#hudExitBtn');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      await hudExitBtn.click();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(120);
+      if (!(await hudExitBtn.isVisible())) {
+        await raceMenuBtn.click();
+        await expect(hudExitBtn).toBeVisible();
+      }
+      await hudExitBtn.click();
+      await page.keyboard.press('Escape');
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.filter(Boolean).length);
+      }).toBeGreaterThanOrEqual(4);
+      const repeatLog = await page.evaluate(() => window.__actionMutations.filter(Boolean));
+      expect(repeatLog[0]).toBe(repeatLog[2]);
+      expect(repeatLog[1]).toBe(repeatLog[3]);
     } finally {
       await server.close();
     }

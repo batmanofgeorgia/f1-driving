@@ -14057,3 +14057,143 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+test('PROP-32 [a11y]: Dedicated #srActionAnnouncer polite live region isolates user confirmations with bounded FIFO queue and 50 ms repeat clear', () => {
+  const vm = require('vm');
+
+  // 1. Markup: #srActionAnnouncer sits next to #srStatusAnnouncer inside <main> outside all .screen sections
+  const mainOpenMatch = INDEX_HTML.match(/<main>([\s\S]*?)<section\s+id="joinScreen"/);
+  assert.ok(mainOpenMatch, '<main> must open before #joinScreen');
+  const topMainMarkup = mainOpenMatch[1];
+  assert.ok(
+    topMainMarkup.includes('<div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#srActionAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
+  );
+  assert.ok(
+    topMainMarkup.indexOf('id="srStatusAnnouncer"') < topMainMarkup.indexOf('id="srActionAnnouncer"'),
+    '#srActionAnnouncer must appear right after #srStatusAnnouncer'
+  );
+
+  // 2. Separate scheduling handles for assertive, status, and action
+  assert.match(
+    INDEX_HTML,
+    /const srAnnounceRaf\s*=\s*\{\s*assertive:\s*0,\s*status:\s*0,\s*action:\s*0\s*\};/,
+    'srAnnounceRaf must track separate assertive, status, and action handles'
+  );
+
+  // 3. Extract and execute announceStatus block in a vm sandbox with fake RAF and setTimeout
+  const announceBlockMatch = INDEX_HTML.match(
+    /const srAnnounceState = new Map\(\);[\s\S]*?function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(announceBlockMatch, 'announceStatus block must exist');
+
+  const alertWrites = [];
+  const statusWrites = [];
+  const actionWrites = [];
+  let alertText = '';
+  let statusText = '';
+  let actionText = '';
+  let nextRafId = 1;
+  let nextTimerId = 1;
+  const rafQueue = new Map();
+  const timerQueue = new Map();
+
+  const makeNode = (writes, getText, setText) => ({
+    get textContent() { return getText(); },
+    set textContent(v) { const s = String(v); setText(s); writes.push(s); }
+  });
+
+  const sandbox = {
+    srAlertAnnouncer: makeNode(alertWrites, () => alertText, (v) => { alertText = v; }),
+    srStatusAnnouncer: makeNode(statusWrites, () => statusText, (v) => { statusText = v; }),
+    srActionAnnouncer: makeNode(actionWrites, () => actionText, (v) => { actionText = v; }),
+    requestAnimationFrame(cb) { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    setTimeout(cb, ms) { const id = nextTimerId++; timerQueue.set(id, { cb, ms }); return id; },
+    clearTimeout(id) { timerQueue.delete(id); }
+  };
+
+  const flushRaf = () => {
+    const cbs = Array.from(rafQueue.values());
+    rafQueue.clear();
+    for (const cb of cbs) cb();
+  };
+  const stepOneTimer = () => {
+    const first = timerQueue.entries().next();
+    if (first.done) return null;
+    const [id, entry] = first.value;
+    timerQueue.delete(id);
+    entry.cb();
+    return entry.ms;
+  };
+  const drainTimers = () => {
+    const delays = [];
+    let guard = 0;
+    while (timerQueue.size > 0 && guard++ < 50) {
+      delays.push(stepOneTimer());
+    }
+    return delays;
+  };
+
+  vm.runInNewContext(
+    `${announceBlockMatch[0]}; this.announceStatus = announceStatus; this.resetHudAnnouncements = resetHudAnnouncements;`,
+    sandbox
+  );
+
+  // 4. Same-frame HUD update (status) + user control confirmation (action) commit to separate nodes without cancellation
+  assert.equal(sandbox.announceStatus('Startovní světla 1 z 5', 'polite', { key: 'startLights' }), true);
+  assert.equal(sandbox.announceStatus('Plyn: Auto-plyn', 'polite', { repeat: true }), true);
+  assert.equal(statusText, 'Startovní světla 1 z 5');
+  assert.equal(actionText, 'Plyn: Auto-plyn');
+  assert.deepEqual(statusWrites, ['Startovní světla 1 z 5']);
+  assert.deepEqual(actionWrites, ['Plyn: Auto-plyn']);
+  drainTimers();
+
+  // 5. Two rapid user actions in the same frame commit in FIFO order on #srActionAnnouncer
+  actionWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Plyn: Jedním palcem', 'polite', { repeat: true }), true);
+  assert.equal(sandbox.announceStatus('Zvuk: VYP', 'polite', { repeat: true }), true);
+  assert.deepEqual(actionWrites, ['Plyn: Jedním palcem'], 'Second same-frame action must queue instead of overwriting synchronously');
+  const firstDelay = stepOneTimer();
+  assert.equal(firstDelay, 50, 'Queued action must commit after ~50 ms macrotask pacing');
+  assert.deepEqual(actionWrites, ['Plyn: Jedním palcem', 'Zvuk: VYP']);
+  drainTimers();
+
+  // 6. Repeating identical text twice in a row clears textContent and rewrites after 50 ms
+  actionWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Zvuk: VYP', 'polite', { repeat: true }), true);
+  assert.deepEqual(actionWrites, [''], 'Repeating identical action text must synchronously clear first');
+  const repeatDelay = stepOneTimer();
+  assert.equal(repeatDelay, 50, 'Repeat clear must rewrite after ~50 ms macrotask');
+  assert.deepEqual(actionWrites, ['', 'Zvuk: VYP']);
+  drainTimers();
+
+  // 7. Explicit options.channel override routes polite calls to status or action as requested
+  statusWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Explicit status repeat', 'polite', { channel: 'status', repeat: true }), true);
+  assert.equal(statusText, '');
+  flushRaf();
+  assert.equal(statusText, 'Explicit status repeat');
+
+  actionWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Explicit action non-repeat', 'polite', { channel: 'action' }), true);
+  assert.deepEqual(actionWrites, ['Explicit action non-repeat']);
+  drainTimers();
+
+  // 8. Bounded FIFO queue caps backlog and retains the most recent confirmations
+  actionWrites.length = 0;
+  for (let i = 1; i <= 12; i++) {
+    assert.equal(sandbox.announceStatus(`Action ${i}`, 'polite', { repeat: true }), true);
+  }
+  drainTimers();
+  assert.equal(actionWrites[0], 'Action 1', 'First action commits immediately');
+  assert.equal(actionWrites[actionWrites.length - 1], 'Action 12', 'Most recent action is preserved when queue overflows');
+  assert.ok(actionWrites.length <= 9, `Bounded FIFO queue must cap pending items (got ${actionWrites.length} total writes)`);
+
+  // 9. Assertive alerts remain isolated on #srAlertAnnouncer
+  alertWrites.length = 0;
+  assert.equal(sandbox.announceStatus('MIMO TRAŤ', 'assertive', { key: 'hudOffWarn' }), true);
+  assert.equal(alertText, 'MIMO TRAŤ');
+  assert.deepEqual(alertWrites, ['MIMO TRAŤ']);
+});
+
