@@ -14057,3 +14057,149 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-33 (audio gesture bootstrap & mobile audio-unlock pill)
+test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zvuk pill gating/styles, and #soundToggleBtn readiness sync', async () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  // 1. Markup & CSS for #audioUnlockPill inside .hud-alerts
+  const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
+  assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
+  assert.ok(
+    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(hudAlertsMatch[1]),
+    '#audioUnlockPill must be an accessible button inside .hud-alerts with speaker SVG and "Klepni pro zvuk" label'
+  );
+  const pillRuleMatch = styleBlock.match(/\.hud-chip\.audio-unlock-pill\s*\{[^}]*\}/);
+  assert.ok(pillRuleMatch, '.hud-chip.audio-unlock-pill CSS rule must exist');
+  assert.ok(/pointer-events:\s*auto/.test(pillRuleMatch[0]), '.audio-unlock-pill must have pointer-events: auto');
+  assert.ok(/min-height:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target height');
+  assert.ok(/white-space:\s*nowrap/.test(pillRuleMatch[0]), '.audio-unlock-pill must keep single-line text with white-space: nowrap');
+  assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
+  const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
+  const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedColorsBlock && forcedColorsBlock[0].includes('.hud-chip.audio-unlock-pill'), 'forced-colors must style .audio-unlock-pill');
+
+  // 2. Global first-gesture bootstrap works when audioCtx is null (armAudioGestureResume, onAudioResumeGesture, handleAudioLifecycle(false))
+  const windowListeners = new Map();
+  let ensureCalls = 0;
+  let raceAudioSyncs = 0;
+  const stateSpan = { textContent: ': ZAP' };
+  const toggleAttrs = {};
+  const raceClasses = new Set(['active']);
+  const pillEl = {
+    hidden: true,
+    contains: (t) => t === pillEl
+  };
+  const sandbox = {
+    soundOn: true,
+    audioCtx: null,
+    audioGestureResumeArmed: false,
+    AUDIO_RESUME_EVENTS: ['pointerdown', 'touchstart', 'keydown'],
+    audioUnlockPill: pillEl,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    serverState: { phase: 'countdown', cars: [{ id: 1, speedKmh: 0, finished: false, exploded: false, eliminated: false }] },
+    myId: 1,
+    gasPressed: false,
+    raceMeta: { weather: 'rain' },
+    lobbyState: { weather: 'rain' },
+    soundToggleBtn: {
+      querySelector: (sel) => (sel === '.hud-toggle-state' ? stateSpan : null),
+      setAttribute: (k, v) => { toggleAttrs[k] = v; },
+      removeAttribute: (k) => { delete toggleAttrs[k]; }
+    },
+    stopSoundPresetPreview: () => {},
+    updateRainSound: () => { raceAudioSyncs++; },
+    updateEngineSound: () => {},
+    ensureAudio: () => {
+      ensureCalls++;
+      sandbox.audioCtx = { state: 'running', resume: () => Promise.resolve() };
+      sandbox.syncActiveRaceAudio();
+      sandbox.syncAudioUnlockUI();
+    },
+    window: {
+      addEventListener(ev, fn) {
+        if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+        windowListeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (windowListeners.has(ev)) windowListeners.get(ev).delete(fn);
+      }
+    }
+  };
+  vm.runInNewContext(
+    [
+      extractFn('isRaceAudioActivePhase'),
+      extractFn('shouldShowAudioUnlockPill'),
+      extractFn('syncActiveRaceAudio'),
+      extractFn('syncAudioUnlockUI'),
+      extractFn('clearAudioGestureResume'),
+      extractFn('onAudioResumeGesture'),
+      extractFn('armAudioGestureResume'),
+      extractFn('handleAudioLifecycle'),
+      'this.isRaceAudioActivePhase = isRaceAudioActivePhase;',
+      'this.shouldShowAudioUnlockPill = shouldShowAudioUnlockPill;',
+      'this.syncActiveRaceAudio = syncActiveRaceAudio;',
+      'this.syncAudioUnlockUI = syncAudioUnlockUI;',
+      'this.clearAudioGestureResume = clearAudioGestureResume;',
+      'this.onAudioResumeGesture = onAudioResumeGesture;',
+      'this.armAudioGestureResume = armAudioGestureResume;',
+      'this.handleAudioLifecycle = handleAudioLifecycle;'
+    ].join('\n'),
+    sandbox
+  );
+
+  // 2a. handleAudioLifecycle(false) arms global gesture listeners even when audioCtx is null
+  sandbox.handleAudioLifecycle(false);
+  assert.equal(sandbox.audioGestureResumeArmed, true, 'handleAudioLifecycle(false) must arm gesture resume when audioCtx is null');
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    assert.equal(windowListeners.get(ev)?.size, 1, `Global gesture listener must be armed on ${ev} when audioCtx is null`);
+  }
+  assert.equal(pillEl.hidden, false, 'Pill must be visible in countdown when soundOn=true and audioCtx is null');
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí', '#soundToggleBtn must reflect locked playback state instead of : ZAP');
+  assert.equal(toggleAttrs['aria-pressed'], 'false', '#soundToggleBtn aria-pressed must be false while audio is locked');
+  assert.equal(toggleAttrs['data-audio-locked'], 'true', '#soundToggleBtn must mark data-audio-locked="true" while locked');
+
+  // 2b. Tapping the pill itself skips capture-phase window handler so the pill handler stops propagation cleanly
+  const pointerFn = Array.from(windowListeners.get('pointerdown'))[0];
+  pointerFn({ target: pillEl });
+  assert.equal(ensureCalls, 0, 'Global capture handler must yield to #audioUnlockPill own handler');
+  assert.equal(sandbox.audioGestureResumeArmed, true);
+
+  // 2c. Any other gesture calls ensureAudio(), transitions to running, hides pill, syncs #soundToggleBtn to : ZAP, and disarms listeners
+  pointerFn({ target: {} });
+  assert.equal(ensureCalls, 1, 'First non-pill gesture must lazily call ensureAudio()');
+  assert.equal(sandbox.audioCtx.state, 'running');
+  assert.equal(sandbox.audioGestureResumeArmed, false, 'Gesture listeners must disarm after firing');
+  assert.equal(pillEl.hidden, true, 'Pill must auto-dismiss once audioCtx.state === running');
+  assert.equal(stateSpan.textContent, ': ZAP', '#soundToggleBtn must sync to : ZAP once running');
+  assert.equal(toggleAttrs['aria-pressed'], 'true');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined);
+  assert.ok(raceAudioSyncs >= 1, 'Unlocking during countdown/race must immediately sync active rain/engine audio');
+
+  // 3. Pill stays hidden when soundOn=false, on lobby/finish screens, or when serverState.phase is not countdown/race
+  sandbox.audioCtx = null;
+  sandbox.soundOn = false;
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must stay hidden when soundOn is false');
+  assert.equal(stateSpan.textContent, ': VYP');
+
+  sandbox.soundOn = true;
+  sandbox.serverState = { phase: 'lobby' };
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must stay hidden during lobby phase');
+
+  sandbox.serverState = { phase: 'race' };
+  raceClasses.delete('active');
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must hide when leaving #raceScreen');
+  assert.equal(stateSpan.textContent, ': ZAP', 'Off #raceScreen, #soundToggleBtn reflects user preference');
+});
+
