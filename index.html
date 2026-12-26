@@ -1767,8 +1767,9 @@
 
       function createInlineConfirm(config) {
         const button = config && config.button;
-        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+        if (!button) return { isArmed: () => false, reset() {}, cancel() {}, destroy() {} };
         let armed = false;
+        let destroyed = false;
 
         function applyDefaultState() {
           button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
@@ -1798,7 +1799,8 @@
           if (msg) announceStatus(msg, 'polite', { repeat: true });
         }
 
-        button.addEventListener('click', () => {
+        function onClick() {
+          if (destroyed) return;
           if (!armed) {
             if (typeof config.canArm === 'function' && !config.canArm()) return;
             arm();
@@ -1806,29 +1808,45 @@
           }
           reset(false);
           if (typeof config.onConfirm === 'function') config.onConfirm();
-        });
+        }
 
-        button.addEventListener('blur', () => {
-          if (armed) reset(true);
-        });
+        function onBlur() {
+          if (!destroyed && armed) reset(true);
+        }
 
-        window.addEventListener('keydown', (e) => {
-          if (armed && e.key === 'Escape') {
+        function onKeyDown(e) {
+          if (!destroyed && armed && e.key === 'Escape') {
             e.preventDefault();
             reset(true);
           }
-        });
+        }
 
-        document.addEventListener('pointerdown', (e) => {
-          if (armed && e.target && !button.contains(e.target)) {
+        function onPointerDown(e) {
+          if (!destroyed && armed && e.target && !button.contains(e.target)) {
             reset(true);
           }
-        }, true);
+        }
+
+        function destroy() {
+          if (destroyed) return;
+          destroyed = true;
+          armed = false;
+          button.removeEventListener('click', onClick);
+          button.removeEventListener('blur', onBlur);
+          window.removeEventListener('keydown', onKeyDown);
+          document.removeEventListener('pointerdown', onPointerDown, true);
+        }
+
+        button.addEventListener('click', onClick);
+        button.addEventListener('blur', onBlur);
+        window.addEventListener('keydown', onKeyDown);
+        document.addEventListener('pointerdown', onPointerDown, true);
 
         return {
           isArmed: () => armed,
           reset,
-          cancel: () => reset(true)
+          cancel: () => reset(true),
+          destroy
         };
       }
 
@@ -3097,6 +3115,10 @@
           if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
           if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
           if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+          if (typeof destroyTrackListConfirms === 'function') {
+            destroyTrackListConfirms(myTracksListEl);
+            destroyTrackListConfirms(publicTracksListEl);
+          }
           myTracksListEl.replaceChildren();
           publicTracksListEl.replaceChildren();
           return;
@@ -3118,6 +3140,7 @@
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
           } catch (err) {
+            if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(myTracksListEl);
             myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
@@ -3127,19 +3150,44 @@
         return run;
       }
 
+      const trackListConfirmControllers = new WeakMap();
+      const pendingTrackListFocus = new WeakMap();
+
+      function destroyTrackListConfirms(container) {
+        if (!container) return;
+        const controllers = trackListConfirmControllers.get(container);
+        if (!controllers) return;
+        for (const ctrl of controllers) {
+          try { ctrl.destroy(); } catch {}
+        }
+        trackListConfirmControllers.delete(container);
+      }
+
       function renderTrackList(container, list, isOwnerList) {
+        const captureButtonFocus = (btn) => {
+          if (!container || !btn || !btn.dataset || !btn.dataset.trackId) return null;
+          const rows = Array.from(container.querySelectorAll('.track-row'));
+          const rowEl = btn.closest('.track-row');
+          return {
+            trackId: btn.dataset.trackId,
+            action: btn.dataset.action || '',
+            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
+          };
+        };
         const activeEl = document.activeElement;
         let prevFocus = null;
         if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
-          const rows = Array.from(container.querySelectorAll('.track-row'));
-          const rowEl = activeEl.closest('.track-row');
-          prevFocus = {
-            trackId: activeEl.dataset.trackId,
-            action: activeEl.dataset.action || '',
-            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
-          };
+          prevFocus = captureButtonFocus(activeEl);
+        } else if (typeof pendingTrackListFocus !== 'undefined' && pendingTrackListFocus.has(container)) {
+          const savedFocus = pendingTrackListFocus.get(container);
+          pendingTrackListFocus.delete(container);
+          if (!activeEl || activeEl === document.body) {
+            prevFocus = savedFocus;
+          }
         }
+        if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
         container.replaceChildren();
+        const rowConfirms = [];
         if (isOwnerList && !authUser) {
           container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
         } else if (!list.length) {
@@ -3148,6 +3196,7 @@
           for (const t of list) {
             const trackName = t.name == null ? '' : String(t.name).trim();
             const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
+            const trackStatusMsg = (state) => trackName ? `Trať „${trackName}“ ${state}.` : `Trať ${state}.`;
             const row = mkEl('li', 'track-row');
             const info = mkEl('div', 'track-row-info');
             info.append(
@@ -3185,6 +3234,7 @@
                 setTimeout(doDraw, 350);
               } else doDraw();
               activateLobbyTab('race');
+              if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });
             row.append(info, loadBtn);
             if (isOwnerList) {
@@ -3195,36 +3245,92 @@
               pubBtn.dataset.action = 'toggle-public';
               pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
               pubBtn.addEventListener('click', async () => {
+                if (pubBtn.disabled) return;
+                const hadFocus = document.activeElement === pubBtn;
+                const focusSnapshot = hadFocus ? captureButtonFocus(pubBtn) : null;
+                pubBtn.disabled = true;
                 try {
-                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
+                  const nextPublic = !t.is_public;
+                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
+                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
+                  const isNowPublic = Boolean(patchedTrack.is_public);
+                  showBannerError(lobbyError, '');
+                  if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
+                  if (focusSnapshot && typeof pendingTrackListFocus !== 'undefined' && (!document.activeElement || document.activeElement === document.body)) {
+                    pendingTrackListFocus.set(container, focusSnapshot);
+                  }
                   if (typeof applyCloudTrackUpsert === 'function') {
                     applyCloudTrackUpsert(patchedTrack);
                   } else {
                     fetchCloudTracks();
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
+                } catch (e) {
+                  pubBtn.disabled = false;
+                  if (hadFocus && (!document.activeElement || document.activeElement === document.body) && isElementFocusable(pubBtn)) {
+                    pubBtn.focus();
+                  }
+                  showBannerError(lobbyError, e.message);
+                }
               });
               const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
               delBtn.type = 'button';
               delBtn.dataset.trackId = String(t.id);
               delBtn.dataset.action = 'delete';
               delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-              delBtn.addEventListener('click', async () => {
+              const runDelete = async () => {
+                if (delBtn.disabled) return;
+                const hadFocus = document.activeElement === delBtn;
+                const focusSnapshot = hadFocus ? captureButtonFocus(delBtn) : null;
+                delBtn.disabled = true;
                 try {
                   await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
                   trackPointsCache.delete(t.id);
+                  showBannerError(lobbyError, '');
+                  if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
+                  if (focusSnapshot && typeof pendingTrackListFocus !== 'undefined' && (!document.activeElement || document.activeElement === document.body)) {
+                    pendingTrackListFocus.set(container, focusSnapshot);
+                  }
                   if (typeof applyCloudTrackDelete === 'function') {
                     applyCloudTrackDelete(t.id);
                   } else {
                     fetchCloudTracks();
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
-              });
+                } catch (e) {
+                  delBtn.disabled = false;
+                  if (hadFocus && (!document.activeElement || document.activeElement === document.body) && isElementFocusable(delBtn)) {
+                    delBtn.focus();
+                  }
+                  showBannerError(lobbyError, e.message);
+                }
+              };
+              if (typeof createInlineConfirm === 'function') {
+                const delConfirm = createInlineConfirm({
+                  button: delBtn,
+                  armedClass: 'btn-confirm-danger',
+                  armedText: 'Potvrdit?',
+                  getDefaultText: () => 'Smazat',
+                  getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+                  getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
+                  getArmAnnouncement: () => (trackName
+                    ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
+                    : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
+                  getCancelAnnouncement: () => (trackName
+                    ? `Smazání tratě „${trackName}“ zrušeno.`
+                    : 'Smazání tratě zrušeno.'),
+                  canArm: () => !delBtn.disabled,
+                  onConfirm: runDelete
+                });
+                rowConfirms.push(delConfirm);
+              } else {
+                delBtn.addEventListener('click', runDelete);
+              }
               row.append(pubBtn, delBtn);
             }
             container.appendChild(row);
           }
+        }
+        if (typeof trackListConfirmControllers !== 'undefined' && rowConfirms.length > 0) {
+          trackListConfirmControllers.set(container, rowConfirms);
         }
         if (prevFocus) {
           const btns = Array.from(container.querySelectorAll('button[data-track-id]'));

@@ -1332,3 +1332,213 @@ test.describe('Vector lobby preview & deferred race asset loading', () => {
     }
   });
 });
+
+test.describe('Cloud track inline delete confirmation and status announcements', () => {
+  test('publish, hide, load, delete arm/cancel/confirm, focus restoration, and silent re-render cleanup', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    const samplePoints = [
+      { x: 300, y: 260 },
+      { x: 900, y: 260 },
+      { x: 1100, y: 520 },
+      { x: 600, y: 700 },
+      { x: 260, y: 520 },
+    ];
+    let myTracks = [
+      { id: 'track-1', name: 'Monza Cloud', map_size: 'standard', biome: 'europe', length: 2450, is_public: false, owner_name: 'Tester' },
+      { id: 'track-2', name: 'Suzuka Cloud', map_size: 'large', biome: 'desert', length: 3120, is_public: true, owner_name: 'Tester' },
+    ];
+    const apiCalls = { patch: [], delete: [], getTrack: [] };
+    let failNextDelete = false;
+
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-cloud-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-1', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: myTracks.filter((t) => t.is_public),
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'GET') {
+          apiCalls.getTrack.push(id);
+          const found = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: found ? 200 : 404,
+            contentType: 'application/json',
+            body: JSON.stringify(found ? { track: { ...found, points: samplePoints } } : { error: 'Trať nenalezena.' }),
+          });
+          return;
+        }
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          apiCalls.patch.push({ id, body });
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          apiCalls.delete.push(id);
+          if (failNextDelete) {
+            failNextDelete = false;
+            await route.fulfill({
+              status: 500,
+              contentType: 'application/json',
+              body: JSON.stringify({ error: 'Smazání selhalo.' }),
+            });
+            return;
+          }
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 1. Publish private track -> polite status announcement & focus preserved
+      const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
+      await pubBtn1.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      expect(apiCalls.patch).toHaveLength(1);
+      await expect(pubBtn1).toHaveText('Skrýt');
+      await expect(pubBtn1).toBeFocused();
+
+      // 2. Hide public track -> polite status announcement
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
+      expect(apiCalls.patch).toHaveLength(2);
+      await expect(pubBtn1).toHaveText('Zveřejnit');
+
+      // 3. Load track -> switches to Race tab & announces loaded status
+      const loadBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="load"]');
+      await loadBtn1.click();
+      await expect(page.locator('#tabRace.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ načtena.');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
+      expect(apiCalls.getTrack).toEqual(['track-1']);
+
+      // Return to Tracks tab for delete flows
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+
+      // 4. First Enter on Smazat arms confirmation without sending DELETE
+      const delBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="delete"]');
+      await delBtn1.focus();
+      await page.keyboard.press('Enter');
+      expect(apiCalls.delete).toEqual([]);
+      await expect(delBtn1).toHaveText('Potvrdit?');
+      await expect(delBtn1).toHaveClass(/btn-confirm-danger/);
+      await expect(delBtn1).toHaveAttribute('aria-label', 'Potvrdit smazání tratě Monza Cloud');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
+
+      // 5. Escape cancels armed confirmation without sending DELETE
+      await page.keyboard.press('Escape');
+      expect(apiCalls.delete).toEqual([]);
+      await expect(delBtn1).toHaveText('Smazat');
+      await expect(delBtn1).not.toHaveClass(/btn-confirm-danger/);
+      await expect(delBtn1).toHaveAttribute('aria-label', 'Smazat trať Monza Cloud');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
+
+      // 6. Second Enter confirms delete, announces deletion, and restores focus to remaining row's delete button
+      await page.keyboard.press('Enter');
+      await expect(delBtn1).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ smazána.');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
+      expect(apiCalls.delete).toEqual(['track-1']);
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+
+      const delBtn2 = page.locator('#myTracksList button[data-track-id="track-2"][data-action="delete"]');
+      await expect(delBtn2).toBeFocused();
+
+      // 7. Re-rendering while armed cleans up listeners silently without stale cancel announcement
+      await page.keyboard.press('Enter');
+      await expect(delBtn2).toHaveText('Potvrdit?');
+      await page.locator('#myTracksList button[data-track-id="track-2"][data-action="toggle-public"]').click();
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(80);
+      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+
+      // 8. Delete error shows #lobbyError, re-enables button, and does not show success #lobbyInfo
+      failNextDelete = true;
+      const delBtn2After = page.locator('#myTracksList button[data-track-id="track-2"][data-action="delete"]');
+      await delBtn2After.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn2After).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toHaveText('Smazání selhalo.');
+      await expect(delBtn2After).toBeEnabled();
+      await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
+    } finally {
+      await closeServer();
+    }
+  });
+});
