@@ -14057,3 +14057,233 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-32 [resilience]: Bounded AbortSignal timeouts across Supabase REST, JWKS refresh, and remote auth verification
+test('PROP-32 [resilience]: Bounded AbortSignal timeouts cap stalled Supabase fetches and release shared inflight promises', async () => {
+  const b64u = (input) => Buffer.from(typeof input === 'string' ? input : JSON.stringify(input)).toString('base64url');
+  const signJwt = (header, payload, alg, keyOrSecret) => {
+    const signingInput = `${b64u(header)}.${b64u(payload)}`;
+    const sig = alg === 'HS256'
+      ? crypto.createHmac('sha256', keyOrSecret).update(signingInput).digest()
+      : crypto.sign('sha256', Buffer.from(signingInput), keyOrSecret);
+    return `${signingInput}.${sig.toString('base64url')}`;
+  };
+
+  const rs1 = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwksPayload = { keys: [{ ...rs1.publicKey.export({ format: 'jwk' }), kid: 'rs-timeout-1', alg: 'RS256', use: 'sig' }] };
+  const USER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const TRACK_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const publicTrackRow = {
+    id: TRACK_ID,
+    owner_id: USER_ID,
+    owner_name: 'TimeoutTest',
+    name: 'Monza Timeout',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 1200,
+    is_public: true,
+    created_at: '2026-01-01T00:00:00.000Z'
+  };
+
+  let restMode = 'hangHeaders'; // 'ok' | 'hangHeaders' | 'hangBody'
+  let jwksMode = 'ok';          // 'ok' | 'hangHeaders'
+  let authMode = 'hangHeaders'; // 'ok' | 'hangHeaders'
+  let restCalls = 0;
+  let jwksCalls = 0;
+  let authUserCalls = 0;
+  const heldResponses = new Set();
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const hold = () => {
+      heldResponses.add(res);
+      res.on('close', () => heldResponses.delete(res));
+    };
+
+    if (u.pathname === '/auth/v1/.well-known/jwks.json') {
+      jwksCalls++;
+      if (jwksMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(jwksPayload));
+      return;
+    }
+
+    if (u.pathname === '/auth/v1/user') {
+      authUserCalls++;
+      if (authMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: USER_ID,
+        email: 'timeout-racer@example.com',
+        user_metadata: { full_name: 'Timeout Racer' }
+      }));
+      return;
+    }
+
+    if (u.pathname.startsWith('/rest/v1/')) {
+      restCalls++;
+      if (restMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      if (restMode === 'hangBody') {
+        hold();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('[{"id":"partial"');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([publicTrackRow]));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  const iss = `${sbUrl}/auth/v1`;
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: USER_ID,
+    email: 'timeout-racer@example.com',
+    aud: 'authenticated',
+    iss,
+    exp: nowSec() + 300,
+    nbf: nowSec() - 10,
+    user_metadata: { full_name: 'Timeout Racer' }
+  };
+  const rsToken = signJwt({ alg: 'RS256', typ: 'JWT', kid: 'rs-timeout-1' }, claims, 'RS256', rs1.privateKey);
+  const hsToken = signJwt({ alg: 'HS256', typ: 'JWT' }, claims, 'HS256', 'unused-hs-secret');
+
+  const app = srv.createAppServer(
+    undefined,
+    { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' },
+    { fetchTimeoutMs: 150, publicTracksCacheTtlMs: 15000 }
+  );
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const appBase = `http://127.0.0.1:${app.server.address().port}`;
+
+  const envApp = srv.createAppServer(
+    undefined,
+    { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key', SUPABASE_FETCH_TIMEOUT_MS: '120' },
+    { fetchTimeoutMs: -50, publicTracksCacheTtlMs: 0 }
+  );
+  await new Promise((resolve) => envApp.server.listen(0, '127.0.0.1', resolve));
+  const envAppBase = `http://127.0.0.1:${envApp.server.address().port}`;
+
+  const origConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => loggedErrors.push(args);
+
+  try {
+    // 1. 5 concurrent GET /api/tracks callers settle with sanitized 504 within 500 ms when REST headers stall
+    restMode = 'hangHeaders';
+    restCalls = 0;
+    const t0 = performance.now();
+    const headerStallResults = await Promise.all(
+      Array.from({ length: 5 }, () => fetch(`${appBase}/api/tracks`).then(async (r) => ({ status: r.status, body: await r.text() })))
+    );
+    const headerStallElapsed = performance.now() - t0;
+    assert.ok(headerStallElapsed < 500, `Concurrent GET /api/tracks header stall took ${headerStallElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(restCalls, 1, 'Concurrent GET /api/tracks callers must coalesce onto a single upstream REST fetch');
+    for (const r of headerStallResults) {
+      assert.equal(r.status, 504, `Expected 504 gateway timeout, got ${r.status}: ${r.body}`);
+      assert.deepEqual(JSON.parse(r.body), { error: 'Chyba serveru.' });
+    }
+
+    // 2. REST body-read stall (200 headers sent, body stalls) also maps to sanitized 504 within 500 ms and clears publicTracksInflight
+    restMode = 'hangBody';
+    const tBody = performance.now();
+    const bodyStallRes = await fetch(`${appBase}/api/tracks`);
+    const bodyStallElapsed = performance.now() - tBody;
+    const bodyStallText = await bodyStallRes.text();
+    assert.ok(bodyStallElapsed < 500, `REST body-read stall took ${bodyStallElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(bodyStallRes.status, 504, `Expected 504 on body-read timeout, got ${bodyStallRes.status}: ${bodyStallText}`);
+    assert.deepEqual(JSON.parse(bodyStallText), { error: 'Chyba serveru.' });
+    assert.equal(restCalls, 2, 'publicTracksInflight must be cleared after timeout so subsequent request hits upstream');
+
+    // Verify recovery after REST un-stalls
+    restMode = 'ok';
+    const recoveredRes = await fetch(`${appBase}/api/tracks`);
+    assert.equal(recoveredRes.status, 200);
+    const recoveredJson = await recoveredRes.json();
+    assert.equal(recoveredJson.publicTracks.length, 1);
+    assert.equal(recoveredJson.publicTracks[0].id, TRACK_ID);
+    assert.equal(restCalls, 3);
+
+    // 3. SUPABASE_FETCH_TIMEOUT_MS env override applies when options.fetchTimeoutMs is invalid (<= 0)
+    restMode = 'hangHeaders';
+    const tEnv = performance.now();
+    const envRes = await fetch(`${envAppBase}/api/tracks`);
+    const envElapsed = performance.now() - tEnv;
+    assert.ok(envElapsed < 500, `Env-configured timeout took ${envElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(envRes.status, 504);
+
+    // 4. Post-expiry RS256 verifyUser falls back to cached jwksKeys within 500 ms when JWKS refresh stalls, and clears jwksInflight
+    const sbClient = srv.createSupabaseClient(
+      { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' },
+      { jwksCacheTtlMs: 40, fetchTimeoutMs: 150, fallbackCacheTtlMs: 0 }
+    );
+    jwksMode = 'ok';
+    jwksCalls = 0;
+    const warmUser = await sbClient.verifyUser(rsToken);
+    assert.equal(warmUser && warmUser.id, USER_ID);
+    assert.equal(jwksCalls, 1);
+
+    await new Promise((r) => setTimeout(r, 60));
+    jwksMode = 'hangHeaders';
+    const tJwks = performance.now();
+    const rsUsers = await Promise.all(Array.from({ length: 4 }, () => sbClient.verifyUser(rsToken)));
+    const jwksElapsed = performance.now() - tJwks;
+    assert.ok(jwksElapsed < 500, `Post-expiry RS256 verifyUser JWKS stall took ${jwksElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(jwksCalls, 2, '4 concurrent post-expiry callers must coalesce onto 1 JWKS refresh');
+    for (const u of rsUsers) {
+      assert.equal(u && u.id, USER_ID, 'Post-expiry verifyUser must fall back to cached jwksKeys on timeout');
+    }
+
+    // Un-stall JWKS and verify jwksInflight was cleared by triggering a fresh JWKS load
+    jwksMode = 'ok';
+    const refreshedUser = await sbClient.verifyUser(rsToken);
+    assert.equal(refreshedUser && refreshedUser.id, USER_ID);
+    assert.equal(jwksCalls, 3, 'jwksInflight must be cleared after timeout so subsequent refresh executes');
+
+    // 5. Concurrent HS256 verifyUserRemote callers settle with null within 500 ms when /auth/v1/user stalls, and clear verifyInflight
+    authMode = 'hangHeaders';
+    authUserCalls = 0;
+    const tAuth = performance.now();
+    const hsResults = await Promise.all(Array.from({ length: 3 }, () => sbClient.verifyUser(hsToken)));
+    const authElapsed = performance.now() - tAuth;
+    assert.ok(authElapsed < 500, `Concurrent HS256 verifyUserRemote stall took ${authElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(authUserCalls, 1, 'Concurrent verifyUserRemote callers must coalesce onto 1 /auth/v1/user fetch');
+    assert.deepEqual(hsResults, [null, null, null]);
+
+    // Un-stall /auth/v1/user and verify verifyInflight was cleared
+    authMode = 'ok';
+    const hsRecovered = await sbClient.verifyUser(hsToken);
+    assert.equal(hsRecovered && hsRecovered.id, USER_ID);
+    assert.equal(authUserCalls, 2, 'verifyInflight must be cleared after timeout so subsequent call succeeds');
+  } finally {
+    console.error = origConsoleError;
+    for (const r of heldResponses) {
+      try { r.destroy(); } catch {}
+    }
+    heldResponses.clear();
+    app.server.closeAllConnections();
+    envApp.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await Promise.all([
+      app.close(),
+      envApp.close(),
+      new Promise((resolve) => mockSb.close(resolve))
+    ]);
+  }
+});
+
