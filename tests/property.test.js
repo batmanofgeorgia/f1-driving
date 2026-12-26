@@ -9397,8 +9397,18 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   assert.equal(szZ, 30, '#steeringZone must keep z-index: 30');
   assert.equal(gpZ, 32, '#gasPedal must keep z-index: 32 above #steeringZone');
 
-  // 2. CSS: coast-mode & coasting styles + forced-colors support
-  assert.ok(/#gasPedal\.coast-mode\s*\{[^}]*\}/.test(styleBlock), '#gasPedal.coast-mode CSS rule must exist');
+  // 2. CSS: coast-mode & coasting styles + bottom-baseline docking + touch target size + forced-colors support
+  const coastModeMatch = styleBlock.match(/\n\s*#gasPedal\.coast-mode\s*\{[^}]*\}/);
+  assert.ok(coastModeMatch, '#gasPedal.coast-mode CSS rule must exist');
+  const coastModeRule = coastModeMatch[0];
+  assert.ok(
+    !/bottom:\s*[^;]*var\(--wheel-size\)/.test(coastModeRule) && !/\bbottom\s*:/.test(coastModeRule),
+    '#gasPedal.coast-mode must stay docked on bottom: var(--gas-bottom) without lifting by var(--wheel-size)'
+  );
+  const coastMinW = coastModeRule.match(/min-width:\s*(\d+)px/);
+  const coastMinH = coastModeRule.match(/min-height:\s*(\d+)px/);
+  assert.ok(coastMinW && Number(coastMinW[1]) >= 44, '#gasPedal.coast-mode must preserve min-width >= 44px');
+  assert.ok(coastMinH && Number(coastMinH[1]) >= 44, '#gasPedal.coast-mode must preserve min-height >= 44px');
   assert.ok(/#gasPedal\.coast-mode::before\s*\{[^}]*content:\s*"VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode::before must render VOLNOBĚH caption');
   assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must use a double border non-color cue');
   assert.ok(/#gasPedal\.coast-mode\.coasting::before\s*\{[^}]*content:\s*"▼ VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode.coasting::before must render ▼ VOLNOBĚH cue');
