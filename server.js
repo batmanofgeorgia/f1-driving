@@ -3084,7 +3084,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
 
     if (!sb.enabled) {
-      return sendJson(req, res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
+      return sendJson(req, res, 503, { error: 'Cloudové ukládání tratí není na tomto serveru zapnuté.' });
     }
 
     try {
@@ -3211,7 +3211,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         }
       }
 
-      return sendJson(req, res, 404, { error: 'API endpoint nenalezen.' });
+      return sendJson(req, res, 404, { error: 'Požadovaná služba nebyla nalezena.' });
     } catch (err) {
       if (res.writableEnded) return;
       if (err && err.expose === true) {

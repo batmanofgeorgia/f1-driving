@@ -770,7 +770,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
         await expect(autoGasBtn).toBeFocused();
         await expect(gasPedal).toBeHidden();
-        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jedním palcem') && /držení volantu přidává plyn/i.test(t)))).toBe(true);
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jedním palcem') && /blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn/i.test(t)))).toBe(true);
 
         await page.keyboard.press('Space');
         await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
@@ -985,7 +985,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
       await expect(autoGasBtn).toHaveAttribute('data-state', 'one_thumb');
       await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
-      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /držení volantu přidává plyn/i.test(t)))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn/i.test(t)))).toBe(true);
       const gasOneThumbStyle = await readStyleSig(autoGasBtn);
 
       expect(gasAutoStyle.borderStyle).toBe('solid');

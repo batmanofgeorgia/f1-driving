@@ -14057,3 +14057,173 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+
+// PROP-33 (copy & i18n): Centralized Czech error mapping, plain Czech server API messages, shared one-thumb copy, and Czech pluralization
+test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/404 copy, aligned one-thumb guidance, and formatCzechCount pluralization', async () => {
+  const vm = require('node:vm');
+
+  // 1. Centralized Czech error mapper + apiFetch in VM
+  const errorMapperMatch = INDEX_HTML.match(
+    /const TECHNICAL_ERROR_RE = [\s\S]*?async function apiFetch\(url, opts = \{\}\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(errorMapperMatch, 'Centralized Czech error mapper and apiFetch() must exist in index.html');
+
+  let fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  const errSb = {
+    authToken: '',
+    navigator: { onLine: true },
+    fetch: (...args) => fetchImpl(...args)
+  };
+  vm.runInNewContext(
+    `${errorMapperMatch[0]}; this.isSafeCzechErrorMessage = isSafeCzechErrorMessage; this.mapApiErrorMessage = mapApiErrorMessage; this.formatApiErrorMessage = formatApiErrorMessage; this.apiFetch = apiFetch;`,
+    errSb
+  );
+
+  const FORBIDDEN_JARGON_RE = /\b(?:HTTP\s*\d{3}|Failed to fetch|NetworkError|AbortError|TimeoutError|Supabase|API\s+endpoint)\b/i;
+
+  // Offline / network failure
+  fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks'),
+    (err) => {
+      assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `Network error must not leak jargon: ${err.message}`);
+      assert.match(err.message, /připojit k serveru/i);
+      return true;
+    }
+  );
+
+  // Timeout / AbortError
+  fetchImpl = async () => {
+    const e = new Error('The operation was aborted.');
+    e.name = 'AbortError';
+    throw e;
+  };
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks'),
+    (err) => {
+      assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `Timeout error must not leak jargon: ${err.message}`);
+      assert.match(err.message, /vypršel/i);
+      return true;
+    }
+  );
+
+  // HTTP 401, 403, 404, 429, 500, 503 with empty or technical payloads
+  const statusCases = [
+    [401, {}, /Přihlášení/i],
+    [401, { error: 'Unauthorized' }, /Přihlášení/i],
+    [403, { error: 'Forbidden' }, /oprávnění/i],
+    [404, { error: 'API endpoint nenalezen.' }, /nebyla nalezena/i],
+    [429, {}, /Příliš mnoho požadavků/i],
+    [503, { error: 'Databáze Supabase není na serveru nakonfigurována.' }, /nedostupné/i],
+    [503, {}, /nedostupné/i],
+    [500, { error: 'Internal Server Error' }, /Server má momentálně potíže/i],
+    [502, {}, /Server má momentálně potíže/i]
+  ];
+  for (const [status, payload, expectedRe] of statusCases) {
+    fetchImpl = async () => ({ ok: false, status, json: async () => payload });
+    await assert.rejects(
+      () => errSb.apiFetch('/api/tracks'),
+      (err) => {
+        assert.equal(err.status, status);
+        assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `HTTP ${status} must not leak jargon: ${err.message}`);
+        assert.match(err.message, expectedRe, `HTTP ${status} message mismatch: ${err.message}`);
+        return true;
+      }
+    );
+  }
+
+  // Safe Czech validation errors from server are preserved verbatim
+  fetchImpl = async () => ({ ok: false, status: 400, json: async () => ({ error: 'Zadej název tratě.' }) });
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks', { method: 'POST' }),
+    (err) => err.message === 'Zadej název tratě.'
+  );
+
+  // formatApiErrorMessage also normalizes raw errors passed directly
+  assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new TypeError('Failed to fetch'))), false);
+  assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new Error('HTTP 503'))), false);
+  assert.equal(errSb.formatApiErrorMessage(new Error('Trať neobsahuje platnou geometrii.')), 'Trať neobsahuje platnou geometrii.');
+
+  // 2. All 5 cloud-track handlers route errors through formatApiErrorMessage
+  const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/);
+  assert.ok(cloudBlockMatch, 'Cloud tracks block must exist in index.html');
+  assert.equal(
+    (cloudBlockMatch[0].match(/formatApiErrorMessage\(/g) || []).length,
+    5,
+    'All 5 cloud-track handlers (fetchCloudTracks, loadBtn, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
+  );
+
+  // 3. Server API responses on 503 (cloud disabled) and 404 (unknown route) use plain Czech without 'Supabase' or 'API endpoint'
+  const appDisabled = srv.createAppServer(undefined, {});
+  const appEnabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'http://127.0.0.1:1',
+    SUPABASE_ANON_KEY: 'anon-key-prop33'
+  });
+  await Promise.all([
+    new Promise((resolve) => appDisabled.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appEnabled.server.listen(0, '127.0.0.1', resolve))
+  ]);
+  try {
+    const res503 = await fetch(`http://127.0.0.1:${appDisabled.server.address().port}/api/tracks`);
+    assert.equal(res503.status, 503, 'Disabled cloud storage must preserve HTTP 503');
+    const body503 = await res503.json();
+    assert.equal(typeof body503.error, 'string');
+    assert.equal(/Supabase/i.test(body503.error), false, `503 response must not expose Supabase: ${body503.error}`);
+
+    const res404 = await fetch(`http://127.0.0.1:${appEnabled.server.address().port}/api/nonexistent-route`);
+    assert.equal(res404.status, 404, 'Unknown API route must preserve HTTP 404');
+    const body404 = await res404.json();
+    assert.equal(typeof body404.error, 'string');
+    assert.equal(/API\s+endpoint/i.test(body404.error), false, `404 response must not expose API endpoint: ${body404.error}`);
+  } finally {
+    appDisabled.server.closeAllConnections();
+    appEnabled.server.closeAllConnections();
+    await Promise.all([appDisabled.close(), appEnabled.close()]);
+  }
+
+  // 4. Shared one-thumb copy constant aligns #autoGasBtn announcement, guest/host lobby hints, and #wheelModeCue
+  const copyConstMatch = INDEX_HTML.match(/const CONTROL_MODE_LABELS = [\s\S]*?const CONTROL_MODE_COPY = \{[\s\S]*?\};/);
+  assert.ok(copyConstMatch, 'CONTROL_MODE_COPY constant must exist in index.html');
+  const copySb = {};
+  vm.runInNewContext(`${copyConstMatch[0]}; this.CONTROL_MODE_LABELS = CONTROL_MODE_LABELS; this.CONTROL_MODE_COPY = CONTROL_MODE_COPY;`, copySb);
+
+  const hintOccurrences = INDEX_HTML.split(copySb.CONTROL_MODE_COPY.lobbyHint).length - 1;
+  assert.equal(hintOccurrences, 2, 'Both guest and host lobby hints must match CONTROL_MODE_COPY.lobbyHint');
+  assert.ok(
+    INDEX_HTML.includes(`id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">${copySb.CONTROL_MODE_COPY.oneThumbCueIdle}</div>`),
+    '#wheelModeCue initial text must match CONTROL_MODE_COPY.oneThumbCueIdle'
+  );
+  const autoGasHandlerMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(autoGasHandlerMatch, '#autoGasBtn click handler must exist');
+  assert.ok(autoGasHandlerMatch[0].includes('CONTROL_MODE_COPY.oneThumbGuidance'), '#autoGasBtn announcement must reference CONTROL_MODE_COPY.oneThumbGuidance');
+  assert.equal(autoGasHandlerMatch[0].includes('držení volantu přidává plyn'), false, '#autoGasBtn must not contain outdated pre-PR #119 copy');
+
+  // 5. Reusable formatCzechCount(count, one, few, many) and #summaryPills pluralization
+  const pluralMatch = INDEX_HTML.match(/function formatCzechCount\(count, one, few, many\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(pluralMatch, 'formatCzechCount helper must exist in index.html');
+  const pluralSb = {};
+  vm.runInNewContext(`${pluralMatch[0]}; this.formatCzechCount = formatCzechCount;`, pluralSb);
+
+  const expectedBotForms = [
+    [0, '0 botů'],
+    [1, '1 bot'],
+    [2, '2 boti'],
+    [3, '3 boti'],
+    [4, '4 boti'],
+    [5, '5 botů'],
+    [6, '6 botů'],
+    [7, '7 botů'],
+    [21, '21 botů']
+  ];
+  for (const [count, expected] of expectedBotForms) {
+    assert.equal(pluralSb.formatCzechCount(count, 'bot', 'boti', 'botů'), expected, `formatCzechCount(${count}) must return "${expected}"`);
+  }
+  const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateLobbyMatch, 'updateLobbyUI must exist');
+  assert.ok(
+    updateLobbyMatch[0].includes("formatCzechCount(currentBotCount, 'bot', 'boti', 'botů')"),
+    'updateLobbyUI() must use formatCzechCount for #summaryPills bot count'
+  );
+});
+
