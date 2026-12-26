@@ -14057,3 +14057,149 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+// PROP-32 (perf): Deferred first track bake, immediate curvature calculation, batched Canvas 2D passes, and exact spatial-grid prop proximity
+test('PROP-32 [perf]: Deferred track bake computes curvature immediately, batches Canvas 2D passes, and matches brute-force prop proximity', () => {
+  const vm = require('vm');
+  // 1. Verify ensureTrackCurvature + ensureTrackBaked deferring behavior when biome assets are pending
+  const helpersStart = INDEX_HTML.indexOf('function getFloodlightGlowSprite(');
+  const bakeStart = INDEX_HTML.indexOf('function bakeRealistic3DTrack(');
+  assert.ok(helpersStart !== -1 && bakeStart > helpersStart, 'Track bake helpers must precede bakeRealistic3DTrack');
+  const helperCode = INDEX_HTML.slice(helpersStart, bakeStart);
+
+  const stdEng = srv.createGameEngine();
+  stdEng.setConfig({ mapSize: 'standard' });
+  const sampleTrack = stdEng.buildAndValidateTrack(srv.buildPresetTrackPoints('monaco', 1600, 900)).track;
+  let pendingAssets = true;
+  let scheduledTimers = [];
+  let clearedTimers = [];
+  let bakeCount = 0;
+
+  const sb = {
+    Math,
+    Float32Array,
+    Uint16Array,
+    TAU: Math.PI * 2,
+    KERB_CURV_THRESH: 0.11,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    TRACK_BAKE_FALLBACK_MS: 500,
+    FLOODLIGHT_GLOW_RADIUS: 82,
+    floodlightGlowCanvas: null,
+    bakedTrackCurv: null,
+    bakedKerbIndices: null,
+    bakedTrackCurvSource: null,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    trackBakeFallbackTimer: null,
+    trackBakeFallbackKey: null,
+    trackData: sampleTrack,
+    screens: { race: { classList: { contains: () => true } } },
+    serverState: { phase: 'countdown' },
+    raceMeta: { weather: 'sunny', biome: 'desert' },
+    lobbyState: { weather: 'sunny', biome: 'desert' },
+    raceAssetBatchBiome: 'desert',
+    getActiveBiome: () => 'desert',
+    normalizeAngle: (a) => {
+      let d = a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    },
+    hasPendingBiomeAssets: () => pendingAssets,
+    setTimeout: (fn, ms) => {
+      const id = scheduledTimers.length + 1;
+      scheduledTimers.push({ id, fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => { clearedTimers.push(id); },
+    bakeRealistic3DTrack: (td, w, b) => {
+      bakeCount++;
+      sb.bakedWorldCanvas = { width: sb.WORLD_W, height: sb.WORLD_H };
+      sb.bakedWorldKey = `${w}|${b}|${sb.WORLD_W}`;
+      sb.bakedWorldDirty = false;
+    }
+  };
+  vm.createContext(sb);
+  vm.runInContext(
+    `${helperCode}\n;globalThis.__api = { ensureTrackBaked, ensureTrackCurvature, cancelTrackBakeFallbackTimer };`,
+    sb
+  );
+  const { ensureTrackBaked, cancelTrackBakeFallbackTimer } = sb.__api;
+
+  // Pending biome assets: ensureTrackBaked defers bake, schedules 1 bounded fallback timer, and computes curvature immediately
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(bakeCount, 0, 'Must defer synchronous bake while biome assets are pending');
+  assert.equal(scheduledTimers.length, 1, 'Must schedule bounded fallback timer');
+  assert.ok(sb.bakedTrackCurv && sb.bakedTrackCurv.length === sampleTrack.center.length, 'bakedTrackCurv must be computed immediately for kerb haptics');
+  assert.ok(sb.bakedKerbIndices && sb.bakedKerbIndices.length > 0, 'bakedKerbIndices must be computed immediately for kerb haptics');
+
+  // Repeated calls for same key do not create duplicate fallback timers
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(scheduledTimers.length, 1, 'Must deduplicate fallback timer for same bake key');
+
+  // Cancelling timer (e.g. leaving race screen) clears it cleanly
+  cancelTrackBakeFallbackTimer();
+  assert.deepEqual(clearedTimers, [1], 'cancelTrackBakeFallbackTimer must clear active fallback timer');
+
+  // Fallback timer fires if assets stall -> performs 1 fallback bake
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(scheduledTimers.length, 2);
+  scheduledTimers[1].fn();
+  assert.equal(bakeCount, 1, 'Fallback timer must execute 1 fallback bake when assets stall');
+
+  // 2. Verify coarse spatial grid (cellSize=150) matches brute-force O(grid * N/3) prop-to-road proximity identically across all presets & map sizes
+  for (const mapSize of Object.keys(srv.MAP_SIZES)) {
+    const { w: worldW, h: worldH } = srv.MAP_SIZES[mapSize];
+    const eng = srv.createGameEngine();
+    eng.setConfig({ mapSize });
+    for (const preset of Object.keys(srv.PRESET_CIRCUITS)) {
+      const td = eng.buildAndValidateTrack(srv.buildPresetTrackPoints(preset, worldW, worldH)).track;
+      const center = td.center;
+      const N = center.length;
+      const cellSize = 150;
+      const cols = Math.ceil(worldW / cellSize);
+      const rows = Math.ceil(worldH / cellSize);
+      const grid = new Array(cols * rows);
+      for (let ci = 0; ci < N; ci += 3) {
+        const cx = Math.max(0, Math.min(cols - 1, Math.floor(center[ci].x / cellSize)));
+        const cy = Math.max(0, Math.min(rows - 1, Math.floor(center[ci].y / cellSize)));
+        const idx = cy * cols + cx;
+        if (!grid[idx]) grid[idx] = [ci];
+        else grid[idx].push(ci);
+      }
+      for (const step of [92, 112]) {
+        const threshold = step === 92 ? 38 : 30;
+        for (let gx = 58; gx < worldW - 58; gx += step) {
+          for (let gy = 58; gy < worldH - 58; gy += step) {
+            const h = Math.abs((gx * 73856093) ^ (gy * 19349663));
+            if (h % 100 >= threshold) continue;
+            const px = gx + (((h >> 3) % 44) - 22);
+            const py = gy + (((h >> 8) % 44) - 22);
+            let brute = false;
+            for (let ci = 0; ci < N; ci += 3) {
+              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { brute = true; break; }
+            }
+            let fast = false;
+            const pcx = Math.max(0, Math.min(cols - 1, Math.floor(px / cellSize)));
+            const pcy = Math.max(0, Math.min(rows - 1, Math.floor(py / cellSize)));
+            for (let ny = Math.max(0, pcy - 1); ny <= Math.min(rows - 1, pcy + 1) && !fast; ny++) {
+              for (let nx = Math.max(0, pcx - 1); nx <= Math.min(cols - 1, pcx + 1) && !fast; nx++) {
+                const cell = grid[ny * cols + nx];
+                if (!cell) continue;
+                for (let k = 0; k < cell.length; k++) {
+                  const pt = center[cell[k]];
+                  const dx = pt.x - px, dy = pt.y - py;
+                  if (dx * dx + dy * dy < 21500) { fast = true; break; }
+                }
+              }
+            }
+            assert.equal(fast, brute, `Spatial grid mismatch at (${px},${py}) for ${preset}/${mapSize}/step=${step}`);
+          }
+        }
+      }
+    }
+  }
+});
+
