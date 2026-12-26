@@ -2245,7 +2245,8 @@ test('PROP-21 [security]: OAuth PKCE S256 & state validation rejects unsolicited
       CAR_MODEL_BY_ID: { f1: true },
       SOUND_PRESETS: { f1: true },
       applySoundPreset: () => {},
-      renderCarModelGrid: () => {}
+      renderCarModelGrid: () => {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; }
     };
     vm.runInNewContext(authBlockSrc, sandbox);
     return { sandbox, elements, localStorage, sessionStorage, profileAuthHeaders, getHref: () => currentUrl.href };
@@ -7484,6 +7485,7 @@ test('PROP-27 [ux]: 44px touch targets, 4x2 bot grid, informal Czech copy, and l
       trackPointsCache: new Map(),
       applySoundPresetCalls: 0,
       applySoundPreset() { sandbox.applySoundPresetCalls++; },
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
       fetch: async (url) => {
         if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled, supabaseUrl: '', supabaseAnonKey: '' }) };
         if (url === '/api/profile') return { ok: true, status: 200, json: async () => profileResp || {} };
@@ -11608,10 +11610,18 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
     drawCanvas,
     screens: { draw: { classList: { contains: (c) => c === 'active' } } },
     window: { matchMedia: (q) => ({ matches: q === '(pointer: coarse)' ? coarseMatches : false }) },
-    document: { get activeElement() { return activeEl; } }
+    document: { get activeElement() { return activeEl; } },
+    isElementFocusable: (el) => Boolean(
+      el
+      && !el.disabled
+      && (el !== drawZoomResetChip || !el.hidden)
+      && ((el !== drawPanPad && !panBtns.includes(el)) || !drawPanPad.hidden)
+    )
   };
+  const focusSafeMatch = INDEX_HTML.match(/function applyFocusSafeState\(target, mutate, fallbacks = \[\]\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(focusSafeMatch, 'applyFocusSafeState must exist');
   vm.createContext(zoomSandbox);
-  vm.runInContext(`${updateZoomMatch[0]}\nthis.updateZoomPillUI = updateZoomPillUI;`, zoomSandbox);
+  vm.runInContext(`${focusSafeMatch[0]}\n${updateZoomMatch[0]}\nthis.updateZoomPillUI = updateZoomPillUI;`, zoomSandbox);
 
   // Coarse pointer at 1.5x without keyboard focus -> pan pad hidden, reset chip visible
   zoomSandbox.updateZoomPillUI();
@@ -11864,6 +11874,7 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
       applySoundPrefCalls: 0,
       applySoundPref() { sandbox.applySoundPrefCalls++; },
       applySoundPreset() {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
       fetch: async (url, opts = {}) => {
         if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled, supabaseUrl: '', supabaseAnonKey: '' }) };
         if (url === '/api/profile' && opts.method === 'PUT') {
@@ -12873,6 +12884,7 @@ test('PROP-32 [perf]: Parallel startup auth, deduplicated pageshow/cooldown refr
       myCarModel: 'f1',
       soundPreset: 'f1',
       applySoundPreset() {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
       fetch: fetchImpl
     };
     vm.runInNewContext(
