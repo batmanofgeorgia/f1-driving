@@ -310,10 +310,10 @@
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .race-quick-menu { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
-    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); backdrop-filter: blur(4px); white-space: nowrap; }
+    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); white-space: nowrap; }
     .race-menu-pill:hover { background: rgba(30, 41, 59, 0.94); border-color: #f5c518; }
     .race-menu-pill[aria-expanded="true"] { background: #1e293b; border-color: #f5c518; color: #facc15; }
-    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); backdrop-filter: blur(6px); pointer-events: auto; }
+    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); pointer-events: auto; }
     .race-menu-popover[hidden] { display: none; }
     .race-menu-popover .hud-sound-btn,
     .race-menu-popover .hud-exit-btn { width: 100%; }
@@ -468,7 +468,7 @@
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 122px); }
-    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
     .spectator-nav-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
     .spectator-actions-row { display: flex; align-items: center; justify-content: center; width: 100%; }
