@@ -9294,14 +9294,14 @@
           const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
           const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
 
-          if (hudElimStatus) {
+          if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             hudElimStatus.style.display = 'none';
-            hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-            delete hudElimStatus.dataset.elimZone;
+            if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+            if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
             announceStatus('', 'assertive', { key: 'hudElimStatus' });
           }
-          hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-          hudOffLap.dataset.threatTier = 'safe';
+          if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+          if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
           announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
 
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
@@ -9386,8 +9386,10 @@
 
           const activeMode = raceMeta.mode || lobbyState.mode;
           const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
-          const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
-          if (hudElimStatus) {
+          const elimCtx = (isLivePhase && typeof computeEliminationContext === 'function')
+            ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying))
+            : null;
+          if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
             if (showElimChip) {
               const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
@@ -9396,29 +9398,35 @@
                 ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
                 : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
               if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
-              hudElimStatus.classList.toggle('elim-danger', inDropZone);
-              hudElimStatus.classList.toggle('elim-safe', !inDropZone);
-              hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+              if (hudElimStatus.classList) {
+                hudElimStatus.classList.toggle('elim-danger', inDropZone);
+                hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+              }
+              if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
               hudElimStatus.style.display = 'block';
               announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
             } else {
               hudElimStatus.style.display = 'none';
-              hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-              delete hudElimStatus.dataset.elimZone;
+              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
               announceStatus('', 'assertive', { key: 'hudElimStatus' });
             }
           }
 
-          const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
+          const expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
+            ? computeExplosionThreat(myCar, cars)
+            : null;
           hudOffLap.style.display = showOffLap ? 'block' : 'none';
           if (showOffLap && expThreat) {
             const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
             const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
             const nextOffLapText = baseOffLapText + tierSuffix;
             if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
-            hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
-            hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
-            hudOffLap.dataset.threatTier = expThreat.tier;
+            if (hudOffLap.classList) {
+              hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+              hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+            }
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
             if (expThreat.tier === 'danger') {
               announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
             } else if (expThreat.tier === 'warn') {
@@ -9427,8 +9435,9 @@
               announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
             }
           } else {
-            hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-            hudOffLap.dataset.threatTier = 'safe';
+            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
             announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
           }
 
