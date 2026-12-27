@@ -3397,3 +3397,218 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Track editor right-handed landscape DOM & focus order', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    return {
+      baseUrl,
+      async close() {
+        for (const ws of app.wss.clients) {
+          try { ws.terminate(); } catch {}
+        }
+        if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+        await app.close();
+      },
+    };
+  }
+
+  async function openDrawEditor(page, baseUrl, { width, height, handLayout }) {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript((hand) => {
+      try {
+        localStorage.setItem('f1DrivingHandLayoutV1', hand);
+      } catch {}
+    }, handLayout);
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('#joinScreen.active')).toBeVisible();
+    await page.fill('#playerNameInput', 'Tester');
+    await page.click('#joinBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    await page.click('#openDrawBtn');
+    await expect(page.locator('#drawScreen.active')).toBeVisible();
+  }
+
+  async function collectWorkspaceTabOrder(page) {
+    // Set Chromium's sequential focus navigation starting point above .draw-workspace
+    await page.locator('#drawScreen .draw-title').click();
+    const visited = [];
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press('Tab');
+      const info = await page.evaluate(() => {
+        const active = document.activeElement;
+        const workspace = document.querySelector('#drawScreen .draw-workspace');
+        if (!active || !workspace || !workspace.contains(active)) {
+          return { inWorkspace: false };
+        }
+        const rect = active.getBoundingClientRect();
+        const inMain = Boolean(active.closest('.draw-main'));
+        const inRail = Boolean(active.closest('.draw-side-rail'));
+        return {
+          inWorkspace: true,
+          id: active.id || active.getAttribute('data-preset') || active.tagName.toLowerCase(),
+          section: inMain ? 'main' : (inRail ? 'rail' : 'other'),
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+        };
+      });
+      if (!info.inWorkspace) {
+        if (visited.length > 0) break;
+        continue;
+      }
+      // Stop if Tab wrapped back to an already-visited workspace control
+      if (visited.some((v) => v.id === info.id)) break;
+      visited.push(info);
+    }
+    return visited;
+  }
+
+  for (const vp of [
+    { width: 844, height: 390 },
+    { width: 667, height: 375 },
+  ]) {
+    test(`landscape ${vp.width}x${vp.height}: right-hand and left-hand DOM & Tab order match left-to-right columns`, async ({ page }) => {
+      // 1. Right-handed landscape: .draw-side-rail is first in DOM & left column; Tab visits rail before #drawCanvas
+      const rightServer = await startFreshServer();
+      try {
+        await openDrawEditor(page, rightServer.baseUrl, { ...vp, handLayout: 'right' });
+        const layout = await page.evaluate(() => {
+          const ws = document.querySelector('#drawScreen .draw-workspace');
+          const main = ws.querySelector('.draw-main');
+          const rail = ws.querySelector('.draw-side-rail');
+          const mainRect = main.getBoundingClientRect();
+          const railRect = rail.getBoundingClientRect();
+          return {
+            hand: document.body.dataset.hand,
+            firstChildClass: ws.firstElementChild ? ws.firstElementChild.className : '',
+            secondChildClass: ws.children[1] ? ws.children[1].className : '',
+            railLeft: railRect.left,
+            railRight: railRect.right,
+            mainLeft: mainRect.left,
+            mainRight: mainRect.right,
+          };
+        });
+        expect(layout.hand).toBe('right');
+        expect(layout.firstChildClass).toContain('draw-side-rail');
+        expect(layout.secondChildClass).toContain('draw-main');
+        expect(layout.railRight).toBeLessThanOrEqual(layout.mainLeft + 1);
+
+        const tabOrder = await collectWorkspaceTabOrder(page);
+        const zoomInIdx = tabOrder.findIndex((item) => item.id === 'zoomInBtn');
+        const canvasIdx = tabOrder.findIndex((item) => item.id === 'drawCanvas');
+        expect(zoomInIdx).toBeGreaterThanOrEqual(0);
+        expect(canvasIdx).toBeGreaterThan(zoomInIdx);
+        // Every rail item must precede #drawCanvas and have a smaller X coordinate
+        const railItems = tabOrder.filter((item) => item.section === 'rail');
+        expect(railItems.length).toBeGreaterThan(0);
+        for (const item of railItems) {
+          expect(tabOrder.indexOf(item)).toBeLessThan(canvasIdx);
+          expect(item.x).toBeLessThan(tabOrder[canvasIdx].x);
+        }
+      } finally {
+        await rightServer.close();
+      }
+
+      // 2. Left-handed landscape: .draw-main is first in DOM & left column; Tab visits #drawCanvas before rail
+      const leftServer = await startFreshServer();
+      try {
+        await openDrawEditor(page, leftServer.baseUrl, { ...vp, handLayout: 'left' });
+        const layout = await page.evaluate(() => {
+          const ws = document.querySelector('#drawScreen .draw-workspace');
+          const main = ws.querySelector('.draw-main');
+          const rail = ws.querySelector('.draw-side-rail');
+          const mainRect = main.getBoundingClientRect();
+          const railRect = rail.getBoundingClientRect();
+          return {
+            hand: document.body.dataset.hand,
+            firstChildClass: ws.firstElementChild ? ws.firstElementChild.className : '',
+            secondChildClass: ws.children[1] ? ws.children[1].className : '',
+            railLeft: railRect.left,
+            mainRight: mainRect.right,
+          };
+        });
+        expect(layout.hand).toBe('left');
+        expect(layout.firstChildClass).toContain('draw-main');
+        expect(layout.secondChildClass).toContain('draw-side-rail');
+        expect(layout.mainRight).toBeLessThanOrEqual(layout.railLeft + 1);
+
+        const tabOrder = await collectWorkspaceTabOrder(page);
+        const canvasIdx = tabOrder.findIndex((item) => item.id === 'drawCanvas');
+        const zoomInIdx = tabOrder.findIndex((item) => item.id === 'zoomInBtn');
+        expect(canvasIdx).toBeGreaterThanOrEqual(0);
+        expect(zoomInIdx).toBeGreaterThan(canvasIdx);
+        expect(tabOrder[canvasIdx].x).toBeLessThan(tabOrder[zoomInIdx].x);
+      } finally {
+        await leftServer.close();
+      }
+    });
+  }
+
+  test('portrait viewport, orientation changes, and hand-layout toggles keep DOM order synced and preserve active focus', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      // 1. Portrait 390x844 with right-hand layout keeps .draw-main before .draw-side-rail
+      await openDrawEditor(page, server.baseUrl, { width: 390, height: 844, handLayout: 'right' });
+      const getFirstChildClass = () => page.evaluate(() => {
+        const ws = document.querySelector('#drawScreen .draw-workspace');
+        return ws && ws.firstElementChild ? ws.firstElementChild.className : '';
+      });
+      expect(await getFirstChildClass()).toContain('draw-main');
+
+      // 2. Focus #drawCanvas, rotate to landscape 844x390 -> .draw-side-rail leads and #drawCanvas stays focused
+      await page.locator('#drawCanvas').focus();
+      await expect(page.locator('#drawCanvas')).toBeFocused();
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect.poll(getFirstChildClass).toContain('draw-side-rail');
+      await expect(page.locator('#drawCanvas')).toBeFocused();
+
+      // 3. Focus #zoomInBtn (inside .draw-side-rail), rotate back to portrait 390x844 -> .draw-main leads and #zoomInBtn stays focused
+      await page.locator('#zoomInBtn').focus();
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(getFirstChildClass).toContain('draw-main');
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+
+      // 4. Rotate back to landscape 844x390 while #zoomInBtn is focused -> .draw-side-rail leads and #zoomInBtn stays focused
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect.poll(getFirstChildClass).toContain('draw-side-rail');
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+
+      // 5. Return to lobby in landscape, toggle hand layout to left, re-open draw editor -> .draw-main leads
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      const settingsDetails = page.locator('#tabSettings details.settings-details');
+      if (!(await settingsDetails.evaluate((el) => el.open))) {
+        await settingsDetails.locator('summary').click();
+      }
+      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="left"]');
+      expect(await page.evaluate(() => document.body.dataset.hand)).toBe('left');
+      expect(await getFirstChildClass()).toContain('draw-main');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      expect(await getFirstChildClass()).toContain('draw-main');
+
+      // 6. Toggle hand layout back to right via lobby button -> .draw-side-rail leads again
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      if (!(await settingsDetails.evaluate((el) => el.open))) {
+        await settingsDetails.locator('summary').click();
+      }
+      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="right"]');
+      expect(await page.evaluate(() => document.body.dataset.hand)).toBe('right');
+      expect(await getFirstChildClass()).toContain('draw-side-rail');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      expect(await getFirstChildClass()).toContain('draw-side-rail');
+    } finally {
+      await server.close();
+    }
+  });
+});
