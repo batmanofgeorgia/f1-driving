@@ -2361,6 +2361,147 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       await server.close();
     }
   });
+
+  test('Track Editor zoom shortcuts (+, =, -, _, 0, Numpad) are scoped to #drawCanvas focus (WCAG 2.2 SC 2.1.4)', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ZoomScopeHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      const drawCanvas = page.locator('#drawCanvas');
+      await expect(drawCanvas).toBeVisible();
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      const zoomInKeys = [
+        { key: '+', code: 'Equal', shiftKey: true },
+        { key: '=', code: 'Equal', shiftKey: false },
+        { key: '+', code: 'NumpadAdd', shiftKey: false },
+      ];
+      const zoomOutAndResetKeys = [
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: '_', code: 'Minus', shiftKey: true },
+        { key: '-', code: 'NumpadSubtract', shiftKey: false },
+        { key: '0', code: 'Digit0', shiftKey: false },
+        { key: '0', code: 'Numpad0', shiftKey: false },
+      ];
+
+      const dispatchKeyOnFocused = (selector, spec) =>
+        page.evaluate(({ sel, s }) => {
+          const el = document.querySelector(sel);
+          el.focus();
+          const ev = new KeyboardEvent('keydown', {
+            key: s.key,
+            code: s.code,
+            shiftKey: Boolean(s.shiftKey),
+            ctrlKey: Boolean(s.ctrlKey),
+            metaKey: Boolean(s.metaKey),
+            altKey: Boolean(s.altKey),
+            bubbles: true,
+            cancelable: true,
+          });
+          el.dispatchEvent(ev);
+          return {
+            defaultPrevented: ev.defaultPrevented,
+            zoom: document.getElementById('drawCanvas').dataset.zoom,
+            activeId: document.activeElement ? document.activeElement.id : '',
+          };
+        }, { sel: selector, s: spec });
+
+      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom-in keys do not change data-zoom
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomInKeys, ...zoomOutAndResetKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.00');
+        }
+      }
+
+      // Zoom in via toolbar button to 1.50, then verify zoom-out/reset/in keys still do nothing on #cancelDrawBtn and #zoomInBtn
+      await page.click('#zoomInBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomOutAndResetKeys, ...zoomInKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.50');
+        }
+      }
+
+      // Arrow panning on window still works when zoomed and focus is outside #drawCanvas
+      const panBefore = await drawCanvas.getAttribute('data-pan-x');
+      await page.locator('#cancelDrawBtn').focus();
+      await page.keyboard.press('ArrowRight');
+      const panAfter = await drawCanvas.getAttribute('data-pan-x');
+      expect(panAfter).not.toBe(panBefore);
+
+      // Reset zoom back to 1.00 via toolbar button before testing focused #drawCanvas
+      await page.click('#resetZoomBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom]
+      // '+' -> 1.50
+      let res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // '=' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // NumpadAdd -> 2.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'NumpadAdd' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.50');
+
+      // '-' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'Minus' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // '_' -> 1.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '_', code: 'Minus', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // NumpadSubtract -> 1.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'NumpadSubtract' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with '0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Digit0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with 'Numpad0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Numpad0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // 3. Modifier keys (Ctrl/Meta/Alt) are not hijacked even when #drawCanvas is focused
+      for (const modSpec of [
+        { key: '+', code: 'Equal', ctrlKey: true },
+        { key: '=', code: 'Equal', metaKey: true },
+        { key: '-', code: 'Minus', altKey: true },
+        { key: '0', code: 'Digit0', ctrlKey: true },
+      ]) {
+        const modRes = await dispatchKeyOnFocused('#drawCanvas', modSpec);
+        expect(modRes.defaultPrevented).toBe(false);
+        expect(modRes.zoom).toBe('1.00');
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
