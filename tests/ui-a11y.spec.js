@@ -3327,6 +3327,27 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       ]);
       await expect(spectatorPill).toBeVisible();
       await expect(page.locator('#soundToggleBtn')).toBeFocused();
+
+      // 8. Entering spectator mode while a driving-only menu button (#autoGasBtn) is focused
+      //    transfers focus to #soundToggleBtn instead of dropping to document.body
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      const autoGasBtn = page.locator('#autoGasBtn');
+      await expect(autoGasBtn).toBeVisible();
+      await autoGasBtn.focus();
+      await expect(autoGasBtn).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(autoGasBtn).toBeHidden();
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
     } finally {
       await server.close();
     }
@@ -3384,7 +3405,42 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(raceMenuPopover).toBeHidden();
       await expect(raceMenuBtn).toBeFocused();
 
-      // 3. Working when #raceScreen is focused and #raceMenuPopover is closed
+      // 3. Blocked when an open <dialog> or [role="dialog"] is active
+      const dialogBlocked = await page.evaluate(() => {
+        const dlg = document.createElement('dialog');
+        dlg.id = 'testSpectatorDialog';
+        dlg.tabIndex = -1;
+        document.body.appendChild(dlg);
+        dlg.showModal();
+        dlg.focus();
+        const rightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true });
+        dlg.dispatchEvent(rightEv);
+        const leftEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true, bubbles: true });
+        dlg.dispatchEvent(leftEv);
+        dlg.close();
+        dlg.remove();
+
+        const roleDlg = document.createElement('div');
+        roleDlg.setAttribute('role', 'dialog');
+        roleDlg.tabIndex = -1;
+        document.body.appendChild(roleDlg);
+        roleDlg.focus();
+        const roleRightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true });
+        roleDlg.dispatchEvent(roleRightEv);
+        roleDlg.remove();
+
+        return {
+          dialogRightPrevented: rightEv.defaultPrevented,
+          dialogLeftPrevented: leftEv.defaultPrevented,
+          roleDialogRightPrevented: roleRightEv.defaultPrevented,
+        };
+      });
+      expect(dialogBlocked.dialogRightPrevented).toBe(false);
+      expect(dialogBlocked.dialogLeftPrevented).toBe(false);
+      expect(dialogBlocked.roleDialogRightPrevented).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // 4. Working when #raceScreen is focused and #raceMenuPopover / dialogs are closed
       expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(true);
       await expect(spectatorLabel).not.toHaveText(initialLabel);
       const afterRightLabel = await spectatorLabel.textContent();

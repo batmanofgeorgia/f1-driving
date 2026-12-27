@@ -1539,7 +1539,7 @@
         for (let i = 0; i < candidates.length; i++) {
           const el = candidates[i];
           if (isElementFocusable(el)) {
-            el.focus();
+            el.focus({ preventScroll: true });
             return el;
           }
         }
@@ -8663,7 +8663,12 @@
               (document.activeElement instanceof Node && raceMenuPopover.contains(document.activeElement))
             ))
           );
-          if (inRaceMenu || isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
+          const inOpenDialog = Boolean(
+            (e.target instanceof Element && e.target.closest('dialog[open], [role="dialog"]:not(dialog):not([hidden])')) ||
+            (document.activeElement instanceof Element && document.activeElement.closest('dialog[open], [role="dialog"]:not(dialog):not([hidden])')) ||
+            document.querySelector('dialog[open]')
+          );
+          if (inRaceMenu || inOpenDialog || isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
             return;
           }
           if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
@@ -8853,12 +8858,21 @@
           typeof hapticsToggleBtn !== 'undefined' ? hapticsToggleBtn : null,
           typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null
         ];
+        let hadFocusedDrivingBtn = false;
         for (const btn of drivingBtns) {
           if (!btn) continue;
-          if (hideDriving && typeof document !== 'undefined' && document.activeElement === btn && typeof btn.blur === 'function') {
-            btn.blur();
+          if (hideDriving && typeof document !== 'undefined' && document.activeElement === btn) {
+            hadFocusedDrivingBtn = true;
           }
           btn.hidden = hideDriving;
+        }
+        if (hadFocusedDrivingBtn && typeof focusFirstFocusable === 'function') {
+          focusFirstFocusable([
+            typeof soundToggleBtn !== 'undefined' ? soundToggleBtn : null,
+            typeof hudExitBtn !== 'undefined' ? hudExitBtn : null,
+            typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+            typeof screens !== 'undefined' && screens && screens.race ? screens.race : null
+          ]);
         }
       }
 
