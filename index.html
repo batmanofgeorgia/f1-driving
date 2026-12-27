@@ -351,6 +351,8 @@
     #spectatorPrevBtn:focus-visible,
     #spectatorNextBtn:focus-visible,
     #spectatorOverviewBtn:focus-visible,
+    #spectatorLeaveBtn:focus-visible,
+    #finishSpectatorLeaveBtn:focus-visible,
     #audioUnlockPill:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
@@ -468,6 +470,21 @@
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 122px); }
+    #raceScreen.late-spectator-mode .race-hud-grid { grid-template-rows: auto auto auto minmax(0, 1fr); }
+    #raceScreen.late-spectator-mode .hud-top { grid-row: 2; }
+    #raceScreen.late-spectator-mode .hud-right-stack { grid-row: 2; }
+    #raceScreen.late-spectator-mode .hud-center-band { grid-row: 3; }
+    .late-spectator-bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 12px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.65); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px); pointer-events: auto; z-index: 38; min-width: 0; }
+    .late-spectator-bar[hidden] { display: none; }
+    .late-spectator-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+    .late-spectator-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); flex-shrink: 0; }
+    .late-spectator-bar.is-watch-only .late-spectator-dot { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.75); }
+    .late-spectator-text { font-size: 11.5px; font-weight: 700; color: #f1f5f9; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .late-spectator-lap { font-size: 11.5px; font-weight: 700; color: #facc15; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    .late-spectator-leave-btn { flex-shrink: 0; min-height: 32px; padding: 5px 10px; border-radius: 8px; background: #1e293b; border: 1px solid rgba(148, 163, 184, 0.55); color: #f8fafc; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background-color 0.12s ease, border-color 0.12s ease; }
+    .late-spectator-leave-btn:hover { background: #334155; border-color: #cbd5e1; }
+    .finish-spectator-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.6); }
+    .finish-spectator-bar[hidden] { display: none; }
     .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
     .spectator-nav-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
@@ -793,6 +810,8 @@
       #spectatorPrevBtn:focus-visible,
       #spectatorNextBtn:focus-visible,
       #spectatorOverviewBtn:focus-visible,
+      #spectatorLeaveBtn:focus-visible,
+      #finishSpectatorLeaveBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
       #audioUnlockPill:focus-visible,
@@ -816,6 +835,11 @@
       #leaderboard .lb-row.is-drop-zone,
       #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .late-spectator-bar,
+      .finish-spectator-bar { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .late-spectator-text,
+      .late-spectator-lap { color: CanvasText; }
+      .late-spectator-leave-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
@@ -1226,6 +1250,14 @@
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
     <div id="steeringZone" aria-hidden="true"></div>
     <div class="race-hud-grid">
+      <div id="lateSpectatorBar" class="late-spectator-bar" role="region" aria-label="Stav fronty pro další závod" hidden>
+        <div class="late-spectator-info">
+          <span class="late-spectator-dot" aria-hidden="true"></span>
+          <span id="lateSpectatorText" class="late-spectator-text">Ve frontě na další závod</span>
+          <span id="lateSpectatorLap" class="late-spectator-lap" hidden></span>
+        </div>
+        <button id="spectatorLeaveBtn" type="button" class="late-spectator-leave-btn" aria-label="Odejít ze sledování">Odejít</button>
+      </div>
       <div class="hud-top">
         <div id="hudBar" class="hud-bar">
           <span id="hudSpectatorTag" class="hud-spectator-tag" hidden>SLEDUJEŠ</span>
@@ -1337,6 +1369,13 @@
         <div id="finishCancelHint" class="finish-cancel-hint" style="display:none;">Vyžaduje potvrzení dalším stiskem</div>
         <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
         <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+        <div id="finishSpectatorBar" class="finish-spectator-bar" role="region" aria-label="Stav fronty pro další závod" hidden>
+          <div class="late-spectator-info">
+            <span class="late-spectator-dot" aria-hidden="true"></span>
+            <span id="finishSpectatorText" class="late-spectator-text">Ve frontě na další závod</span>
+          </div>
+          <button id="finishSpectatorLeaveBtn" type="button" class="late-spectator-leave-btn" aria-label="Odejít ze sledování">Odejít</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1948,8 +1987,11 @@
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
+      const lateSpectatorBar = $('lateSpectatorBar'), lateSpectatorText = $('lateSpectatorText'), lateSpectatorLap = $('lateSpectatorLap'), spectatorLeaveBtn = $('spectatorLeaveBtn');
+      const finishSpectatorBar = $('finishSpectatorBar'), finishSpectatorText = $('finishSpectatorText'), finishSpectatorLeaveBtn = $('finishSpectatorLeaveBtn');
       let raceMenuOpen = false;
       const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
+      const lateSpectator = { active: false, queued: false, queuePosition: null, roomFull: false };
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
@@ -3583,17 +3625,27 @@
         const humanCount = Number.isFinite(status.humanCount) && status.humanCount >= 0 ? status.humanCount : 0;
         const totalPlayers = Number.isFinite(status.totalPlayers) && status.totalPlayers >= humanCount ? status.totalPlayers : humanCount;
         const botCount = Math.max(0, totalPlayers - humanCount);
+        const queuedCount = Number.isFinite(status.queuedCount) && status.queuedCount >= 0 ? status.queuedCount : 0;
         const phase = typeof status.phase === 'string' ? status.phase : 'lobby';
         const phaseLabel = LOBBY_PHASE_LABELS[phase] || 'Lobby';
         const canJoin = Boolean(status.canJoin);
+        const canSpectate = Boolean(status.canSpectate);
+        const canQueueNext = phase !== 'lobby' && (humanCount + queuedCount) < maxPlayers;
         const countLabel = botCount > 0
           ? `${humanCount}/${maxPlayers} hráčů (+${botCount} AI)`
           : `${humanCount}/${maxPlayers} hráčů`;
-        const availLabel = canJoin
-          ? 'Volno k připojení'
-          : (phase === 'lobby' ? 'Lobby je plná' : 'Připojení po dojezdu');
+        let availLabel;
+        let joinBtnText = 'Připojit se do lobby';
+        if (phase === 'lobby') {
+          availLabel = canJoin ? 'Volno k připojení' : 'Lobby je plná';
+        } else if (canSpectate) {
+          availLabel = canQueueNext ? 'Sledovat živě + fronta' : 'Pouze sledování (lobby plná)';
+          joinBtnText = canQueueNext ? 'Sledovat a zařadit se' : 'Sledovat závod';
+        } else {
+          availLabel = 'Připojení po dojezdu';
+        }
         const stateClass = canJoin ? '' : (phase === 'lobby' ? 'is-full' : 'is-busy');
-        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
+        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass, joinBtnText };
       }
 
       let lobbyStatusInFlight = false;
@@ -3616,6 +3668,10 @@
           if (formatted.stateClass) pill.classList.add(formatted.stateClass);
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
+          const joinBtnEl = $('joinBtn');
+          if (joinBtnEl && formatted.joinBtnText && !(typeof isButtonBusy === 'function' && isButtonBusy(joinBtnEl))) {
+            joinBtnEl.textContent = formatted.joinBtnText;
+          }
           announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
         } catch {} finally {
           lobbyStatusInFlight = false;
@@ -5022,6 +5078,8 @@
         hideTrackDraftRecoveryBanner();
         myId = null;
         isHost = false;
+        if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+        if (typeof resetSpectatorState === 'function') resetSpectatorState();
         lobbyState.biome = null;
         lobbyState.hostEditingTrack = false;
         raceMeta.biome = null;
@@ -5039,6 +5097,7 @@
         }
         showBannerError(joinError, '');
         showScreen('join');
+        if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
       }
       function resetLobbyExitConfirm(announce = false) {
         if (lobbyExitConfirm) lobbyExitConfirm.reset(announce);
@@ -5159,6 +5218,8 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
+        if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+        if (typeof resetSpectatorState === 'function') resetSpectatorState();
         lastWelcomeReconnected = false;
         hideTrackDraftRecoveryBanner();
         clearSessionToken();
@@ -5395,18 +5456,53 @@
         if (msg.type === 'welcome') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+          if (typeof resetSpectatorState === 'function') resetSpectatorState();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
           updateLobbyUI();
-          if (screens.join.classList.contains('active')) showScreen('lobby');
-          else if (screens.draw.classList.contains('active')) {
+          if (screens.join.classList.contains('active') || screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
+            serverState = null;
+            updateEngineSound(0, false, false);
+            updateRainSound('sunny', false);
+            showScreen('lobby');
+          } else if (screens.draw.classList.contains('active')) {
             restoreDrawDraftIfNeeded();
             renderDrawCanvas();
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
+        } else if (msg.type === 'spectatorWelcome') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          myId = null;
+          isHost = false;
+          lateSpectator.active = true;
+          lateSpectator.queued = Boolean(msg.queued);
+          lateSpectator.queuePosition = Number.isFinite(msg.queuePosition) ? msg.queuePosition : null;
+          lateSpectator.roomFull = Boolean(msg.roomFull || !msg.queued);
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setReconnectStatusVisible(false);
+          showBannerError(joinError, '');
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+            finishScreenMode = null;
+            showScreen('race');
+            if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          }
+          syncClientLoops();
+        } else if (msg.type === 'spectatorStatus') {
+          if (!lateSpectator.active) return;
+          lateSpectator.queued = Boolean(msg.queued);
+          lateSpectator.queuePosition = Number.isFinite(msg.queuePosition) ? msg.queuePosition : null;
+          lateSpectator.roomFull = Boolean(msg.roomFull || !msg.queued);
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          if (msg.phase === 'lobby' && lateSpectator.roomFull && myId === null) {
+            resetSessionToJoin('Lobby je plná (maximálně 8 hráčů).');
+            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+          }
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
@@ -5488,6 +5584,10 @@
           }
           updateLobbyUI();
           if (msg.phase === 'lobby') {
+            if (lateSpectator.active && myId === null) {
+              if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+              return;
+            }
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             serverState = null;
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
@@ -5688,6 +5788,7 @@
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
@@ -5700,13 +5801,16 @@
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           if (!msg.reconnected) {
-            [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+            if (!msg.spectating) {
+              [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+            }
           }
           updateLobbyUI();
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
           syncClientLoops();
@@ -5866,7 +5970,9 @@
         backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
         if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
         finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
-        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
+        if (typeof lateSpectator !== 'undefined' && lateSpectator.active) finishGuestWait.style.display = 'none';
+        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish || (typeof lateSpectator !== 'undefined' && lateSpectator.active)) ? '' : 'none';
+        if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
         if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
@@ -8716,7 +8822,66 @@
         Haptics.stop();
       });
 
+      function updateLateSpectatorBar() {
+        const isLate = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
+        const onRace = Boolean(screens && screens.race && screens.race.classList.contains('active'));
+        const onFinish = Boolean(screens && screens.finish && screens.finish.classList.contains('active'));
+        const isWatchOnly = isLate && !lateSpectator.queued;
+        const baseText = isWatchOnly
+          ? 'Lobby je plná (pouze sledování)'
+          : (lateSpectator.queuePosition && lateSpectator.queuePosition > 1
+            ? `Ve frontě na další závod (#${lateSpectator.queuePosition})`
+            : 'Ve frontě na další závod');
+        if (screens && screens.race && screens.race.classList) {
+          screens.race.classList.toggle('late-spectator-mode', isLate && onRace);
+        }
+        if (typeof lateSpectatorBar !== 'undefined' && lateSpectatorBar) {
+          lateSpectatorBar.hidden = !(isLate && onRace);
+          if (lateSpectatorBar.classList) lateSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          if (typeof lateSpectatorText !== 'undefined' && lateSpectatorText && lateSpectatorText.textContent !== baseText) {
+            lateSpectatorText.textContent = baseText;
+          }
+          if (typeof lateSpectatorLap !== 'undefined' && lateSpectatorLap) {
+            let lapText = '';
+            if (isLate && onRace && serverState) {
+              if (serverState.phase === 'countdown') {
+                lapText = '· Start';
+              } else if (serverState.phase === 'race' && Array.isArray(serverState.cars) && serverState.cars.length > 0) {
+                const lapsTarget = (raceMeta && raceMeta.lapsTarget) || serverState.lapsTarget || 3;
+                const leader = serverState.cars.find(c => c && c.rank === 1) || serverState.cars[0];
+                if (leader) lapText = `· Kolo ${Math.min(lapsTarget, Math.max(1, leader.lap || 1))}/${lapsTarget}`;
+              }
+            }
+            lateSpectatorLap.hidden = !lapText;
+            if (lateSpectatorLap.textContent !== lapText) lateSpectatorLap.textContent = lapText;
+          }
+        }
+        if (typeof finishSpectatorBar !== 'undefined' && finishSpectatorBar) {
+          finishSpectatorBar.hidden = !(isLate && onFinish);
+          if (finishSpectatorBar.classList) finishSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          if (typeof finishSpectatorText !== 'undefined' && finishSpectatorText) {
+            const finishText = isWatchOnly
+              ? 'Lobby je plná (pouze sledování)'
+              : `${baseText} — čeká se na návrat do lobby`;
+            if (finishSpectatorText.textContent !== finishText) finishSpectatorText.textContent = finishText;
+          }
+        }
+      }
+
+      function resetLateSpectatorState() {
+        if (typeof lateSpectator !== 'undefined' && lateSpectator) {
+          lateSpectator.active = false;
+          lateSpectator.queued = false;
+          lateSpectator.queuePosition = null;
+          lateSpectator.roomFull = false;
+        }
+        updateLateSpectatorBar();
+      }
+
       function getLocalSpectatorReason(state, localId) {
+        if (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) {
+          if (!state || state.phase === 'race' || state.phase === 'countdown') return 'late_join';
+        }
         if (!state || state.phase !== 'race' || !Array.isArray(state.cars)) return null;
         const id = localId !== undefined ? localId : myId;
         if (id === null || id === undefined) return null;
@@ -8907,7 +9072,9 @@
 
         if (screens.race && screens.race.classList) {
           screens.race.classList.toggle('spectator-mode', nowActive);
+          screens.race.classList.toggle('late-spectator-mode', nowActive && reason === 'late_join');
         }
+        if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
         if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(nowActive);
 
         if (nowActive && !wasActive) {
@@ -8959,6 +9126,18 @@
           e.stopPropagation();
           toggleSpectatorOverview();
           if (e.detail > 0) spectatorOverviewBtn.blur();
+        });
+      }
+      if (spectatorLeaveBtn) {
+        spectatorLeaveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          leaveMultiplayerSession();
+        });
+      }
+      if (finishSpectatorLeaveBtn) {
+        finishSpectatorLeaveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          leaveMultiplayerSession();
         });
       }
 
@@ -9340,13 +9519,20 @@
           hudOffWarn.style.display = 'none';
           announceStatus('', 'assertive', { key: 'hudOffWarn' });
 
-          const nextSpectatorText = spectatorReason === 'exploded'
-            ? 'VYBOUCHL JSI · SLEDUJEŠ'
-            : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
-          if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
-          hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
-          hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
-          announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          if (spectatorReason === 'late_join') {
+            hudExplodedWarn.classList.remove('finished-banner');
+            hudExplodedWarn.style.display = 'none';
+            announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+            if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          } else {
+            const nextSpectatorText = spectatorReason === 'exploded'
+              ? 'VYBOUCHL JSI · SLEDUJEŠ'
+              : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
+            if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
+            hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
+            hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
+            announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          }
           updateSpectatorPillUI(cars);
         } else {
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
@@ -10101,7 +10287,7 @@
 
       function getMinimapStateKey() {
         const myMapCar = renderCars.get(myId);
-        const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const myDead = Boolean((typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) || (myMapCar && (myMapCar.eliminated || myMapCar.exploded)));
         const weather = raceMeta.weather || lobbyState.weather || 'sunny';
         const fogMinimap = weather === 'foggy' && !myDead;
         let deadMask = 0;
@@ -10172,7 +10358,7 @@
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
         const myMapCar = renderCars.get(myId);
-        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !((typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) || (myMapCar && (myMapCar.eliminated || myMapCar.exploded)));
         if (!fogMinimap) {
           for (const car of renderCars.values()) {
             if (car.id === myId) continue;
@@ -10452,7 +10638,8 @@
           ctx.fillRect(0, 0, cw, ch);
 
           const myFocusCar = renderCars.get(myId);
-          const isSpectating = Boolean(serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded));
+          const isLateSpec = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
+          const isSpectating = Boolean(isLateSpec || (serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded)));
           const spectateTargetCar = isSpectating ? resolveSpectatorTarget(renderCars) : null;
           const isOverviewSpectator = Boolean(isSpectating && (spectatorState.mode === 'overview' || !spectateTargetCar));
           const focusCar = isSpectating
