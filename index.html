@@ -3898,42 +3898,35 @@
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
               showBannerError(lobbyError, '');
-              let points = trackPointsCache.get(t.id);
-              if (!points) {
-                const fetchPoints = async () => {
-                  const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-                  const pts = data && data.track && data.track.points;
-                  if (!Array.isArray(pts) || !pts.length) throw new Error('Trať neobsahuje platnou geometrii.');
-                  trackPointsCache.set(t.id, pts);
-                  return pts;
-                };
-                try {
-                  points = typeof runAsyncButtonAction === 'function'
-                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints, { ariaDisabledOnly: true })
-                    : await (async () => {
-                        loadBtn.setAttribute('aria-disabled', 'true');
-                        loadBtn.setAttribute('aria-busy', 'true');
-                        try { return await fetchPoints(); }
-                        finally {
-                          loadBtn.removeAttribute('aria-disabled');
-                          loadBtn.removeAttribute('aria-busy');
-                        }
-                      })();
-                  if (!points) return;
-                } catch (e) {
-                  const msg = typeof formatApiErrorMessage === 'function'
-                    ? formatApiErrorMessage(e)
-                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                  showBannerError(lobbyError, msg);
-                  return;
-                }
+              const loadTrack = async () => {
+                if (!sessionToken) throw new Error('Relace vypršela. Připoj se znovu.');
+                return apiFetch(`/api/tracks/${encodeURIComponent(t.id)}/load`, {
+                  method: 'POST',
+                  body: JSON.stringify({ sessionToken })
+                });
+              };
+              try {
+                const res = typeof runAsyncButtonAction === 'function'
+                  ? await runAsyncButtonAction(loadBtn, 'Načítám…', loadTrack, { ariaDisabledOnly: true })
+                  : await (async () => {
+                      loadBtn.setAttribute('aria-disabled', 'true');
+                      loadBtn.setAttribute('aria-busy', 'true');
+                      try { return await loadTrack(); }
+                      finally {
+                        loadBtn.removeAttribute('aria-disabled');
+                        loadBtn.removeAttribute('aria-busy');
+                      }
+                    })();
+                if (!res) return;
+              } catch (e) {
+                const msg = typeof formatApiErrorMessage === 'function'
+                  ? formatApiErrorMessage(e)
+                  : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                showBannerError(lobbyError, msg);
+                return;
               }
               if (!isHost) return;
               showBannerError(lobbyError, '');
-              if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-              const drawPayload = { type: 'draw', raw: points };
-              if (t.map_size) drawPayload.mapSize = t.map_size;
-              sendMsg(drawPayload);
               activateLobbyTab('race');
               if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });

@@ -1737,6 +1737,76 @@ function createGameEngine(options) {
     broadcastLobby();
   }
 
+  function getPlayerDrawLimiter(player, fallbackLimiter) {
+    if (!player) return fallbackLimiter;
+    if (!player.drawLimiter) {
+      player.drawLimiter = fallbackLimiter || createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
+    }
+    return player.drawLimiter;
+  }
+
+  function canLoadCloudTrack(sessionToken) {
+    if (gamePhase !== 'lobby') {
+      return { ok: false, status: 409, error: 'Trať lze načíst pouze v lobby před startem závodu.' };
+    }
+    const hostPlayer = typeof sessionToken === 'string' && sessionToken
+      ? players.find(p => !p.isBot && p.sessionToken === sessionToken)
+      : null;
+    if (!hostPlayer || !hostPlayer.isHost || !isConnectedHuman(hostPlayer)) {
+      return { ok: false, status: 403, error: 'Trať může načíst pouze aktuální hostitel.' };
+    }
+    return { ok: true, hostPlayer };
+  }
+
+  function loadCloudTrack({ sessionToken, points, mapSize: targetMapSize, biome: targetBiome } = {}) {
+    const access = canLoadCloudTrack(sessionToken);
+    if (!access.ok) return access;
+    const hostPlayer = access.hostPlayer;
+    if (!getPlayerDrawLimiter(hostPlayer).take()) {
+      return { ok: false, status: 429, error: 'Příliš mnoho požadavků na změnu tratě. Počkej chvíli.' };
+    }
+    if (targetMapSize !== undefined && targetMapSize !== null && !isValidMapSize(targetMapSize)) {
+      return { ok: false, status: 400, error: 'Neplatná velikost mapy.' };
+    }
+    const nextMapSize = isValidMapSize(targetMapSize) ? targetMapSize : mapSize;
+    const nextWorldW = MAP_SIZES[nextMapSize].w;
+    const nextWorldH = MAP_SIZES[nextMapSize].h;
+    const nextBiome = VALID_BIOMES.includes(targetBiome) ? targetBiome : gameBiome;
+
+    let validated;
+    try {
+      validated = buildAndValidateTrackForWorld(points, nextWorldW, nextWorldH);
+    } catch (err) {
+      console.error('Failed to validate or index cloud track:', err);
+      return { ok: false, status: 400, error: 'Trať se nepodařilo zpracovat.' };
+    }
+    if (!validated.ok) {
+      return { ok: false, status: 400, error: validated.errors.join(' ') };
+    }
+
+    const normalized = [];
+    for (let i = 0; i < points.length; i++) {
+      const p = points[i];
+      if (p && typeof p.x === 'number' && typeof p.y === 'number' && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+        normalized.push({ x: p.x / nextWorldW, y: p.y / nextWorldH });
+      }
+    }
+
+    gameBiome = nextBiome;
+    mapSize = nextMapSize;
+    worldW = nextWorldW;
+    worldH = nextWorldH;
+    trackData = validated.track;
+    activeTrackSource = { type: 'custom', normalized };
+    hostEditingTrack = false;
+
+    broadcastLobby();
+    refreshOpenWs();
+    if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
+
+    return { ok: true, mapSize, worldW, worldH, biome: gameBiome, length: trackData.length };
+  }
+
   function handleConnection(ws) {
     let joinedPlayer = null;
     const unjoinedLimiter = createTokenBucket(WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC);
@@ -1813,6 +1883,7 @@ function createGameEngine(options) {
         } else {
           existing.isHost = false;
         }
+        existing.drawLimiter = drawLimiter;
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
@@ -1860,7 +1931,7 @@ function createGameEngine(options) {
         joinedPlayer = {
           id: nextPlayerId++, name: cleanName, color, carModel, isHost: shouldBeHost,
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
-          sessionToken, reconnectTimer: null, disconnectedAt: null
+          sessionToken, reconnectTimer: null, disconnectedAt: null, drawLimiter
         };
         clearUnjoinedTimer();
         players.push(joinedPlayer);
@@ -1927,7 +1998,7 @@ function createGameEngine(options) {
         qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
         if (msg.mapSize === mapSize) return;
-        if (!drawLimiter.take()) {
+        if (!getPlayerDrawLimiter(joinedPlayer, drawLimiter).take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
@@ -1981,7 +2052,7 @@ function createGameEngine(options) {
         }
         broadcastLobby();
       } else if (msg.type === 'presetTrack') {
-        if (!drawLimiter.take()) {
+        if (!getPlayerDrawLimiter(joinedPlayer, drawLimiter).take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
@@ -2008,7 +2079,7 @@ function createGameEngine(options) {
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
       } else if (msg.type === 'draw') {
-        if (!drawLimiter.take()) {
+        if (!getPlayerDrawLimiter(joinedPlayer, drawLimiter).take()) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
@@ -2103,7 +2174,7 @@ function createGameEngine(options) {
   return {
     buildAndValidateTrack, nearestTrackIdx, findNearestTrackPoint, setupRaceStart, stepPhysics, broadcastState, broadcastLobby,
     syncBots, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
-    clearAllReconnectTimers, clearAllUnjoinedTimers,
+    clearAllReconnectTimers, clearAllUnjoinedTimers, canLoadCloudTrack, loadCloudTrack,
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
@@ -2754,6 +2825,7 @@ function createPublicTrackDetailCacheEntry(track) {
   const raw = Buffer.from(JSON.stringify({ track }), 'utf8');
   const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
   return {
+    track,
     raw,
     digest,
     etags: {
@@ -3370,44 +3442,91 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
       }
 
+      async function fetchAccessibleTrackDetail(id, cacheKey) {
+        const cached = getCachedPublicTrackDetail(cacheKey);
+        if (cached) {
+          return { track: cached.track, entry: cached, isPublic: true };
+        }
+        if (!token) {
+          const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+          if (!entry) return null;
+          return { track: entry.track, entry, isPublic: true };
+        }
+        const inflightPublic = publicTrackDetailInflight.get(cacheKey);
+        if (inflightPublic) {
+          const entry = await inflightPublic;
+          if (entry) return { track: entry.track, entry, isPublic: true };
+        }
+        const version = publicTrackDetailCacheVersion;
+        const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+        if (!user) {
+          const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+          if (!entry) return null;
+          return { track: entry.track, entry, isPublic: true };
+        }
+        const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+        const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
+        const track = Array.isArray(rows) ? rows[0] : rows;
+        if (!track || (!track.is_public && track.owner_id !== user.id)) {
+          return null;
+        }
+        if (track.is_public === true) {
+          const entry = createPublicTrackDetailCacheEntry(track);
+          setCachedPublicTrackDetail(cacheKey, entry, version);
+          return { track, entry, isPublic: true };
+        }
+        return { track, entry: null, isPublic: false };
+      }
+
+      const trackLoadMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})\/load$/i);
+      if (trackLoadMatch && method === 'POST') {
+        const id = trackLoadMatch[1];
+        const cacheKey = id.toLowerCase();
+        const body = await readJsonBody(req, 4 * 1024);
+        const sessionToken = typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+        const preCheck = engine.canLoadCloudTrack(sessionToken);
+        if (!preCheck.ok) {
+          return sendJson(req, res, preCheck.status, { error: preCheck.error });
+        }
+        const resolved = await fetchAccessibleTrackDetail(id, cacheKey);
+        if (!resolved || !resolved.track) {
+          return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+        }
+        const track = resolved.track;
+        const loaded = engine.loadCloudTrack({
+          sessionToken,
+          points: track.points,
+          mapSize: track.map_size,
+          biome: track.biome
+        });
+        if (!loaded.ok) {
+          return sendJson(req, res, loaded.status, { error: loaded.error });
+        }
+        return sendJson(req, res, 200, {
+          ok: true,
+          track: {
+            id: track.id,
+            name: track.name,
+            map_size: loaded.mapSize,
+            biome: loaded.biome,
+            length: loaded.length
+          }
+        }, { cacheControl: 'no-store' });
+      }
+
       const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
       if (trackIdMatch) {
         const id = trackIdMatch[1];
         const cacheKey = id.toLowerCase();
         if (method === 'GET') {
-          const cached = getCachedPublicTrackDetail(cacheKey);
-          if (cached) {
-            return sendCachedPublicTrackDetail(req, res, cached);
-          }
-          if (!token) {
-            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
-            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
-            return sendCachedPublicTrackDetail(req, res, entry);
-          }
-          const inflightPublic = publicTrackDetailInflight.get(cacheKey);
-          if (inflightPublic) {
-            const entry = await inflightPublic;
-            if (entry) return sendCachedPublicTrackDetail(req, res, entry);
-          }
-          const version = publicTrackDetailCacheVersion;
-          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
-          if (!user) {
-            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
-            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
-            return sendCachedPublicTrackDetail(req, res, entry);
-          }
-          const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
-          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
-          const track = Array.isArray(rows) ? rows[0] : rows;
-          if (!track || (!track.is_public && track.owner_id !== user.id)) {
+          const resolved = await fetchAccessibleTrackDetail(id, cacheKey);
+          if (!resolved) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          if (track.is_public === true) {
-            const entry = createPublicTrackDetailCacheEntry(track);
-            setCachedPublicTrackDetail(cacheKey, entry, version);
-            return sendCachedPublicTrackDetail(req, res, entry);
+          if (resolved.entry) {
+            return sendCachedPublicTrackDetail(req, res, resolved.entry);
           }
-          return sendJson(req, res, 200, { track }, { cacheControl: 'no-store', etag: true });
+          return sendJson(req, res, 200, { track: resolved.track }, { cacheControl: 'no-store', etag: true });
         }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
