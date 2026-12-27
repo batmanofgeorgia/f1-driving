@@ -3411,9 +3411,13 @@
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
           } catch (err) {
-            if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(myTracksListEl);
-            renderErrorRow(myTracksListEl, 'Nepodařilo se načíst tvoje uložené tratě.');
-            renderErrorRow(publicTracksListEl, 'Nepodařilo se načíst veřejnou galerii.');
+            if (typeof destroyTrackListConfirms === 'function') {
+              destroyTrackListConfirms(myTracksListEl);
+              destroyTrackListConfirms(publicTracksListEl);
+            }
+            const errDetail = typeof formatApiErrorMessage === 'function' ? formatApiErrorMessage(err) : '';
+            renderErrorRow(myTracksListEl, errDetail ? `Nepodařilo se načíst tvoje uložené tratě. ${errDetail}` : 'Nepodařilo se načíst tvoje uložené tratě.');
+            renderErrorRow(publicTracksListEl, errDetail ? `Nepodařilo se načíst veřejnou galerii. ${errDetail}` : 'Nepodařilo se načíst veřejnou galerii.');
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
