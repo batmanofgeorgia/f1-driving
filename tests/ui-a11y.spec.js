@@ -3284,13 +3284,27 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(prevBtn).toBeDisabled();
       await expect(overviewBtn).toBeFocused();
 
-      // 6. Switch to one_thumb mode, return focus to #spectatorOverviewBtn, then countdown reset -> falls back to #raceMenuBtn
+      // 6. Switch to one_thumb mode while driving (#autoGasBtn is hidden in spectator mode),
+      //    re-enter spectator mode with #spectatorOverviewBtn focused, then countdown reset -> falls back to #raceMenuBtn
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
       await page.click('#raceMenuBtn');
       await expect(page.locator('#autoGasBtn')).toBeVisible();
       await page.click('#autoGasBtn'); // auto_gas
       await page.click('#autoGasBtn'); // one_thumb
       await expect(page.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'one_thumb');
       await page.keyboard.press('Escape');
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(page.locator('#autoGasBtn')).toBeHidden();
       await overviewBtn.focus();
       await expect(overviewBtn).toBeFocused();
       await sendState('countdown', [
