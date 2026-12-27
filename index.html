@@ -191,6 +191,17 @@
     .settings-details-body { border-top: 1px solid var(--divider-border); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
     .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
     .cloud-tracks-section[hidden] { display: none; }
+    .tracks-signin-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .tracks-signin-card[hidden] { display: none; }
+    .tracks-signin-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; margin: 0; }
+    .tracks-signin-copy { font-size: 13px; line-height: 1.45; color: #cbd5e1; margin: 0; }
+    .tracks-google-btn { margin-bottom: 0; background: #ffffff; color: #0f172a; border-color: #e2e8f0; gap: 10px; }
+    .tracks-google-btn:hover { background: #f1f5f9; }
+    .google-g-icon { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+    .track-draft-recovery-banner { display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; background: rgba(37, 99, 235, 0.16); border: 1px solid rgba(96, 165, 250, 0.6); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; }
+    .track-draft-recovery-banner[hidden] { display: none; }
+    .track-draft-recovery-text { flex: 1 1 180px; font-size: 12px; line-height: 1.35; color: #dbeafe; font-weight: 600; margin: 0; }
+    .track-draft-recovery-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .offline-note { background: #0c1220; border: 1px solid #242f45; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
     .offline-note[hidden] { display: none; }
     .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
@@ -340,6 +351,7 @@
     #spectatorPrevBtn:focus-visible,
     #spectatorNextBtn:focus-visible,
     #spectatorOverviewBtn:focus-visible,
+    #audioUnlockPill:focus-visible,
     #gasPedal:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
@@ -349,20 +361,39 @@
     .hud-chip.lap-toast.visible { display: inline-flex; align-items: center; opacity: 1; transform: translateY(0); }
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
     .hud-chip.lap-toast.record { background: linear-gradient(90deg, rgba(161, 98, 7, 0.95), rgba(15, 23, 42, 0.94)); border-color: #fde047; color: #fef9c3; box-shadow: 0 6px 20px rgba(245, 197, 24, 0.28); }
+    .hud-chip.lap-toast.elimination { background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(30, 15, 22, 0.96)); border-color: #f87171; color: #fef2f2; box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35); }
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
+    .hud-chip.elim-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; letter-spacing: 0.3px; box-shadow: 0 0 12px rgba(239, 68, 68, 0.42); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    .hud-chip.elim-safe { background: rgba(20, 83, 45, 0.92); border-color: #4ade80; color: #f0fdf4; letter-spacing: 0.2px; }
+    .hud-chip.off-tier-warn { background: rgba(146, 64, 14, 0.95); border: 1.5px solid #fbbf24; color: #fef3c7; }
+    .hud-chip.off-tier-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; box-shadow: 0 0 12px rgba(239, 68, 68, 0.38); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    @keyframes dangerChipPulse { 0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 0 16px rgba(248, 113, 113, 0.72); } }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
     .hud-chip.finished-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; animation: spectatorPulse 1.8s ease-in-out infinite; }
     @keyframes spectatorPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    .hud-chip.audio-unlock-pill { display: inline-flex; align-items: center; gap: 7px; min-height: var(--touch-min, 44px); padding: 0 12px; border-radius: 999px; background: rgba(9, 13, 22, 0.94); border: 1.5px solid #f5c518; color: #fef3c7; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; line-height: 1; white-space: nowrap; cursor: pointer; pointer-events: auto; touch-action: manipulation; flex: 0 0 auto; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(245, 197, 24, 0.22); transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; animation: audioUnlockPulse 2.2s ease-in-out infinite; }
+    .hud-chip.audio-unlock-pill[hidden] { display: none; }
+    .hud-chip.audio-unlock-pill:hover { background: rgba(15, 23, 42, 0.98); border-color: #fde047; }
+    .hud-chip.audio-unlock-pill:active { transform: scale(0.98); }
+    .audio-unlock-icon { width: 16px; height: 16px; flex-shrink: 0; color: #f5c518; }
+    @keyframes audioUnlockPulse { 0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 0 rgba(245, 197, 24, 0.36); } 50% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 5px rgba(245, 197, 24, 0); } }
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 3px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; color: #fee2e2; }
+    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; }
+    #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
+    #leaderboard .lb-cutline::before,
+    #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
     #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-status.is-off-target { color: #fde047; font-weight: 800; }
+    #leaderboard .lb-status.is-off-self-danger { color: #fca5a5; font-weight: 800; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
@@ -542,7 +573,8 @@
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8.5px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
@@ -602,7 +634,8 @@
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
@@ -677,6 +710,7 @@
       #countdownBanner.tactile-go { border: 3px solid #22c55e; box-shadow: none; }
       #finishScreen.tactile-finish > .card { border: 3px solid #f5c518; box-shadow: none; }
       .wheel-mode-cue.cue-highlight { animation: none; }
+      .hud-chip.audio-unlock-pill { animation: none; transition: none; }
     }
     @media (forced-colors: active) {
       .lobby-tabs { background: Canvas; border: 1px solid CanvasText; }
@@ -761,6 +795,7 @@
       #spectatorOverviewBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
+      #audioUnlockPill:focus-visible,
       #gasPedal:focus-visible,
       [tabindex="-1"]:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .race-menu-pill { background: ButtonFace; color: ButtonText; border: 2px solid ButtonText; }
@@ -770,6 +805,16 @@
       .hud-bar.spectator-overview { background: Canvas; border: 2px solid Highlight; box-shadow: none; }
       .hud-spectator-tag { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
       .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .hud-chip.audio-unlock-pill { background: ButtonFace; color: ButtonText; border: 2px solid Highlight; box-shadow: none; }
+      .hud-chip.elim-danger,
+      .hud-chip.off-tier-danger { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .hud-chip.elim-safe,
+      .hud-chip.off-tier-warn { background: Canvas; color: CanvasText; border: 2px dashed CanvasText; box-shadow: none; }
+      #leaderboard .lb-cutline { color: CanvasText; }
+      #leaderboard .lb-cutline::before,
+      #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
+      #leaderboard .lb-row.is-drop-zone,
+      #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
@@ -820,6 +865,13 @@
       <div id="lobbyInfo" class="info-banner"></div>
       <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
+      <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" hidden style="display:none;">
+        <p id="trackDraftRecoveryText" class="track-draft-recovery-text">Rozpracovaná trať před přihlášením je připravena k obnovení.</p>
+        <div class="track-draft-recovery-actions">
+          <button id="restoreTrackDraftBtn" type="button" class="btn btn-blue btn-sm">Obnovit trať</button>
+          <button id="dismissTrackDraftBtn" type="button" class="btn btn-secondary btn-sm">Zavřít</button>
+        </div>
+      </div>
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
@@ -893,7 +945,10 @@
             </div>
           </details>
         </div>
-        <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
+        <div id="soloNote" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI bota pro další režimy.</p>
+          <button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        </div>
       </div>
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
@@ -1038,7 +1093,20 @@
           Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
-          <div>
+          <section id="tracksSignInCard" class="tracks-signin-card" aria-labelledby="tracksSignInTitle" hidden style="display:none;">
+            <h2 id="tracksSignInTitle" class="tracks-signin-title">Uložení tratě do účtu</h2>
+            <p class="tracks-signin-copy">Přihlas se přes Google pro uložení vlastní tratě a přístup k Moje uložené tratě. Tvůj pokoj i rozpracovaná trať zůstanou po návratu zachovány.</p>
+            <button id="tracksGoogleLoginBtn" type="button" class="btn btn-google tracks-google-btn">
+              <svg aria-hidden="true" class="google-g-icon" viewBox="0 0 24 24">
+                <path d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z" fill="#4285F4"/>
+                <path d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" fill="#34A853"/>
+                <path d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" fill="#FBBC05"/>
+                <path d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" fill="#EA4335"/>
+              </svg>
+              <span>Přihlásit se přes Google</span>
+            </button>
+          </section>
+          <div id="cloudTrackSaveBlock">
             <h2 class="section-title">Uložit aktuální trať do účtu</h2>
             <label for="favTrackName">Název tratě:</label>
             <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
@@ -1048,7 +1116,7 @@
             </label>
             <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
           </div>
-          <div>
+          <div id="myTracksBlock">
             <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
             <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
           </div>
@@ -1170,10 +1238,12 @@
           </span>
         </div>
         <div class="hud-alerts">
+          <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
           <div id="hudLapToast" class="hud-chip lap-toast"></div>
+          <div id="hudElimStatus" class="hud-chip" style="display:none;"></div>
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
           <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
-          <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
+          <div id="hudOffLap" class="hud-chip" aria-live="off" data-threat-tier="safe" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
           <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
           <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
           <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
@@ -1343,6 +1413,14 @@
       let raceAssetBatchBiome = null;
       let biomeBatchHasLoadedAsset = false;
       let biomeBatchRegistering = false;
+      function hasPendingBiomeAssets(biome) {
+        const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        const batchAssets = getBiomeAssetUrls(b);
+        for (let i = 0; i < batchAssets.length; i++) {
+          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return true;
+        }
+        return false;
+      }
       function scheduleTrackRebake(bucket, key, didLoad = true) {
         if (!trackData) return;
         const inRace = Boolean(screens.race && screens.race.classList.contains('active'));
@@ -1353,12 +1431,10 @@
         }
         if (biomeBatchRegistering) return;
         if (!inRace && raceAssetBatchBiome !== b) return;
-        const batchAssets = getBiomeAssetUrls(b);
-        for (let i = 0; i < batchAssets.length; i++) {
-          if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return;
-        }
+        if (hasPendingBiomeAssets(b)) return;
         if (!biomeBatchHasLoadedAsset) return;
         biomeBatchHasLoadedAsset = false;
+        if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
         bakedWorldKey = null;
         const w = (raceMeta.weather || lobbyState.weather) || 'sunny';
         bakeRealistic3DTrack(trackData, w, b);
@@ -1529,6 +1605,7 @@
         syncDocumentTitle();
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
           if (typeof resetSpectatorState === 'function') resetSpectatorState();
           if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
@@ -1543,6 +1620,7 @@
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
           if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (name !== 'draw') {
           drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
@@ -1571,10 +1649,10 @@
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
           if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
         } else if (name === 'race') {
-          ensureCarSpritesLoaded();
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           ensureBiomeAssetsLoaded(activeBiome);
+          ensureCarSpritesLoaded();
           if (trackData && typeof ensureTrackBaked === 'function') ensureTrackBaked(trackData, activeWeather, activeBiome, false);
           resizeRaceCanvas();
           if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
@@ -1689,7 +1767,10 @@
       const knownCars = new Map();
       let lastStateQual = null;
       let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
-      let bakedTrackCurv = null, bakedKerbIndices = null;
+      let bakedTrackCurv = null, bakedKerbIndices = null, bakedTrackCurvSource = null;
+      let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
+      const TRACK_BAKE_FALLBACK_MS = 500;
+      const FLOODLIGHT_GLOW_RADIUS = 82;
       let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
       let drawPointerId = null, pendingDraw = null;
       const drawActivePointers = new Map();
@@ -1710,7 +1791,8 @@
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
-      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
+      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95, ELIMINATION_TRAUMA = 0.7;
+      const EXPLOSION_OFF_THRESHOLD = 0.05;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
@@ -1861,7 +1943,7 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudBar = $('hudBar'), hudSpectatorTag = $('hudSpectatorTag'), hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
@@ -1889,7 +1971,7 @@
       const SR_ACTION_QUEUE_MAX = 8;
       const SR_ACTION_DELAY_MS = 50;
       const srActionQueue = [];
-      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 
       function pumpActionAnnouncer(target) {
         if (!target || srActionQueue.length === 0) {
@@ -2138,8 +2220,9 @@
         const soloEl = $('soloNote');
         const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
         const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+        const soloTextEl = soloEl && typeof soloEl.querySelector === 'function' ? soloEl.querySelector('.solo-settings-text') : null;
         announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
-        announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+        announceStatus(soloVisible ? (soloTextEl ? soloTextEl.textContent : soloEl.textContent) : '', 'polite', { key: 'lobbySoloNote' });
       }
 
       const bannerErrorFields = new WeakMap();
@@ -2392,8 +2475,9 @@
         const FALLBACK_MODE_LABELS = { off: 'Vypnuto', light: 'Jemná', full: 'Plná' };
         const MODE_ORDER = ['full', 'light', 'off'];
         const EVENTS = {
-          explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',  rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
-          finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
+          explosion:   { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',   rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
+          elimination: { priority: 95,  cooldownMs: 600,  pattern: [90, 45, 130],      rimKey: 'elimination', rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.9,  durationMs: 520 },
+          finish:      { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
           collision:  { priority: 80,  cooldownMs: 250,  pattern: [28],               rimKey: 'collision',  rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
           startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70],               rimKey: 'startGo',    rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
           lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50],       rimKey: 'lapRecord',  rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.82, durationMs: 480, wheelClass: 'tactile-lap-record' },
@@ -3055,6 +3139,43 @@
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
+      const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
+      const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+
+      function clearOAuthReturnDraft() {
+        try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
+      }
+
+      function saveOAuthReturnDraft(draft) {
+        if (!draft || typeof draft !== 'object') return;
+        try {
+          sessionStorage.setItem(OAUTH_RETURN_DRAFT_KEY, JSON.stringify({
+            ...draft,
+            savedAt: Date.now()
+          }));
+        } catch {}
+      }
+
+      function readOAuthReturnDraft() {
+        try {
+          const raw = sessionStorage.getItem(OAUTH_RETURN_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          const savedAt = Number(parsed.savedAt);
+          if (!Number.isFinite(savedAt) || (Date.now() - savedAt) > OAUTH_RETURN_DRAFT_TTL_MS) {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          return parsed;
+        } catch {
+          clearOAuthReturnDraft();
+          return null;
+        }
+      }
 
       function base64UrlEncode(bytes) {
         let bin = '';
@@ -3106,6 +3227,7 @@
 
         if (oauthError) {
           clearOAuthSessionState();
+          clearOAuthReturnDraft();
           clearOAuthQueryParams();
           return 'error';
         }
@@ -3120,9 +3242,11 @@
         clearOAuthQueryParams();
 
         if (!code || !returnedState || !expectedState || !codeVerifier || returnedState !== expectedState) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
         if (!appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
 
@@ -3135,7 +3259,10 @@
             },
             body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
           });
-          if (!res.ok) return 'rejected';
+          if (!res.ok) {
+            clearOAuthReturnDraft();
+            return 'rejected';
+          }
           const data = await res.json().catch(() => ({}));
           if (data && typeof data.access_token === 'string' && data.access_token) {
             authToken = data.access_token;
@@ -3143,6 +3270,7 @@
             return 'exchanged';
           }
         } catch {}
+        clearOAuthReturnDraft();
         return 'rejected';
       }
 
@@ -3150,6 +3278,9 @@
         const loginBtn = $('googleLoginBtn'), row = $('authStatusRow');
         const tracksBtn = $('tabBtnTracks'), tracksPane = $('tabTracks');
         const cloudSec = $('cloudTracksSection'), offlineNote = $('cloudTracksOfflineNote');
+        const tracksSignInCard = $('tracksSignInCard');
+        const cloudTrackSaveBlock = $('cloudTrackSaveBlock');
+        const myTracksBlock = $('myTracksBlock');
         const enabled = Boolean(appConfig.authEnabled);
         if (tracksBtn) {
           tracksBtn.hidden = !enabled;
@@ -3170,6 +3301,9 @@
           if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
         }
         if (!enabled) {
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
           applyFocusSafeState(
             row,
             () => {
@@ -3181,6 +3315,9 @@
           return;
         }
         if (authUser) {
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = false; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = ''; }
+          if (myTracksBlock) { myTracksBlock.hidden = false; if (myTracksBlock.style) myTracksBlock.style.display = ''; }
           applyFocusSafeState(
             loginBtn,
             () => {
@@ -3191,6 +3328,9 @@
             [$('logoutBtn'), $('playerNameInput')]
           );
         } else {
+          if (tracksSignInCard) { tracksSignInCard.hidden = false; if (tracksSignInCard.style) tracksSignInCard.style.display = 'flex'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
           applyFocusSafeState(
             row,
             () => {
@@ -3412,6 +3552,9 @@
         }
         updateAuthUI();
         applySoundPreset();
+        if (typeof tryApplyOAuthReturnInLobby === 'function') {
+          tryApplyOAuthReturnInLobby();
+        }
         if (callbackStatus === 'error' || callbackStatus === 'rejected') {
           const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
           const oauthMsg = callbackStatus === 'error'
@@ -3479,8 +3622,28 @@
         }
       }
 
-      async function startGoogleLogin() {
-        const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+      function buildTracksOAuthReturnDraft() {
+        const nameEl = typeof favTrackNameEl !== 'undefined' ? favTrackNameEl : $('favTrackName');
+        const pubEl = typeof favTrackPublicEl !== 'undefined' ? favTrackPublicEl : $('favTrackPublic');
+        const name = nameEl && typeof nameEl.value === 'string' ? nameEl.value.trim().slice(0, 30) : '';
+        const isPublic = Boolean(pubEl && pubEl.checked);
+        let track = null;
+        if (typeof trackData !== 'undefined' && trackData && Array.isArray(trackData.center) && trackData.center.length >= 6) {
+          const pts = trackData.center.map((p) => ({
+            x: Math.round(Number(p.x) * 10) / 10,
+            y: Math.round(Number(p.y) * 10) / 10
+          }));
+          const biome = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.biome) ? lobbyState.biome : 'europe';
+          const mapSize = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.mapSize) ? lobbyState.mapSize : 'standard';
+          track = { points: pts, biome, mapSize };
+        }
+        return { tab: 'tracks', name, isPublic, track };
+      }
+
+      async function startGoogleOAuthLogin(options = {}) {
+        const errEl = (options && options.fromTracksTab && typeof lobbyError !== 'undefined')
+          ? lobbyError
+          : (typeof joinError !== 'undefined' ? joinError : $('joinError'));
         if (!appConfig.supabaseUrl) {
           if (typeof showBannerError === 'function' && errEl) {
             showBannerError(errEl, 'Přihlášení přes Google není na tomto serveru dostupné. Můžeš hrát jako host.');
@@ -3497,6 +3660,11 @@
           showBannerError(errEl, '');
         }
         try {
+          if (options && options.fromTracksTab) {
+            saveOAuthReturnDraft(buildTracksOAuthReturnDraft());
+          } else {
+            clearOAuthReturnDraft();
+          }
           const codeVerifier = randomBase64Url(32);
           const state = randomBase64Url(24);
           const codeChallenge = await sha256Base64Url(codeVerifier);
@@ -3513,12 +3681,20 @@
           if (typeof showBannerError === 'function' && errEl) {
             showBannerError(errEl, 'Přihlášení přes Google se nepodařilo spustit. Zkontroluj povolení úložiště prohlížeče a zkus to znovu.', {
               actionLabel: 'Zkusit znovu',
-              onAction: () => { startGoogleLogin(); }
+              onAction: () => { startGoogleOAuthLogin(options); }
             });
           }
         }
       }
-      $('googleLoginBtn').addEventListener('click', startGoogleLogin);
+      function startGoogleLogin(options = {}) {
+        return startGoogleOAuthLogin(options);
+      }
+
+      $('googleLoginBtn').addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: false }));
+      const tracksGoogleLoginBtn = $('tracksGoogleLoginBtn');
+      if (tracksGoogleLoginBtn) {
+        tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
+      }
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
@@ -3528,6 +3704,8 @@
         cloudTracksLoadedAuthKey = null;
         try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
         clearOAuthSessionState();
+        clearOAuthReturnDraft();
+        if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
         updateAuthUI();
       });
 
@@ -4074,7 +4252,7 @@
       let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
       let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
-      const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
+      const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
 
       function makeDistortionCurve(k = 2.5) {
         const curve = new Float32Array(256);
@@ -4090,6 +4268,75 @@
       }
       let audioGestureResumeArmed = false;
       const AUDIO_RESUME_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
+      function isRaceAudioActivePhase() {
+        return Boolean(
+          typeof screens !== 'undefined' &&
+          screens &&
+          screens.race &&
+          screens.race.classList &&
+          screens.race.classList.contains('active') &&
+          typeof serverState !== 'undefined' &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        );
+      }
+      function shouldShowAudioUnlockPill() {
+        return Boolean(
+          soundOn &&
+          isRaceAudioActivePhase() &&
+          (!audioCtx || audioCtx.state !== 'running')
+        );
+      }
+      function syncActiveRaceAudio() {
+        if (!soundOn || !audioCtx || audioCtx.state !== 'running') return;
+        if (!isRaceAudioActivePhase()) return;
+        const activeWeather = (typeof raceMeta !== 'undefined' && raceMeta && raceMeta.weather) || (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.weather) || 'sunny';
+        if (typeof updateRainSound === 'function') updateRainSound(activeWeather, true);
+        if (typeof updateEngineSound === 'function' && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId) || serverState.cars[0];
+          if (myCar) {
+            updateEngineSound(
+              myCar.speedKmh,
+              Boolean(typeof gasPressed !== 'undefined' && gasPressed),
+              serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated
+            );
+          }
+        }
+      }
+      function syncAudioUnlockUI() {
+        const showPill = shouldShowAudioUnlockPill();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
+          const wasHidden = Boolean(audioUnlockPill.hidden);
+          audioUnlockPill.hidden = !showPill;
+          if (wasHidden !== audioUnlockPill.hidden && typeof syncSteeringZoneTop === 'function') {
+            syncSteeringZoneTop();
+          }
+        }
+        if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
+          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          const raceScreenActive = Boolean(
+            typeof screens !== 'undefined' &&
+            screens &&
+            screens.race &&
+            screens.race.classList &&
+            screens.race.classList.contains('active')
+          );
+          const audioLockedOnRace = Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+          if (!soundOn) {
+            if (stateEl) stateEl.textContent = ': VYP';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          } else if (audioLockedOnRace) {
+            if (stateEl) stateEl.textContent = ': Čeká na klepnutí';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            soundToggleBtn.setAttribute('data-audio-locked', 'true');
+          } else {
+            if (stateEl) stateEl.textContent = ': ZAP';
+            soundToggleBtn.setAttribute('aria-pressed', 'true');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          }
+        }
+      }
       function clearAudioGestureResume() {
         if (!audioGestureResumeArmed) return;
         audioGestureResumeArmed = false;
@@ -4097,33 +4344,79 @@
           AUDIO_RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, onAudioResumeGesture, true));
         }
       }
-      function onAudioResumeGesture() {
+      function onAudioResumeGesture(e) {
+        if (
+          e &&
+          e.target &&
+          typeof audioUnlockPill !== 'undefined' &&
+          audioUnlockPill &&
+          !audioUnlockPill.hidden &&
+          typeof audioUnlockPill.contains === 'function' &&
+          audioUnlockPill.contains(e.target)
+        ) {
+          return;
+        }
         clearAudioGestureResume();
-        if (!soundOn || !audioCtx) return;
+        if (!soundOn) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
+        if (!audioCtx) {
+          if (typeof ensureAudio === 'function') ensureAudio();
+          if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
             if (p && typeof p.then === 'function') {
               p.then(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running')) {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
           }
+        } else if (audioCtx.state === 'running') {
+          if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+        } else {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function armAudioGestureResume() {
-        if (audioGestureResumeArmed || !soundOn || !audioCtx || audioCtx.state === 'running') return;
+        if (audioGestureResumeArmed || !soundOn || (audioCtx && audioCtx.state === 'running')) return;
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
         audioGestureResumeArmed = true;
         AUDIO_RESUME_EVENTS.forEach(ev => window.addEventListener(ev, onAudioResumeGesture, { capture: true, passive: true }));
       }
       function ensureAudio() {
         if (!soundOn) return;
-        if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
+        if (!audioCtx) {
+          try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx && typeof audioCtx.addEventListener === 'function') {
+              audioCtx.addEventListener('statechange', () => {
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+              });
+            }
+          } catch { return; }
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
@@ -4131,17 +4424,20 @@
               p.then(() => {
                 if (audioCtx && audioCtx.state === 'running') {
                   if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
               armAudioGestureResume();
             }
           }
@@ -4167,6 +4463,10 @@
           rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
           rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
         }
+        if (audioCtx && audioCtx.state === 'running' && typeof syncActiveRaceAudio === 'function') {
+          syncActiveRaceAudio();
+        }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
         if (!soundOn || !audioCtx) return;
@@ -4185,6 +4485,12 @@
       }
       function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
       function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
+      function playEliminationSound() {
+        if (!soundOn || !audioCtx) return;
+        playTone(440, 0.16, 'triangle', 0.18, 0);
+        playTone(330, 0.18, 'triangle', 0.18, 0.13);
+        playTone(220, 0.30, 'sawtooth', 0.16, 0.27);
+      }
       function playLapCue(kind) {
         if (!soundOn || !audioCtx) return;
         if (kind === 'record') {
@@ -4248,7 +4554,13 @@
               if (p && typeof p.catch === 'function') p.catch(() => {});
             } catch {}
           }
-        } else if (soundOn && audioCtx) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+        } else if (soundOn) {
+          if (!audioCtx) {
+            if (typeof armAudioGestureResume === 'function') armAudioGestureResume();
+            if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+            return;
+          }
           if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
             try {
               const p = audioCtx.resume();
@@ -4256,13 +4568,16 @@
                 p.then(() => {
                   if (audioCtx && audioCtx.state === 'running') {
                     if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                  } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                  } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 }).catch(() => {
-                  if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 });
               }
             } catch {
@@ -4272,6 +4587,7 @@
           if (audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
             armAudioGestureResume();
           }
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         }
       }
       function addCameraTrauma(amount) {
@@ -4297,14 +4613,19 @@
           lapToastTimer = null;
         }
         hudLapToast.textContent = text;
-        hudLapToast.classList.remove('final', 'record');
+        hudLapToast.classList.remove('final', 'record', 'elimination');
         if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
         if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
+        if (variant === 'elimination') hudLapToast.classList.add('elimination');
         hudLapToast.classList.add('visible');
-        announceStatus(text, 'polite', { repeat: true });
+        if (variant === 'elimination') {
+          announceStatus(text, 'assertive', { repeat: true });
+        } else {
+          announceStatus(text, 'polite', { repeat: true });
+        }
         lapToastTimer = setTimeout(() => {
           lapToastTimer = null;
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }, LAP_TOAST_DURATION_MS);
       }
@@ -4349,7 +4670,7 @@
           lapToastTimer = null;
         }
         if (hudLapToast) {
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }
         camTrauma = 0;
@@ -4536,12 +4857,30 @@
           }
         } else if (unlock) {
           ensureAudio();
+        } else if ((!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist && typeof writeLocalPrefs === 'function') writeLocalPrefs();
         if (announce && typeof announceStatus === 'function') {
           announceStatus(soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP', 'polite', { repeat: true });
         }
+      }
+      if (audioUnlockPill) {
+        audioUnlockPill.addEventListener('touchstart', (e) => {
+          e.stopPropagation();
+        }, { passive: true });
+        audioUnlockPill.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
+        audioUnlockPill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
       }
       document.querySelectorAll('.sound-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
         soundOn = Boolean(e.target.checked);
@@ -4577,6 +4916,94 @@
         });
       }
 
+      let lastWelcomeReconnected = false;
+      const trackDraftRecoveryBannerEl = $('trackDraftRecoveryBanner');
+      const restoreTrackDraftBtnEl = $('restoreTrackDraftBtn');
+      const dismissTrackDraftBtnEl = $('dismissTrackDraftBtn');
+
+      function hideTrackDraftRecoveryBanner() {
+        if (!trackDraftRecoveryBannerEl) return;
+        trackDraftRecoveryBannerEl.hidden = true;
+        trackDraftRecoveryBannerEl.style.display = 'none';
+      }
+
+      function showTrackDraftRecoveryBanner(draft) {
+        if (!trackDraftRecoveryBannerEl || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+        const textEl = $('trackDraftRecoveryText');
+        if (textEl) {
+          const nameSuffix = draft.name ? ` („${draft.name}“)` : '';
+          textEl.textContent = `Rozpracovaná trať${nameSuffix} z předchozí relace je připravena k obnovení.`;
+        }
+        trackDraftRecoveryBannerEl.hidden = false;
+        trackDraftRecoveryBannerEl.style.display = 'flex';
+      }
+
+      function applyDraftFormFields(draft) {
+        if (!draft) return;
+        if (typeof draft.name === 'string' && draft.name && favTrackNameEl && !favTrackNameEl.value) {
+          favTrackNameEl.value = draft.name.slice(0, 30);
+        }
+        if (typeof draft.isPublic === 'boolean' && favTrackPublicEl) {
+          favTrackPublicEl.checked = draft.isPublic;
+        }
+      }
+
+      function tryApplyOAuthReturnInLobby(opts = {}) {
+        const draft = readOAuthReturnDraft();
+        if (!draft || draft.tab !== 'tracks') {
+          hideTrackDraftRecoveryBanner();
+          return;
+        }
+        if (!appConfig.authEnabled || !authUser) return;
+        if (myId === null || !isHost || !screens.lobby || !screens.lobby.classList.contains('active')) return;
+        const reconnected = opts.reconnected !== undefined ? Boolean(opts.reconnected) : lastWelcomeReconnected;
+        if (reconnected) {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+          return;
+        }
+        if (draft.track && Array.isArray(draft.track.points) && draft.track.points.length >= 6) {
+          showTrackDraftRecoveryBanner(draft);
+        } else {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+        }
+      }
+
+      if (restoreTrackDraftBtnEl) {
+        restoreTrackDraftBtnEl.addEventListener('click', () => {
+          const draft = readOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+          if (!isHost || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+          showBannerError(lobbyError, '');
+          if (draft.track.biome && draft.track.biome !== lobbyState.biome) {
+            sendMsg({ type: 'biome', biome: draft.track.biome });
+          }
+          const drawPayload = { type: 'draw', raw: draft.track.points };
+          if (draft.track.mapSize) drawPayload.mapSize = draft.track.mapSize;
+          sendMsg(drawPayload);
+          applyDraftFormFields(draft);
+          if (appConfig.authEnabled && authUser) {
+            cloudTracksLoadedAt = 0;
+            activateLobbyTab('tracks');
+          }
+          showLobbyInfo('Rozpracovaná trať obnovena.');
+        });
+      }
+      if (dismissTrackDraftBtnEl) {
+        dismissTrackDraftBtnEl.addEventListener('click', () => {
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+        });
+      }
+
       function resetHudExitConfirm(announce = false) {
         if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
@@ -4591,6 +5018,8 @@
         pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         myId = null;
         isHost = false;
         lobbyState.biome = null;
@@ -4730,6 +5159,8 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         clearSessionToken();
         lobbyState.biome = null; raceMeta.biome = null;
         knownCars.clear(); lastStateQual = null;
@@ -4965,6 +5396,7 @@
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+          lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
@@ -4974,12 +5406,18 @@
             restoreDrawDraftIfNeeded();
             renderDrawCanvas();
           }
+          tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
+            const savedDraft = readOAuthReturnDraft();
+            const hasSavedTrack = Boolean(savedDraft && savedDraft.track && Array.isArray(savedDraft.track.points) && savedDraft.track.points.length >= 6);
+            const expiredMsg = hasSavedTrack
+              ? 'Relace vypršela. Připoj se znovu — rozpracovaná trať zůstala uložená pro obnovení.'
+              : (msg.message || 'Relace vypršela. Připoj se znovu.');
+            resetSessionToJoin(expiredMsg);
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -4997,8 +5435,8 @@
           raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
           raceMeta.players.clear();
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
-          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           ensureBiomeAssetsLoaded(raceMeta.biome);
+          if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           clearSkidMarks();
           resetRaceFeelState();
           if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
@@ -5014,13 +5452,15 @@
             drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
             if (typeof clampDrawCursor === 'function') clampDrawCursor();
             if (!msg.hasTrack) {
-              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+              trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
               rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
+              if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackDataMapSize = lobbyState.mapSize || 'standard';
-              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
               drawTrackPreview(lobbyTrackCanvas, trackData);
               renderMinimap();
             }
@@ -5033,6 +5473,7 @@
           const me = (msg.players || []).find(p => p.id === myId);
           if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; if (me.color) myColor = me.color; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
+            if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
           }
@@ -5063,7 +5504,8 @@
           drawBackdropSuppressed = false;
           showBannerError(drawError, '');
           clearSkidMarks();
-          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+          bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
           if (screens.race && screens.race.classList.contains('active')) {
             const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
             const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
@@ -5136,12 +5578,13 @@
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
           if (isRacePhase) {
-            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
             ensureBiomeAssetsLoaded(activeBiome);
+            if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
           }
           const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
+            if (typeof playedEliminatedIds !== 'undefined') playedEliminatedIds.clear();
             clearSkidMarks();
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
@@ -5179,6 +5622,7 @@
 
           if (msg.phase === 'race') {
             const nowMs = performance.now();
+            const newlyEliminated = [];
             for (let i = 0; i < cars.length; i++) {
               const sc = cars[i];
               if (sc.exploded && !playedExplodedIds.has(sc.id)) {
@@ -5187,6 +5631,24 @@
                 spawnExplosionBurst(sc.x, sc.y);
                 if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
               }
+              if (sc.eliminated && !playedEliminatedIds.has(sc.id)) {
+                playedEliminatedIds.add(sc.id);
+                newlyEliminated.push(sc);
+              }
+            }
+            if (newlyEliminated.length > 0) {
+              playEliminationSound();
+              const myEliminated = newlyEliminated.some(sc => sc.id === myId);
+              if (myEliminated) {
+                if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('elimination');
+                addCameraTrauma(ELIMINATION_TRAUMA);
+              }
+              const elimNames = newlyEliminated.map(sc => sc.name || `#${sc.id}`);
+              const toastText = myEliminated
+                ? (elimNames.length > 1 ? `VYŘAZEN! Vypadli: ${elimNames.join(', ')}` : 'VYŘAZEN Z KOLA!')
+                : (elimNames.length > 1 ? `VYŘAZENI: ${elimNames.join(', ')}` : `VYŘAZEN: ${elimNames[0]}`);
+              showLapToast(toastText, 'elimination');
+              lastHudUpdate = 0;
             }
             for (let i = 0; i < cars.length; i++) {
               const a = cars[i];
@@ -5207,6 +5669,7 @@
             }
           }
           if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
@@ -5374,7 +5837,7 @@
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) {
           applyFocusSafeState(
@@ -5427,6 +5890,8 @@
       const addOneBotBtn = $('addOneBotBtn');
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
+      const soloAddBotBtn = $('soloAddBotBtn');
+      if (soloAddBotBtn) soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
@@ -7145,11 +7610,90 @@
         return asphaltPatternCanvas;
       }
 
+      function getFloodlightGlowSprite() {
+        if (floodlightGlowCanvas) return floodlightGlowCanvas;
+        const r = FLOODLIGHT_GLOW_RADIUS;
+        const size = r * 2;
+        floodlightGlowCanvas = document.createElement('canvas');
+        floodlightGlowCanvas.width = size;
+        floodlightGlowCanvas.height = size;
+        const c = floodlightGlowCanvas.getContext('2d');
+        const lg = c.createRadialGradient(r, r, 4, r, r, r);
+        lg.addColorStop(0, 'rgba(254,243,199,0.34)');
+        lg.addColorStop(1, 'rgba(254,243,199,0)');
+        c.fillStyle = lg;
+        c.beginPath();
+        c.arc(r, r, r, 0, TAU);
+        c.fill();
+        return floodlightGlowCanvas;
+      }
+
+      function ensureTrackCurvature(td) {
+        if (!td || !td.center || td.center.length < 3) return null;
+        const center = td.center, N = center.length;
+        if (bakedTrackCurvSource === td && bakedTrackCurv && bakedTrackCurv.length === N && bakedKerbIndices) {
+          return bakedTrackCurv;
+        }
+        const curv = new Float32Array(N);
+        let kerbCount = 0;
+        for (let i = 0; i < N; i++) {
+          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          curv[i] = normalizeAngle(a2 - a1);
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
+        }
+        bakedTrackCurv = curv;
+        bakedKerbIndices = new Uint16Array(kerbCount);
+        for (let i = 0, k = 0; i < N; i++) {
+          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
+        }
+        bakedTrackCurvSource = td;
+        return curv;
+      }
+
+      function cancelTrackBakeFallbackTimer() {
+        if (trackBakeFallbackTimer !== null) {
+          clearTimeout(trackBakeFallbackTimer);
+          trackBakeFallbackTimer = null;
+        }
+        trackBakeFallbackKey = null;
+      }
+
+      function scheduleDeferredTrackBake(td, weather, biome) {
+        if (!td || !td.center || td.center.length < 3) return;
+        const w = weather || 'sunny', b = biome || 'europe';
+        const key = `${w}|${b}|${WORLD_W}`;
+        if (trackBakeFallbackTimer !== null && trackBakeFallbackKey === key) return;
+        cancelTrackBakeFallbackTimer();
+        trackBakeFallbackKey = key;
+        trackBakeFallbackTimer = setTimeout(() => {
+          trackBakeFallbackTimer = null;
+          const expectedKey = trackBakeFallbackKey;
+          trackBakeFallbackKey = null;
+          if (!trackData || !trackData.center || trackData.center.length < 3) return;
+          const inRaceScreen = Boolean(screens.race && screens.race.classList.contains('active'));
+          const inRacePhase = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+          if (!inRaceScreen && !inRacePhase && raceAssetBatchBiome !== b) return;
+          const curW = (raceMeta.weather || lobbyState.weather) || w;
+          const curB = (inRaceScreen ? getActiveBiome() : (raceMeta.biome || raceAssetBatchBiome || lobbyState.biome)) || b;
+          const curKey = `${curW}|${curB}|${WORLD_W}`;
+          if (expectedKey && curKey !== expectedKey) return;
+          if (bakedWorldCanvas && bakedWorldKey === curKey && !bakedWorldDirty) return;
+          bakeRealistic3DTrack(trackData, curW, curB);
+        }, TRACK_BAKE_FALLBACK_MS);
+      }
+
       function ensureTrackBaked(td, weather, biome, clearSkids = false) {
         if (!td || !td.center || td.center.length < 3) return false;
+        if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(td);
         const w = weather || 'sunny', b = biome || 'europe';
         const key = `${w}|${b}|${WORLD_W}`;
         if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+          if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(b) && !(bakedWorldCanvas && bakedWorldKey === key && clearSkids && bakedWorldDirty)) {
+            if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(td, w, b);
+            return false;
+          }
+          if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
           bakeRealistic3DTrack(td, w, b);
           return true;
         }
@@ -7166,6 +7710,7 @@
         const w = weather || 'sunny', b = biome || 'europe';
         bakedWorldKey = `${w}|${b}|${WORLD_W}`;
         bakedWorldDirty = false;
+        if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
         const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
         const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
         const ready = img => img && img.complete && img.naturalWidth > 0;
@@ -7223,57 +7768,68 @@
           ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
           ctx.restore();
         } else if (b === 'europe') {
-          // Subtle mowed racetrack lawn stripes
+          // Subtle mowed racetrack lawn stripes (batched into a single fill pass)
           ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          ctx.beginPath();
           for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
-            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0); ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H); ctx.closePath(); ctx.fill();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x + 48, 0);
+            ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H);
+            ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
+            ctx.closePath();
           }
+          ctx.fill();
         }
 
-        // Compute local curvature per point for smart curbs, kerb haptics & gravel traps
-        const curv = new Float32Array(N);
-        let kerbCount = 0;
-        for (let i = 0; i < N; i++) {
-          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
-          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-          curv[i] = normalizeAngle(a2 - a1);
-          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
-        }
-        bakedTrackCurv = curv;
-        bakedKerbIndices = new Uint16Array(kerbCount);
-        for (let i = 0, k = 0; i < N; i++) {
-          if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
-        }
+        // Compute or reuse local curvature per point for smart curbs, kerb haptics & gravel traps
+        const curv = ensureTrackCurvature(td);
 
-        // 2. Photographic gravel traps on outer side of sharp corners
+        // 2. Photographic gravel traps on outer side of sharp corners (batched into two paths)
         if (td.left && td.right) {
           const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
-          ctx.save();
-          // Soft dark recessed rim under gravel bed
-          ctx.fillStyle = 'rgba(0,0,0,0.28)';
+          const rimPath = new Path2D();
+          const gravelPath = new Path2D();
+          let hasGravel = false;
           for (let i = 0; i < N; i += 2) {
             if (Math.abs(curv[i]) < 0.16) continue;
             const edge = curv[i] > 0 ? td.right[i] : td.left[i];
             const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
             const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-            ctx.beginPath(); ctx.arc(gx, gy, 29, 0, TAU); ctx.fill();
+            rimPath.moveTo(gx + 29, gy);
+            rimPath.arc(gx, gy, 29, 0, TAU);
+            gravelPath.moveTo(gx + 26, gy);
+            gravelPath.arc(gx, gy, 26, 0, TAU);
+            hasGravel = true;
           }
-          ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
-          for (let i = 0; i < N; i += 2) {
-            if (Math.abs(curv[i]) < 0.16) continue;
-            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
-            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-            ctx.beginPath(); ctx.arc(gx, gy, 26, 0, TAU); ctx.fill();
+          if (hasGravel) {
+            ctx.save();
+            // Soft dark recessed rim under gravel bed
+            ctx.fillStyle = 'rgba(0,0,0,0.28)';
+            ctx.fill(rimPath);
+            ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
+            ctx.fill(gravelPath);
+            ctx.restore();
           }
-          ctx.restore();
         }
 
+        const centerPath = new Path2D();
+        centerPath.moveTo(center[0].x, center[0].y);
+        for (let i = 1; i < N; i++) centerPath.lineTo(center[i].x, center[i].y);
+        centerPath.closePath();
+
         const strokeTrack = (ox, oy, style, width, dash) => {
-          ctx.beginPath(); ctx.moveTo(center[0].x + ox, center[0].y + oy);
-          for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
-          ctx.closePath(); ctx.strokeStyle = style; ctx.lineWidth = width;
-          if (dash) ctx.setLineDash(dash); ctx.stroke(); if (dash) ctx.setLineDash([]);
+          ctx.strokeStyle = style;
+          ctx.lineWidth = width;
+          if (dash) ctx.setLineDash(dash);
+          if (ox !== 0 || oy !== 0) {
+            ctx.save();
+            ctx.translate(ox, oy);
+            ctx.stroke(centerPath);
+            ctx.restore();
+          } else {
+            ctx.stroke(centerPath);
+          }
+          if (dash) ctx.setLineDash([]);
         };
 
         ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -7284,19 +7840,31 @@
         strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
         strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
 
-        // Curvature-aware curbs only in corners
+        // Curvature-aware curbs only in corners (batched into two Path2D strokes)
         const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
         const curbB = '#f8fafc';
-        ctx.lineWidth = 10;
+        const curbPathA = new Path2D();
+        const curbPathB = new Path2D();
+        let hasCurbA = false, hasCurbB = false;
         for (let i = 0; i < N; i++) {
           if (Math.abs(curv[i]) < 0.11) continue;
           const next = (i + 1) % N;
-          ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
-          for (const side of [td.left, td.right]) {
-            if (!side) continue;
-            ctx.beginPath(); ctx.moveTo(side[i].x, side[i].y); ctx.lineTo(side[next].x, side[next].y); ctx.stroke();
+          const useA = ((i >> 1) & 1) === 0;
+          const path = useA ? curbPathA : curbPathB;
+          if (td.left) {
+            path.moveTo(td.left[i].x, td.left[i].y);
+            path.lineTo(td.left[next].x, td.left[next].y);
+            if (useA) hasCurbA = true; else hasCurbB = true;
+          }
+          if (td.right) {
+            path.moveTo(td.right[i].x, td.right[i].y);
+            path.lineTo(td.right[next].x, td.right[next].y);
+            if (useA) hasCurbA = true; else hasCurbB = true;
           }
         }
+        ctx.lineWidth = 10;
+        if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+        if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
 
         // Main asphalt base + photographic tarmac texture + rubbered racing groove
         const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
@@ -7312,29 +7880,34 @@
         if (td.left && td.right && td.left.length > 2) {
           ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
           ctx.lineWidth = 2.4;
+          ctx.beginPath();
           for (const edge of [td.left, td.right]) {
-            ctx.beginPath(); ctx.moveTo(edge[0].x, edge[0].y);
+            ctx.moveTo(edge[0].x, edge[0].y);
             for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
-            ctx.closePath(); ctx.stroke();
+            ctx.closePath();
           }
+          ctx.stroke();
         }
 
-        // Starting grid boxes painted on asphalt behind start line
+        // Starting grid boxes painted on asphalt behind start line (batched into 1 stroke)
         if (td.left && td.right) {
           const rowBehind = (N - 16) % N;
           const lats = [-42, -14, 14, 42];
           ctx.strokeStyle = 'rgba(248,250,252,0.75)'; ctx.lineWidth = 2;
+          ctx.beginPath();
           for (const rowIdx of [0, rowBehind]) {
             const cPt = center[rowIdx], nPt = center[(rowIdx + 1) % N];
             const ang = Math.atan2(nPt.y - cPt.y, nPt.x - cPt.x);
             const tx = Math.cos(ang), ty = Math.sin(ang);
             for (const lat of lats) {
               const bx = cPt.x - ty * lat - tx * 8, by = cPt.y + tx * lat - ty * 8;
-              ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-              ctx.beginPath(); ctx.moveTo(10, -8); ctx.lineTo(14, -8); ctx.lineTo(14, 8); ctx.lineTo(10, 8); ctx.stroke();
-              ctx.restore();
+              ctx.moveTo(bx + 10 * tx + 8 * ty, by + 10 * ty - 8 * tx);
+              ctx.lineTo(bx + 14 * tx + 8 * ty, by + 14 * ty - 8 * tx);
+              ctx.lineTo(bx + 14 * tx - 8 * ty, by + 14 * ty + 8 * tx);
+              ctx.lineTo(bx + 10 * tx - 8 * ty, by + 10 * ty + 8 * tx);
             }
           }
+          ctx.stroke();
         }
 
         // Start/finish checkered line & gantry
@@ -7361,6 +7934,27 @@
         }
 
         // Biome decorations (photographic top-down trees, palms, floodlights, yachts & rooftops)
+        // Precompute coarse spatial grid for O(1) exact prop-to-road proximity checks (cellSize 150 > sqrt(21500))
+        const propCellSize = 150;
+        const propGridCols = Math.ceil(WORLD_W / propCellSize);
+        const propGridRows = Math.ceil(WORLD_H / propCellSize);
+        const propRoadGrid = new Array(propGridCols * propGridRows);
+        for (let ci = 0; ci < N; ci += 3) {
+          const cx = Math.max(0, Math.min(propGridCols - 1, Math.floor(center[ci].x / propCellSize)));
+          const cy = Math.max(0, Math.min(propGridRows - 1, Math.floor(center[ci].y / propCellSize)));
+          const cellIdx = cy * propGridCols + cx;
+          if (!propRoadGrid[cellIdx]) propRoadGrid[cellIdx] = [ci];
+          else propRoadGrid[cellIdx].push(ci);
+        }
+
+        const floodlightGlowSprite = b === 'desert' ? getFloodlightGlowSprite() : null;
+        const floodlightPolePath = b === 'desert' ? new Path2D() : null;
+        const floodlightBulbPath = b === 'desert' ? new Path2D() : null;
+        const propShadowPath = (b === 'europe' || b === 'desert') ? new Path2D() : null;
+        const deferredProps = (b === 'europe' || b === 'desert') ? [] : null;
+        let hasFloodlights = false;
+        let hasPropShadows = false;
+
         const step = b === 'europe' ? 92 : 112;
         for (let gx = 58; gx < WORLD_W - 58; gx += step) {
           for (let gy = 58; gy < WORLD_H - 58; gy += step) {
@@ -7371,8 +7965,23 @@
             const px = gx + (((h >> 3) % 44) - 22);
             const py = gy + (((h >> 8) % 44) - 22);
             let nearRoad = false;
-            for (let ci = 0; ci < N; ci += 3) {
-              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { nearRoad = true; break; }
+            const pcx = Math.max(0, Math.min(propGridCols - 1, Math.floor(px / propCellSize)));
+            const pcy = Math.max(0, Math.min(propGridRows - 1, Math.floor(py / propCellSize)));
+            const minNy = pcy > 0 ? pcy - 1 : 0;
+            const maxNy = pcy < propGridRows - 1 ? pcy + 1 : propGridRows - 1;
+            const minNx = pcx > 0 ? pcx - 1 : 0;
+            const maxNx = pcx < propGridCols - 1 ? pcx + 1 : propGridCols - 1;
+            for (let ny = minNy; ny <= maxNy && !nearRoad; ny++) {
+              const rowBase = ny * propGridCols;
+              for (let nx = minNx; nx <= maxNx && !nearRoad; nx++) {
+                const cell = propRoadGrid[rowBase + nx];
+                if (!cell) continue;
+                for (let k = 0; k < cell.length; k++) {
+                  const pt = center[cell[k]];
+                  const dx = pt.x - px, dy = pt.y - py;
+                  if (dx * dx + dy * dy < 21500) { nearRoad = true; break; }
+                }
+              }
             }
             if (nearRoad) continue;
             const rot = ((h >> 12) % 360) * (Math.PI / 180);
@@ -7381,31 +7990,28 @@
             if (b === 'europe') {
               const treeImg = ((h & 3) === 0 ? props.tree2 : props.tree1);
               const sz = 66 * scale;
-              // Soft directional ground shadow
-              ctx.fillStyle = 'rgba(0,0,0,0.38)';
-              ctx.beginPath(); ctx.ellipse(px + 7 * scale, py + 9 * scale, sz * 0.42, sz * 0.36, 0.25, 0, TAU); ctx.fill();
-              if (ready(treeImg)) {
-                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-                ctx.drawImage(treeImg, -sz / 2, -sz / 2, sz, sz);
-                ctx.restore();
-              } else {
-                ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(px, py, 20 * scale, 0, TAU); ctx.fill();
-              }
+              // Soft directional ground shadow (batched into single fill pass)
+              const sx = px + 7 * scale, sy = py + 9 * scale, rx = sz * 0.42, ry = sz * 0.36;
+              propShadowPath.moveTo(sx + rx * Math.cos(0.25), sy + rx * Math.sin(0.25));
+              propShadowPath.ellipse(sx, sy, rx, ry, 0.25, 0, TAU);
+              hasPropShadows = true;
+              deferredProps.push({ img: ready(treeImg) ? treeImg : null, px, py, rot, sz, scale });
             } else if (b === 'desert') {
               if ((h & 3) === 0 && ready(props.palm)) {
                 const sz = 62 * scale;
-                ctx.fillStyle = 'rgba(0,0,0,0.34)';
-                ctx.beginPath(); ctx.ellipse(px + 8 * scale, py + 10 * scale, sz * 0.38, sz * 0.30, 0.3, 0, TAU); ctx.fill();
-                ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-                ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
-                ctx.restore();
+                const sx = px + 8 * scale, sy = py + 10 * scale, rx = sz * 0.38, ry = sz * 0.30;
+                propShadowPath.moveTo(sx + rx * Math.cos(0.3), sy + rx * Math.sin(0.3));
+                propShadowPath.ellipse(sx, sy, rx, ry, 0.3, 0, TAU);
+                hasPropShadows = true;
+                deferredProps.push({ img: props.palm, px, py, rot, sz, scale });
               } else {
-                // Stadium floodlight tower & warm pool of light
-                const lg = ctx.createRadialGradient(px, py, 4, px, py, 82);
-                lg.addColorStop(0, 'rgba(254,243,199,0.34)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
-                ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(px, py, 82, 0, TAU); ctx.fill();
-                ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(px, py, 5.5, 0, TAU); ctx.fill();
-                ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+                // Stadium floodlight tower & warm pool of light (cached glow sprite + batched poles/bulbs)
+                ctx.drawImage(floodlightGlowSprite, px - FLOODLIGHT_GLOW_RADIUS, py - FLOODLIGHT_GLOW_RADIUS);
+                floodlightPolePath.moveTo(px + 5.5, py);
+                floodlightPolePath.arc(px, py, 5.5, 0, TAU);
+                floodlightBulbPath.moveTo(px + 3, py);
+                floodlightBulbPath.arc(px, py, 3, 0, TAU);
+                hasFloodlights = true;
               }
             } else if (b === 'monaco') {
               if (py > WORLD_H * 0.77) {
@@ -7441,6 +8047,36 @@
               }
             }
           }
+        }
+
+        if (hasPropShadows) {
+          ctx.fillStyle = b === 'europe' ? 'rgba(0,0,0,0.38)' : 'rgba(0,0,0,0.34)';
+          ctx.fill(propShadowPath);
+          let fallbackTreePath = null;
+          for (let i = 0; i < deferredProps.length; i++) {
+            const p = deferredProps[i];
+            if (p.img) {
+              ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(p.rot);
+              ctx.drawImage(p.img, -p.sz / 2, -p.sz / 2, p.sz, p.sz);
+              ctx.restore();
+            } else {
+              if (!fallbackTreePath) fallbackTreePath = new Path2D();
+              const tr = 20 * p.scale;
+              fallbackTreePath.moveTo(p.px + tr, p.py);
+              fallbackTreePath.arc(p.px, p.py, tr, 0, TAU);
+            }
+          }
+          if (fallbackTreePath) {
+            ctx.fillStyle = '#14532d';
+            ctx.fill(fallbackTreePath);
+          }
+        }
+
+        if (hasFloodlights) {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fill(floodlightPolePath);
+          ctx.fillStyle = '#fef08a';
+          ctx.fill(floodlightBulbPath);
         }
 
         // Desert night vignette
@@ -7483,12 +8119,13 @@
           ctx.restore();
         } else if (b === 'europe') {
           ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+          ctx.beginPath();
           for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
-            ctx.beginPath();
             ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0);
             ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
-            ctx.closePath(); ctx.fill();
+            ctx.closePath();
           }
+          ctx.fill();
         }
 
         const center = td && td.center;
@@ -7512,10 +8149,14 @@
         strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2);
         strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
 
-        // Curvature-aware curbs in corners
+        // Curvature-aware curbs in corners (batched into 2 strokes)
         if (td.left && td.right && td.left.length === N && td.right.length === N) {
           const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
           const curbB = '#f8fafc';
+          const hasPath2D = typeof Path2D === 'function';
+          const curbPathA = hasPath2D ? new Path2D() : null;
+          const curbPathB = hasPath2D ? new Path2D() : null;
+          let hasCurbA = false, hasCurbB = false;
           ctx.lineWidth = 10;
           for (let i = 0; i < N; i++) {
             const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
@@ -7525,9 +8166,21 @@
             while (da < -Math.PI) da += TAU;
             if (Math.abs(da) < 0.11) continue;
             const next = (i + 1) % N;
-            ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
-            ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+            const useA = ((i >> 1) & 1) === 0;
+            if (hasPath2D) {
+              const path = useA ? curbPathA : curbPathB;
+              path.moveTo(td.left[i].x, td.left[i].y); path.lineTo(td.left[next].x, td.left[next].y);
+              path.moveTo(td.right[i].x, td.right[i].y); path.lineTo(td.right[next].x, td.right[next].y);
+              if (useA) hasCurbA = true; else hasCurbB = true;
+            } else {
+              ctx.strokeStyle = useA ? curbA : curbB;
+              ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+            }
+          }
+          if (hasPath2D) {
+            if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+            if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
           }
         }
 
@@ -7626,7 +8279,13 @@
       }
       function syncSteeringZoneTop() {
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
-        const hudBottom = getHudBarBottom();
+        let hudBottom = getHudBarBottom();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill && !audioUnlockPill.hidden && typeof audioUnlockPill.getBoundingClientRect === 'function') {
+          const pillRect = audioUnlockPill.getBoundingClientRect();
+          if (Number.isFinite(pillRect.bottom) && pillRect.bottom > hudBottom) {
+            hudBottom = pillRect.bottom;
+          }
+        }
         if (hudBottom > 0) {
           screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
         }
@@ -8405,6 +9064,76 @@
       let leaderboardActiveCount = 0;
       const leaderboardSortBuf = [];
       let leaderboardListEl = null;
+      let leaderboardCutlineEl = null;
+
+      function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {
+        const dropIds = new Set();
+        if (mode !== 'elimination' || isQualifying || !Array.isArray(cars) || cars.length === 0) {
+          return { active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds };
+        }
+        const activeCars = [];
+        let anyFinished = false;
+        let maxActiveLap = 1;
+        for (let i = 0; i < cars.length; i++) {
+          const c = cars[i];
+          if (!c) continue;
+          if (c.finished) { anyFinished = true; continue; }
+          if (c.eliminated || c.exploded) continue;
+          activeCars.push(c);
+          const lapNum = Math.max(1, Number(c.lap) || 1);
+          if (lapNum > maxActiveLap) maxActiveLap = lapNum;
+        }
+        if (anyFinished || activeCars.length <= 1) {
+          return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds };
+        }
+        activeCars.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+        const actLen = activeCars.length;
+        const targetLaps = Math.max(1, Number(lapsTarget) || 3);
+        const nextCutLap = Math.min(targetLaps, maxActiveLap);
+        const victimCount = Math.min(actLen - 1, Math.ceil((actLen - 1) / Math.max(1, targetLaps - nextCutLap + 1)));
+        const safeCount = actLen - victimCount;
+        for (let i = safeCount; i < actLen; i++) {
+          dropIds.add(activeCars[i].id);
+        }
+        return { active: victimCount > 0, victimCount, activeCount: actLen, safeCount, nextCutLap, activeCars, dropIds };
+      }
+
+      function computeExplosionThreat(myCar, cars) {
+        if (!myCar || myCar.finished || myCar.eliminated || myCar.exploded || !Array.isArray(cars)) {
+          return { tier: 'safe', myOff: 0, vulnerableToCount: 0, activeRivalCount: 0 };
+        }
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myOff = Math.max(0, Number(myCar.offSecondsLap) || 0);
+        let activeRivalCount = 0;
+        let vulnerableToCount = 0;
+        let maxRivalOff = 0;
+        for (let i = 0; i < cars.length; i++) {
+          const r = cars[i];
+          if (!r || r.id === myCar.id || r.finished || r.eliminated || r.exploded) continue;
+          activeRivalCount++;
+          const rOff = Math.max(0, Number(r.offSecondsLap) || 0);
+          if (rOff > maxRivalOff) maxRivalOff = rOff;
+          if (myOff - rOff > offThresh) vulnerableToCount++;
+        }
+        let tier = 'safe';
+        if (activeRivalCount > 0 && vulnerableToCount > 0) {
+          if (vulnerableToCount === activeRivalCount || (myOff - maxRivalOff) > offThresh) {
+            tier = 'danger';
+          } else {
+            tier = 'warn';
+          }
+        }
+        return { tier, myOff, vulnerableToCount, activeRivalCount };
+      }
+
+      function ensureLeaderboardCutline() {
+        if (!leaderboardCutlineEl) {
+          leaderboardCutlineEl = mkEl('li', 'lb-cutline');
+          leaderboardCutlineEl.setAttribute('aria-hidden', 'true');
+          leaderboardCutlineEl.appendChild(mkEl('span', '', 'VYŘAZENÍ'));
+        }
+        return leaderboardCutlineEl;
+      }
 
       function ensureLeaderboardList() {
         if (!leaderboardEl) return null;
@@ -8433,6 +9162,21 @@
         const lbList = ensureLeaderboardList();
         if (!lbList) return;
         const cars = serverState.cars;
+        const meta = typeof raceMeta !== 'undefined' && raceMeta ? raceMeta : null;
+        const lobby = typeof lobbyState !== 'undefined' && lobbyState ? lobbyState : null;
+        const activeMode = (meta && meta.mode) || (lobby && lobby.mode) || 'time';
+        const isQualifying = Boolean(serverState.isQualifying);
+        const lapsTarget = serverState.lapsTarget || (meta && meta.lapsTarget) || 3;
+        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying) : null;
+        const showElimCutline = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0);
+        const isExplosionMode = activeMode === 'explosion' && !isQualifying;
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myCar = cars.find(c => c.id === myId) || null;
+        const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+        const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
+        const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
+
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
         leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
@@ -8444,7 +9188,7 @@
           const nameEl = mkEl('span', 'lb-name', '');
           const statusEl = mkEl('span', 'lb-status', '');
           row.append(dot, nameEl, statusEl);
-          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
+          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
         }
 
         if (count > leaderboardActiveCount) {
@@ -8458,13 +9202,31 @@
         }
         leaderboardActiveCount = count;
 
+        let firstDropRow = null;
         for (let i = 0; i < count; i++) {
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
-          const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
+          const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+          const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
+          const status = car.finished
+            ? 'DOJEL'
+            : car.eliminated
+              ? 'VYŘAZEN'
+              : car.exploded
+                ? 'VYBOUCHL'
+                : isExplosionMode
+                  ? `${offSec.toFixed(1)}s`
+                  : 'K' + Math.min(lapsTarget, car.lap || 1);
           const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
           const color = car.color || '#fff';
           const isMe = car.id === myId;
+          const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
+          if (isDropZone && !firstDropRow) firstDropRow = entry.row;
+          const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
+          const statusMod = isRivalVuln
+            ? 'is-off-target'
+            : (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
+
           if (entry.nameText !== nameText) {
             entry.nameEl.textContent = nameText;
             entry.nameText = nameText;
@@ -8481,6 +9243,30 @@
             entry.row.style.fontWeight = isMe ? '900' : '';
             entry.isMe = isMe;
           }
+          if (entry.isDropZone !== isDropZone) {
+            if (entry.row.classList) entry.row.classList.toggle('is-drop-zone', isDropZone);
+            entry.isDropZone = isDropZone;
+          }
+          if (entry.isRivalVuln !== isRivalVuln) {
+            if (entry.row.classList) entry.row.classList.toggle('is-rival-vulnerable', isRivalVuln);
+            entry.isRivalVuln = isRivalVuln;
+          }
+          if (entry.statusMod !== statusMod) {
+            if (entry.statusEl.classList) {
+              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+              if (statusMod) entry.statusEl.classList.add(statusMod);
+            }
+            entry.statusMod = statusMod;
+          }
+        }
+
+        if (firstDropRow) {
+          const cutEl = ensureLeaderboardCutline();
+          if (cutEl.parentNode !== lbList || cutEl.nextSibling !== firstDropRow) {
+            lbList.insertBefore(cutEl, firstDropRow);
+          }
+        } else if (leaderboardCutlineEl && leaderboardCutlineEl.parentNode) {
+          leaderboardCutlineEl.remove();
         }
       }
 
@@ -8507,6 +9293,16 @@
           const activeCars = getActiveSpectatorCars(cars);
           const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
           const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
+
+          if (hudElimStatus) {
+            hudElimStatus.style.display = 'none';
+            hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+            delete hudElimStatus.dataset.elimZone;
+            announceStatus('', 'assertive', { key: 'hudElimStatus' });
+          }
+          hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+          hudOffLap.dataset.threatTier = 'safe';
+          announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
 
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
             hudBar.classList.toggle('spectator-telemetry', !isOverviewHud);
@@ -8588,8 +9384,53 @@
           hudSlipEl.style.display = showSlip ? 'block' : 'none';
           announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
+          const activeMode = raceMeta.mode || lobbyState.mode;
+          const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+          const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
+          if (hudElimStatus) {
+            const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+            if (showElimChip) {
+              const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
+              const inDropZone = elimCtx.dropIds.has(myCar.id);
+              const nextElimText = inDropZone
+                ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
+                : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
+              if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
+              hudElimStatus.classList.toggle('elim-danger', inDropZone);
+              hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+              hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+              hudElimStatus.style.display = 'block';
+              announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+            } else {
+              hudElimStatus.style.display = 'none';
+              hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+              delete hudElimStatus.dataset.elimZone;
+              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            }
+          }
+
+          const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
           hudOffLap.style.display = showOffLap ? 'block' : 'none';
-          if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+          if (showOffLap && expThreat) {
+            const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+            const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
+            const nextOffLapText = baseOffLapText + tierSuffix;
+            if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
+            hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+            hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+            hudOffLap.dataset.threatTier = expThreat.tier;
+            if (expThreat.tier === 'danger') {
+              announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+            } else if (expThreat.tier === 'warn') {
+              announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+            } else {
+              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            }
+          } else {
+            hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+            hudOffLap.dataset.threatTier = 'safe';
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
 
           const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
           if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
@@ -8615,6 +9456,7 @@
           updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         }
         updateRainSound(activeWeather, serverState.phase === 'countdown' || serverState.phase === 'race');
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
 
         if (serverState.phase === 'countdown') {
           startLightsEl.style.display = 'flex';
@@ -9682,7 +10524,15 @@
           else if (focusCar) { ctx.translate(cw / 2, anchorY); ctx.scale(zoom, zoom); ctx.translate(-camCenterX, -camCenterY); }
           else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
 
-          if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+          const expectedBakeKey = `${activeWeather}|${activeBiome}|${WORLD_W}`;
+          if (!bakedWorldCanvas || bakedWorldKey !== expectedBakeKey) {
+            if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(trackData);
+            if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(activeBiome)) {
+              if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(trackData, activeWeather, activeBiome);
+            } else {
+              bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+            }
+          }
           const hasCam = hasSpectate || Boolean(focusCar);
           const camZ = hasSpectate ? spectateZoom : zoom;
           const cullX = hasSpectate ? spectateX : camCenterX;
@@ -9695,14 +10545,20 @@
             for (const car of renderCars.values()) paintSkidMark(car);
           }
           if (bakedWorldCanvas) {
-            if (camC) {
-              const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
-              if (blitRect.sw > 0 && blitRect.sh > 0) {
-                ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+            if (bakedWorldKey === expectedBakeKey) {
+              if (camC) {
+                const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
+                if (blitRect.sw > 0 && blitRect.sh > 0) {
+                  ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+                }
+              } else {
+                ctx.drawImage(bakedWorldCanvas, 0, 0);
               }
-            } else {
-              ctx.drawImage(bakedWorldCanvas, 0, 0);
+            } else if (typeof drawVectorTrack === 'function') {
+              drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
             }
+          } else if (typeof drawVectorTrack === 'function') {
+            drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
           }
           renderSkidMarks(ctx, camC, hw, hh);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);

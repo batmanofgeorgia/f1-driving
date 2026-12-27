@@ -14411,6 +14411,151 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
 
+// PROP-33 (audio gesture bootstrap & mobile audio-unlock pill)
+test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zvuk pill gating/styles, and #soundToggleBtn readiness sync', async () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} to exist in index.html`);
+    return m[0];
+  };
+
+  // 1. Markup & CSS for #audioUnlockPill inside .hud-alerts
+  const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
+  assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
+  assert.ok(
+    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(hudAlertsMatch[1]),
+    '#audioUnlockPill must be an accessible button inside .hud-alerts with speaker SVG and "Klepni pro zvuk" label'
+  );
+  const pillRuleMatch = styleBlock.match(/\.hud-chip\.audio-unlock-pill\s*\{[^}]*\}/);
+  assert.ok(pillRuleMatch, '.hud-chip.audio-unlock-pill CSS rule must exist');
+  assert.ok(/pointer-events:\s*auto/.test(pillRuleMatch[0]), '.audio-unlock-pill must have pointer-events: auto');
+  assert.ok(/min-height:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target height');
+  assert.ok(/white-space:\s*nowrap/.test(pillRuleMatch[0]), '.audio-unlock-pill must keep single-line text with white-space: nowrap');
+  assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
+  const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
+  const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(forcedColorsBlock && forcedColorsBlock[0].includes('.hud-chip.audio-unlock-pill'), 'forced-colors must style .audio-unlock-pill');
+
+  // 2. Global first-gesture bootstrap works when audioCtx is null (armAudioGestureResume, onAudioResumeGesture, handleAudioLifecycle(false))
+  const windowListeners = new Map();
+  let ensureCalls = 0;
+  let raceAudioSyncs = 0;
+  const stateSpan = { textContent: ': ZAP' };
+  const toggleAttrs = {};
+  const raceClasses = new Set(['active']);
+  const pillEl = {
+    hidden: true,
+    contains: (t) => t === pillEl
+  };
+  const sandbox = {
+    soundOn: true,
+    audioCtx: null,
+    audioGestureResumeArmed: false,
+    AUDIO_RESUME_EVENTS: ['pointerdown', 'touchstart', 'keydown'],
+    audioUnlockPill: pillEl,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    serverState: { phase: 'countdown', cars: [{ id: 1, speedKmh: 0, finished: false, exploded: false, eliminated: false }] },
+    myId: 1,
+    gasPressed: false,
+    raceMeta: { weather: 'rain' },
+    lobbyState: { weather: 'rain' },
+    soundToggleBtn: {
+      querySelector: (sel) => (sel === '.hud-toggle-state' ? stateSpan : null),
+      setAttribute: (k, v) => { toggleAttrs[k] = v; },
+      removeAttribute: (k) => { delete toggleAttrs[k]; }
+    },
+    stopSoundPresetPreview: () => {},
+    updateRainSound: () => { raceAudioSyncs++; },
+    updateEngineSound: () => {},
+    ensureAudio: () => {
+      ensureCalls++;
+      sandbox.audioCtx = { state: 'running', resume: () => Promise.resolve() };
+      sandbox.syncActiveRaceAudio();
+      sandbox.syncAudioUnlockUI();
+    },
+    window: {
+      addEventListener(ev, fn) {
+        if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+        windowListeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (windowListeners.has(ev)) windowListeners.get(ev).delete(fn);
+      }
+    }
+  };
+  vm.runInNewContext(
+    [
+      extractFn('isRaceAudioActivePhase'),
+      extractFn('shouldShowAudioUnlockPill'),
+      extractFn('syncActiveRaceAudio'),
+      extractFn('syncAudioUnlockUI'),
+      extractFn('clearAudioGestureResume'),
+      extractFn('onAudioResumeGesture'),
+      extractFn('armAudioGestureResume'),
+      extractFn('handleAudioLifecycle'),
+      'this.isRaceAudioActivePhase = isRaceAudioActivePhase;',
+      'this.shouldShowAudioUnlockPill = shouldShowAudioUnlockPill;',
+      'this.syncActiveRaceAudio = syncActiveRaceAudio;',
+      'this.syncAudioUnlockUI = syncAudioUnlockUI;',
+      'this.clearAudioGestureResume = clearAudioGestureResume;',
+      'this.onAudioResumeGesture = onAudioResumeGesture;',
+      'this.armAudioGestureResume = armAudioGestureResume;',
+      'this.handleAudioLifecycle = handleAudioLifecycle;'
+    ].join('\n'),
+    sandbox
+  );
+
+  // 2a. handleAudioLifecycle(false) arms global gesture listeners even when audioCtx is null
+  sandbox.handleAudioLifecycle(false);
+  assert.equal(sandbox.audioGestureResumeArmed, true, 'handleAudioLifecycle(false) must arm gesture resume when audioCtx is null');
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    assert.equal(windowListeners.get(ev)?.size, 1, `Global gesture listener must be armed on ${ev} when audioCtx is null`);
+  }
+  assert.equal(pillEl.hidden, false, 'Pill must be visible in countdown when soundOn=true and audioCtx is null');
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí', '#soundToggleBtn must reflect locked playback state instead of : ZAP');
+  assert.equal(toggleAttrs['aria-pressed'], 'false', '#soundToggleBtn aria-pressed must be false while audio is locked');
+  assert.equal(toggleAttrs['data-audio-locked'], 'true', '#soundToggleBtn must mark data-audio-locked="true" while locked');
+
+  // 2b. Tapping the pill itself skips capture-phase window handler so the pill handler stops propagation cleanly
+  const pointerFn = Array.from(windowListeners.get('pointerdown'))[0];
+  pointerFn({ target: pillEl });
+  assert.equal(ensureCalls, 0, 'Global capture handler must yield to #audioUnlockPill own handler');
+  assert.equal(sandbox.audioGestureResumeArmed, true);
+
+  // 2c. Any other gesture calls ensureAudio(), transitions to running, hides pill, syncs #soundToggleBtn to : ZAP, and disarms listeners
+  pointerFn({ target: {} });
+  assert.equal(ensureCalls, 1, 'First non-pill gesture must lazily call ensureAudio()');
+  assert.equal(sandbox.audioCtx.state, 'running');
+  assert.equal(sandbox.audioGestureResumeArmed, false, 'Gesture listeners must disarm after firing');
+  assert.equal(pillEl.hidden, true, 'Pill must auto-dismiss once audioCtx.state === running');
+  assert.equal(stateSpan.textContent, ': ZAP', '#soundToggleBtn must sync to : ZAP once running');
+  assert.equal(toggleAttrs['aria-pressed'], 'true');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined);
+  assert.ok(raceAudioSyncs >= 1, 'Unlocking during countdown/race must immediately sync active rain/engine audio');
+
+  // 3. Pill stays hidden when soundOn=false, on lobby/finish screens, or when serverState.phase is not countdown/race
+  sandbox.audioCtx = null;
+  sandbox.soundOn = false;
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must stay hidden when soundOn is false');
+  assert.equal(stateSpan.textContent, ': VYP');
+
+  sandbox.soundOn = true;
+  sandbox.serverState = { phase: 'lobby' };
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must stay hidden during lobby phase');
+
+  sandbox.serverState = { phase: 'race' };
+  raceClasses.delete('active');
+  sandbox.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, true, 'Pill must hide when leaving #raceScreen');
+  assert.equal(stateSpan.textContent, ': ZAP', 'Off #raceScreen, #soundToggleBtn reflects user preference');
+});
+
 // PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle
 test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle', async () => {
   const vm = require('node:vm');
@@ -15400,6 +15545,634 @@ test('PROP-32 [resilience]: Bounded AbortSignal timeouts cap stalled Supabase fe
   }
 });
 
+// PROP-33 [ux]: Inline Google sign-in card on #tabTracks, OAuth return draft persistence & cleanup, and #tabRace +1 bot button
+test('PROP-33 [ux]: Inline Google sign-in on #tabTracks with OAuth return draft recovery and #tabRace +1 bot action', async () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS checks for #tabTracks sign-in card, #trackDraftRecoveryBanner, and #soloNote +1 bot button
+  assert.ok(INDEX_HTML.includes('id="tracksSignInCard"'), '#tabTracks must include #tracksSignInCard');
+  assert.ok(INDEX_HTML.includes('id="tracksGoogleLoginBtn"'), '#tracksSignInCard must include #tracksGoogleLoginBtn');
+  assert.ok(INDEX_HTML.includes('id="cloudTrackSaveBlock"'), '#cloudTracksSection must wrap save form in #cloudTrackSaveBlock');
+  assert.ok(INDEX_HTML.includes('id="myTracksBlock"'), '#cloudTracksSection must wrap My Saved Tracks in #myTracksBlock');
+  assert.ok(INDEX_HTML.includes('id="trackDraftRecoveryBanner"'), '#lobbyScreen must include #trackDraftRecoveryBanner');
+  assert.ok(INDEX_HTML.includes('id="restoreTrackDraftBtn"'), '#trackDraftRecoveryBanner must include #restoreTrackDraftBtn');
+  assert.ok(INDEX_HTML.includes('id="soloAddBotBtn"'), '#soloNote on #tabRace must include #soloAddBotBtn');
+  assert.ok(
+    INDEX_HTML.includes("soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"),
+    '#soloAddBotBtn must send bots: 1 when host clicks'
+  );
+  assert.ok(
+    INDEX_HTML.includes('<button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>'),
+    '#soloAddBotBtn must reuse .solo-add-bot-btn with --touch-min sizing'
+  );
+
+  // 2. Behavioral VM check on extracted OAuth block: updateAuthUI, startGoogleOAuthLogin, draft save & cleanup
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'OAuth PKCE block not found in index.html');
+
+  const sessionMap = new Map();
+  const localMap = new Map();
+  let leaveCalled = false;
+  let currentUrl = new URL('http://127.0.0.1:3000/');
+  const makeNode = (display = 'none') => ({
+    hidden: display === 'none',
+    style: { display },
+    textContent: '',
+    value: '',
+    checked: false,
+    listeners: {},
+    classList: { contains: () => false },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  });
+  const elements = {
+    googleLoginBtn: makeNode('none'),
+    tracksGoogleLoginBtn: makeNode('inline-flex'),
+    authStatusRow: makeNode('none'),
+    authStatusText: makeNode(''),
+    logoutBtn: makeNode('inline-flex'),
+    tabBtnTracks: makeNode('none'),
+    tabTracks: makeNode('none'),
+    cloudTracksSection: makeNode('none'),
+    cloudTracksOfflineNote: makeNode('none'),
+    tracksSignInCard: makeNode('none'),
+    cloudTrackSaveBlock: makeNode(''),
+    myTracksBlock: makeNode(''),
+    favTrackName: Object.assign(makeNode(''), { value: 'Moje Test Trať' }),
+    favTrackPublic: Object.assign(makeNode(''), { checked: true })
+  };
+
+  const sandbox = {
+    window: {
+      location: {
+        get origin() { return currentUrl.origin; },
+        get pathname() { return currentUrl.pathname; },
+        get search() { return currentUrl.search; },
+        get hash() { return currentUrl.hash; },
+        get href() { return currentUrl.href; },
+        set href(v) { currentUrl = new URL(v, 'http://127.0.0.1:3000'); }
+      },
+      history: { replaceState(_s, _t, next) { currentUrl = new URL(next, 'http://127.0.0.1:3000'); } },
+      crypto: globalThis.crypto
+    },
+    localStorage: {
+      getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+      setItem: (k, v) => localMap.set(String(k), String(v)),
+      removeItem: (k) => localMap.delete(k)
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+      setItem: (k, v) => sessionMap.set(String(k), String(v)),
+      removeItem: (k) => sessionMap.delete(k)
+    },
+    crypto: globalThis.crypto,
+    TextEncoder,
+    btoa,
+    URL,
+    URLSearchParams,
+    Date,
+    Number,
+    Array,
+    Boolean,
+    JSON,
+    Math,
+    $: (id) => elements[id],
+    appConfig: { authEnabled: true, supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'anon-key' },
+    authToken: null,
+    authUser: null,
+    playerNameInput: { value: 'Hráč' },
+    myCarModel: 'f1',
+    soundPreset: 'f1',
+    CAR_MODEL_BY_ID: { f1: true },
+    SOUND_PRESETS: { f1: true },
+    applySoundPreset: () => {},
+    trackPointsCache: new Map(),
+    cloudMyTracks: [],
+    cloudPublicTracks: [],
+    cloudTracksLoadedAt: 0,
+    cloudTracksLoadedAuthKey: null,
+    trackData: { center: [{ x: 10, y: 20 }, { x: 100, y: 20 }, { x: 100, y: 120 }, { x: 10, y: 120 }, { x: 10, y: 80 }, { x: 10, y: 40 }] },
+    lobbyState: { biome: 'monaco', mapSize: 'large' },
+    leaveMultiplayerSession: () => { leaveCalled = true; },
+    showBannerError: () => {},
+    applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; }
+  };
+
+  vm.runInNewContext(authBlockMatch[0], sandbox);
+
+  // Signed-out host with authEnabled=true sees #tracksSignInCard and hides save form & my tracks
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, false);
+  assert.equal(elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(elements.cloudTrackSaveBlock.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.style.display, 'none');
+  assert.equal(elements.myTracksBlock.hidden, true);
+  assert.equal(elements.myTracksBlock.style.display, 'none');
+
+  // Clicking #tracksGoogleLoginBtn launches PKCE OAuth, saves return draft, and does NOT call leaveMultiplayerSession()
+  await elements.tracksGoogleLoginBtn.listeners.click();
+  assert.equal(leaveCalled, false, 'Inline Google login must not call leaveMultiplayerSession()');
+  assert.equal(currentUrl.origin, 'https://example.supabase.co');
+  assert.equal(currentUrl.pathname, '/auth/v1/authorize');
+  assert.equal(currentUrl.searchParams.get('code_challenge_method'), 'S256');
+  const savedDraft = JSON.parse(sessionMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Moje Test Trať');
+  assert.equal(savedDraft.isPublic, true);
+  assert.equal(savedDraft.track.biome, 'monaco');
+  assert.equal(savedDraft.track.mapSize, 'large');
+  assert.equal(savedDraft.track.points.length, 6);
+
+  // Signed-in host sees save form & my tracks and hides #tracksSignInCard
+  sandbox.authUser = { id: 'u-1', display_name: 'Karel' };
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.hidden, false);
+  assert.equal(elements.myTracksBlock.hidden, false);
+
+  // Explicit logout clears return draft
+  elements.logoutBtn.listeners.click();
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'Explicit logout must clear OAuth return draft');
+
+  // OAuth error clears return draft
+  sessionMap.set('f1DrivingOAuthReturnDraftV11', JSON.stringify({ tab: 'tracks', savedAt: Date.now() }));
+  currentUrl = new URL('http://127.0.0.1:3000/?error=access_denied');
+  const errStatus = await sandbox.handleOAuthCallback();
+  assert.equal(errStatus, 'error');
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'OAuth error must clear OAuth return draft');
+});
+
+test('PROP-33 [hud]: Mode-aware elimination cut-line formula, explosion threat tiers, and elimination alert wiring', () => {
+  const vm = require('vm');
+  const elimMatch = INDEX_HTML.match(/function computeEliminationContext\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const threatMatch = INDEX_HTML.match(/function computeExplosionThreat\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(elimMatch, 'computeEliminationContext must exist in index.html');
+  assert.ok(threatMatch, 'computeExplosionThreat must exist in index.html');
+
+  const sandbox = { EXPLOSION_OFF_THRESHOLD: 0.05 };
+  vm.runInNewContext(`
+    ${elimMatch[0]}
+    ${threatMatch[0]}
+    this.computeEliminationContext = computeEliminationContext;
+    this.computeExplosionThreat = computeExplosionThreat;
+  `, sandbox);
+
+  // 1. 7-car elimination Lap 1 (3 laps total): P6 & P7 drop (victims = 2)
+  const makeCars = (n, lap = 1) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1, name: `Car ${i + 1}`, rank: i + 1, lap,
+    finished: false, eliminated: false, exploded: false, offSecondsLap: 0
+  }));
+  const lap1 = sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', false);
+  assert.equal(lap1.active, true);
+  assert.equal(lap1.victimCount, 2);
+  assert.equal(lap1.safeCount, 5);
+  assert.deepEqual(Array.from(lap1.dropIds), [6, 7]);
+
+  // 2. Lap 2 with 5 active + 2 already eliminated: P4 & P5 drop (victims = 2)
+  const lap2Cars = makeCars(7, 2);
+  lap2Cars[5].eliminated = true;
+  lap2Cars[6].eliminated = true;
+  const lap2 = sandbox.computeEliminationContext(lap2Cars, 3, 'elimination', false);
+  assert.equal(lap2.active, true);
+  assert.equal(lap2.activeCount, 5);
+  assert.equal(lap2.victimCount, 2);
+  assert.deepEqual(Array.from(lap2.dropIds), [4, 5]);
+
+  // 3. Lap 3 with 3 active: P2 & P3 drop (victims = 2)
+  const lap3Cars = makeCars(7, 3);
+  for (let i = 3; i < 7; i++) lap3Cars[i].eliminated = true;
+  const lap3 = sandbox.computeEliminationContext(lap3Cars, 3, 'elimination', false);
+  assert.equal(lap3.active, true);
+  assert.equal(lap3.victimCount, 2);
+  assert.deepEqual(Array.from(lap3.dropIds), [2, 3]);
+
+  // 4. Qualifying, non-elimination, solo, or finished race disables cut-line
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', true).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'time', false).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(1, 1), 3, 'elimination', false).active, false);
+  const finCars = makeCars(3, 3);
+  finCars[0].finished = true;
+  assert.equal(sandbox.computeEliminationContext(finCars, 3, 'elimination', false).active, false);
+
+  // 5. Explosion threat tiers with 0.05s server threshold
+  const expCars = [
+    { id: 1, offSecondsLap: 0.04, finished: false, eliminated: false, exploded: false },
+    { id: 2, offSecondsLap: 0.0, finished: false, eliminated: false, exploded: false },
+    { id: 3, offSecondsLap: 0.8, finished: false, eliminated: false, exploded: false }
+  ];
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', '<= 0.05s gap must stay safe');
+
+  expCars[0].offSecondsLap = 0.2; // > 0.05s above Car 2 (0.0), below Car 3 (0.8) => warn
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'warn', 'Vulnerable to some rivals must be warn');
+
+  expCars[0].offSecondsLap = 0.9; // > 0.05s above all rivals => danger
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'danger', 'Above all active rivals by > 0.05s must be danger');
+
+  expCars[0].exploded = true;
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', 'Eliminated/exploded car must stay safe');
+
+  // 6. Wiring checks in index.html
+  assert.ok(INDEX_HTML.includes('id="hudElimStatus"'), '#hudElimStatus chip must exist in index.html');
+  assert.ok(INDEX_HTML.includes('playedEliminatedIds'), 'playedEliminatedIds tracking set must exist in index.html');
+  assert.ok(INDEX_HTML.includes('function playEliminationSound()'), 'playEliminationSound must exist in index.html');
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('elimination')"), 'Elimination must trigger tactile feedback');
+  assert.ok(INDEX_HTML.includes('addCameraTrauma(ELIMINATION_TRAUMA)'), 'Elimination must add camera trauma');
+  assert.ok(INDEX_HTML.includes("'hudElimStatus'") && INDEX_HTML.includes("'hudOffLapThreat'"), 'HUD_ANNOUNCE_KEYS must include hudElimStatus and hudOffLapThreat');
+});
+
+// PROP-33 [perf]: Bounded public track detail LRU+TTL cache with pre-encoded buffers, in-flight coalescing, 304 short-circuit, private isolation & version-guarded invalidation
+test('PROP-33 [perf]: Bounded public track detail cache coalesces misses, reuses pre-encoded buffers, short-circuits 304, isolates private tracks, evicts LRU/TTL & guards mutations', async () => {
+  const zlibMod = require('zlib');
+  const rawHttpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    req.on('error', reject);
+  });
+
+  const makeJwt = (payloadObj) => {
+    const b64u = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u(payloadObj)}.sig`;
+  };
+
+  const OWNER_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const OTHER_ID = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const TRACK_A = '11111111-aaaa-4111-8111-111111111111';
+  const TRACK_B = '22222222-bbbb-4222-8222-222222222222';
+  const TRACK_C = '33333333-cccc-4333-8333-333333333333';
+  const TRACK_PRIV = '44444444-dddd-4444-8444-444444444444';
+  const TRACK_MISSING = '55555555-eeee-4555-8555-555555555555';
+
+  let OWNER_JWT = '';
+  let OTHER_JWT = '';
+
+  const preset = srv.getCachedPresetTrack('monza', 'standard');
+  const presetTrack = preset.track || preset;
+  const makeTrackRow = (id, name, isPublic, ownerId = OWNER_ID) => ({
+    id,
+    owner_id: ownerId,
+    owner_name: 'Owner',
+    name,
+    map_size: 'standard',
+    biome: 'europe',
+    length: presetTrack.length,
+    is_public: isPublic,
+    created_at: '2026-01-01T00:00:00.000Z',
+    points: presetTrack.center
+  });
+
+  const db = new Map([
+    [TRACK_A, makeTrackRow(TRACK_A, 'Track A', true)],
+    [TRACK_B, makeTrackRow(TRACK_B, 'Track B', true)],
+    [TRACK_C, makeTrackRow(TRACK_C, 'Track C', true)],
+    [TRACK_PRIV, makeTrackRow(TRACK_PRIV, 'Secret Track', false)]
+  ]);
+
+  let detailQueryCalls = 0;
+  let holdNextGetForId = null;
+  let releaseHeldGet = null;
+  let heldGetStarted = null;
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === OWNER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_ID, email: 'owner@f1.cz', user_metadata: { name: 'Owner' } }));
+        return;
+      }
+      if (bearer === OTHER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OTHER_ID, email: 'other@f1.cz', user_metadata: { name: 'Other' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '').toLowerCase();
+
+      if (req.method === 'PATCH') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = db.get(idParam);
+          if (existing) {
+            if (typeof patch.name === 'string') existing.name = patch.name;
+            if (typeof patch.is_public === 'boolean') existing.is_public = patch.is_public;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(existing ? [existing] : []));
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        db.delete(idParam);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET') {
+        detailQueryCalls += 1;
+        const row = db.get(idParam);
+        const orParam = u.searchParams.get('or') || '';
+        const isPublicOnly = u.searchParams.get('is_public') === 'eq.true';
+        let visible = null;
+        if (row) {
+          if (row.is_public === true) {
+            visible = { ...row };
+          } else if (!isPublicOnly && orParam.includes(`owner_id.eq.${row.owner_id}`) && bearer === OWNER_JWT) {
+            visible = { ...row };
+          }
+        }
+        const finish = () => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(visible ? [visible] : []));
+        };
+        if (holdNextGetForId && holdNextGetForId === idParam) {
+          holdNextGetForId = null;
+          releaseHeldGet = () => {
+            releaseHeldGet = null;
+            finish();
+          };
+          if (heldGetStarted) {
+            const notify = heldGetStarted;
+            heldGetStarted = null;
+            notify();
+          }
+          return;
+        }
+        setTimeout(finish, 15);
+        return;
+      }
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  OWNER_JWT = makeJwt({ sub: OWNER_ID, email: 'owner@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+  OTHER_JWT = makeJwt({ sub: OTHER_ID, email: 'other@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+
+  // App 1: LRU maxEntries = 2, normal TTL
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60 * 1000,
+    publicTrackDetailCacheMaxEntries: 2
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  // App 2: Short TTL (60 ms) for expiration test
+  const appShortTtl = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appShortTtl.server.listen(0, '127.0.0.1', r));
+  const baseShortTtl = `http://127.0.0.1:${appShortTtl.server.address().port}`;
+
+  // App 3: Disabled cache (ttl = 0)
+  const appDisabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 0,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appDisabled.server.listen(0, '127.0.0.1', r));
+  const baseDisabled = `http://127.0.0.1:${appDisabled.server.address().port}`;
+
+  const origBrotli = zlibMod.brotliCompressSync;
+  const origGzip = zlibMod.gzipSync;
+  let brotliCalls = 0;
+  let gzipCalls = 0;
+  zlibMod.brotliCompressSync = (...args) => { brotliCalls += 1; return origBrotli(...args); };
+  zlibMod.gzipSync = (...args) => { gzipCalls += 1; return origGzip(...args); };
+
+  try {
+    // 1. Concurrent miss coalescing (10 concurrent requests including mixed-case UUID -> 1 Supabase query, 1 brotli compression)
+    detailQueryCalls = 0; brotliCalls = 0; gzipCalls = 0;
+    const concReqs = Array.from({ length: 10 }, (_, idx) => {
+      const idVariant = idx % 2 === 0 ? TRACK_A : TRACK_A.toUpperCase();
+      return rawHttpGet(`${base}/api/tracks/${idVariant}`, { 'Accept-Encoding': 'br' });
+    });
+    const concRes = await Promise.all(concReqs);
+    assert.equal(detailQueryCalls, 1, '10 concurrent misses for same public track must coalesce into 1 Supabase query');
+    assert.equal(brotliCalls, 1, 'Pre-encoded brotli buffer must be compressed only once across concurrent hits');
+    const etagBr = concRes[0].headers.etag;
+    assert.ok(etagBr && etagBr.endsWith('-br"'), `Expected brotli ETag, got ${etagBr}`);
+    for (const r of concRes) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['content-encoding'], 'br');
+      assert.equal(r.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.equal(r.headers.etag, etagBr);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      const parsed = JSON.parse(zlib.brotliDecompressSync(r.body).toString('utf8'));
+      assert.equal(parsed.track.id, TRACK_A);
+      assert.equal(parsed.track.name, 'Track A');
+    }
+
+    // 2. Sequential cache hits across br, gzip, identity & authenticated requests (0 extra Supabase queries, lazy 1x gzip)
+    for (let i = 0; i < 5; i++) {
+      const r = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        Authorization: i % 2 === 0 ? `Bearer ${OWNER_JWT}` : `Bearer ${OTHER_JWT}`
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.etag, etagBr);
+    }
+    assert.equal(detailQueryCalls, 1, 'Sequential anonymous & authenticated hits must trigger 0 extra Supabase queries');
+    assert.equal(brotliCalls, 1, 'Sequential brotli hits must reuse cached buffer without re-compressing');
+
+    const gz1 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    const gz2 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz1.status, 200);
+    assert.equal(gz2.status, 200);
+    assert.equal(gz1.headers['content-encoding'], 'gzip');
+    assert.equal(gzipCalls, 1, 'Gzip buffer must be compressed lazily once and reused on subsequent hits');
+    assert.equal(detailQueryCalls, 1);
+    assert.equal(JSON.parse(zlib.gunzipSync(gz1.body).toString('utf8')).track.id, TRACK_A);
+
+    const idRes = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'identity' });
+    assert.equal(idRes.status, 200);
+    assert.equal(idRes.headers['content-encoding'], undefined);
+    assert.equal(JSON.parse(idRes.body.toString('utf8')).track.id, TRACK_A);
+    assert.equal(detailQueryCalls, 1);
+
+    // 3. HTTP 304 short-circuit without Supabase reads or compression
+    const brBefore304 = brotliCalls;
+    const gzBefore304 = gzipCalls;
+    for (let i = 0; i < 5; i++) {
+      const r304 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        'If-None-Match': etagBr
+      });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.etag, etagBr);
+      assert.equal(r304.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r304.headers.vary, 'Accept-Encoding');
+      assert.equal(r304.headers['x-content-type-options'], 'nosniff');
+    }
+    assert.equal(detailQueryCalls, 1, 'Conditional 304 responses must not query Supabase');
+    assert.equal(brotliCalls, brBefore304, 'Conditional 304 responses must not run brotli compression');
+    assert.equal(gzipCalls, gzBefore304, 'Conditional 304 responses must not run gzip compression');
+
+    // 4. Private track cache isolation & 404 non-caching
+    detailQueryCalls = 0;
+    const privOwner1 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner1.status, 200);
+    assert.equal(privOwner1.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 1);
+
+    const privOwner2 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner2.status, 200);
+    assert.equal(privOwner2.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 2, 'Private track must never be served from public cache');
+
+    const privAnon = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`);
+    assert.equal(privAnon.status, 404, 'Anonymous user must never receive private track from cache');
+    const privOther = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, { Authorization: `Bearer ${OTHER_JWT}` });
+    assert.equal(privOther.status, 404, 'Other authenticated user must never receive private track from cache');
+
+    detailQueryCalls = 0;
+    const miss1 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    const miss2 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    assert.equal(miss1.status, 404);
+    assert.equal(miss2.status, 404);
+    assert.equal(detailQueryCalls, 2, 'HTTP 404 misses must never be cached');
+
+    // 5. LRU eviction at publicTrackDetailCacheMaxEntries = 2
+    // Currently cache has [TRACK_A]. Fetch TRACK_B -> [TRACK_A, TRACK_B].
+    // Access TRACK_A -> promotes TRACK_A -> [TRACK_B, TRACK_A].
+    // Fetch TRACK_C -> evicts TRACK_B -> [TRACK_A, TRACK_C].
+    detailQueryCalls = 0;
+    const resB1 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB1.status, 200);
+    assert.equal(detailQueryCalls, 1);
+
+    const resAHit = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(resAHit.status, 200);
+    assert.equal(detailQueryCalls, 1, 'TRACK_A must still be cached and promoted to MRU');
+
+    const resC1 = await rawHttpGet(`${base}/api/tracks/${TRACK_C}`, { Authorization: `Bearer ${OWNER_JWT}` });
+    assert.equal(resC1.status, 200);
+    assert.equal(detailQueryCalls, 2, 'Authenticated miss for public TRACK_C queries Supabase once and populates cache');
+
+    // TRACK_A and TRACK_C must both be cached hits; TRACK_B must have been evicted
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_C}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'TRACK_A and TRACK_C must remain cached after TRACK_B eviction');
+
+    const resB2 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB2.status, 200);
+    assert.equal(detailQueryCalls, 3, 'Evicted LRU entry TRACK_B must trigger a fresh Supabase query');
+
+    // 6. TTL expiration & disabled-cache mode
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 1, 'Second request within TTL must hit cache');
+    await new Promise((r) => setTimeout(r, 85));
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Request after TTL expiration must re-fetch from Supabase');
+
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Disabled cache (ttl=0) must query Supabase on every sequential request');
+
+    // 7. Version-guarded invalidation on PATCH (rename + in-flight stale GET race)
+    // First ensure TRACK_B is cached, then start a held GET for TRACK_A (currently evicted)
+    detailQueryCalls = 0;
+    const heldStartedPromise = new Promise((resolve) => { heldGetStarted = resolve; });
+    holdNextGetForId = TRACK_A;
+    const staleGetPromise = rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    await heldStartedPromise;
+
+    // While stale GET is in flight, PATCH renames TRACK_A
+    const renameRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Track A Renamed' })
+    });
+    assert.equal(renameRes.status, 200);
+
+    // Release stale GET; version guard must prevent it from repopulating cache with old name
+    releaseHeldGet();
+    const staleRes = await staleGetPromise;
+    assert.equal(staleRes.status, 200);
+    assert.equal(JSON.parse(staleRes.body.toString('utf8')).track.name, 'Track A');
+
+    const freshAfterRename = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(freshAfterRename.status, 200);
+    assert.equal(JSON.parse(freshAfterRename.body.toString('utf8')).track.name, 'Track A Renamed', 'Stale in-flight GET must not repopulate cache after PATCH rename');
+
+    // 8. PATCH is_public: false immediately evicts from public cache so anonymous users get 404
+    const unpubRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(unpubRes.status, 200);
+    const anonAfterUnpub = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(anonAfterUnpub.status, 404, 'PATCH is_public=false must immediately evict track from public cache');
+
+    // 9. DELETE immediately evicts cached track and blocks stale in-flight GET
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_B}`)).status, 200);
+    const delRes = await fetch(`${base}/api/tracks/${TRACK_B}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${OWNER_JWT}` }
+    });
+    assert.equal(delRes.status, 200);
+    const afterDel = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(afterDel.status, 404, 'DELETE must immediately evict track from public cache');
+  } finally {
+    if (releaseHeldGet) {
+      const fn = releaseHeldGet;
+      releaseHeldGet = null;
+      fn();
+    }
+    zlibMod.brotliCompressSync = origBrotli;
+    zlibMod.gzipSync = origGzip;
+    for (const inst of [app, appShortTtl, appDisabled]) {
+      if (typeof inst.server.closeAllConnections === 'function') inst.server.closeAllConnections();
+      await inst.close();
+    }
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await new Promise((r) => mockSb.close(r));
+  }
+});
+
 // PROP-33 (robustness): Unified async button guard, createInlineConfirm.destroy() leak prevention,
 // cloud track inline delete confirm + loading/retry states, and atomic draw with mapSize rollback
 test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cleanup, cloud track states, and atomic draw mapSize rollback', async () => {
@@ -16027,5 +16800,150 @@ test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/40
     updateLobbyMatch[0].includes("formatCzechCount(currentBotCount, 'bot', 'boti', 'botů')"),
     'updateLobbyUI() must use formatCzechCount for #summaryPills bot count'
   );
+});
+
+// PROP-33 (perf): Deferred first track bake, immediate curvature calculation, batched Canvas 2D passes, and exact spatial-grid prop proximity
+test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batches Canvas 2D passes, and matches brute-force prop proximity', () => {
+  const vm = require('vm');
+  // 1. Verify ensureTrackCurvature + ensureTrackBaked deferring behavior when biome assets are pending
+  const helpersStart = INDEX_HTML.indexOf('function getFloodlightGlowSprite(');
+  const bakeStart = INDEX_HTML.indexOf('function bakeRealistic3DTrack(');
+  assert.ok(helpersStart !== -1 && bakeStart > helpersStart, 'Track bake helpers must precede bakeRealistic3DTrack');
+  const helperCode = INDEX_HTML.slice(helpersStart, bakeStart);
+
+  const stdEng = srv.createGameEngine();
+  stdEng.setConfig({ mapSize: 'standard' });
+  const sampleTrack = stdEng.buildAndValidateTrack(srv.buildPresetTrackPoints('monaco', 1600, 900)).track;
+  let pendingAssets = true;
+  let scheduledTimers = [];
+  let clearedTimers = [];
+  let bakeCount = 0;
+
+  const sb = {
+    Math,
+    Float32Array,
+    Uint16Array,
+    TAU: Math.PI * 2,
+    KERB_CURV_THRESH: 0.11,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    TRACK_BAKE_FALLBACK_MS: 500,
+    FLOODLIGHT_GLOW_RADIUS: 82,
+    floodlightGlowCanvas: null,
+    bakedTrackCurv: null,
+    bakedKerbIndices: null,
+    bakedTrackCurvSource: null,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    trackBakeFallbackTimer: null,
+    trackBakeFallbackKey: null,
+    trackData: sampleTrack,
+    screens: { race: { classList: { contains: () => true } } },
+    serverState: { phase: 'countdown' },
+    raceMeta: { weather: 'sunny', biome: 'desert' },
+    lobbyState: { weather: 'sunny', biome: 'desert' },
+    raceAssetBatchBiome: 'desert',
+    getActiveBiome: () => 'desert',
+    normalizeAngle: (a) => {
+      let d = a;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      return d;
+    },
+    hasPendingBiomeAssets: () => pendingAssets,
+    setTimeout: (fn, ms) => {
+      const id = scheduledTimers.length + 1;
+      scheduledTimers.push({ id, fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => { clearedTimers.push(id); },
+    bakeRealistic3DTrack: (td, w, b) => {
+      bakeCount++;
+      sb.bakedWorldCanvas = { width: sb.WORLD_W, height: sb.WORLD_H };
+      sb.bakedWorldKey = `${w}|${b}|${sb.WORLD_W}`;
+      sb.bakedWorldDirty = false;
+    }
+  };
+  vm.createContext(sb);
+  vm.runInContext(
+    `${helperCode}\n;globalThis.__api = { ensureTrackBaked, ensureTrackCurvature, cancelTrackBakeFallbackTimer };`,
+    sb
+  );
+  const { ensureTrackBaked, cancelTrackBakeFallbackTimer } = sb.__api;
+
+  // Pending biome assets: ensureTrackBaked defers bake, schedules 1 bounded fallback timer, and computes curvature immediately
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(bakeCount, 0, 'Must defer synchronous bake while biome assets are pending');
+  assert.equal(scheduledTimers.length, 1, 'Must schedule bounded fallback timer');
+  assert.ok(sb.bakedTrackCurv && sb.bakedTrackCurv.length === sampleTrack.center.length, 'bakedTrackCurv must be computed immediately for kerb haptics');
+  assert.ok(sb.bakedKerbIndices && sb.bakedKerbIndices.length > 0, 'bakedKerbIndices must be computed immediately for kerb haptics');
+
+  // Repeated calls for same key do not create duplicate fallback timers
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(scheduledTimers.length, 1, 'Must deduplicate fallback timer for same bake key');
+
+  // Cancelling timer (e.g. leaving race screen) clears it cleanly
+  cancelTrackBakeFallbackTimer();
+  assert.deepEqual(clearedTimers, [1], 'cancelTrackBakeFallbackTimer must clear active fallback timer');
+
+  // Fallback timer fires if assets stall -> performs 1 fallback bake
+  assert.equal(ensureTrackBaked(sampleTrack, 'sunny', 'desert', false), false);
+  assert.equal(scheduledTimers.length, 2);
+  scheduledTimers[1].fn();
+  assert.equal(bakeCount, 1, 'Fallback timer must execute 1 fallback bake when assets stall');
+
+  // 2. Verify coarse spatial grid (cellSize=150) matches brute-force O(grid * N/3) prop-to-road proximity identically across all presets & map sizes
+  for (const mapSize of Object.keys(srv.MAP_SIZES)) {
+    const { w: worldW, h: worldH } = srv.MAP_SIZES[mapSize];
+    const eng = srv.createGameEngine();
+    eng.setConfig({ mapSize });
+    for (const preset of Object.keys(srv.PRESET_CIRCUITS)) {
+      const td = eng.buildAndValidateTrack(srv.buildPresetTrackPoints(preset, worldW, worldH)).track;
+      const center = td.center;
+      const N = center.length;
+      const cellSize = 150;
+      const cols = Math.ceil(worldW / cellSize);
+      const rows = Math.ceil(worldH / cellSize);
+      const grid = new Array(cols * rows);
+      for (let ci = 0; ci < N; ci += 3) {
+        const cx = Math.max(0, Math.min(cols - 1, Math.floor(center[ci].x / cellSize)));
+        const cy = Math.max(0, Math.min(rows - 1, Math.floor(center[ci].y / cellSize)));
+        const idx = cy * cols + cx;
+        if (!grid[idx]) grid[idx] = [ci];
+        else grid[idx].push(ci);
+      }
+      for (const step of [92, 112]) {
+        const threshold = step === 92 ? 38 : 30;
+        for (let gx = 58; gx < worldW - 58; gx += step) {
+          for (let gy = 58; gy < worldH - 58; gy += step) {
+            const h = Math.abs((gx * 73856093) ^ (gy * 19349663));
+            if (h % 100 >= threshold) continue;
+            const px = gx + (((h >> 3) % 44) - 22);
+            const py = gy + (((h >> 8) % 44) - 22);
+            let brute = false;
+            for (let ci = 0; ci < N; ci += 3) {
+              if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { brute = true; break; }
+            }
+            let fast = false;
+            const pcx = Math.max(0, Math.min(cols - 1, Math.floor(px / cellSize)));
+            const pcy = Math.max(0, Math.min(rows - 1, Math.floor(py / cellSize)));
+            for (let ny = Math.max(0, pcy - 1); ny <= Math.min(rows - 1, pcy + 1) && !fast; ny++) {
+              for (let nx = Math.max(0, pcx - 1); nx <= Math.min(cols - 1, pcx + 1) && !fast; nx++) {
+                const cell = grid[ny * cols + nx];
+                if (!cell) continue;
+                for (let k = 0; k < cell.length; k++) {
+                  const pt = center[cell[k]];
+                  const dx = pt.x - px, dy = pt.y - py;
+                  if (dx * dx + dy * dy < 21500) { fast = true; break; }
+                }
+              }
+            }
+            assert.equal(fast, brute, `Spatial grid mismatch at (${px},${py}) for ${preset}/${mapSize}/step=${step}`);
+          }
+        }
+      }
+    }
+  }
 });
 
