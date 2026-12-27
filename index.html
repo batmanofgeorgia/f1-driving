@@ -664,8 +664,6 @@
       .draw-main { min-width: 0; min-height: 0; gap: 4px; }
       .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
       body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
-      body[data-hand="right"] .draw-side-rail { grid-column: 1; grid-row: 1; }
-      body[data-hand="right"] .draw-main { grid-column: 2; grid-row: 1; }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail #reverseTrackBtn { grid-column: 1 / -1; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
@@ -3100,12 +3098,47 @@
       }));
       applyHapticsPref(null, false, false);
 
+      const drawLandscapeQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape) and (max-height: 500px)')
+        : null;
+      function syncDrawWorkspaceOrder() {
+        const workspace = screens.draw
+          ? screens.draw.querySelector('.draw-workspace')
+          : (typeof document !== 'undefined' ? document.querySelector('#drawScreen .draw-workspace') : null);
+        if (!workspace) return;
+        const mainEl = workspace.querySelector('.draw-main');
+        const sideRailEl = workspace.querySelector('.draw-side-rail');
+        if (!mainEl || !sideRailEl) return;
+        const wantSideRailFirst = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const targetFirst = wantSideRailFirst ? sideRailEl : mainEl;
+        if (workspace.firstElementChild === targetFirst) return;
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const hadFocusInWorkspace = Boolean(activeEl && activeEl !== document.body && workspace.contains(activeEl));
+        workspace.insertBefore(targetFirst, workspace.firstElementChild);
+        if (hadFocusInWorkspace && document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+          try {
+            activeEl.focus({ preventScroll: true });
+          } catch {
+            activeEl.focus();
+          }
+        }
+      }
+      if (drawLandscapeQuery) {
+        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        if (typeof drawLandscapeQuery.addEventListener === 'function') {
+          drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
+        } else if (typeof drawLandscapeQuery.addListener === 'function') {
+          drawLandscapeQuery.addListener(onDrawLandscapeChange);
+        }
+      }
+
       function applyHandLayoutPref(persist = false, resetSteering = false) {
         handLayout = handLayout === 'right' ? 'right' : 'left';
         const isRight = handLayout === 'right';
         if (document.body) {
           document.body.dataset.hand = handLayout;
         }
+        syncDrawWorkspaceOrder();
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;
