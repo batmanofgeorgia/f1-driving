@@ -10263,20 +10263,28 @@
         window.visualViewport.addEventListener('resize', handleRaceViewportResize);
       }
 
-      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
-        const isPortrait = ch > cw;
-        const isNarrowPortrait = isPortrait && cw < 500;
-        const isShortLandscape = !isPortrait && ch < 500;
-        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) {
-          const fogMult = isNarrowPortrait ? 0.65 : (isShortLandscape ? 0.85 : 0.5);
-          return baseSpan * fogMult;
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, activeSpeed) {
+        const isPhone = Math.min(cw, ch) < 500;
+        if (!isPhone) {
+          const baseSpan = 920;
+          if (activeWeather === 'foggy' && !isDeadSpectator) {
+            return baseSpan * 0.5;
+          }
+          return baseSpan / 1.15;
         }
-        return baseSpan / 1.15;
+        const speedScale = activeSpeed === 'fast' ? 1.15 : 1;
+        const clearSpan = 700 * speedScale;
+        if (activeWeather === 'foggy' && !isDeadSpectator) {
+          return clearSpan * 0.77;
+        }
+        return clearSpan;
       }
 
       function computeCameraZoom(cw, ch, viewSpan) {
-        const effectiveSpanPx = Math.max(cw, Math.min(ch, cw * 1.15));
+        const shortAxis = Math.min(cw, ch);
+        const effectiveSpanPx = shortAxis < 500
+          ? shortAxis
+          : Math.max(cw, Math.min(ch, cw * 1.15));
         return (effectiveSpanPx / viewSpan) * 0.72;
       }
 
@@ -10422,6 +10430,7 @@
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const activeSpeed = raceMeta.speed || lobbyState.speed || 'normal';
 
           if (snapCount > 0) {
             const renderT = now - RENDER_DELAY_MS;
@@ -10489,7 +10498,7 @@
           }
           wasMyCarKerb = isMyCarOnKerb;
 
-          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating);
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating, activeSpeed);
           const zoom = computeCameraZoom(cw, ch, viewSpan);
           const portraitBiasPx = (!isSpectating && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
           const anchorY = ch / 2 - portraitBiasPx;
