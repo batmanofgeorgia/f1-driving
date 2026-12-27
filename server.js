@@ -1622,7 +1622,7 @@ function createGameEngine(options) {
   }
 
   function buildFullStateJson() {
-    const includeOffLap = gameMode === 'explosion';
+    const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     for (let i = 0; i < players.length; i++) {
       const c = players[i].car;
@@ -1680,7 +1680,7 @@ function createGameEngine(options) {
     }
 
     // Subsequent 'race' ticks: deduplicate already-transmitted frozen cars
-    const includeOffLap = gameMode === 'explosion';
+    const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     let totalCars = 0;
     let includedCars = 0;
