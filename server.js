@@ -1695,6 +1695,10 @@ function createGameEngine(options) {
     broadcastRaceState(tickJson);
   }
 
+  function isConnectedHuman(p) {
+    return Boolean(p && !p.isBot && p.ws && p.ws.readyState === WebSocket.OPEN && p.disconnectedAt === null);
+  }
+
   function removeDisconnectedPlayer(targetPlayer) {
     if (!targetPlayer) return;
     if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
@@ -1709,12 +1713,14 @@ function createGameEngine(options) {
     if (wasHost) {
       hostEditingTrack = false;
       for (const p of players) p.isHost = false;
-      const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
-      newHost.isHost = true;
-      sendTo(newHost.ws, {
-        type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
-        carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
-      });
+      const newHost = remainingHumans.find(p => isConnectedHuman(p));
+      if (newHost) {
+        newHost.isHost = true;
+        sendTo(newHost.ws, {
+          type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+          carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
+        });
+      }
     }
     refreshOpenWs();
     if (gamePhase === 'race' || gamePhase === 'countdown') {
@@ -1794,6 +1800,13 @@ function createGameEngine(options) {
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         existing.ws = ws;
         existing.disconnectedAt = null;
+        const hasOtherConnectedHost = players.some(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
+        if (!hasOtherConnectedHost) {
+          for (const p of players) p.isHost = false;
+          existing.isHost = true;
+        } else {
+          existing.isHost = false;
+        }
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
@@ -1831,8 +1844,14 @@ function createGameEngine(options) {
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
         const color = pickCarModelColor(carModel, humanPlayers.length);
         const sessionToken = crypto.randomBytes(16).toString('hex');
+        const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
+        const shouldBeHost = !hasConnectedHost;
+        if (shouldBeHost) {
+          hostEditingTrack = false;
+          for (const p of players) p.isHost = false;
+        }
         joinedPlayer = {
-          id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
+          id: nextPlayerId++, name: cleanName, color, carModel, isHost: shouldBeHost,
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
@@ -2032,6 +2051,17 @@ function createGameEngine(options) {
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
       if (joinedPlayer.isHost) hostEditingTrack = false;
+      if (!inActiveRace && joinedPlayer.isHost) {
+        const nextHost = players.find(p => p.id !== joinedPlayer.id && isConnectedHuman(p));
+        if (nextHost) {
+          for (const p of players) p.isHost = false;
+          nextHost.isHost = true;
+          sendTo(nextHost.ws, {
+            type: 'welcome', id: nextHost.id, isHost: true, color: nextHost.color,
+            carModel: nextHost.carModel || 'f1', name: nextHost.name, sessionToken: nextHost.sessionToken
+          });
+        }
+      }
       refreshOpenWs();
       if (!inActiveRace) broadcastLobby();
       const target = joinedPlayer;
