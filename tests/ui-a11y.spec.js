@@ -190,6 +190,55 @@ async function runContrastAudit(page, stateName, rootSelector) {
         return [baseWithSelfBg];
       }
 
+      function resolveParentSurfaces(el) {
+        const chain = [];
+        let cur = el.parentElement;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let surfaces = [{ r: 11, g: 15, b: 25, a: 1 }]; // #0b0f19 page backdrop
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const bg = parseRgba(cs.backgroundColor);
+          const grads = extractGradientColors(cs.backgroundImage);
+          if (grads.length > 0) {
+            const next = [];
+            for (const base of surfaces) {
+              const withBg = bg && bg.a > 0 ? composite(bg, base) : base;
+              for (const stop of grads) {
+                next.push(composite(stop, withBg));
+              }
+            }
+            surfaces = next;
+          } else if (bg && bg.a > 0) {
+            surfaces = surfaces.map((base) => composite(bg, base));
+          }
+        }
+
+        // Floating controls positioned over a sibling <canvas> (e.g. #drawZoomResetChip / .draw-pan-btn over #drawCanvas #163a1e)
+        const elRect = el.getBoundingClientRect();
+        const canvasWrap = el.closest('.draw-canvas-wrap');
+        if (canvasWrap) {
+          const canvas = canvasWrap.querySelector('canvas');
+          if (canvas && canvas !== el && isVisible(canvas)) {
+            const cRect = canvas.getBoundingClientRect();
+            const overlaps =
+              elRect.right > cRect.left &&
+              elRect.left < cRect.right &&
+              elRect.bottom > cRect.top &&
+              elRect.top < cRect.bottom;
+            if (overlaps) {
+              const cBg = parseRgba(getComputedStyle(canvas).backgroundColor);
+              if (cBg && cBg.a > 0) {
+                surfaces = surfaces.map((base) => composite(cBg, base));
+              }
+            }
+          }
+        }
+        return surfaces;
+      }
+
       const root = document.querySelector(rootSel);
       if (!root) return { checked: [], failures: [] };
 
@@ -257,6 +306,7 @@ async function runContrastAudit(page, stateName, rootSelector) {
 
         const entry = {
           key: `contrast::${state}::${selector}`,
+          kind: 'text',
           state,
           selector,
           text: text.slice(0, 60),
@@ -266,6 +316,116 @@ async function runContrastAudit(page, stateName, rootSelector) {
           bg: fmtColor(worstBg),
           fontSize,
           fontWeight,
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
+      }
+
+      // Live WCAG 2.2 SC 1.4.11 non-text boundary contrast pass for active interactive controls
+      const boundarySelector = [
+        'button',
+        'input[type="text"]',
+        'a[href]',
+        '[role="tab"]',
+        'details.settings-details',
+      ].join(', ');
+      const boundaryNodes = Array.from(root.querySelectorAll(boundarySelector));
+      const boundarySeen = new Set();
+
+      for (const el of boundaryNodes) {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        if (!isVisible(el)) continue;
+
+        const selector = getStableSelector(el);
+        if (boundarySeen.has(selector)) continue;
+        boundarySeen.add(selector);
+
+        const cs = getComputedStyle(el);
+        const opacity = parseFloat(cs.opacity || '1');
+
+        const borderSides = [
+          { style: cs.borderTopStyle, width: parseFloat(cs.borderTopWidth) || 0, color: parseRgba(cs.borderTopColor) },
+          { style: cs.borderRightStyle, width: parseFloat(cs.borderRightWidth) || 0, color: parseRgba(cs.borderRightColor) },
+          { style: cs.borderBottomStyle, width: parseFloat(cs.borderBottomWidth) || 0, color: parseRgba(cs.borderBottomColor) },
+          { style: cs.borderLeftStyle, width: parseFloat(cs.borderLeftWidth) || 0, color: parseRgba(cs.borderLeftColor) },
+        ].filter((side) => side.style !== 'none' && side.width >= 1 && side.color && side.color.a > 0);
+
+        const selfBg = parseRgba(cs.backgroundColor);
+        const selfGrads = extractGradientColors(cs.backgroundImage);
+        const hasVisibleFill = Boolean((selfBg && selfBg.a > 0) || selfGrads.length > 0);
+
+        // Borderless, transparent-fill controls (e.g. inactive text tabs or inline links) have no box boundary
+        if (borderSides.length === 0 && !hasVisibleFill) continue;
+
+        const parentSurfaces = resolveParentSurfaces(el);
+        let worstEffectiveRatio = Infinity;
+        let worstBorderRatio = 0;
+        let worstFillRatio = 0;
+        let worstBg = parentSurfaces[0];
+        let worstFg = parentSurfaces[0];
+
+        for (const parentBg of parentSurfaces) {
+          let bestBorderOnSurf = 0;
+          let bestBorderColor = null;
+          for (const side of borderSides) {
+            const effBorder = composite({ ...side.color, a: side.color.a * opacity }, parentBg);
+            const r = contrastRatio(effBorder, parentBg);
+            if (r > bestBorderOnSurf) {
+              bestBorderOnSurf = r;
+              bestBorderColor = effBorder;
+            }
+          }
+
+          let worstFillOnSurf = 0;
+          let worstFillColor = null;
+          if (hasVisibleFill) {
+            const baseWithSelfBg = selfBg && selfBg.a > 0
+              ? composite({ ...selfBg, a: selfBg.a * opacity }, parentBg)
+              : parentBg;
+            const fillCandidates = selfGrads.length > 0
+              ? selfGrads.map((stop) => composite({ ...stop, a: stop.a * opacity }, baseWithSelfBg))
+              : [baseWithSelfBg];
+            worstFillOnSurf = Infinity;
+            for (const fc of fillCandidates) {
+              const r = contrastRatio(fc, parentBg);
+              if (r < worstFillOnSurf) {
+                worstFillOnSurf = r;
+                worstFillColor = fc;
+              }
+            }
+          }
+
+          const effective = Math.max(bestBorderOnSurf, worstFillOnSurf);
+          if (effective < worstEffectiveRatio) {
+            worstEffectiveRatio = effective;
+            worstBorderRatio = bestBorderOnSurf;
+            worstFillRatio = worstFillOnSurf;
+            worstBg = parentBg;
+            worstFg = bestBorderOnSurf >= worstFillOnSurf && bestBorderColor ? bestBorderColor : (worstFillColor || parentBg);
+          }
+        }
+
+        const required = 3.0;
+        const roundedRatio = Math.round(worstEffectiveRatio * 100) / 100;
+        const pass = worstEffectiveRatio >= required;
+        const labelText = (el.tagName === 'INPUT' ? el.value || el.placeholder : el.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
+
+        const entry = {
+          key: `contrast::boundary::${state}::${selector}`,
+          kind: 'boundary',
+          state,
+          selector,
+          text: labelText,
+          ratio: roundedRatio,
+          borderRatio: Math.round(worstBorderRatio * 100) / 100,
+          fillRatio: Math.round(worstFillRatio * 100) / 100,
+          required,
+          fg: fmtColor(worstFg),
+          bg: fmtColor(worstBg),
           pass,
         };
         checked.push(entry);
@@ -790,12 +950,15 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'lobby_tracks', '#tracksGoogleLoginBtn'),
     ]);
 
-    // 6. track_editor
+    // 6. track_editor (zoomed in so #drawZoomResetChip is visible and audited)
     await page.click('#openDrawBtn');
     await expect(page.locator('#drawScreen.active')).toBeVisible();
     await expect(page.locator('#drawCanvas')).toBeVisible();
+    const drawScreenInitialFocus = await checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen');
+    await page.click('#zoomInBtn');
+    await expect(page.locator('#drawZoomResetChip')).toBeVisible();
     await auditState('track_editor', '#drawScreen.active', [
-      () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
+      () => drawScreenInitialFocus,
       () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
     ]);
 
@@ -822,9 +985,21 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
     ]);
 
-    // Explicitly verify #gasPedal was included in race_hud contrast check
-    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal');
+    // Explicitly verify #gasPedal text contrast and SC 1.4.11 boundary contrast on #personalPrefsDetails & #drawZoomResetChip
+    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal' && c.kind !== 'boundary');
     expect(gasContrast, '#gasPedal must be evaluated by race_hud contrast audit').toBeTruthy();
+
+    const prefsBoundary = report.states.lobby_settings.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::lobby_settings::#personalPrefsDetails'
+    );
+    expect(prefsBoundary, '#personalPrefsDetails must be evaluated by lobby_settings boundary contrast audit').toBeTruthy();
+    expect(prefsBoundary.ratio).toBeGreaterThanOrEqual(5.71);
+
+    const zoomChipBoundary = report.states.track_editor.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::track_editor::#drawZoomResetChip'
+    );
+    expect(zoomChipBoundary, '#drawZoomResetChip must be evaluated by track_editor boundary contrast audit').toBeTruthy();
+    expect(zoomChipBoundary.ratio).toBeGreaterThanOrEqual(4.94);
 
     if (UPDATE_BASELINE) {
       saveBaseline(allFindings);
@@ -877,6 +1052,9 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
             return `[axe] [${r.state}] rule=${r.rule} (${r.impact}) selector="${r.selector}": ${r.help}`;
           }
           if (r.category === 'contrast') {
+            if (r.kind === 'boundary') {
+              return `[contrast:boundary] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (border=${r.borderRatio}:1, fill=${r.fillRatio}:1, fg=${r.fg}, parentBg=${r.bg})`;
+            }
             return `[contrast] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (fg=${r.fg}, bg=${r.bg}, text="${r.text}")`;
           }
           return `[keyboard] [${r.state}] check=${r.check} selector="${r.selector}": ${JSON.stringify(r.details)}`;
