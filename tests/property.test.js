@@ -3708,7 +3708,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(INDEX_HTML.includes("e.code === 'KeyD'"), 'Right steering must support KeyD');
   assert.ok(INDEX_HTML.includes("e.code === 'KeyW'"), 'Throttle must support KeyW');
   assert.ok(INDEX_HTML.includes("e.code === 'Space'"), 'Throttle must support Space');
-  assert.ok(INDEX_HTML.includes("window.addEventListener('blur', clearDrivingInputs)"), 'Window blur must clear driving inputs');
+  assert.ok(
+    /window\.addEventListener\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?clearDrivingInputs\(\);[\s\S]*?\}\);/.test(INDEX_HTML),
+    'Window blur must clear driving inputs'
+  );
 
   // 7. prefers-reduced-motion CSS & JS guards
   assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(styleBlock), 'CSS must include @media (prefers-reduced-motion: reduce)');
@@ -5530,15 +5533,18 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.equal(activeIntervals.size, 1, 'Reconnect must restart 30 Hz input timer');
   assert.equal(sentMsgs.length, 2, 'Reconnect must immediately send current input');
 
-  // Hidden browser tab during race -> cancels RAF; returning restarts RAF with fresh lastFrameTime
+  // Hidden browser tab during race -> cancels RAF & 30 Hz input timer; returning restarts both with fresh lastFrameTime and immediate input tick
   sandbox.document.hidden = true;
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 0, 'Hidden tab must cancel RAF');
+  assert.equal(activeIntervals.size, 0, 'Hidden tab must stop 30 Hz input timer');
   sandbox.lastFrameFps = 58;
   nowMs = 15000;
   sandbox.document.hidden = false;
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 1, 'Visible tab must restart RAF');
+  assert.equal(activeIntervals.size, 1, 'Visible tab must restart 30 Hz input timer');
+  assert.equal(sentMsgs.length, 3, 'Resuming visible tab must immediately send current input');
   assert.equal(sandbox.lastFrameTime, 15000, 'Resuming visible tab must reset lastFrameTime to avoid dt spike');
   assert.equal(sandbox.lastFrameFps, 0, 'Resuming visible tab must reset lastFrameFps');
 
@@ -5556,7 +5562,7 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 1, 'Main race countdown must restart renderLoop');
   assert.equal(activeIntervals.size, 1, 'Main race countdown must restart input timer');
-  assert.equal(sentMsgs.length, 3, 'Main race entry must immediately send input');
+  assert.equal(sentMsgs.length, 4, 'Main race entry must immediately send input');
 
   // 4. Draw pulse loop gating (active-stroke + visible-tab + reduced-motion) & cached drawCanvas metrics
   assert.ok(
@@ -16945,5 +16951,194 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
       }
     }
   }
+});
+
+// PROP-auto-gas-background: Pause auto-gas and 30 Hz input loop when tab hides or window blurs, flushing gas: false before stopping
+test('PROP-auto-gas-background: auto_gas coasts on blur/hide, flushes gas: false before stopping input loop, and resumes on focus/visible', () => {
+  const vm = require('node:vm');
+
+  // 1. Static lifecycle wiring checks
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?\}\);/,
+    'window.blur must set windowBlurred = true, clearDrivingInputs(), flush sendInputTick(), and syncClientLoops()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('focus',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*false;[\s\S]*?updateGasVisual\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?\}\);/,
+    'window.focus must clear windowBlurred, call updateGasVisual(), syncClientLoops(), and sendInputTick()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(document\.hidden\)\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?\}\s*else\s*\{[\s\S]*?windowBlurred\s*=\s*false;[\s\S]*?updateGasVisual\(\);[\s\S]*?\}[\s\S]*?syncClientLoops\(\);[\s\S]*?if\s*\(!document\.hidden\)\s*sendInputTick\(\);[\s\S]*?\}\);/,
+    'visibilitychange must suspend auto_gas and flush gas: false before syncClientLoops() on hide, and resume on visible'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('pagehide',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?\}\);/,
+    'pagehide must set windowBlurred = true, clearDrivingInputs(), flush sendInputTick(), and syncClientLoops()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /steeringZone\.addEventListener\('pointerdown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'steeringZone pointerdown must clear windowBlurred so a missed focus event cannot lock out throttle'
+  );
+  assert.match(
+    INDEX_HTML,
+    /gasPedal\.addEventListener\('pointerdown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'gasPedal pointerdown must clear windowBlurred'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('keydown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'window keydown driving handler must clear windowBlurred'
+  );
+
+  // 2. Behavioral VM verification of auto_gas across blur/focus and visibilitychange transitions
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  };
+
+  let nowMs = 1000;
+  let nextInterval = 1;
+  const activeIntervals = new Map();
+  const sentMsgs = [];
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+
+  const sb = {
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    performance: { now: () => nowMs },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: (c) => c === 'active' } }
+    },
+    ws: { readyState: 1 },
+    serverState: { phase: 'race' },
+    controlMode: 'auto_gas',
+    autoGasEnabled: true,
+    windowBlurred: false,
+    steeringHeading: 0.25,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: '',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {},
+    renderRafId: null,
+    inputTimerId: null,
+    lastSentHeading: null,
+    lastSentGas: null,
+    lastInputSentAt: 0,
+    sendMsg: (obj) => sentMsgs.push({ ...obj }),
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextInterval++; activeIntervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { activeIntervals.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('isRaceInputActive')}
+    ${extractFn('updateGasVisual')}
+    ${extractFn('clearDrivingInputs')}
+    ${extractFn('sendInputTick')}
+    ${extractFn('startInputLoop')}
+    ${extractFn('stopInputLoop')}
+    ${extractFn('syncClientLoops')}
+    this.isRaceInputActive = isRaceInputActive;
+    this.updateGasVisual = updateGasVisual;
+    this.clearDrivingInputs = clearDrivingInputs;
+    this.sendInputTick = sendInputTick;
+    this.syncClientLoops = syncClientLoops;
+  `, sb);
+
+  // Active focused race in auto_gas -> throttle engaged and input loop sends gas: true
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'auto_gas must engage gasPressed when focused and visible');
+  assert.equal(activeIntervals.size, 1, '30 Hz input loop must be active while visible');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true });
+
+  // Simulate window.blur while holding coast pedal -> must coast (gasPressed = false), NOT flip to gas: true
+  nowMs = 1100;
+  sb.gasPointerIds.add(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Holding UBRAT pedal in auto_gas must coast');
+  sb.sendInputTick();
+  assert.equal(sentMsgs[sentMsgs.length - 1].gas, false);
+
+  // Release coast pedal to return to auto-throttle, then fire window.blur
+  nowMs = 1200;
+  sb.gasPointerIds.clear();
+  sb.updateGasVisual();
+  sb.sendInputTick();
+  assert.equal(sb.gasPressed, true);
+  assert.equal(sentMsgs[sentMsgs.length - 1].gas, true);
+
+  nowMs = 1300;
+  sb.windowBlurred = true;
+  sb.clearDrivingInputs();
+  sb.sendInputTick();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'window.blur must deactivate race input');
+  assert.equal(sb.gasPressed, false, 'window.blur must coast auto_gas');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: false }, 'window.blur must flush gas: false to server');
+
+  // Simulate window.focus -> resumes auto_gas and flushes gas: true automatically
+  nowMs = 1400;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  sb.sendInputTick();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'window.focus must resume auto_gas throttle');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true }, 'window.focus must flush gas: true to server');
+
+  // Simulate visibilitychange (document.hidden = true) -> coasts, flushes gas: false, then stops inputTimerId
+  nowMs = 1500;
+  sb.document.hidden = true;
+  sb.windowBlurred = true;
+  sb.clearDrivingInputs();
+  sb.sendInputTick();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'document.hidden must deactivate race input');
+  assert.equal(sb.gasPressed, false, 'document.hidden must coast auto_gas');
+  assert.equal(activeIntervals.size, 0, 'document.hidden must stop 30 Hz input timer');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: false }, 'document.hidden must flush gas: false before stopping input loop');
+
+  // Even if window.focus fires while still hidden, throttle and input loop remain paused
+  nowMs = 1600;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'document.hidden must keep race input inactive even if windowBlurred clears');
+  assert.equal(sb.gasPressed, false);
+  assert.equal(activeIntervals.size, 0);
+
+  // Simulate visibilitychange (document.hidden = false) -> resumes auto_gas, restarts inputTimerId, sends gas: true
+  nowMs = 2000;
+  sb.document.hidden = false;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  sb.sendInputTick();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'Visible tab must resume auto_gas throttle without manual tap');
+  assert.equal(activeIntervals.size, 1, 'Visible tab must restart 30 Hz input timer');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true }, 'Visible tab must immediately send gas: true');
+
+  // Focused clearDrivingInputs() (e.g. toggling WASD shortcuts) still resumes auto_gas
+  sb.gasPointerIds.add(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false);
+  sb.clearDrivingInputs();
+  assert.equal(sb.gasPressed, true, 'Focused clearDrivingInputs() must resume auto_gas throttle');
 });
 
