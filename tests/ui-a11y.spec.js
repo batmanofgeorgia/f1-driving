@@ -1120,8 +1120,10 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       const expectedTabOrder = [
         'autoGasBtn',
+        'steeringModeBtn',
         'hapticsToggleBtn',
         'handLayoutBtn',
+        'raceHelpBtn',
         'hudExitBtn',
         'gasPedal',
       ];
@@ -3397,3 +3399,203 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)', () => {
+  async function startIsolatedServer() {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      close: async () => {
+        for (const ws of app.wss.clients) { try { ws.close(); } catch {} }
+        if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+        await app.close();
+      }
+    };
+  }
+
+  test('Track editor #resetZoomBtn Label-in-Name and Body single-pointer waypoint drawing pass axe-core', async ({ page }) => {
+    const server = await startIsolatedServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'TapDrawer');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      // 1. Default and zoomed #resetZoomBtn accessible name starts with visible zoom text
+      const resetZoomBtn = page.locator('#resetZoomBtn');
+      await expect(resetZoomBtn).toHaveText('1,0×');
+      await expect(resetZoomBtn).toHaveAttribute('aria-label', /^1,0×:/);
+
+      await page.click('#zoomInBtn');
+      const zoomedText = (await resetZoomBtn.textContent()).trim();
+      const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
+      expect(zoomedAria.startsWith(zoomedText)).toBe(true);
+
+      // Zero axe violations on #drawScreen (zoomed)
+      const zoomedAxe = await new AxeBuilder({ page }).include('#drawScreen').withTags(WCAG_TAGS).analyze();
+      expect(zoomedAxe.violations, JSON.stringify(zoomedAxe.violations, null, 2)).toEqual([]);
+
+      await resetZoomBtn.click();
+      await expect(resetZoomBtn).toHaveText('1,0×');
+      await expect(resetZoomBtn).toHaveAttribute('aria-label', /^1,0×:/);
+
+      // 2. Clear any preloaded track, switch to Body mode, verify >=44x44 target and aria-pressed
+      const clearBtn = page.locator('#clearTrackBtn');
+      if (await clearBtn.isEnabled()) {
+        await clearBtn.click();
+        await clearBtn.click();
+      }
+      const pointsBtn = page.locator('#drawPointsModeBtn');
+      const pointsBox = await pointsBtn.boundingBox();
+      expect(pointsBox.width).toBeGreaterThanOrEqual(44);
+      expect(pointsBox.height).toBeGreaterThanOrEqual(44);
+      await pointsBtn.click();
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 3. Tap 8 waypoints around an oval without dragging to form a valid closed loop
+      const canvas = page.locator('#drawCanvas');
+      const box = await canvas.boundingBox();
+      const waypoints = [
+        [0.25, 0.25], [0.50, 0.20], [0.75, 0.25], [0.80, 0.50],
+        [0.75, 0.75], [0.50, 0.80], [0.25, 0.75], [0.20, 0.50],
+      ];
+      for (const [rx, ry] of waypoints) {
+        await page.mouse.click(box.x + box.width * rx, box.y + box.height * ry);
+      }
+
+      const saveBtn = page.locator('#saveTrackBtn');
+      await expect(saveBtn).toBeEnabled();
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+
+      // Zero axe violations on #drawScreen (Body mode with valid loop)
+      const drawAxe = await new AxeBuilder({ page }).include('#drawScreen').withTags(WCAG_TAGS).analyze();
+      expect(drawAxe.violations, JSON.stringify(drawAxe.violations, null, 2)).toEqual([]);
+
+      // Save track and return to lobby
+      await saveBtn.click();
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Race screen tap steering mode, handLayout mirroring, and Nápověda help sheet pass axe-core', async ({ page }) => {
+    const server = await startIsolatedServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'TapSteerer');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Select time-trial mode + preset track and start race
+      await page.click('#tabBtnSettings');
+      await page.click('.mode-btn[data-mode="time"]');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnRace');
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      // 1. Open Ovládání menu and switch to Řízení: Tlačítka
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+      const steeringModeBtn = page.locator('#steeringModeBtn');
+      await expect(steeringModeBtn).toContainText('Volant');
+      await steeringModeBtn.click();
+      await expect(steeringModeBtn).toContainText('Tlačítka');
+      await expect(page.locator('#raceScreen')).toHaveClass(/tap-steering-active/);
+
+      const leftBtn = page.locator('#steerLeftBtn');
+      const rightBtn = page.locator('#steerRightBtn');
+      await expect(leftBtn).toBeVisible();
+      await expect(rightBtn).toBeVisible();
+      await expect(page.locator('#steeringWheel')).toBeHidden();
+
+      // Verify >= 44x44 targets and no overlap with Ovládání pill
+      const leftBox = await leftBtn.boundingBox();
+      const rightBox = await rightBtn.boundingBox();
+      const menuBox = await page.locator('#raceMenuBtn').boundingBox();
+      expect(leftBox.width).toBeGreaterThanOrEqual(44);
+      expect(leftBox.height).toBeGreaterThanOrEqual(44);
+      expect(rightBox.width).toBeGreaterThanOrEqual(44);
+      expect(rightBox.height).toBeGreaterThanOrEqual(44);
+      expect(rightBox.x + rightBox.width).toBeLessThanOrEqual(menuBox.x + 2);
+
+      // Verify handLayout mirroring moves tapSteeringPad to right side
+      await page.click('#handLayoutBtn');
+      await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+      const swappedLeftBox = await leftBtn.boundingBox();
+      expect(swappedLeftBox.x).toBeGreaterThan(menuBox.x + menuBox.width - 2);
+      // Mirror back to left
+      await page.click('#handLayoutBtn');
+
+      // Single-pointer tap on Vpravo → and ← Vlevo updates pressed state / steering without dragging
+      await page.click('#raceMenuBtn'); // close popover
+      await expect(page.locator('#raceMenuPopover')).toBeHidden();
+      await rightBtn.click();
+      await leftBtn.click();
+
+      // Space on focused steering button must NOT trigger global gas pedal
+      await leftBtn.focus();
+      await page.keyboard.down('Space');
+      await expect(page.locator('#gasPedal')).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.up('Space');
+
+      // 2. Open Nápověda help sheet from Ovládání
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      const helpSheet = page.locator('#raceHelpSheet');
+      await expect(helpSheet).toBeVisible();
+      await expect(helpSheet).toContainText('Tlačítka');
+      await expect(helpSheet).toContainText('A / D');
+      await expect(helpSheet).toContainText('Mezerník');
+
+      // Help sheet must be cleanly above the gas pedal top edge
+      const helpBox = await helpSheet.boundingBox();
+      const gasBox = await page.locator('#gasPedal').boundingBox();
+      expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(gasBox.y);
+
+      // Zero axe violations on #raceScreen with tap steering + help sheet open
+      const raceAxe = await new AxeBuilder({ page }).include('#raceScreen').withTags(WCAG_TAGS).analyze();
+      expect(raceAxe.violations, JSON.stringify(raceAxe.violations, null, 2)).toEqual([]);
+
+      // 3. Escape closes help sheet and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#raceMenuBtn')).toBeFocused();
+
+      // Reopen and close with close button
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      await page.click('#raceHelpCloseBtn');
+      await expect(helpSheet).toBeHidden();
+
+      // 4. Verify disabling WASD shortcuts updates Nápověda sheet instructions
+      await page.evaluate(() => {
+        localStorage.setItem('f1DrivingWasdShortcutsV11', 'false');
+      });
+      await page.reload();
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      await expect(helpSheet).not.toContainText('A / D');
+      await expect(helpSheet).toContainText('← / →');
+      await page.keyboard.press('Escape');
+      await expect(helpSheet).toBeHidden();
+    } finally {
+      await server.close();
+    }
+  });
+});
+
