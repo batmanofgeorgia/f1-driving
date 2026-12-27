@@ -5336,9 +5336,13 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
   harness.setState({ renderCars: elimCars, myId: 'p1', raceMeta: { weather: 'foggy' } });
   assert.doesNotThrow(() => harness.renderMinimap(), 'Eliminated myMapCar must not throw');
   const elimFills = mainCtx.ops.filter((o) => o.op === 'fill');
-  assert.equal(elimFills.length, 1, 'Eliminated player in spectator mode sees rival on minimap');
-  assert.equal(elimFills[0].fillStyle, '#3b82f6');
-  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay');
+  const elimArcs = mainCtx.ops.filter((o) => o.op === 'arc');
+  assert.equal(elimFills.length, 2, 'Eliminated player in spectator mode sees dimmed retired car behind active rival on minimap');
+  assert.equal(elimFills[0].fillStyle, '#e11d2e', 'Retired car must render in lower layer before active racers');
+  assert.equal(elimArcs[0].r, 22, 'Retired car must render with smaller muted marker radius');
+  assert.equal(elimFills[1].fillStyle, '#3b82f6', 'Active rival must render on top of retired cars');
+  assert.equal(elimArcs[1].r, 34, 'Active rival must render with standard active radius');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay when no follow target is set');
 });
 
 // PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility
@@ -16946,4 +16950,215 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+// PROP-34 [minimap/spectator]: Spectator-aware minimap lifts fog for finished/eliminated/exploded players, highlights follow target, dims retired/finished cars, and invalidates throttle cache immediately
+test('PROP-34 [minimap/spectator]: Minimap rendering and cache key are spectator-aware across fog, follow/overview modes, retired layering, and throttle invalidation', () => {
+  const vm = require('node:vm');
+
+  // 1. Structural & guardrail checks
+  assert.match(INDEX_HTML, /#minimapCanvas\s*\{[^}]*pointer-events:\s*none;/, '#minimapCanvas must remain non-interactive (pointer-events: none)');
+  const minimapBlockMatch = INDEX_HTML.match(/let minimapBase = null;[\s\S]*?function renderMinimapThrottled\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(minimapBlockMatch, 'Minimap block must exist in index.html');
+  assert.ok(minimapBlockMatch[0].includes('function getMinimapViewState()'), 'Shared getMinimapViewState helper must exist');
+  const stateKeyMatch = minimapBlockMatch[0].match(/function getMinimapStateKey\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMinimapMatch = minimapBlockMatch[0].match(/function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(stateKeyMatch && stateKeyMatch[0].includes('getMinimapViewState()'), 'getMinimapStateKey must use shared getMinimapViewState helper');
+  assert.ok(renderMinimapMatch && renderMinimapMatch[0].includes('getMinimapViewState()'), 'renderMinimap must use shared getMinimapViewState helper');
+
+  const spectatorFnMatch = INDEX_HTML.match(/function getActiveSpectatorCars\(carsCollection\)\s*\{[\s\S]*?function toggleSpectatorOverview\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spectatorFnMatch, 'Spectator target switching functions must exist in index.html');
+
+  // 2. Build integrated VM sandbox with real spectator functions + real minimap block
+  let perfNow = 1000;
+  let drawOps = [];
+  let drawImageCalls = 0;
+  const mainCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    lineCap: '',
+    lineJoin: '',
+    globalAlpha: 1,
+    save() { drawOps.push({ op: 'save', alpha: mainCtx.globalAlpha }); },
+    restore() { drawOps.push({ op: 'restore', alpha: mainCtx.globalAlpha }); },
+    scale() {},
+    translate() {},
+    rotate() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    fillRect() {},
+    drawImage() { drawImageCalls++; },
+    arc(x, y, r) { drawOps.push({ op: 'arc', x, y, r, alpha: mainCtx.globalAlpha }); },
+    fill() { drawOps.push({ op: 'fill', fillStyle: mainCtx.fillStyle, alpha: mainCtx.globalAlpha }); },
+    stroke() { drawOps.push({ op: 'stroke', strokeStyle: mainCtx.strokeStyle, lineWidth: mainCtx.lineWidth, alpha: mainCtx.globalAlpha }); }
+  };
+  const noopCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {},
+    moveTo: () => {}, lineTo: () => {}, closePath: () => {}, stroke: () => {},
+    arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 136,
+    height: 77,
+    getBoundingClientRect: () => ({ width: 136, height: 77 }),
+    getContext: () => mainCtx
+  };
+
+  const track = { center: [{ x: 200, y: 200 }, { x: 800, y: 200 }, { x: 800, y: 600 }, { x: 200, y: 600 }] };
+  const carP1 = { id: 'p1', name: 'Me', rank: 1, x: 250, y: 200, color: '#e11d2e', finished: false, eliminated: false, exploded: false };
+  const carR1 = { id: 'r1', name: 'Rival 1', rank: 2, x: 420, y: 200, color: '#3b82f6', finished: false, eliminated: false, exploded: false };
+  const carR2 = { id: 'r2', name: 'Rival 2', rank: 3, x: 600, y: 200, color: '#22c55e', finished: false, eliminated: false, exploded: false };
+  const carDead = { id: 'r3', name: 'Wreck', rank: 4, x: 750, y: 350, color: '#f97316', finished: false, eliminated: false, exploded: true };
+  const renderCars = new Map([
+    ['p1', carP1],
+    ['r1', carR1],
+    ['r2', carR2],
+    ['r3', carDead],
+  ]);
+
+  const sb = {
+    window: { devicePixelRatio: 2 },
+    performance: { now: () => perfNow },
+    minimapCanvas: mockMinimap,
+    trackData: track,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars,
+    myId: 'p1',
+    raceMeta: { weather: 'foggy' },
+    lobbyState: { weather: 'foggy' },
+    serverState: { phase: 'race', cars: [carP1, carR1, carR2, carDead] },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null },
+    spectatorPill: null,
+    screens: { race: { classList: { contains: () => true } } },
+    updateHUD: () => {},
+    announceStatus: () => {},
+    document: { createElement: () => ({ width: 0, height: 0, getContext: () => noopCtx }) }
+  };
+
+  vm.runInNewContext(
+    `${spectatorFnMatch[0]};
+     ${minimapBlockMatch[0]};
+     this.getMinimapViewState = getMinimapViewState;
+     this.getMinimapStateKey = getMinimapStateKey;
+     this.renderMinimap = renderMinimap;
+     this.renderMinimapThrottled = renderMinimapThrottled;
+     this.resizeMinimapCanvas = resizeMinimapCanvas;
+     this.cycleSpectatorTarget = cycleSpectatorTarget;
+     this.toggleSpectatorOverview = toggleSpectatorOverview;`,
+    sb
+  );
+
+  // 3. Active driver in foggy weather sees ONLY their own highlighted marker
+  sb.resizeMinimapCanvas();
+  drawOps = [];
+  sb.renderMinimapThrottled(perfNow);
+  assert.equal(sb.getMinimapViewState().fogMinimap, true, 'Active driver in fog must keep fogMinimap enabled');
+  assert.equal(sb.getMinimapViewState().highlightId, 'p1', 'Active driver must highlight own car');
+  let fills = drawOps.filter((o) => o.op === 'fill');
+  let strokes = drawOps.filter((o) => o.op === 'stroke');
+  assert.equal(fills.length, 1, 'Active driver in fog must only see own car');
+  assert.equal(fills[0].fillStyle, '#e11d2e');
+  assert.ok(strokes.some((s) => s.strokeStyle === '#f5c518'), 'Active driver must have gold highlight ring');
+
+  // 4. Finished player in foggy weather immediately lifts fog, dims parked finished & exploded cars, shows active rivals, and highlights followed target
+  perfNow += 5; // inside 80 ms throttle window
+  carP1.finished = true;
+  sb.spectatorState.active = true;
+  sb.spectatorState.reason = 'finished';
+  sb.spectatorState.mode = 'follow';
+  sb.spectatorState.targetId = 'r1';
+  drawOps = [];
+  const blitsBeforeFinish = drawImageCalls;
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'Finishing in fog must bypass 80 ms throttle and redraw immediately');
+  assert.equal(drawImageCalls, blitsBeforeFinish + 1);
+  assert.equal(sb.getMinimapViewState().fogMinimap, false, 'Finished spectator in fog must lift fog hiding');
+  assert.equal(sb.getMinimapViewState().highlightId, 'r1', 'Follow mode must highlight spectatorState.targetId');
+
+  fills = drawOps.filter((o) => o.op === 'fill');
+  const arcs = drawOps.filter((o) => o.op === 'arc');
+  strokes = drawOps.filter((o) => o.op === 'stroke');
+  // Layer 1 (dimmed): p1 (finished) & r3 (exploded) -> alpha < 1, r = 22, muted stroke #94a3b8
+  assert.equal(fills.length, 4, 'Finished spectator in fog must see all 4 cars (2 dimmed inactive + 1 active rival + 1 highlighted target)');
+  assert.equal(fills[0].fillStyle, '#e11d2e', 'Parked finished car draws in lower layer');
+  assert.ok(fills[0].alpha < 0.6, `Parked finished car must have reduced opacity, got ${fills[0].alpha}`);
+  assert.equal(fills[1].fillStyle, '#f97316', 'Exploded car draws in lower layer');
+  assert.ok(fills[1].alpha < 0.6, `Exploded car must have reduced opacity, got ${fills[1].alpha}`);
+  assert.equal(arcs[0].r, 22);
+  assert.equal(arcs[1].r, 22);
+  // Layer 2 (active non-highlighted): r2 -> alpha = 1, r = 34, white stroke
+  assert.equal(fills[2].fillStyle, '#22c55e', 'Active non-followed rival draws above inactive cars');
+  assert.equal(fills[2].alpha, 1);
+  assert.equal(arcs[2].r, 34);
+  // Layer 3 (highlighted follow target): r1 -> alpha = 1, r = 48 + dark outer halo r = 58 + gold ring
+  assert.equal(fills[3].fillStyle, '#3b82f6', 'Followed target draws last on top');
+  assert.equal(fills[3].alpha, 1);
+  assert.equal(arcs[arcs.length - 1].r, 48);
+  assert.ok(strokes.slice(-2).some((s) => s.strokeStyle === '#f5c518'), 'Followed target must have gold highlight ring');
+
+  // 5. cycleSpectatorTarget changes getMinimapStateKey and triggers immediate redraw inside throttle window
+  const keyBeforeCycle = sb.getMinimapStateKey();
+  const nextTarget = sb.cycleSpectatorTarget(1);
+  assert.equal(nextTarget.id, 'r2', 'cycleSpectatorTarget(+1) must advance from r1 to r2');
+  const keyAfterCycle = sb.getMinimapStateKey();
+  assert.notEqual(keyAfterCycle, keyBeforeCycle, 'cycleSpectatorTarget must change getMinimapStateKey');
+  perfNow += 5; // still inside 80 ms throttle window
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'cycleSpectatorTarget must bypass 80 ms throttle');
+  fills = drawOps.filter((o) => o.op === 'fill');
+  assert.equal(fills[fills.length - 1].fillStyle, '#22c55e', 'Newly followed rival r2 must now be highlighted on top');
+
+  // 6. toggleSpectatorOverview removes single-car highlight and triggers immediate redraw inside throttle window
+  const keyBeforeOverview = sb.getMinimapStateKey();
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'overview');
+  const keyAfterOverview = sb.getMinimapStateKey();
+  assert.notEqual(keyAfterOverview, keyBeforeOverview, 'toggleSpectatorOverview must change getMinimapStateKey');
+  perfNow += 5; // still inside 80 ms throttle window
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'toggleSpectatorOverview must bypass 80 ms throttle');
+  assert.equal(sb.getMinimapViewState().highlightId, null, 'Overview mode must highlight no single car');
+  assert.ok(!drawOps.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Overview mode must omit gold single-car highlight ring');
+  fills = drawOps.filter((o) => o.op === 'fill');
+  assert.equal(fills.length, 4, 'Overview mode still renders all inactive and active cars');
+  assert.equal(fills[2].fillStyle, '#3b82f6');
+  assert.equal(fills[3].fillStyle, '#22c55e');
+
+  // 7. Toggling overview back to follow immediately restores highlight ring
+  perfNow += 5;
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'follow');
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'Returning from overview to follow must bypass 80 ms throttle');
+  assert.ok(drawOps.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Follow mode must restore gold highlight ring');
+
+  // 8. Eliminated and exploded local spectators also lift fog and highlight followed target in follow mode
+  for (const stateFlag of ['eliminated', 'exploded']) {
+    carP1.finished = false;
+    carP1.eliminated = stateFlag === 'eliminated';
+    carP1.exploded = stateFlag === 'exploded';
+    sb.spectatorState.reason = stateFlag;
+    sb.spectatorState.mode = 'follow';
+    sb.spectatorState.targetId = 'r1';
+    const view = sb.getMinimapViewState();
+    assert.equal(view.fogMinimap, false, `${stateFlag} spectator must lift fog hiding`);
+    assert.equal(view.highlightId, 'r1', `${stateFlag} spectator in follow mode must highlight targetId`);
+  }
+
+  // 9. Steady-state spectator frames still respect 80 ms MINIMAP_REDRAW_INTERVAL_MS throttle
+  perfNow += 100;
+  sb.renderMinimapThrottled(perfNow);
+  const blitsAtStart = drawImageCalls;
+  perfNow += 16;
+  carR1.x += 10;
+  assert.equal(sb.renderMinimapThrottled(perfNow), false, 'Steady-state movement within 80 ms must remain throttled');
+  assert.equal(drawImageCalls, blitsAtStart);
+});
+
 

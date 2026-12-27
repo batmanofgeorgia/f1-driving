@@ -10099,18 +10099,56 @@
         return minimapMetrics;
       }
 
-      function getMinimapStateKey() {
-        const myMapCar = renderCars.get(myId);
+      function getMinimapViewState() {
+        const myMapCar = renderCars.get(myId) || null;
         const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const myFinished = Boolean(myMapCar && myMapCar.finished);
+        const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+        const spectatorActive = Boolean(hasSpectatorState && spectatorState.active);
+        const isSpectating = Boolean(myDead || myFinished || spectatorActive);
         const weather = raceMeta.weather || lobbyState.weather || 'sunny';
-        const fogMinimap = weather === 'foggy' && !myDead;
+        const fogMinimap = weather === 'foggy' && !isSpectating;
+        const spectatorMode = isSpectating
+          ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+          : 'none';
+
+        let highlightCar = null;
+        if (isSpectating) {
+          if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+            const candidate = renderCars.get(spectatorState.targetId);
+            if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) {
+              highlightCar = candidate;
+            }
+          }
+        } else if (myMapCar) {
+          highlightCar = myMapCar;
+        }
+
+        return {
+          myMapCar,
+          myDead,
+          myFinished,
+          isSpectating,
+          spectatorMode,
+          fogMinimap,
+          highlightCar,
+          highlightId: highlightCar ? highlightCar.id : null
+        };
+      }
+
+      function getMinimapStateKey() {
+        const view = getMinimapViewState();
+        const myStatus = !view.myMapCar ? 0 : (view.myDead ? 3 : (view.myFinished ? 2 : 1));
         let deadMask = 0;
+        let finishedMask = 0;
         let idx = 0;
         for (const car of renderCars.values()) {
           if (car.eliminated || car.exploded) deadMask |= (1 << idx);
+          if (car.finished) finishedMask |= (1 << idx);
           idx++;
         }
-        return `${fogMinimap ? 1 : 0}|${myMapCar ? (myDead ? 2 : 1) : 0}|${renderCars.size}|${deadMask}`;
+        const hlKey = view.highlightId !== null && view.highlightId !== undefined ? String(view.highlightId) : '';
+        return `${view.fogMinimap ? 1 : 0}|${myStatus}|${view.isSpectating ? 1 : 0}|${view.spectatorMode}|${hlKey}|${renderCars.size}|${deadMask}|${finishedMask}`;
       }
 
       function renderMinimap() {
@@ -10171,19 +10209,56 @@
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
-        const myMapCar = renderCars.get(myId);
-        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const view = (typeof getMinimapViewState === 'function') ? getMinimapViewState() : (() => {
+          const myMapCar = renderCars.get(myId) || null;
+          const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+          const myFinished = Boolean(myMapCar && myMapCar.finished);
+          const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+          const isSpectating = Boolean(myDead || myFinished || (hasSpectatorState && spectatorState.active));
+          const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !isSpectating;
+          const spectatorMode = isSpectating
+            ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+            : 'none';
+          let highlightCar = null;
+          if (isSpectating) {
+            if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+              const candidate = renderCars.get(spectatorState.targetId);
+              if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) highlightCar = candidate;
+            }
+          } else if (myMapCar) {
+            highlightCar = myMapCar;
+          }
+          return { fogMinimap, highlightCar };
+        })();
+        const { fogMinimap, highlightCar } = view;
         if (!fogMinimap) {
+          const prevAlpha = typeof ctx.globalAlpha === 'number' ? ctx.globalAlpha : 1;
+          let drewInactive = false;
           for (const car of renderCars.values()) {
-            if (car.id === myId) continue;
+            if (!car || (!car.eliminated && !car.exploded && !car.finished)) continue;
+            if (!drewInactive) {
+              ctx.save();
+              ctx.globalAlpha = 0.42;
+              drewInactive = true;
+            }
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 22, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 6; ctx.stroke();
+          }
+          if (drewInactive) {
+            ctx.restore();
+            ctx.globalAlpha = prevAlpha;
+          }
+          for (const car of renderCars.values()) {
+            if (!car || car.eliminated || car.exploded || car.finished) continue;
+            if (highlightCar && car.id === highlightCar.id) continue;
             ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
           }
         }
-        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
-          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+        if (highlightCar) {
+          ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 58, 0, TAU);
           ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
-          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.fillStyle = highlightCar.color; ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 48, 0, TAU); ctx.fill();
           ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();
