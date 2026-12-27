@@ -1786,6 +1786,10 @@
       let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
+      let drawFrameRaf = 0;
+      let drawNeedsValidationSync = false;
+      let drawNeedsZoomUiSync = false;
+      let drawNeedsRender = false;
       let drawCanvasRect = null;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
@@ -1884,6 +1888,20 @@
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
         } else if (typeof reducedMotionQuery.addListener === 'function') {
           reducedMotionQuery.addListener(onReducedMotionChange);
+        }
+      }
+
+      const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+      let isCoarsePointerDevice = Boolean(coarsePointerQuery && coarsePointerQuery.matches);
+      if (coarsePointerQuery) {
+        const onCoarsePointerChange = (e) => {
+          isCoarsePointerDevice = Boolean(e.matches);
+          if (screens.draw && screens.draw.classList.contains('active') && typeof updateZoomPillUI === 'function') updateZoomPillUI();
+        };
+        if (typeof coarsePointerQuery.addEventListener === 'function') {
+          coarsePointerQuery.addEventListener('change', onCoarsePointerChange);
+        } else if (typeof coarsePointerQuery.addListener === 'function') {
+          coarsePointerQuery.addListener(onCoarsePointerChange);
         }
       }
 
@@ -6031,7 +6049,10 @@
       }
 
       function setActivePreset(presetKey) {
-        activePresetKey = presetKey || null;
+        const nextKey = presetKey || null;
+        if (setActivePreset._initialized && activePresetKey === nextKey) return;
+        setActivePreset._initialized = true;
+        activePresetKey = nextKey;
         for (const btn of presetTrackBtns) {
           setPressedState(btn, Boolean(activePresetKey && btn.dataset.preset === activePresetKey));
         }
@@ -6132,72 +6153,145 @@
       }
 
       function updateZoomPillUI() {
+        const cache = updateZoomPillUI._cache || (updateZoomPillUI._cache = {});
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         const disableResetZoom = !zoomed;
         const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
         const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
-        if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
-        if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
-        if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
-        const zoomToolbarFallbacks = [
-          disableZoomIn ? null : zoomInBtn,
-          disableZoomOut ? null : zoomOutBtn,
-          drawPanModeBtn,
-          drawCanvas
-        ].filter(Boolean);
+        const isCoarsePointer = typeof isCoarsePointerDevice !== 'undefined'
+          ? isCoarsePointerDevice
+          : Boolean(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        let hasKeyboardFocus = false;
+        if (canPan && isCoarsePointer) {
+          try {
+            hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
+              || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
+          } catch {
+            hasKeyboardFocus = false;
+          }
+        }
+        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
+        const chipHidden = !zoomed;
+        const panPadHidden = !showPanPad;
+
+        if (resetZoomBtn && !disableResetZoom && cache.disableResetZoom !== false) {
+          resetZoomBtn.disabled = false;
+          cache.disableResetZoom = false;
+        }
+        if (zoomOutBtn && !disableZoomOut && cache.disableZoomOut !== false) {
+          zoomOutBtn.disabled = false;
+          cache.disableZoomOut = false;
+        }
+        if (zoomInBtn && !disableZoomIn && cache.disableZoomIn !== false) {
+          zoomInBtn.disabled = false;
+          cache.disableZoomIn = false;
+        }
+
+        const needResetDisable = Boolean(resetZoomBtn) && disableResetZoom && cache.disableResetZoom !== true;
+        const needChipHide = Boolean(drawZoomResetChip) && chipHidden && cache.chipHidden !== true;
+        const needZoomOutDisable = Boolean(zoomOutBtn) && disableZoomOut && cache.disableZoomOut !== true;
+        const needZoomInDisable = Boolean(zoomInBtn) && disableZoomIn && cache.disableZoomIn !== true;
+        const needPanPadHide = Boolean(drawPanPad) && panPadHidden && cache.panPadHidden !== true;
+        const zoomToolbarFallbacks = (needResetDisable || needChipHide || needZoomOutDisable || needZoomInDisable || needPanPadHide)
+          ? [
+              disableZoomIn ? null : zoomInBtn,
+              disableZoomOut ? null : zoomOutBtn,
+              drawPanModeBtn,
+              drawCanvas
+            ].filter(Boolean)
+          : null;
+
+        const labelChanged = cache.label !== label;
         if (resetZoomBtn) {
-          resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
-          applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
+          if (labelChanged) resetZoomBtn.textContent = label;
+          const resetAriaLabel = zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×';
+          if (cache.resetAriaLabel !== resetAriaLabel) {
+            resetZoomBtn.setAttribute('aria-label', resetAriaLabel);
+            cache.resetAriaLabel = resetAriaLabel;
+          }
+          if (needResetDisable) {
+            applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = true; }, zoomToolbarFallbacks);
+            cache.disableResetZoom = true;
+          }
         }
         if (drawZoomResetChip) {
-          if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
-          drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-          applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
+          if (drawZoomResetLabel && labelChanged) drawZoomResetLabel.textContent = label;
+          const chipAriaLabel = `${label} — obnovit přiblížení na 1×`;
+          if (cache.chipAriaLabel !== chipAriaLabel) {
+            drawZoomResetChip.setAttribute('aria-label', chipAriaLabel);
+            cache.chipAriaLabel = chipAriaLabel;
+          }
+          if (cache.chipHidden !== chipHidden) {
+            if (!chipHidden) {
+              drawZoomResetChip.hidden = false;
+            } else {
+              applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = true; }, zoomToolbarFallbacks);
+            }
+            cache.chipHidden = chipHidden;
+          }
         }
-        if (zoomOutBtn) {
-          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+        if (labelChanged) cache.label = label;
+        if (needZoomOutDisable) {
+          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomOut = true;
         }
-        if (zoomInBtn) {
-          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+        if (needZoomInDisable) {
+          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomIn = true;
         }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
-          drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
-          drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
-          drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
-        }
-        const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-        let hasKeyboardFocus = false;
-        try {
-          hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
-            || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
-        } catch {
-          hasKeyboardFocus = false;
-        }
-        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
-        if (drawPanPad) {
-          applyFocusSafeState(
-            drawPanPad,
-            () => {
-              drawPanPad.hidden = !showPanPad;
-              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-                if (btn) btn.disabled = !showPanPad;
-              }
-            },
-            zoomToolbarFallbacks
-          );
-        } else {
-          for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-            if (btn) btn.disabled = !showPanPad;
+          if (cache.isPan !== isPan) {
+            drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+            drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+            drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+            cache.isPan = isPan;
           }
         }
+        if (cache.panPadHidden !== panPadHidden) {
+          if (drawPanPad) {
+            if (!panPadHidden) {
+              drawPanPad.hidden = false;
+              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                if (btn) btn.disabled = false;
+              }
+            } else {
+              applyFocusSafeState(
+                drawPanPad,
+                () => {
+                  drawPanPad.hidden = true;
+                  for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                    if (btn) btn.disabled = true;
+                  }
+                },
+                zoomToolbarFallbacks
+              );
+            }
+          } else {
+            for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+              if (btn) btn.disabled = panPadHidden;
+            }
+          }
+          cache.panPadHidden = panPadHidden;
+        }
         if (drawCanvas) {
-          drawCanvas.dataset.zoom = drawZoom.toFixed(2);
-          drawCanvas.dataset.panX = drawPanX.toFixed(1);
-          drawCanvas.dataset.panY = drawPanY.toFixed(1);
+          const datasetZoom = drawZoom.toFixed(2);
+          const datasetPanX = drawPanX.toFixed(1);
+          const datasetPanY = drawPanY.toFixed(1);
+          if (cache.datasetZoom !== datasetZoom) {
+            drawCanvas.dataset.zoom = datasetZoom;
+            cache.datasetZoom = datasetZoom;
+          }
+          if (cache.datasetPanX !== datasetPanX) {
+            drawCanvas.dataset.panX = datasetPanX;
+            cache.datasetPanX = datasetPanX;
+          }
+          if (cache.datasetPanY !== datasetPanY) {
+            drawCanvas.dataset.panY = datasetPanY;
+            cache.datasetPanY = datasetPanY;
+          }
         }
       }
 
@@ -6252,8 +6346,18 @@
         drawPinchStart = null;
         drawStrokePausedByPinch = false;
         drawActivePointers.clear();
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
         if (drawCanvas) drawCanvas.classList.remove('is-panning');
         if (typeof syncClientLoops === 'function') syncClientLoops();
+      }
+
+      if (screens.draw) {
+        screens.draw.addEventListener('scroll', () => {
+          drawCanvasRect = null;
+        }, { passive: true });
       }
 
       function resizeDrawCanvas() {
@@ -6272,8 +6376,8 @@
         updateZoomPillUI();
       }
 
-      function getCanvasWorldCoords(canvas, clientX, clientY) {
-        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
+      function getCanvasWorldCoords(canvas, clientX, clientY, refreshRect = false) {
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(refreshRect);
         const cx = clientX - rect.left;
         const cy = clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -6707,49 +6811,124 @@
       }
 
       function syncDrawControls() {
+        const cache = syncDrawControls._cache || (syncDrawControls._cache = {});
         const disableUndo = drawUndoStack.length === 0;
         const disableClear = rawDrawPoints.length === 0;
         const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
-        const cancelDrawBtn = $('cancelDrawBtn');
-        if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
-        if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
-        if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
-        if (undoTrackBtn) {
-          applyFocusSafeState(
-            undoTrackBtn,
-            () => { undoTrackBtn.disabled = disableUndo; },
-            disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (undoTrackBtn && !disableUndo && cache.disableUndo !== false) {
+          undoTrackBtn.disabled = false;
+          cache.disableUndo = false;
         }
-        if (clearTrackBtn) {
-          applyFocusSafeState(
-            clearTrackBtn,
-            () => { clearTrackBtn.disabled = disableClear; },
-            disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (clearTrackBtn && !disableClear && cache.disableClear !== false) {
+          clearTrackBtn.disabled = false;
+          cache.disableClear = false;
         }
-        if (reverseTrackBtn) {
-          applyFocusSafeState(
-            reverseTrackBtn,
-            () => { reverseTrackBtn.disabled = disableReverse; },
-            [undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (reverseTrackBtn && !disableReverse && cache.disableReverse !== false) {
+          reverseTrackBtn.disabled = false;
+          cache.disableReverse = false;
+        }
+        const needUndoDisable = Boolean(undoTrackBtn) && disableUndo && cache.disableUndo !== true;
+        const needClearDisable = Boolean(clearTrackBtn) && disableClear && cache.disableClear !== true;
+        const needReverseDisable = Boolean(reverseTrackBtn) && disableReverse && cache.disableReverse !== true;
+        if (needUndoDisable || needClearDisable || needReverseDisable) {
+          const cancelBtn = $('cancelDrawBtn');
+          if (needUndoDisable) {
+            applyFocusSafeState(
+              undoTrackBtn,
+              () => { undoTrackBtn.disabled = true; },
+              disableClear ? [drawCanvas, cancelBtn] : [clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableUndo = true;
+          }
+          if (needClearDisable) {
+            applyFocusSafeState(
+              clearTrackBtn,
+              () => { clearTrackBtn.disabled = true; },
+              disableUndo ? [drawCanvas, cancelBtn] : [undoTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableClear = true;
+          }
+          if (needReverseDisable) {
+            applyFocusSafeState(
+              reverseTrackBtn,
+              () => { reverseTrackBtn.disabled = true; },
+              [undoTrackBtn, clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableReverse = true;
+          }
         }
         if (saveTrackBtn) {
-          saveTrackBtn.disabled = !drawValidation.ok;
-          saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          const saveDisabled = !drawValidation.ok;
+          if (cache.saveDisabled !== saveDisabled) {
+            saveTrackBtn.disabled = saveDisabled;
+            cache.saveDisabled = saveDisabled;
+          }
+          const saveTitle = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          if (cache.saveTitle !== saveTitle) {
+            saveTrackBtn.title = saveTitle;
+            cache.saveTitle = saveTitle;
+          }
         }
         if (drawStatusPill && drawStatusText) {
-          drawStatusText.textContent = drawValidation.reason;
-          drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
-          if (drawValidation.ok) drawStatusPill.classList.add('is-valid');
-          else if (drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) drawStatusPill.classList.add('is-neutral');
-          else drawStatusPill.classList.add('is-invalid');
+          const statusText = drawValidation.reason;
+          if (cache.statusText !== statusText) {
+            drawStatusText.textContent = statusText;
+            cache.statusText = statusText;
+          }
+          const statusClass = drawValidation.ok
+            ? 'is-valid'
+            : ((drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) ? 'is-neutral' : 'is-invalid');
+          if (cache.statusClass !== statusClass) {
+            drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+            drawStatusPill.classList.add(statusClass);
+            cache.statusClass = statusClass;
+          }
         }
         updateZoomPillUI();
       }
 
+      function cancelScheduledDrawFrame() {
+        if (drawFrameRaf) {
+          cancelAnimationFrame(drawFrameRaf);
+          drawFrameRaf = 0;
+        }
+      }
+
+      function flushDrawFrame() {
+        const needsValidation = drawNeedsValidationSync;
+        const needsZoomUi = drawNeedsZoomUiSync;
+        const needsRender = drawNeedsRender;
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
+        if (needsValidation) {
+          drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+          syncDrawControls();
+        } else if (needsZoomUi) {
+          updateZoomPillUI();
+        }
+        if (needsRender && screens.draw && screens.draw.classList.contains('active')) {
+          renderDrawCanvas();
+        }
+      }
+
+      function scheduleDrawFrame(options = {}) {
+        if (options.validate) drawNeedsValidationSync = true;
+        if (options.zoomUi) drawNeedsZoomUiSync = true;
+        if (options.render !== false) drawNeedsRender = true;
+        if (drawPulseRaf) return;
+        if (drawFrameRaf) return;
+        drawFrameRaf = requestAnimationFrame(() => {
+          drawFrameRaf = 0;
+          flushDrawFrame();
+        });
+      }
+
       function refreshDrawValidationAndUI() {
+        cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
         drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
         syncDrawControls();
         renderDrawCanvas();
@@ -6765,6 +6944,7 @@
           !isDrawingTrack ||
           rawDrawPoints.length === 0
         ) return;
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
         const tick = () => {
           if (
             !screens.draw ||
@@ -6776,6 +6956,19 @@
           ) {
             drawPulseRaf = 0;
             return;
+          }
+          if (typeof drawNeedsValidationSync !== 'undefined' && drawNeedsValidationSync) {
+            drawNeedsValidationSync = false;
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+            syncDrawControls();
+          } else if (typeof drawNeedsZoomUiSync !== 'undefined' && drawNeedsZoomUiSync) {
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            updateZoomPillUI();
+          } else if (typeof drawNeedsRender !== 'undefined') {
+            drawNeedsRender = false;
           }
           renderDrawCanvas();
           drawPulseRaf = requestAnimationFrame(tick);
@@ -7024,6 +7217,7 @@
 
         if (drawInteractionMode === 'pan') {
           cancelClearConfirm();
+          getDrawViewportMetrics(true);
           isSinglePanningDraw = true;
           drawPanPointerId = e.pointerId;
           drawPanStart = {
@@ -7043,7 +7237,7 @@
           pointerId: e.pointerId,
           startClientX: e.clientX,
           startClientY: e.clientY,
-          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY),
+          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY, true),
           thresholdPx: rawDrawPoints.length > 0 ? 14 : 6
         };
       });
@@ -7057,7 +7251,7 @@
           e.preventDefault();
           const pts = Array.from(drawActivePointers.values());
           const a = pts[0], b = pts[1];
-          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(true);
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(false);
           const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
           const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
           const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
@@ -7066,8 +7260,7 @@
           drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
           drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7076,8 +7269,7 @@
           drawPanX = drawPanStart.startPanX + (e.clientX - drawPanStart.startClientX);
           drawPanY = drawPanStart.startPanY + (e.clientY - drawPanStart.startClientY);
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7098,8 +7290,8 @@
           isDrawingTrack = true;
           setActivePreset(null);
           showBannerError(drawError, '');
-          refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
+          scheduleDrawFrame({ validate: true, render: true });
           updateDrawKeyboardStatus();
           return;
         }
@@ -7110,7 +7302,7 @@
         const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
         if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
           rawDrawPoints.push(pt);
-          refreshDrawValidationAndUI();
+          scheduleDrawFrame({ validate: true, render: true });
         }
       });
       const handleDrawPointerEnd = (e) => {
@@ -7124,6 +7316,9 @@
           }
           if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
             finalizeDrawStroke();
+          } else if (!isPinchingDraw && (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync)) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
           }
           return;
         }
@@ -7137,6 +7332,10 @@
 
         if (isSinglePanningDraw && e.pointerId === drawPanPointerId) {
           clearSinglePanState();
+          if (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
+          }
           return;
         }
 
@@ -7157,7 +7356,7 @@
 
       drawCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(true);
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(false);
         const cx = e.clientX - rect.left;
         const cy = e.clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -7173,8 +7372,7 @@
           clearSinglePanState();
           if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
         }
-        updateZoomPillUI();
-        renderDrawCanvas();
+        scheduleDrawFrame({ zoomUi: true, render: true });
       }, { passive: false });
 
       if (undoTrackBtn) {

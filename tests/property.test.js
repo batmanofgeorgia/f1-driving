@@ -5717,10 +5717,13 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.equal(drawRenderCalls, 1, 'renderDrawCanvas must execute');
   assert.equal(drawRectCalls, 1, 'renderDrawCanvas and clampDrawPan must use cached rect without calling getBoundingClientRect');
 
-  // Pointer coordinate mapping refreshes rect on demand
+  // Pointer coordinate mapping reuses cached rect by default and refreshes on demand
   const worldPt = drawSandbox.getCanvasWorldCoords(mockDrawCanvas, 440, 270);
-  assert.equal(drawRectCalls, 2, 'getCanvasWorldCoords must refresh rect via getBoundingClientRect');
+  assert.equal(drawRectCalls, 1, 'getCanvasWorldCoords must reuse cached rect by default');
   assert.ok(Math.abs(worldPt.x - 1100) < 1 && Math.abs(worldPt.y - 700) < 1, 'getCanvasWorldCoords must map canvas center to world center');
+  const refreshedWorldPt = drawSandbox.getCanvasWorldCoords(mockDrawCanvas, 440, 270, true);
+  assert.equal(drawRectCalls, 2, 'getCanvasWorldCoords(canvas, x, y, true) must refresh rect via getBoundingClientRect');
+  assert.ok(Math.abs(refreshedWorldPt.x - 1100) < 1 && Math.abs(refreshedWorldPt.y - 700) < 1, 'refreshed getCanvasWorldCoords must map canvas center to world center');
 });
 
 // PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
@@ -16946,4 +16949,184 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+// PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointer query and canvas bounds, and dirty-checks UI mutations
+test('PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointer query and canvas bounds, and dirty-checks UI mutations', () => {
+  const vm = require('node:vm');
+
+  // 1. Static guardrails: cached coarsePointerQuery, scroll invalidation, and no unguarded getDrawViewportMetrics(true) in pointermove/wheel
+  assert.ok(
+    /const coarsePointerQuery\s*=\s*typeof window\.matchMedia === 'function'\s*\?\s*window\.matchMedia\('\(pointer: coarse\)'\)\s*:\s*null;/.test(INDEX_HTML),
+    'coarsePointerQuery must be cached at top level matching reducedMotionQuery pattern'
+  );
+  assert.ok(
+    /screens\.draw\.addEventListener\('scroll',\s*\(\)\s*=>\s*\{\s*drawCanvasRect\s*=\s*null;\s*\},\s*\{\s*passive:\s*true\s*\}\)/.test(INDEX_HTML),
+    'screens.draw scroll listener must passively invalidate drawCanvasRect'
+  );
+  const pointerMoveMatch = INDEX_HTML.match(/drawCanvas\.addEventListener\('pointermove',[\s\S]*?\n      \}\);/);
+  assert.ok(pointerMoveMatch, 'pointermove handler must exist');
+  assert.ok(!pointerMoveMatch[0].includes('getDrawViewportMetrics(true)'), 'pointermove must not force getDrawViewportMetrics(true)');
+  assert.ok(!pointerMoveMatch[0].includes('renderDrawCanvas()'), 'pointermove must not call renderDrawCanvas() synchronously');
+  assert.ok(!pointerMoveMatch[0].includes('refreshDrawValidationAndUI()'), 'pointermove must not call refreshDrawValidationAndUI() synchronously');
+
+  const wheelMatch = INDEX_HTML.match(/drawCanvas\.addEventListener\('wheel',[\s\S]*?\n      \},\s*\{\s*passive:\s*false\s*\}\);/);
+  assert.ok(wheelMatch, 'wheel handler must exist');
+  assert.ok(!wheelMatch[0].includes('getDrawViewportMetrics(true)'), 'wheel must not force getDrawViewportMetrics(true)');
+  assert.ok(!wheelMatch[0].includes('renderDrawCanvas()'), 'wheel must not call renderDrawCanvas() synchronously');
+
+  // 2. Behavioral check: scheduleDrawFrame coalescing & coordination with startDrawPulseLoop
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `${name} must exist in index.html`);
+    return m[0];
+  };
+
+  let nextRaf = 1;
+  const rafQueue = new Map();
+  let validateCalls = 0;
+  let syncCalls = 0;
+  let zoomUiCalls = 0;
+  let renderCalls = 0;
+
+  const schedSandbox = {
+    drawPulseRaf: 0,
+    drawFrameRaf: 0,
+    drawNeedsValidationSync: false,
+    drawNeedsZoomUiSync: false,
+    drawNeedsRender: false,
+    prefersReducedMotion: false,
+    isDrawingTrack: false,
+    rawDrawPoints: [{ x: 100, y: 100 }],
+    WORLD_W: 2200,
+    WORLD_H: 1400,
+    drawValidation: { ok: false, empty: false, reason: 'drawing' },
+    document: { hidden: false },
+    screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+    validateDrawTrack: () => { validateCalls += 1; return { ok: false, empty: false, drawing: true, reason: 'drawing' }; },
+    syncDrawControls: () => { syncCalls += 1; },
+    updateZoomPillUI: () => { zoomUiCalls += 1; },
+    renderDrawCanvas: () => { renderCalls += 1; },
+    requestAnimationFrame: (cb) => { const id = nextRaf++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('cancelScheduledDrawFrame')}
+    ${extractFn('flushDrawFrame')}
+    ${extractFn('scheduleDrawFrame')}
+    ${extractFn('refreshDrawValidationAndUI')}
+    ${extractFn('startDrawPulseLoop')}
+    ${extractFn('stopDrawPulseLoop')}
+    this.cancelScheduledDrawFrame = cancelScheduledDrawFrame;
+    this.flushDrawFrame = flushDrawFrame;
+    this.scheduleDrawFrame = scheduleDrawFrame;
+    this.refreshDrawValidationAndUI = refreshDrawValidationAndUI;
+    this.startDrawPulseLoop = startDrawPulseLoop;
+    this.stopDrawPulseLoop = stopDrawPulseLoop;
+  `, schedSandbox);
+
+  // Burst of 10 zoom/pan events without pulse loop -> coalesces into 1 rAF & 1 render
+  for (let i = 0; i < 10; i++) {
+    schedSandbox.scheduleDrawFrame({ zoomUi: true, render: true });
+  }
+  assert.equal(rafQueue.size, 1, '10 burst scheduleDrawFrame calls must queue only 1 rAF');
+  assert.equal(renderCalls, 0, 'scheduleDrawFrame must not render synchronously');
+  const firstRafId = Array.from(rafQueue.keys())[0];
+  const firstCb = rafQueue.get(firstRafId);
+  rafQueue.delete(firstRafId);
+  firstCb();
+  assert.equal(zoomUiCalls, 1, 'Coalesced zoom frame must call updateZoomPillUI once');
+  assert.equal(renderCalls, 1, 'Coalesced zoom frame must call renderDrawCanvas once');
+
+  // Active pulse loop -> scheduleDrawFrame does not queue a second rAF; pulse tick flushes validation/UI + renders once
+  schedSandbox.isDrawingTrack = true;
+  schedSandbox.startDrawPulseLoop();
+  assert.equal(rafQueue.size, 1, 'startDrawPulseLoop must queue 1 rAF');
+  for (let i = 0; i < 20; i++) {
+    schedSandbox.scheduleDrawFrame({ validate: true, render: true });
+  }
+  assert.equal(rafQueue.size, 1, 'scheduleDrawFrame while pulse loop is active must not queue a second rAF');
+  assert.equal(validateCalls, 0, 'Validation must be deferred until the pulse rAF tick');
+  const pulseId = Array.from(rafQueue.keys())[0];
+  const pulseCb = rafQueue.get(pulseId);
+  rafQueue.delete(pulseId);
+  pulseCb();
+  assert.equal(validateCalls, 1, 'Pulse tick must validate once for all 20 coalesced moves');
+  assert.equal(syncCalls, 1, 'Pulse tick must sync controls once');
+  assert.equal(renderCalls, 2, 'Pulse tick must render once');
+
+  // Synchronous refreshDrawValidationAndUI cancels any pending drawFrameRaf
+  schedSandbox.stopDrawPulseLoop();
+  schedSandbox.isDrawingTrack = false;
+  schedSandbox.scheduleDrawFrame({ validate: true, render: true });
+  assert.equal(rafQueue.size, 1);
+  schedSandbox.refreshDrawValidationAndUI();
+  assert.equal(rafQueue.size, 0, 'refreshDrawValidationAndUI must cancel pending drawFrameRaf');
+  assert.equal(validateCalls, 2);
+  assert.equal(renderCalls, 3);
+
+  // 3. Behavioral check: updateZoomPillUI dirty-checks DOM writes and skips matchMedia when isCoarsePointerDevice is cached
+  let setAttrCalls = 0;
+  let matchMediaCalls = 0;
+  let matchesCalls = 0;
+  function makeTrackedBtn() {
+    const attrs = new Map();
+    return {
+      textContent: '',
+      disabled: false,
+      hidden: true,
+      setAttribute(k, v) { setAttrCalls += 1; attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || null; },
+      focus() {}
+    };
+  }
+  const trackedCanvas = {
+    dataset: {},
+    matches() { matchesCalls += 1; return false; }
+  };
+  const zoomSandbox = {
+    drawZoom: 1,
+    drawPanX: 0,
+    drawPanY: 0,
+    DRAW_MIN_ZOOM: 1,
+    DRAW_MAX_ZOOM: 3,
+    drawInteractionMode: 'draw',
+    isCoarsePointerDevice: true,
+    resetZoomBtn: makeTrackedBtn(),
+    drawZoomResetChip: makeTrackedBtn(),
+    drawZoomResetLabel: { textContent: '' },
+    zoomOutBtn: makeTrackedBtn(),
+    zoomInBtn: makeTrackedBtn(),
+    drawPanModeBtn: makeTrackedBtn(),
+    drawPanPad: { hidden: true, contains: () => false, matches: () => { matchesCalls += 1; return false; } },
+    panUpBtn: makeTrackedBtn(),
+    panDownBtn: makeTrackedBtn(),
+    panLeftBtn: makeTrackedBtn(),
+    panRightBtn: makeTrackedBtn(),
+    drawCanvas: trackedCanvas,
+    window: { matchMedia: () => { matchMediaCalls += 1; return { matches: true }; } },
+    document: { activeElement: null },
+    isElementFocusable: () => true
+  };
+  vm.runInNewContext(`
+    ${extractFn('applyFocusSafeState')}
+    ${extractFn('updateZoomPillUI')}
+    this.updateZoomPillUI = updateZoomPillUI;
+  `, zoomSandbox);
+
+  zoomSandbox.updateZoomPillUI();
+  const initialAttrs = setAttrCalls;
+  assert.ok(initialAttrs > 0, 'First updateZoomPillUI call initializes attributes');
+  assert.equal(matchMediaCalls, 0, 'updateZoomPillUI must use cached isCoarsePointerDevice without calling matchMedia');
+  assert.equal(matchesCalls, 0, 'updateZoomPillUI must skip :focus-visible/:focus-within matches when not zoomed');
+
+  // 25 identical calls -> 0 additional setAttribute, matchMedia, or matches calls
+  for (let i = 0; i < 25; i++) {
+    zoomSandbox.updateZoomPillUI();
+  }
+  assert.equal(setAttrCalls, initialAttrs, 'Repeated unchanged updateZoomPillUI calls must perform 0 setAttribute calls');
+  assert.equal(matchMediaCalls, 0, 'Repeated updateZoomPillUI calls must perform 0 matchMedia calls');
+  assert.equal(matchesCalls, 0, 'Repeated 1x updateZoomPillUI calls must perform 0 selector matches calls');
+});
+
 

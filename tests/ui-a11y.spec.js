@@ -3397,3 +3397,222 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () => {
+  test('freehand draw, pinch-zoom, single-finger pan, wheel zoom, undo, clear, preset & save coalesce renders without per-move layout reads', async ({ page }) => {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    try {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.addInitScript(() => {
+        window.__drawPerf = {
+          gbrCalls: 0,
+          renderCalls: 0,
+          matchMediaCalls: 0,
+          reset() {
+            this.gbrCalls = 0;
+            this.renderCalls = 0;
+            this.matchMediaCalls = 0;
+          }
+        };
+        window.__sentWsMessages = [];
+        const origSend = window.WebSocket.prototype.send;
+        window.WebSocket.prototype.send = function (data) {
+          try { window.__sentWsMessages.push(JSON.parse(data)); } catch {}
+          return origSend.call(this, data);
+        };
+        const origGbr = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function (...args) {
+          if (this && this.id === 'drawCanvas') window.__drawPerf.gbrCalls += 1;
+          return origGbr.apply(this, args);
+        };
+        const origMM = window.matchMedia;
+        window.matchMedia = function (...args) {
+          window.__drawPerf.matchMediaCalls += 1;
+          return origMM.apply(this, args);
+        };
+        const origGetCtx = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+          const ctx = origGetCtx.call(this, type, ...rest);
+          if (type === '2d' && this.id === 'drawCanvas' && ctx && !ctx.__perfHooked) {
+            ctx.__perfHooked = true;
+            const origFillRect = ctx.fillRect.bind(ctx);
+            ctx.fillRect = function (...fArgs) {
+              if (String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+                window.__drawPerf.renderCalls += 1;
+              }
+              return origFillRect(...fArgs);
+            };
+          }
+          return ctx;
+        };
+      });
+
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'PerfTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 10000 });
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 10000 });
+
+      const dismissBtn = page.locator('#dismissHintBtn');
+      if (await dismissBtn.isVisible().catch(() => false)) {
+        await dismissBtn.click();
+      }
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+      const box = await page.locator('#drawCanvas').boundingBox();
+      const cx = box.x + box.width * 0.5;
+      const cy = box.y + box.height * 0.5;
+      const rx = box.width * 0.34;
+      const ry = box.height * 0.34;
+
+      // 1. Freehand 50-move burst stroke: no per-pointermove getBoundingClientRect or renderDrawCanvas
+      await page.evaluate(() => window.__drawPerf.reset());
+      const strokeStats = await page.evaluate(async ({ cx, cy, rx, ry }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', cx + rx, cy);
+        for (let i = 1; i <= 50; i++) {
+          const ang = (i / 50) * Math.PI * 2;
+          fire('pointermove', cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry);
+        }
+        const midStroke = { ...window.__drawPerf };
+        fire('pointerup', cx + rx, cy);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { midStroke, afterStroke: { ...window.__drawPerf } };
+      }, { cx, cy, rx, ry });
+
+      expect(strokeStats.midStroke.gbrCalls).toBeLessThanOrEqual(1);
+      expect(strokeStats.midStroke.renderCalls).toBe(0);
+      expect(strokeStats.afterStroke.gbrCalls).toBeLessThanOrEqual(1);
+      expect(strokeStats.afterStroke.renderCalls).toBeLessThanOrEqual(2);
+      expect(strokeStats.afterStroke.matchMediaCalls).toBe(0);
+
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#undoTrackBtn')).toBeEnabled();
+      await expect(page.locator('#clearTrackBtn')).toBeEnabled();
+      const drawnDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(drawnDraft && Array.isArray(drawnDraft.points) && drawnDraft.points.length).toBeGreaterThan(30);
+
+      // 2. Two-finger pinch-zoom (20 burst moves): cached bounds, coalesced render, immediate dataset sync on pointerup
+      await page.evaluate(() => window.__drawPerf.reset());
+      const pinchStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, id, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch', isPrimary: id === 10,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', 10, cx - 40, cy);
+        fire('pointerdown', 11, cx + 40, cy);
+        for (let i = 1; i <= 20; i++) {
+          const spread = 40 + i * 3;
+          fire('pointermove', 10, cx - spread, cy);
+          fire('pointermove', 11, cx + spread, cy);
+        }
+        const midPinch = { ...window.__drawPerf };
+        fire('pointerup', 10, cx - 100, cy);
+        fire('pointerup', 11, cx + 100, cy);
+        const datasetAtEnd = { ...el.dataset };
+        await new Promise((r) => requestAnimationFrame(r));
+        return { midPinch, afterPinch: { ...window.__drawPerf }, datasetAtEnd };
+      }, { cx, cy });
+
+      expect(pinchStats.midPinch.gbrCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.midPinch.renderCalls).toBe(0);
+      expect(pinchStats.afterPinch.gbrCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.afterPinch.renderCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.afterPinch.matchMediaCalls).toBe(0);
+      expect(Number(pinchStats.datasetAtEnd.zoom)).toBeGreaterThan(1.5);
+
+      // 3. Single-finger pan (20 burst moves): cached bounds, coalesced render, immediate pan dataset sync on pointerup
+      await page.click('#drawPanModeBtn');
+      await expect(page.locator('#drawPanModeBtn')).toHaveAttribute('aria-pressed', 'true');
+      await page.evaluate(() => window.__drawPerf.reset());
+      const panStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 20, pointerType: 'touch', isPrimary: true,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', cx, cy);
+        for (let i = 1; i <= 20; i++) {
+          fire('pointermove', cx + i * 2, cy + i);
+        }
+        const midPan = { ...window.__drawPerf };
+        fire('pointerup', cx + 40, cy + 20);
+        const datasetAtEnd = { ...el.dataset };
+        await new Promise((r) => requestAnimationFrame(r));
+        return { midPan, afterPan: { ...window.__drawPerf }, datasetAtEnd };
+      }, { cx, cy });
+
+      expect(panStats.midPan.gbrCalls).toBeLessThanOrEqual(1);
+      expect(panStats.midPan.renderCalls).toBe(0);
+      expect(panStats.afterPan.renderCalls).toBeLessThanOrEqual(2);
+      expect(panStats.afterPan.matchMediaCalls).toBe(0);
+      expect(Number(panStats.datasetAtEnd.panX)).toBeGreaterThan(10);
+
+      // 4. Wheel zoom (10 burst events): 0 getBoundingClientRect calls, coalesced to 1 rAF render
+      await page.evaluate(() => window.__drawPerf.reset());
+      const wheelStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        for (let i = 0; i < 10; i++) {
+          el.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120
+          }));
+        }
+        const syncCounters = { ...window.__drawPerf };
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { syncCounters, afterRaf: { ...window.__drawPerf }, zoom: el.dataset.zoom };
+      }, { cx, cy });
+
+      expect(wheelStats.syncCounters.gbrCalls).toBe(0);
+      expect(wheelStats.syncCounters.renderCalls).toBe(0);
+      expect(wheelStats.afterRaf.gbrCalls).toBe(0);
+      expect(wheelStats.afterRaf.renderCalls).toBe(1);
+      expect(wheelStats.afterRaf.matchMediaCalls).toBe(0);
+      expect(Number(wheelStats.zoom)).toBeLessThan(Number(pinchStats.datasetAtEnd.zoom));
+
+      // 5. Clear (two-tap), Undo, Preset load & Save produce consistent points and control states
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#clearTrackBtn')).toHaveText('Potvrdit?');
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#saveTrackBtn')).toBeDisabled();
+      await expect(page.locator('#clearTrackBtn')).toBeDisabled();
+
+      await page.click('#undoTrackBtn');
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+      const restoredDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(restoredDraft.points).toEqual(drawnDraft.points);
+
+      const monzaBtn = page.locator('.preset-track-btn[data-preset="monza"]');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      const sentMsgs = await page.evaluate(() => window.__sentWsMessages);
+      const saveMsg = [...sentMsgs].reverse().find((m) => m && (m.type === 'presetTrack' || m.type === 'draw'));
+      expect(saveMsg).toEqual({ type: 'presetTrack', preset: 'monza' });
+    } finally {
+      await closeServer();
+    }
+  });
+});
