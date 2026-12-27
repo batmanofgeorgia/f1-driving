@@ -4280,6 +4280,16 @@
           (serverState.phase === 'countdown' || serverState.phase === 'race')
         );
       }
+      function isRaceAudioLocked() {
+        const raceScreenActive = Boolean(
+          typeof screens !== 'undefined' &&
+          screens &&
+          screens.race &&
+          screens.race.classList &&
+          screens.race.classList.contains('active')
+        );
+        return Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+      }
       function shouldShowAudioUnlockPill() {
         return Boolean(
           soundOn &&
@@ -4314,14 +4324,7 @@
         }
         if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
           const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
-          const raceScreenActive = Boolean(
-            typeof screens !== 'undefined' &&
-            screens &&
-            screens.race &&
-            screens.race.classList &&
-            screens.race.classList.contains('active')
-          );
-          const audioLockedOnRace = Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+          const audioLockedOnRace = isRaceAudioLocked();
           if (!soundOn) {
             if (stateEl) stateEl.textContent = ': VYP';
             soundToggleBtn.setAttribute('aria-pressed', 'false');
@@ -4345,14 +4348,24 @@
         }
       }
       function onAudioResumeGesture(e) {
+        const target = e && e.target;
         if (
-          e &&
-          e.target &&
-          typeof audioUnlockPill !== 'undefined' &&
-          audioUnlockPill &&
-          !audioUnlockPill.hidden &&
-          typeof audioUnlockPill.contains === 'function' &&
-          audioUnlockPill.contains(e.target)
+          target &&
+          (
+            (
+              typeof audioUnlockPill !== 'undefined' &&
+              audioUnlockPill &&
+              !audioUnlockPill.hidden &&
+              typeof audioUnlockPill.contains === 'function' &&
+              audioUnlockPill.contains(target)
+            ) ||
+            (
+              typeof soundToggleBtn !== 'undefined' &&
+              soundToggleBtn &&
+              typeof soundToggleBtn.contains === 'function' &&
+              soundToggleBtn.contains(target)
+            )
+          )
         ) {
           return;
         }
@@ -4887,6 +4900,10 @@
         applySoundPref(true, { unlock: soundOn, announce: true });
       }));
       soundToggleBtn.addEventListener('click', () => {
+        if (isRaceAudioLocked()) {
+          applySoundPref(false, { unlock: true, announce: true });
+          return;
+        }
         soundOn = !soundOn;
         applySoundPref(true, { unlock: soundOn, announce: true });
       });

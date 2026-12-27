@@ -14490,6 +14490,7 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
   vm.runInNewContext(
     [
       extractFn('isRaceAudioActivePhase'),
+      extractFn('isRaceAudioLocked'),
       extractFn('shouldShowAudioUnlockPill'),
       extractFn('syncActiveRaceAudio'),
       extractFn('syncAudioUnlockUI'),
@@ -16946,4 +16947,220 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+// PROP-37 [audio/sound-toggle-unlock]: First tap on locked #soundToggleBtn unlocks audio without muting or capture race
+test('PROP-37 [audio/sound-toggle-unlock]: First tap on locked #soundToggleBtn unlocks audio without muting or capture race', async () => {
+  const vm = require('node:vm');
+
+  const extractFn = (name) => {
+    const start = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Missing function ${name} in index.html`);
+    let parenDepth = 0;
+    let bodyStart = -1;
+    for (let i = start; i < INDEX_HTML.length; i++) {
+      const ch = INDEX_HTML[i];
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') {
+        parenDepth--;
+        if (parenDepth === 0) { bodyStart = i + 1; break; }
+      }
+    }
+    assert.ok(bodyStart > start, `Unterminated parameter list for ${name}`);
+    let depth = 0;
+    let inStr = null;
+    let escaped = false;
+    let started = false;
+    for (let i = bodyStart; i < INDEX_HTML.length; i++) {
+      const ch = INDEX_HTML[i];
+      if (inStr) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === '\\') { escaped = true; continue; }
+        if (ch === inStr) inStr = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') { inStr = ch; continue; }
+      if (ch === '{') { depth++; started = true; }
+      else if (ch === '}') {
+        depth--;
+        if (started && depth === 0) return INDEX_HTML.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unterminated function ${name}`);
+  };
+
+  const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(soundClickMatch, 'Missing #soundToggleBtn click listener in index.html');
+
+  const windowListeners = new Map();
+  let soundClickHandler = null;
+  let ensureCalls = 0;
+  let persistCalls = 0;
+  let engineSilenced = 0;
+  let rainSilenced = 0;
+  const announcements = [];
+  const stateSpan = { textContent: ': ZAP' };
+  const toggleAttrs = {};
+  const raceClasses = new Set(['active']);
+  const lobbyCheckboxes = [{ checked: true }];
+  const pillEl = {
+    hidden: false,
+    contains: (t) => t === pillEl
+  };
+  const toggleBtnEl = {
+    querySelector: (sel) => (sel === '.hud-toggle-state' ? stateSpan : null),
+    setAttribute: (k, v) => { toggleAttrs[k] = v; },
+    removeAttribute: (k) => { delete toggleAttrs[k]; },
+    contains: (t) => t === toggleBtnEl || t === stateSpan,
+    addEventListener: (ev, fn) => {
+      if (ev === 'click') soundClickHandler = fn;
+    }
+  };
+
+  const sandbox = {
+    soundOn: true,
+    audioCtx: null,
+    audioGestureResumeArmed: false,
+    AUDIO_RESUME_EVENTS: ['pointerdown', 'touchstart', 'keydown'],
+    audioUnlockPill: pillEl,
+    soundToggleBtn: toggleBtnEl,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    serverState: { phase: 'race', cars: [{ id: 1, speedKmh: 120, finished: false, exploded: false, eliminated: false }] },
+    myId: 1,
+    gasPressed: true,
+    raceMeta: { weather: 'rain' },
+    lobbyState: { weather: 'rain' },
+    engineGain: { gain: { setTargetAtTime: (v) => { if (v === 0) engineSilenced++; } } },
+    rainGain: { gain: { setTargetAtTime: (v) => { if (v === 0) rainSilenced++; } } },
+    document: {
+      querySelectorAll: (sel) => (sel === '.sound-toggle-input' ? lobbyCheckboxes : [])
+    },
+    stopSoundPresetPreview: () => {},
+    updateRainSound: () => {},
+    updateEngineSound: () => {},
+    updatePersonalPrefsSummary: () => {},
+    writeLocalPrefs: () => { persistCalls++; },
+    announceStatus: (msg) => { announcements.push(msg); },
+    ensureAudio: () => {
+      ensureCalls++;
+      sandbox.audioCtx = { state: 'running', currentTime: 1, resume: () => Promise.resolve() };
+      sandbox.clearAudioGestureResume();
+      sandbox.syncActiveRaceAudio();
+      sandbox.syncAudioUnlockUI();
+    },
+    window: {
+      addEventListener(ev, fn) {
+        if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+        windowListeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (windowListeners.has(ev)) windowListeners.get(ev).delete(fn);
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    [
+      extractFn('isRaceAudioActivePhase'),
+      extractFn('isRaceAudioLocked'),
+      extractFn('shouldShowAudioUnlockPill'),
+      extractFn('syncActiveRaceAudio'),
+      extractFn('syncAudioUnlockUI'),
+      extractFn('clearAudioGestureResume'),
+      extractFn('onAudioResumeGesture'),
+      extractFn('armAudioGestureResume'),
+      extractFn('applySoundPref'),
+      soundClickMatch[0],
+      'this.isRaceAudioLocked = isRaceAudioLocked;',
+      'this.syncAudioUnlockUI = syncAudioUnlockUI;',
+      'this.clearAudioGestureResume = clearAudioGestureResume;',
+      'this.onAudioResumeGesture = onAudioResumeGesture;',
+      'this.armAudioGestureResume = armAudioGestureResume;',
+      'this.syncActiveRaceAudio = syncActiveRaceAudio;',
+      'this.applySoundPref = applySoundPref;'
+    ].join('\n'),
+    sandbox
+  );
+
+  assert.equal(typeof soundClickHandler, 'function', '#soundToggleBtn click handler must register');
+
+  // 1. Shared isRaceAudioLocked() helper truth table
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when soundOn=true, #raceScreen active, audioCtx=null');
+  sandbox.audioCtx = { state: 'suspended', currentTime: 0 };
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when audioCtx.state === suspended');
+  sandbox.audioCtx = { state: 'interrupted', currentTime: 0 };
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when audioCtx.state === interrupted');
+  sandbox.audioCtx = { state: 'running', currentTime: 1 };
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Unlocked when audioCtx.state === running');
+  sandbox.audioCtx = null;
+  raceClasses.delete('active');
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Not locked when #raceScreen is inactive');
+  raceClasses.add('active');
+  sandbox.soundOn = false;
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Not locked when soundOn is false');
+
+  // 2. Capture exclusion for pointerdown, touchstart, and keydown on #soundToggleBtn and its child span
+  sandbox.soundOn = true;
+  sandbox.audioCtx = null;
+  sandbox.armAudioGestureResume();
+  sandbox.syncAudioUnlockUI();
+  assert.equal(sandbox.audioGestureResumeArmed, true);
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí');
+  assert.equal(toggleAttrs['aria-pressed'], 'false');
+  assert.equal(toggleAttrs['data-audio-locked'], 'true');
+  assert.equal(pillEl.hidden, false);
+
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    const captureFn = Array.from(windowListeners.get(ev))[0];
+    captureFn({ target: toggleBtnEl });
+    captureFn({ target: stateSpan });
+    assert.equal(ensureCalls, 0, `onAudioResumeGesture must skip ${ev} targeting #soundToggleBtn or its child span`);
+    assert.equal(sandbox.audioGestureResumeArmed, true, `Capture listener must remain armed after skipped ${ev} on #soundToggleBtn`);
+  }
+
+  // 3. First tap on locked #soundToggleBtn (audioCtx === null) unlocks without muting or persisting
+  soundClickHandler();
+  assert.equal(ensureCalls, 1, 'First tap on locked #soundToggleBtn must call ensureAudio()');
+  assert.equal(sandbox.soundOn, true, 'First tap on locked #soundToggleBtn must keep soundOn true');
+  assert.equal(persistCalls, 0, 'Unlock tap must not write muted preference (persist: false)');
+  assert.equal(stateSpan.textContent, ': ZAP', '#soundToggleBtn must show : ZAP once audioCtx is running');
+  assert.equal(toggleAttrs['aria-pressed'], 'true', '#soundToggleBtn aria-pressed must become true');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined, 'data-audio-locked must be removed once running');
+  assert.equal(pillEl.hidden, true, '#audioUnlockPill must hide once running');
+  assert.deepEqual(announcements, ['Zvuk: ZAP'], 'Unlock tap must announce Zvuk: ZAP and never Zvuk: VYP');
+
+  // 4. Keyboard activation (keydown + click) while suspended also unlocks without muting
+  sandbox.audioCtx = { state: 'suspended', currentTime: 1 };
+  sandbox.armAudioGestureResume();
+  sandbox.syncAudioUnlockUI();
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí');
+  const keydownCaptureFn = Array.from(windowListeners.get('keydown'))[0];
+  keydownCaptureFn({ target: toggleBtnEl });
+  assert.equal(ensureCalls, 1, 'keydown capture must ignore focused #soundToggleBtn');
+  soundClickHandler();
+  assert.equal(ensureCalls, 2, 'Keyboard click on locked #soundToggleBtn must unlock suspended audioCtx');
+  assert.equal(sandbox.soundOn, true, 'Keyboard unlock must keep soundOn true');
+  assert.equal(persistCalls, 0, 'Keyboard unlock must not persist preferences');
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: ZAP');
+
+  // 5. Second tap once running mutes normally, persists preferences, silences gains, and announces Zvuk: VYP
+  soundClickHandler();
+  assert.equal(sandbox.soundOn, false, 'Tap while running must mute soundOn');
+  assert.equal(persistCalls, 1, 'Mute tap must persist preferences');
+  assert.equal(engineSilenced, 1, 'Mute tap must silence engineGain');
+  assert.equal(rainSilenced, 1, 'Mute tap must silence rainGain');
+  assert.equal(stateSpan.textContent, ': VYP');
+  assert.equal(toggleAttrs['aria-pressed'], 'false');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined);
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: VYP');
+
+  // 6. Tapping again while muted unmutes normally, persists preferences, unlocks audio, and announces Zvuk: ZAP
+  soundClickHandler();
+  assert.equal(sandbox.soundOn, true, 'Tap while muted must unmute soundOn');
+  assert.equal(persistCalls, 2, 'Unmute tap must persist preferences');
+  assert.equal(ensureCalls, 3, 'Unmute tap must call ensureAudio()');
+  assert.equal(stateSpan.textContent, ': ZAP');
+  assert.equal(toggleAttrs['aria-pressed'], 'true');
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: ZAP');
+});
+
 
