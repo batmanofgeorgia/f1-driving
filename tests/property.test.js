@@ -2422,7 +2422,8 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 23, 'All 23 section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -9491,8 +9492,18 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   assert.equal(szZ, 30, '#steeringZone must keep z-index: 30');
   assert.equal(gpZ, 32, '#gasPedal must keep z-index: 32 above #steeringZone');
 
-  // 2. CSS: coast-mode & coasting styles + forced-colors support
-  assert.ok(/#gasPedal\.coast-mode\s*\{[^}]*\}/.test(styleBlock), '#gasPedal.coast-mode CSS rule must exist');
+  // 2. CSS: coast-mode & coasting styles + bottom-baseline docking + touch target size + forced-colors support
+  const coastModeMatch = styleBlock.match(/\n\s*#gasPedal\.coast-mode\s*\{[^}]*\}/);
+  assert.ok(coastModeMatch, '#gasPedal.coast-mode CSS rule must exist');
+  const coastModeRule = coastModeMatch[0];
+  assert.ok(
+    !/bottom:\s*[^;]*var\(--wheel-size\)/.test(coastModeRule) && !/\bbottom\s*:/.test(coastModeRule),
+    '#gasPedal.coast-mode must stay docked on bottom: var(--gas-bottom) without lifting by var(--wheel-size)'
+  );
+  const coastMinW = coastModeRule.match(/min-width:\s*(\d+)px/);
+  const coastMinH = coastModeRule.match(/min-height:\s*(\d+)px/);
+  assert.ok(coastMinW && Number(coastMinW[1]) >= 44, '#gasPedal.coast-mode must preserve min-width >= 44px');
+  assert.ok(coastMinH && Number(coastMinH[1]) >= 44, '#gasPedal.coast-mode must preserve min-height >= 44px');
   assert.ok(/#gasPedal\.coast-mode::before\s*\{[^}]*content:\s*"VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode::before must render VOLNOBĚH caption');
   assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must use a double border non-color cue');
   assert.ok(/#gasPedal\.coast-mode\.coasting::before\s*\{[^}]*content:\s*"▼ VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode.coasting::before must render ▼ VOLNOBĚH cue');
@@ -10806,28 +10817,41 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(INDEX_HTML.includes('<div class="draw-side-rail">'), '#drawScreen must include .draw-side-rail');
 });
 
-// PROP-30 (mobile lobby): Unpinned invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
-test('PROP-30 [mobile lobby]: Unpinned invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
+// PROP-30 (mobile lobby): Docked Race-tab invite controls, arrival focus & scroll reset, collapsed guest prefs, single-column narrow roster, and clean track heading
+test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. .invite-row and #inviteStatus live inline inside #tabRace directly below #playersList, not inside .lobby-bottom-dock
+  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives at the top of .lobby-bottom-dock, not inline inside #tabRace
   const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
   assert.ok(tabRaceMatch, '#tabRace must exist');
   assert.ok(
-    /<ul id="playersList" class="players-list" role="list"><\/ul>\s*<\/div>\s*<div class="invite-row">[\s\S]*?<div id="inviteStatus"/.test(tabRaceMatch[0]),
-    '.invite-row and #inviteStatus must sit inline inside #tabRace directly below #playersList'
+    !tabRaceMatch[0].includes('invite-row') && !tabRaceMatch[0].includes('inviteStatus'),
+    '#tabRace must not contain inline .invite-row or #inviteStatus'
   );
   const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
   assert.ok(dockMatch, '.lobby-bottom-dock must exist');
-  assert.ok(!dockMatch[1].includes('invite-row') && !dockMatch[1].includes('inviteStatus'), '.lobby-bottom-dock must not contain .invite-row or #inviteStatus');
+  assert.ok(
+    /<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<div id="hostTabsBar"/.test(dockMatch[1]),
+    '.lobby-bottom-dock must place #lobbyInviteDock (.invite-row + #inviteStatus) above #hostTabsBar'
+  );
   assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
 
-  // 2. Guest .lobby-bottom-dock is hidden and guest scroll-padding-bottom is reduced
-  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden with display: none');
-  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(24px/.test(styleBlock), 'Guest #lobbyScreen.active must use compact scroll-padding-bottom');
+  // 2. Race-tab scoping in activateLobbyTab, guest dock visibility, and guest scroll-padding-bottom
+  const activateTabMatch = INDEX_HTML.match(/function activateLobbyTab\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(activateTabMatch, 'activateLobbyTab must exist');
+  assert.ok(
+    /lobbyInviteDock\.hidden\s*=\s*\(target !== 'race'\)/.test(activateTabMatch[0]),
+    'activateLobbyTab must scope #lobbyInviteDock visibility to the race tab'
+  );
+  assert.ok(!/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must remain visible for #lobbyInviteDock');
+  assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(76px/.test(styleBlock), 'Guest #lobbyScreen.active must match ~62px invite dock scroll-padding-bottom');
+  const landscapeDockMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
+  assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must stack #lobbyInviteDock and host controls cleanly');
+  assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*0 0 auto/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must keep intrinsic height without compressing or overflowing the dock');
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
-  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
+  assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>Závodní lobby<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1" and text Závodní lobby');
   assert.ok(/lobby:\s*\(\)\s*=>\s*screens\.lobby\.querySelector\('h1'\)/.test(INDEX_HTML), 'SCREEN_FOCUS_TARGETS.lobby must target #lobbyScreen h1');
   const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(showScreenMatch, 'showScreen must exist');
@@ -11409,16 +11433,28 @@ test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .contr
     '.seg-btn.control-mode-btn must prevent wrapping with white-space: nowrap'
   );
 
-  // 2. CSS: compact horizontal .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px)
+  // 2. CSS & markup: pinned landscape side-rail .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px), and #guestLobbyNotice pinned above #lobbyScrollBody
   const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(landscapeMatch, 'Landscape compact media query must exist');
   assert.ok(
-    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*row/.test(landscapeMatch[1]),
-    'Landscape .lobby-bottom-dock must lay out #hostTabsBar and #hostLobbyControls in a single horizontal row'
+    /#lobbyScreen\.active\s*\{[^}]*overflow-y:\s*hidden/.test(landscapeMatch[1]),
+    'Landscape #lobbyScreen.active must stay viewport-bounded with overflow-y: hidden'
+  );
+  assert.ok(
+    /#lobbyScreen\.is-host\s*>\s*\.card\s*\{[^}]*grid-template-columns:/.test(landscapeMatch[1]),
+    'Landscape host lobby card must arrange scroll body and side rail in a two-column split pane'
+  );
+  assert.ok(
+    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock must stack #hostTabsBar and #hostLobbyControls vertically in the side rail'
   );
   assert.ok(
     /\.lobby-bottom-dock\s*>\s*\.sticky-footer\s*\{[^}]*padding:\s*0/.test(landscapeMatch[1]),
     'Landscape .lobby-bottom-dock > .sticky-footer must remove redundant vertical padding'
+  );
+  assert.ok(
+    /<div id="lobbyInfo" class="info-banner"><\/div>\s*<div id="guestLobbyNotice" class="guest-lobby-notice"[^>]*>[^<]*<\/div>\s*<div id="lobbyScrollBody" class="lobby-scroll-body">/.test(INDEX_HTML),
+    '#guestLobbyNotice must be placed directly below #lobbyInfo and above #lobbyScrollBody'
   );
 
   // 3. JS: toggle listeners bound to both #personalPrefsDetails and #guestPersonalPrefsDetails
@@ -14152,6 +14188,98 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
 
+test('PROP-32 [dedup]: Human default joins, same-model switches, bot yielding, reconnect, and client identity color sync', () => {
+  // 1. Unit test pickCarModelColor deduplication
+  assert.equal(srv.pickCarModelColor('f1', 0), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 0, new Set()), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 1, new Set(['#e11d2e'])), '#2563eb');
+  assert.equal(srv.pickCarModelColor('f1', 2, new Set(['#e11d2e', '#2563eb'])), '#f5c518');
+  assert.equal(srv.pickCarModelColor('apollo', 1, new Set(['#e11d2e'])), '#a855f7');
+
+  // 2. Default multi-human joins (omitting carModel) auto-assign distinct models & colors and bots yield both
+  {
+    const engine = srv.createGameEngine();
+    const s1 = makeMockSocket(engine);
+    const s2 = makeMockSocket(engine);
+    s1.clientSend({ type: 'join', name: 'Hostik' });
+    s2.clientSend({ type: 'join', name: 'Host_Guest' });
+
+    const w1 = s1.inbox.find(m => m.type === 'welcome');
+    const w2 = s2.inbox.find(m => m.type === 'welcome');
+    assert.equal(w1.carModel, 'f1');
+    assert.equal(w1.color, '#e11d2e');
+    assert.equal(w2.carModel, 'apollo');
+    assert.equal(w2.color, '#a855f7');
+    assert.notEqual(w1.carModel, w2.carModel);
+    assert.notEqual(w1.color, w2.color);
+
+    const lastLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    assert.ok(lastLobby && lastLobby.players.length >= 4);
+    const allColors = lastLobby.players.map(p => p.color);
+    const allModels = lastLobby.players.map(p => p.carModel);
+    assert.equal(new Set(allColors).size, allColors.length, 'Zero color collisions across humans + bots on default join');
+    assert.equal(new Set(allModels).size, allModels.length, 'Bots must yield models taken by joining humans');
+
+    // 3. Same-model car switch keeps carModel for both humans and assigns non-colliding color; bots yield taken colors
+    s2.clientSend({ type: 'carModel', carModel: 'f1' });
+    const afterSwitchLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    const h1 = afterSwitchLobby.players.find(p => p.id === w1.id);
+    const h2 = afterSwitchLobby.players.find(p => p.id === w2.id);
+    assert.equal(h1.carModel, 'f1');
+    assert.equal(h2.carModel, 'f1');
+    assert.equal(h1.color, '#e11d2e');
+    assert.notEqual(h2.color, h1.color);
+    assert.ok(srv.PLAYER_COLORS.includes(h2.color), 'Fallback color must come from PLAYER_COLORS');
+    const switchColors = afterSwitchLobby.players.map(p => p.color);
+    assert.equal(new Set(switchColors).size, switchColors.length, 'Zero color collisions across humans + bots after car switch');
+
+    // 4. Reconnect retains each player's assigned carModel and deduplicated color
+    s2.disconnect();
+    const s2Re = makeMockSocket(engine);
+    s2Re.clientSend({ type: 'reconnect', sessionToken: w2.sessionToken });
+    const w2Re = s2Re.inbox.find(m => m.type === 'welcome');
+    assert.equal(w2Re.reconnected, true);
+    assert.equal(w2Re.carModel, 'f1');
+    assert.equal(w2Re.color, h2.color);
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 5. Up to 8 humans on default joins and all switching to Formula 1 have zero color collisions
+  {
+    const engine = srv.createGameEngine();
+    const sockets = [];
+    const welcomes = [];
+    for (let i = 0; i < 8; i++) {
+      const s = makeMockSocket(engine);
+      s.clientSend({ type: 'join', name: `Player${i + 1}` });
+      const w = s.inbox.find(m => m.type === 'welcome');
+      sockets.push(s);
+      welcomes.push(w);
+    }
+    assert.equal(new Set(welcomes.map(w => w.carModel)).size, 8, '8 default human joins must receive 8 distinct car models');
+    assert.equal(new Set(welcomes.map(w => w.color)).size, 8, '8 default human joins must receive 8 distinct colors');
+
+    for (const s of sockets) {
+      s.clientSend({ type: 'carModel', carModel: 'f1' });
+    }
+    const finalLobby = [...sockets[7].inbox].reverse().find(m => m.type === 'lobby');
+    assert.equal(finalLobby.players.length, 8);
+    assert.ok(finalLobby.players.every(p => p.carModel === 'f1'));
+    assert.equal(new Set(finalLobby.players.map(p => p.color)).size, 8, '8 humans sharing Formula 1 must have 8 distinct colors');
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 6. Client index.html hooks: explicit car selection gating, myColor sync from lobby, and active car card dot
+  assert.ok(INDEX_HTML.includes('hasExplicitCarModel = false'), 'Client must track explicit car model selection');
+  assert.ok(/if \(hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID\[myCarModel\]\)\s*\{\s*joinPayload\.carModel = myCarModel;\s*\}/.test(INDEX_HTML), 'Client join payload must omit carModel unless explicitly chosen');
+  assert.ok(/if \(me\.color\) myColor = me\.color;/.test(INDEX_HTML), 'Client lobby handler must sync myColor from server');
+  assert.ok(INDEX_HTML.includes('car-card-color-dot'), 'Client must render identity color indicator dot on active car card');
+});
+
 // PROP-32 (a11y): Shared border & divider tokens cover .settings-details, .settings-details-body, .draw-zoom-reset-chip, .spectator-pill, and .spectator-sep (WCAG 2.2 SC 1.4.11)
 test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure, zoom reset chip, and spectator pill', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
@@ -14607,5 +14735,173 @@ test('PROP-32 [resilience]: Bounded AbortSignal timeouts cap stalled Supabase fe
       new Promise((resolve) => mockSb.close(resolve))
     ]);
   }
+});
+
+// PROP-33 (copy & i18n): Centralized Czech error mapping, plain Czech server API messages, shared one-thumb copy, and Czech pluralization
+test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/404 copy, aligned one-thumb guidance, and formatCzechCount pluralization', async () => {
+  const vm = require('node:vm');
+
+  // 1. Centralized Czech error mapper + apiFetch in VM
+  const errorMapperMatch = INDEX_HTML.match(
+    /const TECHNICAL_ERROR_RE = [\s\S]*?async function apiFetch\(url, opts = \{\}\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(errorMapperMatch, 'Centralized Czech error mapper and apiFetch() must exist in index.html');
+
+  let fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({}) });
+  const errSb = {
+    authToken: '',
+    navigator: { onLine: true },
+    fetch: (...args) => fetchImpl(...args)
+  };
+  vm.runInNewContext(
+    `${errorMapperMatch[0]}; this.isSafeCzechErrorMessage = isSafeCzechErrorMessage; this.mapApiErrorMessage = mapApiErrorMessage; this.formatApiErrorMessage = formatApiErrorMessage; this.apiFetch = apiFetch;`,
+    errSb
+  );
+
+  const FORBIDDEN_JARGON_RE = /\b(?:HTTP\s*\d{3}|Failed to fetch|NetworkError|AbortError|TimeoutError|Supabase|API\s+endpoint)\b/i;
+
+  // Offline / network failure
+  fetchImpl = async () => { throw new TypeError('Failed to fetch'); };
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks'),
+    (err) => {
+      assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `Network error must not leak jargon: ${err.message}`);
+      assert.match(err.message, /připojit k serveru/i);
+      return true;
+    }
+  );
+
+  // Timeout / AbortError
+  fetchImpl = async () => {
+    const e = new Error('The operation was aborted.');
+    e.name = 'AbortError';
+    throw e;
+  };
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks'),
+    (err) => {
+      assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `Timeout error must not leak jargon: ${err.message}`);
+      assert.match(err.message, /vypršel/i);
+      return true;
+    }
+  );
+
+  // HTTP 401, 403, 404, 429, 500, 503 with empty or technical payloads
+  const statusCases = [
+    [401, {}, /Přihlášení/i],
+    [401, { error: 'Unauthorized' }, /Přihlášení/i],
+    [403, { error: 'Forbidden' }, /oprávnění/i],
+    [404, { error: 'API endpoint nenalezen.' }, /nebyla nalezena/i],
+    [429, {}, /Příliš mnoho požadavků/i],
+    [503, { error: 'Databáze Supabase není na serveru nakonfigurována.' }, /nedostupné/i],
+    [503, {}, /nedostupné/i],
+    [500, { error: 'Internal Server Error' }, /Server má momentálně potíže/i],
+    [502, {}, /Server má momentálně potíže/i]
+  ];
+  for (const [status, payload, expectedRe] of statusCases) {
+    fetchImpl = async () => ({ ok: false, status, json: async () => payload });
+    await assert.rejects(
+      () => errSb.apiFetch('/api/tracks'),
+      (err) => {
+        assert.equal(err.status, status);
+        assert.equal(FORBIDDEN_JARGON_RE.test(err.message), false, `HTTP ${status} must not leak jargon: ${err.message}`);
+        assert.match(err.message, expectedRe, `HTTP ${status} message mismatch: ${err.message}`);
+        return true;
+      }
+    );
+  }
+
+  // Safe Czech validation errors from server are preserved verbatim
+  fetchImpl = async () => ({ ok: false, status: 400, json: async () => ({ error: 'Zadej název tratě.' }) });
+  await assert.rejects(
+    () => errSb.apiFetch('/api/tracks', { method: 'POST' }),
+    (err) => err.message === 'Zadej název tratě.'
+  );
+
+  // formatApiErrorMessage also normalizes raw errors passed directly
+  assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new TypeError('Failed to fetch'))), false);
+  assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new Error('HTTP 503'))), false);
+  assert.equal(errSb.formatApiErrorMessage(new Error('Trať neobsahuje platnou geometrii.')), 'Trať neobsahuje platnou geometrii.');
+
+  // 2. All 5 cloud-track handlers route errors through formatApiErrorMessage
+  const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/);
+  assert.ok(cloudBlockMatch, 'Cloud tracks block must exist in index.html');
+  assert.equal(
+    (cloudBlockMatch[0].match(/formatApiErrorMessage\(/g) || []).length,
+    5,
+    'All 5 cloud-track handlers (fetchCloudTracks, loadBtn, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
+  );
+
+  // 3. Server API responses on 503 (cloud disabled) and 404 (unknown route) use plain Czech without 'Supabase' or 'API endpoint'
+  const appDisabled = srv.createAppServer(undefined, {});
+  const appEnabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: 'http://127.0.0.1:1',
+    SUPABASE_ANON_KEY: 'anon-key-prop33'
+  });
+  await Promise.all([
+    new Promise((resolve) => appDisabled.server.listen(0, '127.0.0.1', resolve)),
+    new Promise((resolve) => appEnabled.server.listen(0, '127.0.0.1', resolve))
+  ]);
+  try {
+    const res503 = await fetch(`http://127.0.0.1:${appDisabled.server.address().port}/api/tracks`);
+    assert.equal(res503.status, 503, 'Disabled cloud storage must preserve HTTP 503');
+    const body503 = await res503.json();
+    assert.equal(typeof body503.error, 'string');
+    assert.equal(/Supabase/i.test(body503.error), false, `503 response must not expose Supabase: ${body503.error}`);
+
+    const res404 = await fetch(`http://127.0.0.1:${appEnabled.server.address().port}/api/nonexistent-route`);
+    assert.equal(res404.status, 404, 'Unknown API route must preserve HTTP 404');
+    const body404 = await res404.json();
+    assert.equal(typeof body404.error, 'string');
+    assert.equal(/API\s+endpoint/i.test(body404.error), false, `404 response must not expose API endpoint: ${body404.error}`);
+  } finally {
+    appDisabled.server.closeAllConnections();
+    appEnabled.server.closeAllConnections();
+    await Promise.all([appDisabled.close(), appEnabled.close()]);
+  }
+
+  // 4. Shared one-thumb copy constant aligns #autoGasBtn announcement, guest/host lobby hints, and #wheelModeCue
+  const copyConstMatch = INDEX_HTML.match(/const CONTROL_MODE_LABELS = [\s\S]*?const CONTROL_MODE_COPY = \{[\s\S]*?\};/);
+  assert.ok(copyConstMatch, 'CONTROL_MODE_COPY constant must exist in index.html');
+  const copySb = {};
+  vm.runInNewContext(`${copyConstMatch[0]}; this.CONTROL_MODE_LABELS = CONTROL_MODE_LABELS; this.CONTROL_MODE_COPY = CONTROL_MODE_COPY;`, copySb);
+
+  const hintOccurrences = INDEX_HTML.split(copySb.CONTROL_MODE_COPY.lobbyHint).length - 1;
+  assert.equal(hintOccurrences, 2, 'Both guest and host lobby hints must match CONTROL_MODE_COPY.lobbyHint');
+  assert.ok(
+    INDEX_HTML.includes(`id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">${copySb.CONTROL_MODE_COPY.oneThumbCueIdle}</div>`),
+    '#wheelModeCue initial text must match CONTROL_MODE_COPY.oneThumbCueIdle'
+  );
+  const autoGasHandlerMatch = INDEX_HTML.match(/autoGasBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(autoGasHandlerMatch, '#autoGasBtn click handler must exist');
+  assert.ok(autoGasHandlerMatch[0].includes('CONTROL_MODE_COPY.oneThumbGuidance'), '#autoGasBtn announcement must reference CONTROL_MODE_COPY.oneThumbGuidance');
+  assert.equal(autoGasHandlerMatch[0].includes('držení volantu přidává plyn'), false, '#autoGasBtn must not contain outdated pre-PR #119 copy');
+
+  // 5. Reusable formatCzechCount(count, one, few, many) and #summaryPills pluralization
+  const pluralMatch = INDEX_HTML.match(/function formatCzechCount\(count, one, few, many\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(pluralMatch, 'formatCzechCount helper must exist in index.html');
+  const pluralSb = {};
+  vm.runInNewContext(`${pluralMatch[0]}; this.formatCzechCount = formatCzechCount;`, pluralSb);
+
+  const expectedBotForms = [
+    [0, '0 botů'],
+    [1, '1 bot'],
+    [2, '2 boti'],
+    [3, '3 boti'],
+    [4, '4 boti'],
+    [5, '5 botů'],
+    [6, '6 botů'],
+    [7, '7 botů'],
+    [21, '21 botů']
+  ];
+  for (const [count, expected] of expectedBotForms) {
+    assert.equal(pluralSb.formatCzechCount(count, 'bot', 'boti', 'botů'), expected, `formatCzechCount(${count}) must return "${expected}"`);
+  }
+  const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateLobbyMatch, 'updateLobbyUI must exist');
+  assert.ok(
+    updateLobbyMatch[0].includes("formatCzechCount(currentBotCount, 'bot', 'boti', 'botů')"),
+    'updateLobbyUI() must use formatCzechCount for #summaryPills bot count'
+  );
 });
 
