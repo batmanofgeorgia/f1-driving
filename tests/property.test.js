@@ -656,19 +656,21 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // HostA disconnects in lobby: retains isHost during LOBBY_RECONNECT_GRACE_MS, then fails over to GuestB on expiry
+    // HostA disconnects in lobby: GuestB is immediately promoted to host while HostA's seat is reserved for LOBBY_RECONNECT_GRACE_MS
     c1.ws.close();
+    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
+    assert.equal(promoted.name, 'GuestB');
     const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
     const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
-    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during lobby grace window');
-    assert.equal(c2.msgs.some(m => m.type === 'welcome' && m.isHost === true), false, 'GuestB must not be promoted before grace expires');
+    const guestBEntry = graceLobby.players.find(p => p.name === 'GuestB');
+    assert.equal(hostAEntry.isHost, false, 'HostA must relinquish isHost immediately when another connected human is present');
+    assert.equal(guestBEntry.isHost, true, 'GuestB must immediately hold isHost in lobby state');
     assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
     const graceEntry = capturedGraceTimers.pop();
     clearTimeout(graceEntry.handle);
     graceEntry.fn();
 
-    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
-    assert.equal(promoted.name, 'GuestB');
+    await waitFor(c2.msgs, m => m.type === 'lobby' && !m.players.some(p => p.name === 'HostA'));
 
     const sample = makeParametricTrack(makeRng(1818));
     c2.ws.send(JSON.stringify({ type: 'bots', count: 3 }));
@@ -3293,6 +3295,17 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   flushRaf();
   assert.equal(statusText, 'KVALIFIKACE – 1 kolo');
 
+  // Same-frame polite updates (e.g. countdown start lights) queue behind a pending repeat: true announcement instead of dropping it
+  const prevStatusWrites = statusWrites.length;
+  assert.equal(announceSandbox.announceStatus('Vibrace: Jemné', 'polite', { repeat: true }), true);
+  assert.equal(statusText, '');
+  assert.equal(announceSandbox.announceStatus('Startovní světla 3 z 5', 'polite', { key: 'startLights' }), true);
+  flushRaf();
+  assert.equal(statusText, 'Vibrace: Jemné');
+  flushRaf();
+  assert.equal(statusText, 'Startovní světla 3 z 5');
+  assert.deepEqual(statusWrites.slice(prevStatusWrites), ['', 'Vibrace: Jemné', 'Startovní světla 3 z 5']);
+
   // 2c. Finish screen notices (#qualNote, #finishGuestWait) route through syncFinishStatusAnnouncement
   assert.match(INDEX_HTML, /msg\.type === 'qualFinish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'qualFinish must call syncFinishStatusAnnouncement() after showScreen("finish")');
   assert.match(INDEX_HTML, /msg\.type === 'finish'[\s\S]*?showScreen\('finish'\);\s*\n\s*(?:if \(typeof syncFinishStatusAnnouncement === 'function'\) )?syncFinishStatusAnnouncement\(\);/, 'finish must call syncFinishStatusAnnouncement() after showScreen("finish")');
@@ -4840,13 +4853,14 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     'Floating origin coordinates must be tracked'
   );
 
-  // 3. pointerdown records clamped origin from positionFloatingWheel without calling updateSteeringFromClientPoint
+  // 3. pointerdown records raw touchdown coordinates as logical origin while clamping visual wheel, without calling updateSteeringFromClientPoint
   const pointerDownMatch = INDEX_HTML.match(/steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
   assert.ok(pointerDownMatch, 'steeringZone pointerdown handler must exist');
   const pdBody = pointerDownMatch[0];
-  assert.ok(pdBody.includes('const origin = positionFloatingWheel(e.clientX, e.clientY)'), 'pointerdown must reposition floating wheel and capture clamped origin');
-  assert.ok(pdBody.includes('steeringOriginX = origin.x'), 'pointerdown must record clamped steeringOriginX');
-  assert.ok(pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must record clamped steeringOriginY');
+  assert.ok(pdBody.includes('steeringOriginX = e.clientX'), 'pointerdown must record raw e.clientX as steeringOriginX');
+  assert.ok(pdBody.includes('steeringOriginY = e.clientY'), 'pointerdown must record raw e.clientY as steeringOriginY');
+  assert.ok(pdBody.includes('positionFloatingWheel(steeringOriginX, steeringOriginY)'), 'pointerdown must reposition and clamp the floating wheel indicator');
+  assert.ok(!pdBody.includes('steeringOriginX = origin.x') && !pdBody.includes('steeringOriginY = origin.y'), 'pointerdown must not overwrite logical steering origin with clamped wheel center');
   assert.ok(!pdBody.includes('updateSteeringFromClientPoint'), 'pointerdown must not mutate steeringHeading on initial touchdown');
 
   // 4. updateSteeringFromClientPoint measures from floating origin, enforces dead zone, and updates thumb nub
@@ -4924,12 +4938,12 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   );
   assert.ok(
     resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
-      resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
-      resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
+      !resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
+      !resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
       resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
       resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
       resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
-    'handleRaceViewportResize must re-clamp active steering wheel and reset inline styles when idle'
+    'handleRaceViewportResize must re-clamp active steering wheel without mutating logical origin and reset inline styles when idle'
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
@@ -6133,7 +6147,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
     eng1.clearAllReconnectTimers();
 
-    // 2. Multi-player finish phase disconnect preserves host until 60s grace expires, then transfers host; expired token returns session_expired
+    // 2. Multi-player finish phase disconnect transfers host immediately to oldest connected human while reserving seat for 60s; expired token returns session_expired
     const eng2 = srv.createGameEngine();
     const h2 = makeMockSocket(eng2);
     const g2 = makeMockSocket(eng2);
@@ -6148,24 +6162,104 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     h2.disconnect();
     assert.equal(captured.length, 1);
     assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
-    const finishGraceLobby = g2.inbox.find(m => m.type === 'lobby');
-    assert.ok(finishGraceLobby, 'Remaining player must receive lobby update on disconnect');
+    const promotedG2Idx = g2.inbox.findIndex(m => m.type === 'welcome' && m.isHost === true);
+    const finishGraceLobbyIdx = g2.inbox.findIndex(m => m.type === 'lobby');
+    assert.ok(promotedG2Idx >= 0, 'Connected guest must immediately receive welcome with isHost: true on finish disconnect');
+    assert.ok(finishGraceLobbyIdx > promotedG2Idx, 'welcome must be sent before broadcastLobby()');
+    const promotedG2 = g2.inbox[promotedG2Idx];
+    assert.equal(promotedG2.id, wg2.id, 'Oldest connected guest must become host immediately');
+    const finishGraceLobby = g2.inbox[finishGraceLobbyIdx];
     const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
-    assert.equal(discHost.isHost, true, 'Host must keep isHost in finish phase during grace');
+    const activeGuest = finishGraceLobby.players.find(p => p.id === wg2.id);
+    assert.equal(discHost.isHost, false, 'Disconnected host must immediately yield isHost when another connected human exists');
     assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
-    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not become host before grace expires');
+    assert.equal(activeGuest.isHost, true, 'Connected guest must have isHost: true in lobby update');
 
-    // Expire finish grace timer -> guest becomes host, old sessionToken is expired
+    // Expire finish grace timer -> disconnected seat removed, old sessionToken is expired, guest remains host
     clearTimeout(captured[0].handle);
     captured[0].fn();
-    const promotedG2 = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(promotedG2 && promotedG2.id === wg2.id, 'Guest must become host once grace expires');
+    assert.equal(eng2.getState().players.find(p => p.id === wg2.id).isHost, true, 'Guest must remain host after former host grace expires');
 
     const expiredSock = makeMockSocket(eng2);
     expiredSock.clientSend({ type: 'reconnect', sessionToken: wh2.sessionToken });
     const expiredErr = expiredSock.inbox.find(m => m.type === 'error');
     assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
     eng2.clearAllReconnectTimers();
+
+    // 2b. Multi-player lobby disconnect hands off to oldest connected human; former host reconnecting within 60s rejoins as guest in preserved seat
+    const eng2b = srv.createGameEngine();
+    const mHost = makeMockSocket(eng2b);
+    const mGuest1 = makeMockSocket(eng2b);
+    const mGuest2 = makeMockSocket(eng2b);
+    mHost.clientSend({ type: 'join', name: 'LobbyHost', carModel: 'porsche' });
+    const wmHost = mHost.inbox.find(m => m.type === 'welcome');
+    mGuest1.clientSend({ type: 'join', name: 'OldestGuest' });
+    const wmGuest1 = mGuest1.inbox.find(m => m.type === 'welcome');
+    mGuest2.clientSend({ type: 'join', name: 'NewerGuest' });
+    const wmGuest2 = mGuest2.inbox.find(m => m.type === 'welcome');
+
+    mGuest1.inbox.length = 0;
+    mGuest2.inbox.length = 0;
+    mHost.disconnect();
+    const mGuest1Promoted = mGuest1.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(mGuest1Promoted && mGuest1Promoted.id === wmGuest1.id, 'Oldest connected human must receive immediate host handoff');
+    assert.equal(mGuest2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Newer guest must not receive host handoff');
+
+    // Former host reconnects within 60s -> rejoins as guest in preserved seat without reclaiming host
+    const mHostRe = makeMockSocket(eng2b);
+    mHostRe.clientSend({ type: 'reconnect', sessionToken: wmHost.sessionToken });
+    const wmHostRe = mHostRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(wmHostRe && wmHostRe.id === wmHost.id && wmHostRe.carModel === 'porsche', 'Former host must reclaim preserved seat');
+    assert.equal(wmHostRe.isHost, false, 'Former host must rejoin as guest while another connected player holds host');
+    assert.equal(eng2b.getState().players.find(p => p.id === wmGuest1.id).isHost, true, 'Current connected host must keep host control');
+    assert.equal(eng2b.getState().players.find(p => p.id === wmGuest2.id).isHost, false);
+    eng2b.clearAllReconnectTimers();
+
+    // 2c. Joining a lobby whose only human is disconnected grants isHost: true and clears isHost on disconnected ghost
+    const eng2c = srv.createGameEngine();
+    const ghostHost = makeMockSocket(eng2c);
+    ghostHost.clientSend({ type: 'join', name: 'GhostHost', carModel: 'bugatti' });
+    const wGhost = ghostHost.inbox.find(m => m.type === 'welcome');
+    assert.equal(wGhost.isHost, true);
+    ghostHost.disconnect();
+
+    const activeJoiner = makeMockSocket(eng2c);
+    activeJoiner.clientSend({ type: 'join', name: 'ActivePlayer' });
+    const wActive = activeJoiner.inbox.find(m => m.type === 'welcome');
+    assert.equal(wActive.isHost, true, 'Joining player must immediately receive isHost: true when only disconnected humans exist');
+    const joinLobby = activeJoiner.inbox.find(m => m.type === 'lobby');
+    assert.equal(joinLobby.players.find(p => p.id === wGhost.id).isHost, false, 'Disconnected ghost must have isHost cleared');
+    assert.equal(joinLobby.players.find(p => p.id === wGhost.id).disconnected, true, 'Disconnected ghost seat must stay reserved');
+    assert.equal(joinLobby.players.find(p => p.id === wActive.id).isHost, true);
+
+    // If GhostHost reconnects later, GhostHost rejoins as guest
+    const ghostRe = makeMockSocket(eng2c);
+    ghostRe.clientSend({ type: 'reconnect', sessionToken: wGhost.sessionToken });
+    const wGhostRe = ghostRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wGhostRe.isHost, false, 'Reconnecting ghost must rejoin as guest when active joiner holds host');
+    eng2c.clearAllReconnectTimers();
+
+    // 2d. Active host leaving when only disconnected humans remain does not promote any disconnected ghost; reconnecting ghost then becomes host
+    const eng2d = srv.createGameEngine();
+    const activeHost = makeMockSocket(eng2d);
+    const discGuest = makeMockSocket(eng2d);
+    activeHost.clientSend({ type: 'join', name: 'ActiveHost' });
+    discGuest.clientSend({ type: 'join', name: 'DiscGuest' });
+    const wDiscGuest = discGuest.inbox.find(m => m.type === 'welcome');
+    discGuest.disconnect();
+
+    activeHost.clientSend({ type: 'leave' });
+    const stAfterLeave = eng2d.getState();
+    const remainingGhost = stAfterLeave.players.find(p => p.id === wDiscGuest.id);
+    assert.ok(remainingGhost, 'Disconnected human seat must remain during grace');
+    assert.equal(remainingGhost.isHost, false, 'Disconnected ghost must never be promoted to host when active host leaves');
+
+    // Reconnecting that ghost when no connected human holds host promotes them to host
+    const discGuestRe = makeMockSocket(eng2d);
+    discGuestRe.clientSend({ type: 'reconnect', sessionToken: wDiscGuest.sessionToken });
+    const wDiscGuestRe = discGuestRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wDiscGuestRe.isHost, true, 'Reconnecting player must receive isHost: true when no connected human holds host');
+    eng2d.clearAllReconnectTimers();
 
     // 3. Active race disconnect still uses RECONNECT_GRACE_MS (15000 ms)
     const eng3 = srv.createGameEngine();
@@ -14067,3 +14161,553 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.linearGrads[0], ctx1.linearGrads[0], 'Second context must not reuse first context headlight gradient');
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
+
+test('PROP-32 [dedup]: Human default joins, same-model switches, bot yielding, reconnect, and client identity color sync', () => {
+  // 1. Unit test pickCarModelColor deduplication
+  assert.equal(srv.pickCarModelColor('f1', 0), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 0, new Set()), '#e11d2e');
+  assert.equal(srv.pickCarModelColor('f1', 1, new Set(['#e11d2e'])), '#2563eb');
+  assert.equal(srv.pickCarModelColor('f1', 2, new Set(['#e11d2e', '#2563eb'])), '#f5c518');
+  assert.equal(srv.pickCarModelColor('apollo', 1, new Set(['#e11d2e'])), '#a855f7');
+
+  // 2. Default multi-human joins (omitting carModel) auto-assign distinct models & colors and bots yield both
+  {
+    const engine = srv.createGameEngine();
+    const s1 = makeMockSocket(engine);
+    const s2 = makeMockSocket(engine);
+    s1.clientSend({ type: 'join', name: 'Hostik' });
+    s2.clientSend({ type: 'join', name: 'Host_Guest' });
+
+    const w1 = s1.inbox.find(m => m.type === 'welcome');
+    const w2 = s2.inbox.find(m => m.type === 'welcome');
+    assert.equal(w1.carModel, 'f1');
+    assert.equal(w1.color, '#e11d2e');
+    assert.equal(w2.carModel, 'apollo');
+    assert.equal(w2.color, '#a855f7');
+    assert.notEqual(w1.carModel, w2.carModel);
+    assert.notEqual(w1.color, w2.color);
+
+    const lastLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    assert.ok(lastLobby && lastLobby.players.length >= 4);
+    const allColors = lastLobby.players.map(p => p.color);
+    const allModels = lastLobby.players.map(p => p.carModel);
+    assert.equal(new Set(allColors).size, allColors.length, 'Zero color collisions across humans + bots on default join');
+    assert.equal(new Set(allModels).size, allModels.length, 'Bots must yield models taken by joining humans');
+
+    // 3. Same-model car switch keeps carModel for both humans and assigns non-colliding color; bots yield taken colors
+    s2.clientSend({ type: 'carModel', carModel: 'f1' });
+    const afterSwitchLobby = [...s2.inbox].reverse().find(m => m.type === 'lobby');
+    const h1 = afterSwitchLobby.players.find(p => p.id === w1.id);
+    const h2 = afterSwitchLobby.players.find(p => p.id === w2.id);
+    assert.equal(h1.carModel, 'f1');
+    assert.equal(h2.carModel, 'f1');
+    assert.equal(h1.color, '#e11d2e');
+    assert.notEqual(h2.color, h1.color);
+    assert.ok(srv.PLAYER_COLORS.includes(h2.color), 'Fallback color must come from PLAYER_COLORS');
+    const switchColors = afterSwitchLobby.players.map(p => p.color);
+    assert.equal(new Set(switchColors).size, switchColors.length, 'Zero color collisions across humans + bots after car switch');
+
+    // 4. Reconnect retains each player's assigned carModel and deduplicated color
+    s2.disconnect();
+    const s2Re = makeMockSocket(engine);
+    s2Re.clientSend({ type: 'reconnect', sessionToken: w2.sessionToken });
+    const w2Re = s2Re.inbox.find(m => m.type === 'welcome');
+    assert.equal(w2Re.reconnected, true);
+    assert.equal(w2Re.carModel, 'f1');
+    assert.equal(w2Re.color, h2.color);
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 5. Up to 8 humans on default joins and all switching to Formula 1 have zero color collisions
+  {
+    const engine = srv.createGameEngine();
+    const sockets = [];
+    const welcomes = [];
+    for (let i = 0; i < 8; i++) {
+      const s = makeMockSocket(engine);
+      s.clientSend({ type: 'join', name: `Player${i + 1}` });
+      const w = s.inbox.find(m => m.type === 'welcome');
+      sockets.push(s);
+      welcomes.push(w);
+    }
+    assert.equal(new Set(welcomes.map(w => w.carModel)).size, 8, '8 default human joins must receive 8 distinct car models');
+    assert.equal(new Set(welcomes.map(w => w.color)).size, 8, '8 default human joins must receive 8 distinct colors');
+
+    for (const s of sockets) {
+      s.clientSend({ type: 'carModel', carModel: 'f1' });
+    }
+    const finalLobby = [...sockets[7].inbox].reverse().find(m => m.type === 'lobby');
+    assert.equal(finalLobby.players.length, 8);
+    assert.ok(finalLobby.players.every(p => p.carModel === 'f1'));
+    assert.equal(new Set(finalLobby.players.map(p => p.color)).size, 8, '8 humans sharing Formula 1 must have 8 distinct colors');
+
+    engine.clearAllReconnectTimers();
+    engine.clearAllUnjoinedTimers();
+  }
+
+  // 6. Client index.html hooks: explicit car selection gating, myColor sync from lobby, and active car card dot
+  assert.ok(INDEX_HTML.includes('hasExplicitCarModel = false'), 'Client must track explicit car model selection');
+  assert.ok(/if \(hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID\[myCarModel\]\)\s*\{\s*joinPayload\.carModel = myCarModel;\s*\}/.test(INDEX_HTML), 'Client join payload must omit carModel unless explicitly chosen');
+  assert.ok(/if \(me\.color\) myColor = me\.color;/.test(INDEX_HTML), 'Client lobby handler must sync myColor from server');
+  assert.ok(INDEX_HTML.includes('car-card-color-dot'), 'Client must render identity color indicator dot on active car card');
+});
+
+// PROP-32 (a11y): Shared border & divider tokens cover .settings-details, .settings-details-body, .draw-zoom-reset-chip, .spectator-pill, and .spectator-sep (WCAG 2.2 SC 1.4.11)
+test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure, zoom reset chip, and spectator pill', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+
+  const rootMatch = styleBlock.match(/:root\s*\{([\s\S]*?)\n    \}/);
+  assert.ok(rootMatch, ':root block must exist');
+  const rootBlock = rootMatch[1];
+  for (const [token, hex] of [
+    ['--hud-control-border', '#94a3b8'],
+    ['--control-border', '#7c8ca3'],
+    ['--divider-border', '#64748b'],
+  ]) {
+    assert.match(rootBlock, new RegExp(`${token}:\\s*${hex};`), `:root must define ${token}: ${hex}`);
+  }
+
+  const settingsDetailsRule = styleBlock.match(/(?:^|\n)\s*\.settings-details\s*\{[^}]*\}/)[0];
+  assert.match(settingsDetailsRule, /border:\s*1\.5px solid var\(--control-border\);/, '.settings-details must use 1.5px solid var(--control-border)');
+
+  const settingsBodyRule = styleBlock.match(/(?:^|\n)\s*\.settings-details-body\s*\{[^}]*\}/)[0];
+  assert.match(settingsBodyRule, /border-top:\s*1px solid var\(--divider-border\);/, '.settings-details-body must use 1px solid var(--divider-border)');
+
+  const zoomChipRule = styleBlock.match(/(?:^|\n)\s*\.draw-zoom-reset-chip\s*\{[^}]*\}/)[0];
+  assert.match(zoomChipRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.draw-zoom-reset-chip must use 1.5px solid var(--hud-control-border)');
+  assert.doesNotMatch(zoomChipRule, /border:\s*[^;]*rgba\(/, '.draw-zoom-reset-chip must not use a translucent border');
+
+  const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
+  assert.match(spectatorPillRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.spectator-pill must use 1.5px solid var(--hud-control-border)');
+  assert.doesNotMatch(spectatorPillRule, /border:\s*[^;]*rgba\(/, '.spectator-pill must not use a translucent border');
+
+  const spectatorSepRule = styleBlock.match(/(?:^|\n)\s*\.spectator-sep\s*\{[^}]*\}/)[0];
+  assert.match(spectatorSepRule, /background:\s*var\(--divider-border\);/, '.spectator-sep must use background: var(--divider-border)');
+  assert.doesNotMatch(spectatorSepRule, /background:\s*[^;]*rgba\(/, '.spectator-sep must not use a translucent background');
+
+  // Existing :focus-visible selectors remain intact
+  assert.ok(styleBlock.includes('.settings-details-summary:focus-visible'), '.settings-details-summary:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#drawZoomResetChip:focus-visible'), '#drawZoomResetChip:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorPrevBtn:focus-visible'), '#spectatorPrevBtn:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorNextBtn:focus-visible'), '#spectatorNextBtn:focus-visible must be preserved');
+  assert.ok(styleBlock.includes('#spectatorOverviewBtn:focus-visible'), '#spectatorOverviewBtn:focus-visible must be preserved');
+});
+
+// PROP-36 [mobile touch]: Decoupled logical steering origin on edge/corner/top-of-zone touches and viewport resize
+test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering snaps, false one-thumb throttle, and resize drift', () => {
+  const vm = require('node:vm');
+
+  const wheelBlockMatch = INDEX_HTML.match(/function getActiveViewportSize\(\)\s*\{[\s\S]*?steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
+  const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(wheelBlockMatch && gasHelpersMatch && resizeFnMatch, 'Steering origin, gas helpers, and handleRaceViewportResize must exist in index.html');
+
+  const viewports = [
+    { name: 'portrait-390x844', width: 390, height: 844, wheelSize: 124.8, hudBottom: 62 },
+    { name: 'portrait-360x740', width: 360, height: 740, wheelSize: 115.2, hudBottom: 62 },
+    { name: 'landscape-844x390', width: 844, height: 390, wheelSize: 108, hudBottom: 48 },
+    { name: 'landscape-640x360', width: 640, height: 360, wheelSize: 96, hudBottom: 46 }
+  ];
+
+  for (const vp of viewports) {
+    let curW = vp.width;
+    let curH = vp.height;
+    let curWheelSize = vp.wheelSize;
+    let curHudBottom = vp.hudBottom;
+    const listeners = {};
+    const raceClasses = new Set(['active', 'one-thumb-active']);
+    const wheelClasses = new Set();
+    const cueClasses = new Set();
+    const compassClasses = new Set();
+    let nubX = 0, nubY = 0;
+
+    const sb = {
+      STEERING_DEADZONE_PX: 10,
+      STEERING_DEADZONE_SQ: 100,
+      STEERING_NUB_MAX_SVG: 54,
+      ONE_THUMB_COAST_RING_SVG_R: 44,
+      ONE_THUMB_HYSTERESIS_PX: 4,
+      STEERING_CUE_SEEN_KEY: 'f1DrivingSteeringCueSeenV1',
+      navigator: { maxTouchPoints: 5 },
+      window: {
+        get innerWidth() { return curW; },
+        get innerHeight() { return curH; },
+        get visualViewport() { return { width: curW, height: curH }; },
+        matchMedia: () => ({ matches: true })
+      },
+      localStorage: { getItem: () => '1', setItem() {} },
+      screens: {
+        race: {
+          classList: { contains: (c) => raceClasses.has(c) },
+          style: { setProperty() {} },
+          querySelector: (sel) => (sel === '.hud-bar' ? { getBoundingClientRect: () => ({ bottom: curHudBottom }) } : null)
+        },
+        draw: { classList: { contains: () => false } },
+        lobby: { classList: { contains: () => false } }
+      },
+      serverState: { phase: 'race' },
+      controlMode: 'one_thumb',
+      autoGasEnabled: false,
+      steeringPointerId: null,
+      steeringOriginX: null,
+      steeringOriginY: null,
+      steeringHeading: 0.75,
+      cachedWheelSize: curWheelSize,
+      oneThumbThrottleActive: false,
+      oneThumbCoastSteering: false,
+      steeringCueSeen: true,
+      gasPressed: false,
+      gasButtonKeyHeld: false,
+      gasPointerIds: new Set(),
+      keysDown: { left: false, right: false, up: false },
+      steeringZone: {
+        addEventListener(type, fn) { listeners[type] = fn; },
+        setPointerCapture() {},
+        releasePointerCapture() {},
+        hasPointerCapture: () => false
+      },
+      steeringWheel: {
+        style: {},
+        getBoundingClientRect: () => ({ width: curWheelSize, height: curWheelSize }),
+        classList: {
+          add(c) { wheelClasses.add(c); },
+          remove(...cls) { cls.forEach((c) => wheelClasses.delete(c)); },
+          toggle(c, force) { if (force) wheelClasses.add(c); else wheelClasses.delete(c); }
+        }
+      },
+      wheelModeCue: {
+        style: {},
+        textContent: '',
+        getBoundingClientRect: () => ({ width: 168, height: 24 }),
+        classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } }
+      },
+      wheelCompassCue: {
+        style: {},
+        classList: {
+          add(c) { compassClasses.add(c); },
+          remove(c) { compassClasses.delete(c); },
+          toggle(c, force) { if (force) compassClasses.add(c); else compassClasses.delete(c); }
+        }
+      },
+      gasPedal: { classList: { toggle() {} }, setAttribute() {} },
+      ensureAudio() {},
+      updateWheelVisual() {},
+      setThumbNubOffset(x, y) { nubX = x; nubY = y; },
+      resizeRaceCanvas() {},
+      resizeMinimapCanvas() {},
+      renderMinimap() {}
+    };
+
+    vm.runInNewContext(
+      `${wheelBlockMatch[0]}\n${gasHelpersMatch[0]}\n${resizeFnMatch[0]}\nthis.updateSteeringFromClientPoint = updateSteeringFromClientPoint; this.resetSteeringInput = resetSteeringInput; this.handleRaceViewportResize = handleRaceViewportResize; this.getOneThumbCoastRadiusPx = getOneThumbCoastRadiusPx;`,
+      sb
+    );
+    assert.equal(typeof listeners.pointerdown, 'function', `${vp.name}: pointerdown listener must register`);
+
+    const probes = [
+      { label: 'left-edge', x: 6, y: Math.round(curH * 0.65), moveDx: 1, moveDy: 0, dragDx: 1, dragDy: 0 },
+      { label: 'right-edge', x: curW - 6, y: Math.round(curH * 0.65), moveDx: -1, moveDy: 0, dragDx: -1, dragDy: 0 },
+      { label: 'bottom-edge', x: Math.round(curW * 0.4), y: curH - 6, moveDx: 0, moveDy: -1, dragDx: 0, dragDy: -1 },
+      { label: 'top-of-zone', x: Math.round(curW * 0.4), y: curHudBottom + 6, moveDx: 0, moveDy: 1, dragDx: 0, dragDy: 1 },
+      { label: 'bottom-left-corner', x: 6, y: curH - 6, moveDx: 1, moveDy: -1, dragDx: 1, dragDy: 0 },
+      { label: 'top-left-corner', x: 6, y: curHudBottom + 6, moveDx: 1, moveDy: 1, dragDx: 1, dragDy: 0 }
+    ];
+
+    for (let i = 0; i < probes.length; i++) {
+      const p = probes[i];
+      sb.steeringHeading = 0.75;
+      listeners.pointerdown({ pointerId: 10 + i, clientX: p.x, clientY: p.y, preventDefault() {} });
+
+      // 1. 0px logical origin shift while visual wheel stays clamped inside safe viewport margins
+      assert.equal(sb.steeringOriginX, p.x, `${vp.name} ${p.label}: steeringOriginX must equal raw clientX`);
+      assert.equal(sb.steeringOriginY, p.y, `${vp.name} ${p.label}: steeringOriginY must equal raw clientY`);
+      const wheelLeft = parseFloat(sb.steeringWheel.style.left);
+      const wheelTop = parseFloat(sb.steeringWheel.style.top);
+      assert.ok(wheelLeft >= 8 - 0.1 && wheelLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name} ${p.label}: visual wheel X must stay clamped inside safe margins`);
+      assert.ok(wheelTop >= curHudBottom + 8 - 0.1 && wheelTop + curWheelSize <= curH - 8 + 0.1, `${vp.name} ${p.label}: visual wheel Y must stay clamped below .hud-bar and inside viewport`);
+
+      // 2. 1px move stays inside 10px deadzone: no heading snap, no false throttle, nub centered
+      sb.updateSteeringFromClientPoint(p.x + p.moveDx, p.y + p.moveDy);
+      assert.equal(sb.steeringHeading, 0.75, `${vp.name} ${p.label}: 1px move must not snap steeringHeading`);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: 1px move must not engage one_thumb throttle`);
+      assert.equal(sb.oneThumbThrottleActive, false, `${vp.name} ${p.label}: oneThumbThrottleActive must remain false on 1px move`);
+      assert.equal(wheelClasses.has('throttle-active'), false, `${vp.name} ${p.label}: .throttle-active must not activate on 1px move`);
+      assert.equal(nubX, 0);
+      assert.equal(nubY, 0);
+
+      // 3. Smooth coast-to-throttle-to-coast transitions relative to raw edge origin
+      const coastRadius = sb.getOneThumbCoastRadiusPx(curWheelSize);
+      const coastDist = 20;
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * coastDist, p.y + p.dragDy * coastDist);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: coast ring drag must keep gas false`);
+      assert.equal(wheelClasses.has('coast-steering'), true, `${vp.name} ${p.label}: coast ring drag must set .coast-steering`);
+
+      const throttleDist = Math.ceil(coastRadius + 8);
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * throttleDist, p.y + p.dragDy * throttleDist);
+      assert.equal(sb.gasPressed, true, `${vp.name} ${p.label}: outer ring drag must engage throttle`);
+      assert.equal(wheelClasses.has('throttle-active'), true, `${vp.name} ${p.label}: outer ring drag must set .throttle-active`);
+
+      sb.updateSteeringFromClientPoint(p.x + p.dragDx * coastDist, p.y + p.dragDy * coastDist);
+      assert.equal(sb.gasPressed, false, `${vp.name} ${p.label}: pulling back to coast ring must release throttle`);
+      assert.equal(wheelClasses.has('coast-steering'), true);
+
+      sb.resetSteeringInput();
+    }
+
+    // 4. Resize origin stability while holding an edge touch
+    const edgeX = 6;
+    const edgeY = curH - 6;
+    sb.steeringHeading = 1.2;
+    listeners.pointerdown({ pointerId: 99, clientX: edgeX, clientY: edgeY, preventDefault() {} });
+    curW = Math.max(320, curW - 30);
+    curH = Math.max(320, curH - 40);
+    curWheelSize = Math.max(88, curWheelSize - 8);
+    sb.handleRaceViewportResize();
+
+    assert.equal(sb.steeringOriginX, edgeX, `${vp.name}: resize must not overwrite steeringOriginX`);
+    assert.equal(sb.steeringOriginY, edgeY, `${vp.name}: resize must not overwrite steeringOriginY`);
+    assert.equal(sb.cachedWheelSize, curWheelSize, `${vp.name}: resize must refresh cachedWheelSize`);
+    const resizedLeft = parseFloat(sb.steeringWheel.style.left);
+    const resizedTop = parseFloat(sb.steeringWheel.style.top);
+    assert.ok(resizedLeft >= 8 - 0.1 && resizedLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name}: resized wheel X must stay clamped`);
+    assert.ok(resizedTop >= curHudBottom + 8 - 0.1 && resizedTop + curWheelSize <= curH - 8 + 0.1, `${vp.name}: resized wheel Y must stay clamped`);
+
+    // 1px move after resize still holds deadzone
+    sb.updateSteeringFromClientPoint(edgeX + 1, edgeY);
+    assert.equal(sb.steeringHeading, 1.2, `${vp.name}: 1px move after resize must not snap steeringHeading`);
+    assert.equal(sb.gasPressed, false, `${vp.name}: 1px move after resize must not engage throttle`);
+    sb.resetSteeringInput();
+  }
+});
+
+// PROP-32 [resilience]: Bounded AbortSignal timeouts across Supabase REST, JWKS refresh, and remote auth verification
+test('PROP-32 [resilience]: Bounded AbortSignal timeouts cap stalled Supabase fetches and release shared inflight promises', async () => {
+  const b64u = (input) => Buffer.from(typeof input === 'string' ? input : JSON.stringify(input)).toString('base64url');
+  const signJwt = (header, payload, alg, keyOrSecret) => {
+    const signingInput = `${b64u(header)}.${b64u(payload)}`;
+    const sig = alg === 'HS256'
+      ? crypto.createHmac('sha256', keyOrSecret).update(signingInput).digest()
+      : crypto.sign('sha256', Buffer.from(signingInput), keyOrSecret);
+    return `${signingInput}.${sig.toString('base64url')}`;
+  };
+
+  const rs1 = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwksPayload = { keys: [{ ...rs1.publicKey.export({ format: 'jwk' }), kid: 'rs-timeout-1', alg: 'RS256', use: 'sig' }] };
+  const USER_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const TRACK_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const publicTrackRow = {
+    id: TRACK_ID,
+    owner_id: USER_ID,
+    owner_name: 'TimeoutTest',
+    name: 'Monza Timeout',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 1200,
+    is_public: true,
+    created_at: '2026-01-01T00:00:00.000Z'
+  };
+
+  let restMode = 'hangHeaders'; // 'ok' | 'hangHeaders' | 'hangBody'
+  let jwksMode = 'ok';          // 'ok' | 'hangHeaders'
+  let authMode = 'hangHeaders'; // 'ok' | 'hangHeaders'
+  let restCalls = 0;
+  let jwksCalls = 0;
+  let authUserCalls = 0;
+  const heldResponses = new Set();
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const hold = () => {
+      heldResponses.add(res);
+      res.on('close', () => heldResponses.delete(res));
+    };
+
+    if (u.pathname === '/auth/v1/.well-known/jwks.json') {
+      jwksCalls++;
+      if (jwksMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(jwksPayload));
+      return;
+    }
+
+    if (u.pathname === '/auth/v1/user') {
+      authUserCalls++;
+      if (authMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: USER_ID,
+        email: 'timeout-racer@example.com',
+        user_metadata: { full_name: 'Timeout Racer' }
+      }));
+      return;
+    }
+
+    if (u.pathname.startsWith('/rest/v1/')) {
+      restCalls++;
+      if (restMode === 'hangHeaders') {
+        hold();
+        return;
+      }
+      if (restMode === 'hangBody') {
+        hold();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('[{"id":"partial"');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([publicTrackRow]));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((resolve) => mockSb.listen(0, '127.0.0.1', resolve));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  const iss = `${sbUrl}/auth/v1`;
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const claims = {
+    sub: USER_ID,
+    email: 'timeout-racer@example.com',
+    aud: 'authenticated',
+    iss,
+    exp: nowSec() + 300,
+    nbf: nowSec() - 10,
+    user_metadata: { full_name: 'Timeout Racer' }
+  };
+  const rsToken = signJwt({ alg: 'RS256', typ: 'JWT', kid: 'rs-timeout-1' }, claims, 'RS256', rs1.privateKey);
+  const hsToken = signJwt({ alg: 'HS256', typ: 'JWT' }, claims, 'HS256', 'unused-hs-secret');
+
+  const app = srv.createAppServer(
+    undefined,
+    { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' },
+    { fetchTimeoutMs: 150, publicTracksCacheTtlMs: 15000 }
+  );
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const appBase = `http://127.0.0.1:${app.server.address().port}`;
+
+  const envApp = srv.createAppServer(
+    undefined,
+    { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key', SUPABASE_FETCH_TIMEOUT_MS: '120' },
+    { fetchTimeoutMs: -50, publicTracksCacheTtlMs: 0 }
+  );
+  await new Promise((resolve) => envApp.server.listen(0, '127.0.0.1', resolve));
+  const envAppBase = `http://127.0.0.1:${envApp.server.address().port}`;
+
+  const origConsoleError = console.error;
+  const loggedErrors = [];
+  console.error = (...args) => loggedErrors.push(args);
+
+  try {
+    // 1. 5 concurrent GET /api/tracks callers settle with sanitized 504 within 500 ms when REST headers stall
+    restMode = 'hangHeaders';
+    restCalls = 0;
+    const t0 = performance.now();
+    const headerStallResults = await Promise.all(
+      Array.from({ length: 5 }, () => fetch(`${appBase}/api/tracks`).then(async (r) => ({ status: r.status, body: await r.text() })))
+    );
+    const headerStallElapsed = performance.now() - t0;
+    assert.ok(headerStallElapsed < 500, `Concurrent GET /api/tracks header stall took ${headerStallElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(restCalls, 1, 'Concurrent GET /api/tracks callers must coalesce onto a single upstream REST fetch');
+    for (const r of headerStallResults) {
+      assert.equal(r.status, 504, `Expected 504 gateway timeout, got ${r.status}: ${r.body}`);
+      assert.deepEqual(JSON.parse(r.body), { error: 'Chyba serveru.' });
+    }
+
+    // 2. REST body-read stall (200 headers sent, body stalls) also maps to sanitized 504 within 500 ms and clears publicTracksInflight
+    restMode = 'hangBody';
+    const tBody = performance.now();
+    const bodyStallRes = await fetch(`${appBase}/api/tracks`);
+    const bodyStallElapsed = performance.now() - tBody;
+    const bodyStallText = await bodyStallRes.text();
+    assert.ok(bodyStallElapsed < 500, `REST body-read stall took ${bodyStallElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(bodyStallRes.status, 504, `Expected 504 on body-read timeout, got ${bodyStallRes.status}: ${bodyStallText}`);
+    assert.deepEqual(JSON.parse(bodyStallText), { error: 'Chyba serveru.' });
+    assert.equal(restCalls, 2, 'publicTracksInflight must be cleared after timeout so subsequent request hits upstream');
+
+    // Verify recovery after REST un-stalls
+    restMode = 'ok';
+    const recoveredRes = await fetch(`${appBase}/api/tracks`);
+    assert.equal(recoveredRes.status, 200);
+    const recoveredJson = await recoveredRes.json();
+    assert.equal(recoveredJson.publicTracks.length, 1);
+    assert.equal(recoveredJson.publicTracks[0].id, TRACK_ID);
+    assert.equal(restCalls, 3);
+
+    // 3. SUPABASE_FETCH_TIMEOUT_MS env override applies when options.fetchTimeoutMs is invalid (<= 0)
+    restMode = 'hangHeaders';
+    const tEnv = performance.now();
+    const envRes = await fetch(`${envAppBase}/api/tracks`);
+    const envElapsed = performance.now() - tEnv;
+    assert.ok(envElapsed < 500, `Env-configured timeout took ${envElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(envRes.status, 504);
+
+    // 4. Post-expiry RS256 verifyUser falls back to cached jwksKeys within 500 ms when JWKS refresh stalls, and clears jwksInflight
+    const sbClient = srv.createSupabaseClient(
+      { SUPABASE_URL: sbUrl, SUPABASE_ANON_KEY: 'anon-key' },
+      { jwksCacheTtlMs: 40, fetchTimeoutMs: 150, fallbackCacheTtlMs: 0 }
+    );
+    jwksMode = 'ok';
+    jwksCalls = 0;
+    const warmUser = await sbClient.verifyUser(rsToken);
+    assert.equal(warmUser && warmUser.id, USER_ID);
+    assert.equal(jwksCalls, 1);
+
+    await new Promise((r) => setTimeout(r, 60));
+    jwksMode = 'hangHeaders';
+    const tJwks = performance.now();
+    const rsUsers = await Promise.all(Array.from({ length: 4 }, () => sbClient.verifyUser(rsToken)));
+    const jwksElapsed = performance.now() - tJwks;
+    assert.ok(jwksElapsed < 500, `Post-expiry RS256 verifyUser JWKS stall took ${jwksElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(jwksCalls, 2, '4 concurrent post-expiry callers must coalesce onto 1 JWKS refresh');
+    for (const u of rsUsers) {
+      assert.equal(u && u.id, USER_ID, 'Post-expiry verifyUser must fall back to cached jwksKeys on timeout');
+    }
+
+    // Un-stall JWKS and verify jwksInflight was cleared by triggering a fresh JWKS load
+    jwksMode = 'ok';
+    const refreshedUser = await sbClient.verifyUser(rsToken);
+    assert.equal(refreshedUser && refreshedUser.id, USER_ID);
+    assert.equal(jwksCalls, 3, 'jwksInflight must be cleared after timeout so subsequent refresh executes');
+
+    // 5. Concurrent HS256 verifyUserRemote callers settle with null within 500 ms when /auth/v1/user stalls, and clear verifyInflight
+    authMode = 'hangHeaders';
+    authUserCalls = 0;
+    const tAuth = performance.now();
+    const hsResults = await Promise.all(Array.from({ length: 3 }, () => sbClient.verifyUser(hsToken)));
+    const authElapsed = performance.now() - tAuth;
+    assert.ok(authElapsed < 500, `Concurrent HS256 verifyUserRemote stall took ${authElapsed.toFixed(1)}ms (expected < 500ms)`);
+    assert.equal(authUserCalls, 1, 'Concurrent verifyUserRemote callers must coalesce onto 1 /auth/v1/user fetch');
+    assert.deepEqual(hsResults, [null, null, null]);
+
+    // Un-stall /auth/v1/user and verify verifyInflight was cleared
+    authMode = 'ok';
+    const hsRecovered = await sbClient.verifyUser(hsToken);
+    assert.equal(hsRecovered && hsRecovered.id, USER_ID);
+    assert.equal(authUserCalls, 2, 'verifyInflight must be cleared after timeout so subsequent call succeeds');
+  } finally {
+    console.error = origConsoleError;
+    for (const r of heldResponses) {
+      try { r.destroy(); } catch {}
+    }
+    heldResponses.clear();
+    app.server.closeAllConnections();
+    envApp.server.closeAllConnections();
+    mockSb.closeAllConnections();
+    await Promise.all([
+      app.close(),
+      envApp.close(),
+      new Promise((resolve) => mockSb.close(resolve))
+    ]);
+  }
+});
+
