@@ -5837,7 +5837,14 @@
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const soloNoteEl = $('soloNote');
+        if (soloNoteEl) {
+          applyFocusSafeState(
+            soloNoteEl,
+            () => { soloNoteEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+            [$('inviteBtn'), $('tabBtnRace'), $('lobbyTitle')]
+          );
+        }
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) {
           applyFocusSafeState(

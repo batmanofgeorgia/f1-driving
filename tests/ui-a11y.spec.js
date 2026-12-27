@@ -2148,6 +2148,60 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'RaceFocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      const setSoloOnRaceTab = async () => {
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        await page.click('.bot-count-btn[data-bots="0"]');
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+        await expect(page.locator('#soloNote')).toBeVisible();
+        await expect(page.locator('#soloAddBotBtn')).toBeVisible();
+      };
+
+      // 1. Activating #soloAddBotBtn with Enter hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('inviteBtn');
+
+      // 2. Activating #soloAddBotBtn with Space hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('inviteBtn');
+
+      // 3. Background hide while focus is on #tabBtnRace must not steal focus
+      await setSoloOnRaceTab();
+      await page.locator('#tabBtnRace').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
     const server = await startMockedServer();
     try {
