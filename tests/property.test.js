@@ -8328,16 +8328,19 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   const goRes = sandbox.triggerTactileFeedback('startLight', { kind: 'go', now: 2300 });
   assert.equal(goRes.fired, true, 'startLight go step must not be blocked by light-step cooldown');
   assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
-  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
+  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2450 });
   assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
-  sandbox.triggerTactileFeedback('finish', { now: 2500 });
+  sandbox.triggerTactileFeedback('finish', { now: 2600 });
   assert.ok(sandbox.screens.finish.classList.contains('tactile-finish'), 'finish must apply tactile-finish to #finishScreen');
 
   // 3b. Per-event cooldown throttling
-  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
+  sandbox.resetTactileFeedbackState();
+  const initialKerb = sandbox.triggerTactileFeedback('kerb', { now: 3000 });
+  assert.equal(initialKerb.fired, true, 'Initial kerb must fire');
+  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 3200 });
   assert.equal(dupKerb.fired, false, 'Rapid kerb within cooldown must be throttled');
   assert.equal(dupKerb.reason, 'throttled');
-  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 2400 });
+  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 3300 });
   assert.equal(afterCooldownKerb.fired, true, 'Kerb after cooldown window must fire');
 
   // 3c. Canvas rim overlay: cached offscreen gradient normally, static strokeRect under prefersReducedMotion
@@ -8401,7 +8404,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   tones.length = 0;
   noises.length = 0;
   sandbox.audioCtx = { state: 'suspended' };
-  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 10000 });
+  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 11000 });
   assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
   assert.equal(tones.length + noises.length, 0);
 
@@ -8485,6 +8488,179 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.equal(lightKerb.audio, true, 'iOS light mode still emits scaled kerb micro-audio when audio is active');
   assert.ok(Math.abs(noises[0].vol - fullKerbNoiseVol * 0.55) < 1e-6, 'iOS light mode must scale kerb noise gain by 0.55');
   assert.ok(Math.abs(tones[0].vol - fullKerbToneVol * 0.55) < 1e-6, 'iOS light mode must scale kerb tone gain by 0.55');
+
+  // 3g. Channel-agnostic spacing (120 ms), priority preemption, filtered handling, and stop/reset across all 4 mobile profiles
+  // Profile 1: iOS Safari full mode (no navigator.vibrate, audio active)
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.resetTactileFeedbackState();
+  const hIosFull = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  const iosLapRec = hIosFull.dispatch('lapRecord', { now: 40000 });
+  assert.equal(iosLapRec.fired, true);
+  assert.equal(iosLapRec.visual, true);
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'));
+  assert.equal(sandbox.tactileRimState.rimKey, 'lapRecord');
+
+  const iosBlockedSlip = hIosFull.dispatch('slipstream', { now: 40060 });
+  assert.equal(iosBlockedSlip.fired, false, 'iOS Safari must block lower-priority slipstream within 120 ms of lapRecord');
+  assert.equal(iosBlockedSlip.reason, 'throttled');
+  assert.equal(iosBlockedSlip.vibrated, false);
+  assert.equal(iosBlockedSlip.visual, false);
+  assert.equal(iosBlockedSlip.audio, false);
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'Blocked slipstream must preserve tactile-lap-record on #steeringWheel');
+  assert.equal(sandbox.tactileRimState.rimKey, 'lapRecord', 'Blocked slipstream must preserve lapRecord rim state');
+  assert.equal(tones.length + noises.length, 0, 'Blocked slipstream must suppress 520 Hz micro-audio tone');
+
+  // Higher-priority explosion preempts kerb immediately on iOS Safari and uses bounded hold window (340 ms, not 560 ms)
+  const iosKerb = hIosFull.dispatch('kerb', { now: 41000 });
+  assert.equal(iosKerb.fired, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'kerb');
+  const iosExpPreempt = hIosFull.dispatch('explosion', { now: 41040 });
+  assert.equal(iosExpPreempt.fired, true, 'Explosion (100) must preempt kerb (20) immediately on iOS Safari');
+  assert.equal(sandbox.tactileRimState.rimKey, 'explosion');
+  const iosBlockedDuringExp = hIosFull.dispatch('offTrack', { now: 41300 });
+  assert.equal(iosBlockedDuringExp.fired, false, 'offTrack must stay blocked during explosion hold window (340 ms)');
+  assert.equal(iosBlockedDuringExp.reason, 'throttled');
+  const iosAfterExpHold = hIosFull.dispatch('offTrack', { now: 41400 });
+  assert.equal(iosAfterExpHold.fired, true, 'offTrack must fire after explosion 340 ms hold window without waiting for 560 ms visual fade-out');
+
+  // stop() resets lastTriggerAt, activeUntil, and activePriority so subsequent lower-priority cue can fire immediately
+  hIosFull.dispatch('collision', { now: 43000 });
+  hIosFull.stop();
+  const iosAfterStop = hIosFull.dispatch('offTrack', { now: 43030 });
+  assert.equal(iosAfterStop.fired, true, 'stop() must clear activePriority/lastTriggerAt/activeUntil');
+  hIosFull.reset();
+  const iosAfterReset = hIosFull.dispatch('offTrack', { now: 43060 });
+  assert.equal(iosAfterReset.fired, true, 'reset() must clear arbiter state and per-event cooldowns');
+
+  // Profile 2: Muted Android (navigator.vibrate present, soundOn=false)
+  const mutedVib = [];
+  tones.length = 0;
+  noises.length = 0;
+  const hMutedAndroid = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { mutedVib.push(p); return true; } },
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => false,
+    isAudioActive: () => false,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  const mutedCol = hMutedAndroid.dispatch('collision', { now: 50000 });
+  assert.equal(mutedCol.fired, true);
+  assert.equal(mutedCol.vibrated, true);
+  assert.equal(mutedCol.visual, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+  assert.equal(mutedVib.length, 1);
+
+  const mutedBlockedOff = hMutedAndroid.dispatch('offTrack', { now: 50050 });
+  assert.equal(mutedBlockedOff.fired, false, 'Muted Android must block offTrack within 120 ms of collision across all channels');
+  assert.equal(mutedBlockedOff.reason, 'throttled');
+  assert.equal(mutedBlockedOff.vibrated, false);
+  assert.equal(mutedBlockedOff.visual, false);
+  assert.equal(mutedBlockedOff.audio, false);
+  assert.equal(mutedVib.length, 1, 'Blocked offTrack must not invoke navigator.vibrate');
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision', 'Blocked offTrack must preserve collision rim overlay');
+
+  const mutedExpPreempt = hMutedAndroid.dispatch('explosion', { now: 50080 });
+  assert.equal(mutedExpPreempt.fired, true, 'Explosion must preempt collision on muted Android');
+  assert.equal(mutedExpPreempt.vibrated, true);
+  assert.equal(mutedExpPreempt.visual, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'explosion');
+
+  // Profile 3: Reduced-motion Android (navigator.vibrate present, prefersReducedMotion=true, explicit full mode)
+  const rmAndroidVib = [];
+  const hRmAndroid = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { rmAndroidVib.push(p); return true; } },
+    storageRef: null,
+    isReducedMotion: () => true,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  hRmAndroid.setMode('full', true);
+  const rmCol = hRmAndroid.dispatch('collision', { now: 60000 });
+  assert.equal(rmCol.fired, true);
+  assert.equal(rmCol.vibrated, true);
+  assert.equal(rmCol.visual, true);
+  assert.equal(rmCol.reducedMotion, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  const rmBlockedOff = hRmAndroid.dispatch('offTrack', { now: 60040 });
+  assert.equal(rmBlockedOff.fired, false, 'Reduced-motion Android must block offTrack within 120 ms of collision');
+  assert.equal(rmBlockedOff.reason, 'throttled');
+  assert.equal(rmBlockedOff.vibrated, false);
+  assert.equal(rmBlockedOff.visual, false);
+  assert.equal(rmBlockedOff.audio, false);
+  assert.equal(rmAndroidVib.length, 1);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  // Preemption: kerb -> collision within 120 ms on reduced-motion Android
+  const rmKerb = hRmAndroid.dispatch('kerb', { now: 61000 });
+  assert.equal(rmKerb.fired, true);
+  const rmColPreempt = hRmAndroid.dispatch('collision', { now: 61030 });
+  assert.equal(rmColPreempt.fired, true, 'Collision (80) must preempt kerb (20) on reduced-motion Android');
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  // Profile 4: iOS Safari light mode (filtered handling without advancing arbiter + throttled micro-audio)
+  let iosLightAudioOn = false;
+  tones.length = 0;
+  noises.length = 0;
+  const hIosLightArbiter = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => iosLightAudioOn,
+    isAudioActive: () => iosLightAudioOn,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  hIosLightArbiter.setMode('light', true);
+
+  const filteredKerb = hIosLightArbiter.dispatch('kerb', { now: 70000 });
+  assert.equal(filteredKerb.fired, false);
+  assert.equal(filteredKerb.reason, 'filtered', 'iOS light mode kerb with audio inactive must return filtered');
+  const filteredSlip = hIosLightArbiter.dispatch('slipstream', { now: 70020 });
+  assert.equal(filteredSlip.fired, false);
+  assert.equal(filteredSlip.reason, 'filtered', 'iOS light mode slipstream with audio inactive must return filtered');
+  // Enabling audio immediately after filtered events must NOT be throttled by them
+  iosLightAudioOn = true;
+  const immediateKerbAfterFiltered = hIosLightArbiter.dispatch('kerb', { now: 70040 });
+  assert.equal(immediateKerbAfterFiltered.fired, true, 'Filtered events must not advance lastTriggerAt or activePriority');
+  assert.equal(immediateKerbAfterFiltered.visual, false);
+  assert.equal(immediateKerbAfterFiltered.audio, true);
+
+  // Within 120 ms of lapRecord in iOS light mode with audio active, slipstream is throttled (no audio)
+  tones.length = 0;
+  noises.length = 0;
+  const iosLightLap = hIosLightArbiter.dispatch('lapRecord', { now: 71000 });
+  assert.equal(iosLightLap.fired, true);
+  assert.equal(iosLightLap.visual, true);
+  const iosLightBlockedSlip = hIosLightArbiter.dispatch('slipstream', { now: 71050 });
+  assert.equal(iosLightBlockedSlip.fired, false);
+  assert.equal(iosLightBlockedSlip.reason, 'throttled');
+  assert.equal(iosLightBlockedSlip.audio, false);
+  assert.equal(tones.length + noises.length, 0);
+
+  // After 120 ms, slipstream fires audio-only (0.55-scaled)
+  const iosLightAllowedSlip = hIosLightArbiter.dispatch('slipstream', { now: 71150 });
+  assert.equal(iosLightAllowedSlip.fired, true);
+  assert.equal(iosLightAllowedSlip.visual, false);
+  assert.equal(iosLightAllowedSlip.audio, true);
+  assert.ok(tones.length >= 1, 'Unthrottled iOS light slipstream must emit micro-audio');
 });
 
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
