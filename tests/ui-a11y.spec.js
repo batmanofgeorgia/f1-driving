@@ -2887,7 +2887,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
       expect(apiCalls.patch).toHaveLength(1);
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
@@ -2895,7 +2895,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       // 2. Hide public track -> polite status announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
       expect(apiCalls.patch).toHaveLength(2);
       await expect(pubBtn1).toHaveText('Zveřejnit');
 
@@ -2904,7 +2904,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await loadBtn1.click();
       await expect(page.locator('#tabRace.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ načtena.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
       expect(apiCalls.getTrack).toEqual(['track-1']);
 
       // Return to Tracks tab for delete flows
@@ -2919,7 +2919,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn1).toHaveText('Potvrdit?');
       await expect(delBtn1).toHaveClass(/btn-confirm-danger/);
       await expect(delBtn1).toHaveAttribute('aria-label', 'Potvrdit smazání tratě Monza Cloud');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
 
       // 5. Escape cancels armed confirmation without sending DELETE
       await page.keyboard.press('Escape');
@@ -2927,14 +2927,14 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn1).toHaveText('Smazat');
       await expect(delBtn1).not.toHaveClass(/btn-confirm-danger/);
       await expect(delBtn1).toHaveAttribute('aria-label', 'Smazat trať Monza Cloud');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
 
       // 6. Second Enter confirms delete, announces deletion, and restores focus to remaining row's delete button
       await page.keyboard.press('Enter');
       await expect(delBtn1).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ smazána.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
       expect(apiCalls.delete).toEqual(['track-1']);
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
 
@@ -2946,10 +2946,10 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn2).toHaveText('Potvrdit?');
       await page.locator('#myTracksList button[data-track-id="track-2"][data-action="toggle-public"]').click();
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Suzuka Cloud“ skryta.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
       await page.keyboard.press('Escape');
       await page.waitForTimeout(80);
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
 
       // 8. Delete error shows #lobbyError, re-enables button, and does not show success #lobbyInfo
       failNextDelete = true;
@@ -2958,7 +2958,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
-      await expect(page.locator('#lobbyError')).toHaveText('Smazání selhalo.');
+      await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
     } finally {
