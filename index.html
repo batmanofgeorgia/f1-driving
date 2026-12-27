@@ -602,12 +602,11 @@
       .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 6; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
       #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 5; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
       .lobby-bottom-dock > .lobby-invite-dock { flex: 0 0 auto; min-width: 0; }
-      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock { order: 2; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .invite-row { gap: 4px; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .btn-sm { padding: 6px 8px; font-size: 11.5px; line-height: 1.15; }
-      .lobby-bottom-dock .lobby-tabs { order: 1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
+      .lobby-bottom-dock .lobby-tabs { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
       .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
-      .lobby-bottom-dock > .sticky-footer { order: 3; flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
+      .lobby-bottom-dock > .sticky-footer { flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
       .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
@@ -1129,17 +1128,17 @@
       </div>
 
       <div class="lobby-bottom-dock">
+        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
+          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
+          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
+          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
+        </div>
         <div id="lobbyInviteDock" class="lobby-invite-dock">
           <div class="invite-row">
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
           </div>
           <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
-        </div>
-        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
-          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
-          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
-          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
         </div>
         <footer id="hostLobbyControls" class="sticky-footer">
           <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>

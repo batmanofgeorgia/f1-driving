@@ -1642,13 +1642,57 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and host opens track editor
+      // Guest joins so host #startRaceBtn is enabled, then verify monotonic downward Tab order in landscape dock
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'BannerGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
 
+      if (await hostPage.locator('#startRaceBtn').isDisabled()) {
+        await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
+
+      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      for (const vp of [
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.locator('#tabBtnRace').focus();
+        const tabTrace = [];
+        for (let step = 0; step < expectedDockOrder.length; step++) {
+          const active = await hostPage.evaluate(() => {
+            const el = document.activeElement;
+            const rect = el ? el.getBoundingClientRect() : null;
+            return {
+              id: el ? el.id : null,
+              top: rect ? rect.top : null,
+              bottom: rect ? rect.bottom : null,
+            };
+          });
+          tabTrace.push(active);
+          if (step < expectedDockOrder.length - 1) {
+            await hostPage.keyboard.press('Tab');
+          }
+        }
+        expect(
+          tabTrace.map((item) => item.id),
+          `landscape host dock Tab order at ${vp.width}x${vp.height}`
+        ).toEqual(expectedDockOrder);
+        for (let i = 1; i < tabTrace.length; i++) {
+          expect(
+            tabTrace[i].top,
+            `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
+          ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
+        }
+        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
+        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+      }
+
+      // Host opens track editor
       await hostPage.click('#openDrawBtn');
       await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
