@@ -1695,6 +1695,10 @@ function createGameEngine(options) {
     broadcastRaceState(tickJson);
   }
 
+  function isConnectedHuman(p) {
+    return Boolean(p && !p.isBot && p.ws && p.ws.readyState === WebSocket.OPEN && p.disconnectedAt === null);
+  }
+
   function removeDisconnectedPlayer(targetPlayer) {
     if (!targetPlayer) return;
     if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
@@ -1709,12 +1713,14 @@ function createGameEngine(options) {
     if (wasHost) {
       hostEditingTrack = false;
       for (const p of players) p.isHost = false;
-      const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
-      newHost.isHost = true;
-      sendTo(newHost.ws, {
-        type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
-        carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
-      });
+      const newHost = remainingHumans.find(p => isConnectedHuman(p));
+      if (newHost) {
+        newHost.isHost = true;
+        sendTo(newHost.ws, {
+          type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+          carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
+        });
+      }
     }
     refreshOpenWs();
     if (gamePhase === 'race' || gamePhase === 'countdown') {
@@ -1794,6 +1800,13 @@ function createGameEngine(options) {
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         existing.ws = ws;
         existing.disconnectedAt = null;
+        const hasOtherConnectedHost = players.some(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
+        if (!hasOtherConnectedHost) {
+          for (const p of players) p.isHost = false;
+          existing.isHost = true;
+        } else {
+          existing.isHost = false;
+        }
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
@@ -1831,8 +1844,14 @@ function createGameEngine(options) {
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
         const color = pickCarModelColor(carModel, humanPlayers.length);
         const sessionToken = crypto.randomBytes(16).toString('hex');
+        const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
+        const shouldBeHost = !hasConnectedHost;
+        if (shouldBeHost) {
+          hostEditingTrack = false;
+          for (const p of players) p.isHost = false;
+        }
         joinedPlayer = {
-          id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
+          id: nextPlayerId++, name: cleanName, color, carModel, isHost: shouldBeHost,
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
@@ -2032,6 +2051,17 @@ function createGameEngine(options) {
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
       if (joinedPlayer.isHost) hostEditingTrack = false;
+      if (!inActiveRace && joinedPlayer.isHost) {
+        const nextHost = players.find(p => p.id !== joinedPlayer.id && isConnectedHuman(p));
+        if (nextHost) {
+          for (const p of players) p.isHost = false;
+          nextHost.isHost = true;
+          sendTo(nextHost.ws, {
+            type: 'welcome', id: nextHost.id, isHost: true, color: nextHost.color,
+            carModel: nextHost.carModel || 'f1', name: nextHost.name, sessionToken: nextHost.sessionToken
+          });
+        }
+      }
       refreshOpenWs();
       if (!inActiveRace) broadcastLobby();
       const target = joinedPlayer;
@@ -2082,6 +2112,7 @@ const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
 const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
+const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 5000;
 
 function normalizeSupabaseUser(id, email, userMetadata) {
   const meta = (userMetadata && typeof userMetadata === 'object') ? userMetadata : {};
@@ -2183,6 +2214,10 @@ function createSupabaseClient(env = process.env, options = {}) {
   const fallbackCacheMaxEntries = Number.isFinite(options.fallbackCacheMaxEntries) && options.fallbackCacheMaxEntries > 0
     ? Math.floor(options.fallbackCacheMaxEntries)
     : DEFAULT_FALLBACK_CACHE_MAX_ENTRIES;
+  const envFetchTimeoutMs = env.SUPABASE_FETCH_TIMEOUT_MS !== undefined ? Number(env.SUPABASE_FETCH_TIMEOUT_MS) : NaN;
+  const fetchTimeoutMs = Number.isFinite(options.fetchTimeoutMs) && options.fetchTimeoutMs > 0
+    ? options.fetchTimeoutMs
+    : (Number.isFinite(envFetchTimeoutMs) && envFetchTimeoutMs > 0 ? envFetchTimeoutMs : DEFAULT_SUPABASE_FETCH_TIMEOUT_MS);
 
   let jwksKeys = null;
   let jwksFetchedAt = 0;
@@ -2241,7 +2276,8 @@ function createSupabaseClient(env = process.env, options = {}) {
     jwksInflight = (async () => {
       try {
         const res = await fetch(`${url}/auth/v1/.well-known/jwks.json`, {
-          headers: { apikey: anonKey }
+          headers: { apikey: anonKey },
+          signal: AbortSignal.timeout(fetchTimeoutMs)
         });
         if (!res.ok) return jwksKeys;
         const body = await res.json();
@@ -2277,7 +2313,8 @@ function createSupabaseClient(env = process.env, options = {}) {
     const promise = (async () => {
       try {
         const res = await fetch(`${url}/auth/v1/user`, {
-          headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` }
+          headers: { apikey: anonKey, Authorization: `Bearer ${bearerToken}` },
+          signal: AbortSignal.timeout(fetchTimeoutMs)
         });
         if (!res.ok) return null;
         const user = await res.json();
@@ -2444,22 +2481,29 @@ function createSupabaseClient(env = process.env, options = {}) {
     };
     if (prefer) headers.Prefer = prefer;
     let res;
+    let text;
     try {
       res = await fetch(`${url}/rest/v1/${pathAndQuery}`, {
         method,
         headers,
-        body: body !== undefined ? JSON.stringify(body) : undefined
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(fetchTimeoutMs)
       });
+      text = await res.text();
     } catch (fetchErr) {
-      const err = new Error('Supabase REST network error');
-      err.status = 502;
+      const isTimeout = Boolean(
+        fetchErr
+        && (fetchErr.name === 'TimeoutError'
+          || (fetchErr.cause && fetchErr.cause.name === 'TimeoutError'))
+      );
+      const err = new Error(isTimeout ? 'Supabase REST timeout' : 'Supabase REST network error');
+      err.status = isTimeout ? 504 : 502;
       err.expose = false;
       err.upstreamMethod = method;
       err.upstreamPath = String(pathAndQuery).split('?')[0];
       err.cause = fetchErr;
       throw err;
     }
-    const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
     if (!res.ok) {
@@ -2954,7 +2998,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   }
 
   const engine = createGameEngine({ onPhaseChange: syncGameTimers, wsUnjoinedTimeoutMs, wsStateBackpressureBytes });
-  const sb = createSupabaseClient(env);
+  const sb = createSupabaseClient(env, { fetchTimeoutMs: opts.fetchTimeoutMs });
   const publicTracksCacheTtlMs = Number.isFinite(opts.publicTracksCacheTtlMs) && opts.publicTracksCacheTtlMs >= 0
     ? opts.publicTracksCacheTtlMs
     : DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS;
