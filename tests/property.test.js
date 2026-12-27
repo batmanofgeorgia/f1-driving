@@ -10846,8 +10846,8 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   assert.ok(/#lobbyScreen\.active:not\(\.is-host\)\s*\{[^}]*scroll-padding-bottom:\s*calc\(76px/.test(styleBlock), 'Guest #lobbyScreen.active must match ~62px invite dock scroll-padding-bottom');
   const landscapeDockMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
-  assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-wrap:\s*wrap/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must allow wrapping for #lobbyInviteDock');
-  assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*1 0 100%/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must span full row width above host tabs and controls');
+  assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must stack #lobbyInviteDock and host controls cleanly');
+  assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*0 0 auto/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must keep intrinsic height without compressing or overflowing the dock');
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
   assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>F1 Driving<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1"');
@@ -11432,16 +11432,28 @@ test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .contr
     '.seg-btn.control-mode-btn must prevent wrapping with white-space: nowrap'
   );
 
-  // 2. CSS: compact horizontal .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px)
+  // 2. CSS & markup: pinned landscape side-rail .lobby-bottom-dock inside @media (orientation: landscape) and (max-height: 500px), and #guestLobbyNotice pinned above #lobbyScrollBody
   const landscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(landscapeMatch, 'Landscape compact media query must exist');
   assert.ok(
-    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*row/.test(landscapeMatch[1]),
-    'Landscape .lobby-bottom-dock must lay out #hostTabsBar and #hostLobbyControls in a single horizontal row'
+    /#lobbyScreen\.active\s*\{[^}]*overflow-y:\s*hidden/.test(landscapeMatch[1]),
+    'Landscape #lobbyScreen.active must stay viewport-bounded with overflow-y: hidden'
+  );
+  assert.ok(
+    /#lobbyScreen\.is-host\s*>\s*\.card\s*\{[^}]*grid-template-columns:/.test(landscapeMatch[1]),
+    'Landscape host lobby card must arrange scroll body and side rail in a two-column split pane'
+  );
+  assert.ok(
+    /\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeMatch[1]),
+    'Landscape .lobby-bottom-dock must stack #hostTabsBar and #hostLobbyControls vertically in the side rail'
   );
   assert.ok(
     /\.lobby-bottom-dock\s*>\s*\.sticky-footer\s*\{[^}]*padding:\s*0/.test(landscapeMatch[1]),
     'Landscape .lobby-bottom-dock > .sticky-footer must remove redundant vertical padding'
+  );
+  assert.ok(
+    /<div id="lobbyInfo" class="info-banner"><\/div>\s*<div id="guestLobbyNotice" class="guest-lobby-notice"[^>]*>[^<]*<\/div>\s*<div id="lobbyScrollBody" class="lobby-scroll-body">/.test(INDEX_HTML),
+    '#guestLobbyNotice must be placed directly below #lobbyInfo and above #lobbyScrollBody'
   );
 
   // 3. JS: toggle listeners bound to both #personalPrefsDetails and #guestPersonalPrefsDetails
