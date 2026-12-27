@@ -818,7 +818,13 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     await auditState('race_hud', '#raceScreen.active', [
       () => raceScreenInitialFocus,
       () => checkFocusVisible(page, 'race_hud', '#raceMenuBtn'),
-      () => checkFocusVisible(page, 'race_hud', '#soundToggleBtn'),
+      async () => {
+        if (await page.locator('#soundToggleBtn').isHidden()) {
+          await page.click('#raceMenuBtn');
+          await expect(page.locator('#soundToggleBtn')).toBeVisible();
+        }
+        return checkFocusVisible(page, 'race_hud', '#soundToggleBtn');
+      },
       () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
     ]);
 
@@ -1131,6 +1137,17 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         expect(activeId).toBe(expectedId);
       }
 
+      // Tabbing past #hudExitBtn to #gasPedal closes #raceMenuPopover without stealing focus
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('#gasPedal')).toBeFocused();
+
+      // Re-open #raceMenuPopover before exercising keyboard toggles inside the popover
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+
       // Space and Enter on #handLayoutBtn preserve focus on the button
       await handLayoutBtn.focus();
       await expect(handLayoutBtn).toHaveAttribute('data-state', 'left');
@@ -1158,13 +1175,78 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
       await expect(raceMenuBtn).toBeFocused();
 
-      // Pointer clicks on #handLayoutBtn and #hapticsToggleBtn still blur the control
+      // Pointer clicks on #raceMenuBtn, #handLayoutBtn, and #hapticsToggleBtn blur the control while keeping popover open
       await raceMenuBtn.click();
       await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(raceMenuBtn).not.toBeFocused();
       await handLayoutBtn.click();
       await expect(handLayoutBtn).not.toBeFocused();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
       await hapticsToggleBtn.click();
       await expect(hapticsToggleBtn).not.toBeFocused();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('closes #raceMenuPopover on forward Tab focusout while preserving Escape and pointer click behavior', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'FocusOutTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const soundToggleBtn = page.locator('#soundToggleBtn');
+      const hudExitBtn = page.locator('#hudExitBtn');
+      const handLayoutBtn = page.locator('#handLayoutBtn');
+      const hapticsToggleBtn = page.locator('#hapticsToggleBtn');
+      const gasPedal = page.locator('#gasPedal');
+
+      // 1. Forward Tab past #hudExitBtn closes popover and keeps focus on #gasPedal
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await hudExitBtn.focus();
+      await expect(raceMenuPopover).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(gasPedal).toBeFocused();
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+
+      // 2. Escape still closes popover and restores focus to #raceMenuBtn
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(soundToggleBtn).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 3. Pointer clicks on #raceMenuBtn, #handLayoutBtn, and #hapticsToggleBtn keep popover open
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await handLayoutBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await hapticsToggleBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
     } finally {
       await server.close();
     }
@@ -3375,7 +3457,15 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       expect(await dispatchArrow('#soundToggleBtn', 'ArrowLeft')).toBe(false);
       await expect(spectatorLabel).toHaveText(initialLabel);
 
-      // Even if focus moves to #raceScreen while menu is still open, raceMenuOpen blocks global arrows
+      // Escape closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // When menu is opened via pointer click (focus outside #raceQuickMenu),
+      // focusing #raceScreen keeps raceMenuOpen true and blocks global arrows until Escape
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
       expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(false);
       await expect(spectatorLabel).toHaveText(initialLabel);
 
@@ -3392,6 +3482,22 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(spectatorLabel).toHaveText(initialLabel);
       expect(afterRightLabel).not.toBe(initialLabel);
       await expect(raceScreen).toBeFocused();
+
+      // 4. Backward Shift+Tab from #soundToggleBtn -> #raceMenuBtn keeps popover open,
+      //    then Shift+Tab past #raceMenuBtn closes popover and keeps focus on #spectatorOverviewBtn
+      const overviewBtn = page.locator('#spectatorOverviewBtn');
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(soundToggleBtn).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      await expect(raceMenuBtn).toBeFocused();
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Shift+Tab');
+      await expect(overviewBtn).toBeFocused();
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
     } finally {
       await server.close();
     }
