@@ -3397,3 +3397,224 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
+  test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    let myTracks = [
+      { id: 'reflow-1', name: 'Monza GP Custom Edition', map_size: 'standard', biome: 'europe', length: 3054, is_public: false, owner_name: 'Tester' },
+      { id: 'reflow-2', name: 'SilverstoneVeryLongUnbroken30C', map_size: 'large', biome: 'europe', length: 4120, is_public: true, owner_name: 'Tester' },
+    ];
+    const extraPublicTracks = [
+      { id: 'reflow-pub-1', name: 'Suzuka Technical Figure Eight', map_size: 'large', biome: 'europe', length: 4650, is_public: true, owner_name: 'RacerMaxSuperLongAuthorName' },
+    ];
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...extraPublicTracks, ...myTracks.filter((t) => t.is_public)],
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const assertNoTrackRowClipping = async (modeLabel) => {
+      const metrics = await page.evaluate(() => {
+        const scrollBody = document.querySelector('#lobbyScreen .lobby-scroll-body');
+        const lists = ['#myTracksList', '#publicTracksList'];
+        const rows = [];
+        for (const listSel of lists) {
+          const rowEls = Array.from(document.querySelectorAll(`${listSel} .track-row`));
+          for (const row of rowEls) {
+            const rowRect = row.getBoundingClientRect();
+            const info = row.querySelector('.track-row-info');
+            const name = row.querySelector('.track-row-name');
+            const sub = row.querySelector('.track-row-sub');
+            const actions = row.querySelector('.track-row-actions');
+            const infoRect = info.getBoundingClientRect();
+            const actionsRect = actions.getBoundingClientRect();
+            const nameCs = getComputedStyle(name);
+            const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+              const r = btn.getBoundingClientRect();
+              return {
+                text: btn.textContent.trim(),
+                width: r.width,
+                height: r.height,
+                left: r.left,
+                right: r.right,
+              };
+            });
+            rows.push({
+              listSel,
+              nameText: name.textContent.trim(),
+              rowWidth: rowRect.width,
+              rowLeft: rowRect.left,
+              rowRight: rowRect.right,
+              infoWidth: infoRect.width,
+              infoBottom: infoRect.bottom,
+              actionsTop: actionsRect.top,
+              actionsWidth: actionsRect.width,
+              nameWhiteSpace: nameCs.whiteSpace,
+              nameTextOverflow: nameCs.textOverflow,
+              nameScrollWidth: name.scrollWidth,
+              nameClientWidth: name.clientWidth,
+              subScrollWidth: sub.scrollWidth,
+              subClientWidth: sub.clientWidth,
+              buttons,
+            });
+          }
+        }
+        return {
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+          bodyScrollWidth: scrollBody ? scrollBody.scrollWidth : 0,
+          bodyClientWidth: scrollBody ? scrollBody.clientWidth : 0,
+          rows,
+        };
+      });
+
+      expect(metrics.docScrollWidth, `${modeLabel}: document horizontal overflow`).toBeLessThanOrEqual(metrics.docClientWidth + 1);
+      expect(metrics.bodyScrollWidth, `${modeLabel}: lobby scroll body horizontal overflow`).toBeLessThanOrEqual(metrics.bodyClientWidth + 1);
+      expect(metrics.rows.length, `${modeLabel}: expected rendered track rows`).toBeGreaterThanOrEqual(4);
+
+      for (const row of metrics.rows) {
+        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowWidth - 24);
+        expect(row.nameWhiteSpace, `${modeLabel} ${row.listSel} "${row.nameText}": title must wrap`).not.toBe('nowrap');
+        expect(row.nameTextOverflow, `${modeLabel} ${row.listSel} "${row.nameText}": title must not use ellipsis`).not.toBe('ellipsis');
+        expect(row.nameScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": title horizontal clip`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        expect(row.subScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": metadata horizontal clip`).toBeLessThanOrEqual(row.subClientWidth + 1);
+        expect(row.actionsTop, `${modeLabel} ${row.listSel} "${row.nameText}": actions must sit below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+        expect(row.buttons.length, `${modeLabel} ${row.listSel} "${row.nameText}": action buttons present`).toBeGreaterThanOrEqual(1);
+        for (const btn of row.buttons) {
+          expect(btn.width, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" width >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.height, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" height >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.right, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeLessThanOrEqual(row.rowRight + 1);
+          expect(btn.left, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+        }
+      }
+    };
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(2);
+
+      // 1. Default 320x568 viewport
+      await assertNoTrackRowClipping('default-320x568');
+
+      // 2. WCAG 1.4.12 Text Spacing overrides at 320x568 (served same-origin to satisfy strict CSP)
+      await page.route('**/__test-wcag-text-spacing.css', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/css',
+          body: `
+            * {
+              line-height: 1.5 !important;
+              letter-spacing: 0.12em !important;
+              word-spacing: 0.16em !important;
+            }
+            p {
+              margin-bottom: 2em !important;
+            }
+          `,
+        });
+      });
+      await page.addStyleTag({ url: `${baseUrl}/__test-wcag-text-spacing.css` });
+      await assertNoTrackRowClipping('wcag-1.4.12-320x568');
+
+      // 3. Focus restoration after toggle-public and delete at 320x568
+      const pubBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="toggle-public"]');
+      await pubBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(pubBtn).toHaveText('Skrýt');
+      await expect(pubBtn).toBeFocused();
+
+      const delBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="delete"]');
+      await delBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      const nextDelBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-2"][data-action="delete"]');
+      await expect(nextDelBtn).toBeFocused();
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
