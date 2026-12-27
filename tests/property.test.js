@@ -12635,7 +12635,7 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
     hudLap: { textContent: '' },
     hudLapTime: { textContent: '' },
     hudSpeed: { textContent: '' },
-    hudSpeedFill: { style: { width: '0%' } },
+    hudSpeedFill: { style: { transform: 'scaleX(0)' } },
     hudOffLap: { style: { display: 'none' }, textContent: '' },
     hudOffWarn: { style: { display: 'none' }, textContent: '' },
     hudWrongWay: { style: { display: 'none' }, textContent: 'ŠPATNÝ SMĚR' },
@@ -12715,7 +12715,7 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
   assert.equal(sb.hudLap.textContent, 'Kolo 2/3');
   assert.equal(sb.hudLapTime.textContent, '0:21.4');
   assert.equal(sb.hudSpeed.textContent, '178 km/h');
-  assert.equal(sb.hudSpeedFill.style.width, '89%');
+  assert.equal(sb.hudSpeedFill.style.transform, 'scaleX(0.89)');
   assert.equal(sb.hudOffLap.style.display, 'block');
   assert.equal(sb.hudOffLap.textContent, 'Mimo trať (výbuch): 0.6 s');
   assert.equal(sb.hudWrongWay.style.display, 'none');
@@ -16946,4 +16946,163 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+// PROP-34 [perf]: .hud-speed-fill uses compositor scaleX transition, updateHUD uses hudCache dirty checks and cached lookups, counters reserve ch min-width, and ResizeObserver guards height-only changes
+test('PROP-34 [perf]: .hud-speed-fill uses scaleX compositor transition, updateHUD dirty-checks DOM writes, counters reserve min-width, and ResizeObserver guards block-size', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Static CSS checks: .hud-speed-fill transitions transform (not width) with width: 100%, transform-origin, scaleX(0)
+  const speedFillRule = styleBlock.match(/\.hud-speed-fill\s*\{[^}]*\}/)[0];
+  assert.ok(speedFillRule.includes('width: 100%'), '.hud-speed-fill must set width: 100%');
+  assert.ok(speedFillRule.includes('transform-origin: left center'), '.hud-speed-fill must set transform-origin: left center');
+  assert.ok(speedFillRule.includes('transform: scaleX(0)'), '.hud-speed-fill must initialize transform: scaleX(0)');
+  assert.ok(/transition:\s*transform\s+0\.08s\s+linear/.test(speedFillRule), '.hud-speed-fill must transition transform 0.08s linear');
+  assert.ok(!/transition:[^;]*\bwidth\b/.test(speedFillRule), '.hud-speed-fill must NOT transition layout-inducing width');
+
+  // 2. Counter min-width stabilization on #hudSpeed and #hudLapTime
+  const hudSpeedRule = styleBlock.match(/#hudSpeed\s*\{[^}]*\}/);
+  const hudLapTimeRule = styleBlock.match(/#hudLapTime\s*\{[^}]*\}/);
+  assert.ok(hudSpeedRule && /min-width:\s*\d+ch/.test(hudSpeedRule[0]), '#hudSpeed must reserve min-width in ch units');
+  assert.ok(hudLapTimeRule && /min-width:\s*\d+ch/.test(hudLapTimeRule[0]), '#hudLapTime must reserve min-width in ch units');
+
+  // 3. Cached node lookups outside updateHUD, hudCache dirty checks, and resetHudAnnouncements cache clear
+  assert.ok(/hudQual\s*=\s*\$\('hudQual'\)/.test(INDEX_HTML), 'hudQual must be cached once outside updateHUD');
+  assert.ok(/hudSlipBadge\s*=\s*\$\('hudSlipBadge'\)/.test(INDEX_HTML), 'hudSlipBadge must be cached once outside updateHUD');
+  assert.ok(/const startLightNodes\s*=/.test(INDEX_HTML), 'startLightNodes must be cached once outside updateHUD');
+
+  const updateHudMatch = INDEX_HTML.match(/function updateHUD\(force = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateHudMatch, 'updateHUD function must exist');
+  const updateHudBody = updateHudMatch[0];
+  assert.ok(updateHudBody.includes('hudCache'), 'updateHUD must use hudCache for dirty checking');
+  assert.ok(updateHudBody.includes('hudSpeedFill.style.transform = `scaleX('), 'updateHUD must update hudSpeedFill.style.transform via scaleX(...)');
+  assert.ok(!updateHudBody.includes('hudSpeedFill.style.width'), 'updateHUD must not write hudSpeedFill.style.width');
+
+  const resetAnnMatch = INDEX_HTML.match(/function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetAnnMatch && resetAnnMatch[0].includes('hudCache'), 'resetHudAnnouncements must clear hudCache');
+
+  // 4. Guarded syncSteeringZoneTop and height-only hudBarResizeObserver
+  const syncTopMatch = INDEX_HTML.match(/let lastSteeringZoneTopPx[\s\S]*?function syncSteeringZoneTop\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(syncTopMatch && syncTopMatch[0].includes('nextTopPx !== lastSteeringZoneTopPx'), 'syncSteeringZoneTop must skip unchanged --steering-zone-top writes');
+  const roMatch = INDEX_HTML.match(/const hudBarResizeObserver = new ResizeObserver\(\(entries\)[\s\S]*?\}\);/);
+  assert.ok(roMatch && roMatch[0].includes('blockSize') && roMatch[0].includes('lastHudBarBlockSize'), 'hudBarResizeObserver must guard on blockSize height changes');
+
+  // 5. VM runtime check: repeated updateHUD calls with unchanged state produce 0 redundant DOM writes; resetHudAnnouncements forces fresh write
+  const counts = { pos: 0, lap: 0, lapTime: 0, speed: 0, speedTransform: 0, wrongWayDisplay: 0, announce: 0 };
+  function trackedTextEl(counterKey, initial = '') {
+    let val = initial;
+    return {
+      get textContent() { return val; },
+      set textContent(v) { counts[counterKey]++; val = v; }
+    };
+  }
+  let fillTransform = 'scaleX(0)';
+  let wrongWayDisplay = 'none';
+  let nowMs = 500;
+  const hudBarCL = { remove() {}, toggle() {} };
+  const explodedCL = { remove() {}, toggle() {} };
+  const sb = {
+    performance: { now: () => nowMs },
+    myId: 'p1',
+    raceMeta: { lapsTarget: 3, mode: 'time', weather: 'sunny' },
+    lobbyState: { mode: 'time', weather: 'sunny' },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null },
+    hudCache: {},
+    HUD_ANNOUNCE_KEYS: ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'],
+    srAnnounceState: new Map(),
+    hudBar: { classList: hudBarCL },
+    hudSpectatorTag: { hidden: true },
+    hudPos: trackedTextEl('pos'),
+    hudLap: trackedTextEl('lap'),
+    hudLapTime: trackedTextEl('lapTime'),
+    hudSpeed: trackedTextEl('speed'),
+    hudSpeedFill: {
+      style: {
+        get transform() { return fillTransform; },
+        set transform(v) { counts.speedTransform++; fillTransform = v; }
+      }
+    },
+    hudQual: { style: { display: 'none' }, textContent: 'KVALIFIKACE – 1 kolo' },
+    hudSlipBadge: { style: { display: 'none' }, textContent: 'ZÁVĚTŘÍ +7%' },
+    hudOffLap: { style: { display: 'none' }, textContent: '', classList: { remove() {}, toggle() {} }, dataset: {} },
+    hudOffWarn: { style: { display: 'none' }, textContent: 'MIMO TRAŤ' },
+    hudWrongWay: {
+      textContent: 'ŠPATNÝ SMĚR',
+      style: {
+        get display() { return wrongWayDisplay; },
+        set display(v) { counts.wrongWayDisplay++; wrongWayDisplay = v; }
+      }
+    },
+    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
+    startLightsEl: { style: { display: 'none' }, removeAttribute() {}, setAttribute() {} },
+    startLightNodes: [],
+    startLightsLabel: { textContent: '' },
+    countdownBanner: { style: { display: 'none' }, textContent: '' },
+    goBannerUntil: 0,
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastCountdownNum: -1,
+    lastWrongWayCueAt: 0,
+    WRONG_WAY_CUE_INTERVAL_MS: 2000,
+    wasMyCarWrongWay: false,
+    wasMyCarSlip: false,
+    wasMyCarOff: false,
+    offTrackNearest: null,
+    gasPressed: true,
+    getLocalSpectatorReason: () => null,
+    announceStatus: () => { counts.announce++; },
+    playTone: () => {},
+    triggerTactileFeedback: () => {},
+    updateLeaderboard: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    serverState: {
+      phase: 'race',
+      isQualifying: false,
+      cars: [{ id: 'p1', rank: 1, lap: 1, lapTime: 12.3, speedKmh: 150, offSecondsLap: 0, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false }]
+    }
+  };
+  const fmtMatch = INDEX_HTML.match(/function formatRaceTime\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  vm.runInNewContext(`
+    ${fmtMatch[0]}
+    ${resetAnnMatch[0]}
+    ${updateHudBody}
+    this.updateHUD = updateHUD;
+    this.resetHudAnnouncements = resetHudAnnouncements;
+  `, sb);
+
+  // First tick writes initial state
+  sb.updateHUD(true);
+  assert.equal(fillTransform, 'scaleX(0.75)');
+  const firstCounts = { ...counts };
+  assert.equal(firstCounts.pos, 1);
+  assert.equal(firstCounts.speedTransform, 1);
+
+  // Second and third ticks with identical state must perform zero redundant DOM writes
+  nowMs += 150;
+  sb.updateHUD(false);
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.deepEqual(counts, firstCounts, 'Unchanged HUD ticks must perform 0 redundant DOM writes or announceStatus calls');
+
+  // Changing only speedKmh updates speed text and speedFill transform, leaving pos/lap/lapTime untouched
+  sb.serverState.cars[0].speedKmh = 180;
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.equal(fillTransform, 'scaleX(0.9)');
+  assert.equal(counts.speed, 2);
+  assert.equal(counts.speedTransform, 2);
+  assert.equal(counts.pos, 1);
+  assert.equal(counts.lap, 1);
+  assert.equal(counts.lapTime, 1);
+
+  // resetHudAnnouncements clears hudCache so next race renders fresh HUD state
+  sb.resetHudAnnouncements();
+  assert.equal(Object.keys(sb.hudCache).length, 0, 'resetHudAnnouncements must clear hudCache');
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.equal(counts.pos, 2, 'After resetHudAnnouncements, updateHUD must write fresh HUD state');
+  assert.equal(counts.speedTransform, 3);
+});
+
 
