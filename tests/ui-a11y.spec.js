@@ -3397,3 +3397,225 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Error banner 44px touch targets & responsive layout', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      await new Promise((r) => app.wss.close(() => r()));
+      await new Promise((r) => app.server.close(() => r()));
+      await new Promise((r) => mockSb.close(() => r()));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function measureBannerGeometry(page, bannerSelector) {
+    return page.evaluate((sel) => {
+      const banner = document.querySelector(sel);
+      if (!banner) return null;
+      const bRect = banner.getBoundingClientRect();
+      const bStyle = getComputedStyle(banner);
+      const borderTop = parseFloat(bStyle.borderTopWidth) || 0;
+      const borderRight = parseFloat(bStyle.borderRightWidth) || 0;
+      const borderBottom = parseFloat(bStyle.borderBottomWidth) || 0;
+      const borderLeft = parseFloat(bStyle.borderLeftWidth) || 0;
+      const inner = {
+        top: bRect.top + borderTop,
+        right: bRect.right - borderRight,
+        bottom: bRect.bottom - borderBottom,
+        left: bRect.left + borderLeft,
+      };
+      const inspectBtn = (btn) => {
+        if (!btn) return null;
+        const r = btn.getBoundingClientRect();
+        return {
+          width: r.width,
+          height: r.height,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          left: r.left,
+          clippedTop: r.top < inner.top - 0.5,
+          clippedRight: r.right > inner.right + 0.5,
+          clippedBottom: r.bottom > inner.bottom + 0.5,
+          clippedLeft: r.left < inner.left - 0.5,
+        };
+      };
+      const msgEl = banner.querySelector('.error-banner-msg');
+      const mRect = msgEl ? msgEl.getBoundingClientRect() : null;
+      return {
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        bannerRect: { width: bRect.width, height: bRect.height, left: bRect.left, right: bRect.right },
+        bannerOverflowX: banner.scrollWidth > banner.clientWidth + 1,
+        docOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        close: inspectBtn(banner.querySelector('.error-banner-close')),
+        action: inspectBtn(banner.querySelector('.error-banner-action')),
+        msgRect: mRect ? { top: mRect.top, bottom: mRect.bottom, height: mRect.height } : null,
+      };
+    }, bannerSelector);
+  }
+
+  test('enforces >= 44x44px touch targets with zero clipping across mobile portrait and landscape viewports', async ({ page }) => {
+    const viewports = [
+      { name: 'mobile-portrait-390', width: 390, height: 844 },
+      { name: 'mobile-portrait-360', width: 360, height: 640 },
+      { name: 'mobile-landscape-844', width: 844, height: 390 },
+      { name: 'mobile-landscape-640', width: 640, height: 360 },
+    ];
+
+    const server = await startFreshServer();
+    try {
+      let rejectWsOnce = true;
+      await page.routeWebSocket(/^wss?:\/\//, (ws) => {
+        if (rejectWsOnce) {
+          ws.close({ code: 1013, reason: 'server_full' });
+          return;
+        }
+        const upstream = ws.connectToServer();
+        ws.onMessage((msg) => upstream.send(msg));
+        upstream.onMessage((msg) => ws.send(msg));
+        ws.onClose((code, reason) => upstream.close({ code, reason }));
+        upstream.onClose((code, reason) => ws.close({ code, reason }));
+      });
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        rejectWsOnce = true;
+        await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+        await page.fill('#playerNameInput', 'TouchTester');
+        await page.click('#joinBtn');
+
+        // 1. #joinError with both dismiss and retry buttons
+        const joinError = page.locator('#joinError');
+        await expect(joinError).toBeVisible({ timeout: 5000 });
+        await expect(joinError.locator('.error-banner-close')).toBeVisible();
+        await expect(joinError.locator('.error-banner-action')).toBeVisible();
+
+        const joinGeo = await measureBannerGeometry(page, '#joinError');
+        expect(joinGeo.bannerOverflowX, `${vp.name} #joinError horizontal overflow`).toBe(false);
+        expect(joinGeo.close.width, `${vp.name} #joinError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.close.height, `${vp.name} #joinError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.close.clippedTop, `${vp.name} #joinError close clippedTop`).toBe(false);
+        expect(joinGeo.close.clippedRight, `${vp.name} #joinError close clippedRight`).toBe(false);
+        expect(joinGeo.close.clippedBottom, `${vp.name} #joinError close clippedBottom`).toBe(false);
+        expect(joinGeo.close.clippedLeft, `${vp.name} #joinError close clippedLeft`).toBe(false);
+
+        expect(joinGeo.action.width, `${vp.name} #joinError action width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.action.height, `${vp.name} #joinError action height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.action.clippedTop, `${vp.name} #joinError action clippedTop`).toBe(false);
+        expect(joinGeo.action.clippedRight, `${vp.name} #joinError action clippedRight`).toBe(false);
+        expect(joinGeo.action.clippedBottom, `${vp.name} #joinError action clippedBottom`).toBe(false);
+        expect(joinGeo.action.clippedLeft, `${vp.name} #joinError action clippedLeft`).toBe(false);
+
+        // Long action label wraps cleanly without overflowing narrow viewports
+        if (vp.width <= 360) {
+          await page.evaluate(() => {
+            const btn = document.querySelector('#joinError .error-banner-action');
+            if (btn) btn.textContent = 'Zkusit znovu obnovit připojení k hernímu serveru';
+          });
+          const wrappedGeo = await measureBannerGeometry(page, '#joinError');
+          expect(wrappedGeo.bannerOverflowX, `${vp.name} wrapped action overflow`).toBe(false);
+          expect(wrappedGeo.action.clippedRight, `${vp.name} wrapped action clippedRight`).toBe(false);
+          expect(wrappedGeo.action.height, `${vp.name} wrapped action height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        }
+
+        // Dismiss button hides #joinError
+        await joinError.locator('.error-banner-close').click();
+        await expect(joinError).toBeHidden();
+
+        // Trigger again and verify retry button connects into #lobbyScreen
+        await page.click('#joinBtn');
+        await expect(joinError).toBeVisible({ timeout: 5000 });
+        rejectWsOnce = false;
+        await joinError.locator('.error-banner-action').click();
+        await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+        // 2. #lobbyError short single-line message alignment & touch target
+        const sendServerError = (message) => {
+          for (const ws of server.app.wss.clients) {
+            if (ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: 'error', message }));
+            }
+          }
+        };
+        sendServerError('Chyba připojení.');
+        const lobbyError = page.locator('#lobbyError');
+        await expect(lobbyError).toBeVisible({ timeout: 5000 });
+        const lobbyShortGeo = await measureBannerGeometry(page, '#lobbyError');
+        expect(lobbyShortGeo.bannerOverflowX, `${vp.name} #lobbyError short overflow`).toBe(false);
+        expect(lobbyShortGeo.close.width, `${vp.name} #lobbyError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(lobbyShortGeo.close.height, `${vp.name} #lobbyError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(lobbyShortGeo.close.clippedTop || lobbyShortGeo.close.clippedRight || lobbyShortGeo.close.clippedBottom || lobbyShortGeo.close.clippedLeft,
+          `${vp.name} #lobbyError close not clipped`).toBe(false);
+        const msgCenterY = (lobbyShortGeo.msgRect.top + lobbyShortGeo.msgRect.bottom) / 2;
+        const closeCenterY = (lobbyShortGeo.close.top + lobbyShortGeo.close.bottom) / 2;
+        expect(Math.abs(msgCenterY - closeCenterY), `${vp.name} short single-line message centered next to close button`).toBeLessThanOrEqual(4);
+
+        // Long multi-line #lobbyError keeps #lobbyScrollBody visible and scrollable
+        sendServerError('Nepodařilo se uložit konfiguraci závodu, protože server dočasně odmítl požadavek. Zkontroluj připojení a zkus operaci zopakovat.');
+        await expect(lobbyError).toContainText('Nepodařilo se uložit konfiguraci závodu');
+        const lobbyLongState = await page.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          return {
+            clientHeight: scrollBody ? scrollBody.clientHeight : 0,
+            scrollHeight: scrollBody ? scrollBody.scrollHeight : 0,
+            overflowY: scrollBody ? getComputedStyle(scrollBody).overflowY : '',
+          };
+        });
+        expect(lobbyLongState.clientHeight, `${vp.name} #lobbyScrollBody remains visible`).toBeGreaterThan(40);
+        expect(['auto', 'scroll']).toContain(lobbyLongState.overflowY);
+
+        await lobbyError.locator('.error-banner-close').click();
+        await expect(lobbyError).toBeHidden();
+
+        // 3. #drawError in track editor portrait & landscape
+        await page.click('#openDrawBtn');
+        await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+        sendServerError('Trať se kříží nebo je příliš krátká — uprav tvar smyčky a zkus ji uložit znovu.');
+        const drawError = page.locator('#drawError');
+        await expect(drawError).toBeVisible({ timeout: 5000 });
+
+        const drawGeo = await measureBannerGeometry(page, '#drawError');
+        expect(drawGeo.bannerOverflowX, `${vp.name} #drawError horizontal overflow`).toBe(false);
+        expect(drawGeo.close.width, `${vp.name} #drawError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(drawGeo.close.height, `${vp.name} #drawError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(drawGeo.close.clippedTop, `${vp.name} #drawError close clippedTop`).toBe(false);
+        expect(drawGeo.close.clippedRight, `${vp.name} #drawError close clippedRight`).toBe(false);
+        expect(drawGeo.close.clippedBottom, `${vp.name} #drawError close clippedBottom`).toBe(false);
+        expect(drawGeo.close.clippedLeft, `${vp.name} #drawError close clippedLeft`).toBe(false);
+
+        const canvasBox = await page.locator('#drawCanvas').boundingBox();
+        expect(canvasBox, `${vp.name} #drawCanvas remains visible`).toBeTruthy();
+        expect(canvasBox.width, `${vp.name} #drawCanvas width > 100`).toBeGreaterThan(100);
+        expect(canvasBox.height, `${vp.name} #drawCanvas height > 60`).toBeGreaterThan(60);
+
+        await drawError.locator('.error-banner-close').click();
+        await expect(drawError).toBeHidden();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+});
