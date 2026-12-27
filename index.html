@@ -753,6 +753,7 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="reconnectBanner" class="reconnect-banner" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
@@ -1838,19 +1839,53 @@
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
       }
-      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer'), srActionAnnouncer = $('srActionAnnouncer');
       const srAnnounceState = new Map();
-      const srAnnounceRaf = { assertive: 0, polite: 0 };
-      const srAnnounceQueue = { assertive: [], polite: [] };
+      const srAnnounceRaf = { assertive: 0, status: 0, action: 0 };
+      const srAnnounceQueue = { assertive: [], status: [] };
+      const SR_ACTION_QUEUE_MAX = 8;
+      const SR_ACTION_DELAY_MS = 50;
+      const srActionQueue = [];
       const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 
-      function scheduleSrAnnouncement(level, target, text) {
-        srAnnounceRaf[level] = requestAnimationFrame(() => {
-          srAnnounceRaf[level] = 0;
+      function pumpActionAnnouncer(target) {
+        if (!target || srActionQueue.length === 0) {
+          srAnnounceRaf.action = 0;
+          return;
+        }
+        const nextText = srActionQueue.shift();
+        const commit = () => {
+          target.textContent = nextText;
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(() => {
+              srAnnounceRaf.action = 0;
+              if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+            }, SR_ACTION_DELAY_MS);
+          } else {
+            srAnnounceRaf.action = 0;
+            if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+          }
+        };
+        if (target.textContent === nextText) {
+          target.textContent = '';
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(commit, SR_ACTION_DELAY_MS);
+          } else {
+            commit();
+          }
+          return;
+        }
+        commit();
+      }
+
+      function scheduleSrAnnouncement(channel, target, text) {
+        srAnnounceRaf[channel] = requestAnimationFrame(() => {
+          srAnnounceRaf[channel] = 0;
           target.textContent = text;
-          if (srAnnounceQueue[level].length > 0) {
-            const nextText = srAnnounceQueue[level].shift();
-            scheduleSrAnnouncement(level, target, nextText);
+          const queue = srAnnounceQueue[channel];
+          if (queue && queue.length > 0) {
+            const nextText = queue.shift();
+            scheduleSrAnnouncement(channel, target, nextText);
           }
         });
       }
@@ -1858,7 +1893,16 @@
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
         const level = politeness === 'assertive' ? 'assertive' : 'polite';
-        const target = level === 'assertive' ? srAlertAnnouncer : srStatusAnnouncer;
+        const hasDedicatedActionTarget = typeof srActionAnnouncer !== 'undefined' && Boolean(srActionAnnouncer);
+        const channel = level === 'assertive'
+          ? 'assertive'
+          : (opts.channel === 'status'
+              ? 'status'
+              : (opts.channel === 'action' || (opts.repeat && hasDedicatedActionTarget) ? 'action' : 'status'));
+        const actionTarget = hasDedicatedActionTarget ? srActionAnnouncer : srStatusAnnouncer;
+        const target = channel === 'assertive'
+          ? srAlertAnnouncer
+          : (channel === 'action' ? actionTarget : srStatusAnnouncer);
         const text = msg == null ? '' : String(msg).trim();
         const hasKey = typeof opts.key === 'string' && opts.key.length > 0;
         if (!text) {
@@ -1870,9 +1914,15 @@
           srAnnounceState.set(opts.key, text);
         }
         if (!target) return false;
-        if (srAnnounceRaf[level] && typeof requestAnimationFrame === 'function') {
-          const queue = srAnnounceQueue[level];
-          if (queue[queue.length - 1] !== text) {
+        if (channel === 'action') {
+          if (srActionQueue.length >= SR_ACTION_QUEUE_MAX) srActionQueue.shift();
+          srActionQueue.push(text);
+          if (!srAnnounceRaf.action) pumpActionAnnouncer(target);
+          return true;
+        }
+        if (srAnnounceRaf[channel] && typeof requestAnimationFrame === 'function') {
+          const queue = srAnnounceQueue[channel];
+          if (queue && queue[queue.length - 1] !== text) {
             if (queue.length >= 4) queue.shift();
             queue.push(text);
           }
@@ -1881,7 +1931,7 @@
         if (opts.repeat || target.textContent === text) {
           target.textContent = '';
           if (typeof requestAnimationFrame === 'function') {
-            scheduleSrAnnouncement(level, target, text);
+            scheduleSrAnnouncement(channel, target, text);
           } else {
             target.textContent = text;
           }
