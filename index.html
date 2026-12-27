@@ -1893,12 +1893,13 @@
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
         const level = politeness === 'assertive' ? 'assertive' : 'polite';
+        const hasDedicatedActionTarget = typeof srActionAnnouncer !== 'undefined' && Boolean(srActionAnnouncer);
         const channel = level === 'assertive'
           ? 'assertive'
-          : (opts.channel === 'action' || opts.channel === 'status'
-              ? opts.channel
-              : (opts.repeat ? 'action' : 'status'));
-        const actionTarget = typeof srActionAnnouncer !== 'undefined' ? srActionAnnouncer : srStatusAnnouncer;
+          : (opts.channel === 'status'
+              ? 'status'
+              : (opts.channel === 'action' || (opts.repeat && hasDedicatedActionTarget) ? 'action' : 'status'));
+        const actionTarget = hasDedicatedActionTarget ? srActionAnnouncer : srStatusAnnouncer;
         const target = channel === 'assertive'
           ? srAlertAnnouncer
           : (channel === 'action' ? actionTarget : srStatusAnnouncer);
