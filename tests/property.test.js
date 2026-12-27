@@ -14356,7 +14356,8 @@ test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-
       CAR_MODEL_BY_ID: { f1: true },
       SOUND_PRESETS: { f1: true },
       applySoundPreset: () => {},
-      renderCarModelGrid: () => {}
+      renderCarModelGrid: () => {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; }
     };
     vm.runInNewContext(authBlockSrc, sandbox);
     return { sandbox, elements, bannerCalls, getHref: () => currentUrl.href };
@@ -14447,6 +14448,10 @@ test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-
     isInSessionScreen: () => false,
     clearQualCountdown: () => {},
     syncClientLoops: () => {},
+    releaseJoinPending: () => {},
+    releaseStartRacePending: () => {},
+    hasExplicitCarModel: false,
+    CAR_MODEL_BY_ID: { f1: true },
     setReconnectStatusVisible: (v) => { reconnectStatusCalls.push(v); },
     resetSessionToJoin: () => {},
     showBannerError: (el, msg, opts) => { wsBannerCalls.push({ el, msg, opts }); },
