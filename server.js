@@ -1901,7 +1901,15 @@ function createGameEngine(options) {
         }
         return;
       }
-      if (!joinedPlayer.isHost) return;
+      if (!joinedPlayer.isHost) {
+        if (msg.type === 'draw' || msg.type === 'presetTrack') {
+          sendTo(ws, {
+            type: 'trackError',
+            errors: ['Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.']
+          });
+        }
+        return;
+      }
       if (msg.type === 'toLobby') {
         clearQualTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
         return;

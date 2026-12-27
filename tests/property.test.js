@@ -16947,3 +16947,301 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
   }
 });
 
+test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw draft, explicit non-host trackError, and saveTrackBtn busy/timeout lifecycle', async () => {
+  // 1. Server-side: immediate lobby host transfer preserved, new host can save normally, demoted/non-host draw & presetTrack return explicit trackError
+  const eng = srv.createGameEngine();
+  try {
+    const hostWs = makeMockSocket(eng);
+    hostWs.clientSend({ type: 'join', name: 'OriginalHost' });
+    const hostWelcome = hostWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.isHost === true && hostWelcome.sessionToken);
+
+    const guestWs = makeMockSocket(eng);
+    guestWs.clientSend({ type: 'join', name: 'GuestPlayer' });
+    const guestWelcome = guestWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(guestWelcome && guestWelcome.isHost === false);
+
+    // Non-host guest sending draw or presetTrack gets explicit trackError (not silent drop)
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'presetTrack', preset: 'monza' });
+    const guestPresetErr = guestWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(guestPresetErr && Array.isArray(guestPresetErr.errors) && guestPresetErr.errors.length > 0, 'Non-host presetTrack must return trackError');
+    assert.match(guestPresetErr.errors.join(' '), /hostitel/i, 'trackError must explain host privilege requirement in Czech');
+
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'draw', raw: srv.buildPresetTrackPoints('monza', 1600, 900) });
+    const guestDrawErr = guestWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(guestDrawErr && Array.isArray(guestDrawErr.errors) && guestDrawErr.errors.length > 0, 'Non-host draw must return trackError');
+
+    // Original host starts editing then disconnects -> immediate host transfer to guest
+    hostWs.clientSend({ type: 'editingTrack', editing: true });
+    assert.equal(eng.getState().hostEditingTrack, true);
+    guestWs.inbox.length = 0;
+    hostWs.disconnect();
+    assert.equal(eng.getState().hostEditingTrack, false, 'hostEditingTrack must clear on host disconnect');
+    const guestPromoted = guestWs.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(guestPromoted, 'Guest must immediately receive host privileges on lobby disconnect');
+
+    // New host saves a track normally without interference
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'presetTrack', preset: 'monaco' });
+    assert.ok(guestWs.inbox.some(m => m.type === 'track'), 'New host must be able to save presetTrack normally');
+    assert.equal(guestWs.inbox.some(m => m.type === 'trackError'), false);
+
+    // Original host reconnects -> demoted to isHost: false; attempting draw or presetTrack returns explicit trackError
+    const reconnectedWs = makeMockSocket(eng);
+    reconnectedWs.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+    const reconWelcome = reconnectedWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(reconWelcome && reconWelcome.isHost === false && reconWelcome.reconnected === true, 'Reconnecting host must be demoted when another connected host exists');
+
+    reconnectedWs.inbox.length = 0;
+    reconnectedWs.clientSend({ type: 'draw', raw: srv.buildPresetTrackPoints('monza', 1600, 900) });
+    const demotedDrawErr = reconnectedWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(demotedDrawErr && demotedDrawErr.errors.length > 0, 'Demoted host draw must receive explicit trackError');
+
+    reconnectedWs.inbox.length = 0;
+    reconnectedWs.clientSend({ type: 'presetTrack', preset: 'silverstone' });
+    const demotedPresetErr = reconnectedWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(demotedPresetErr && demotedPresetErr.errors.length > 0, 'Demoted host presetTrack must receive explicit trackError');
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+    eng.clearQualTimer();
+  }
+
+  // 2. Client-side VM verification: welcome/lobby demotion exit, draft preservation, saveTrackBtn guard/busy/timeout, and trackError reset
+  const vm = require('vm');
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  };
+  const extractAsyncFn = (name) => {
+    const re = new RegExp(`async function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected async function ${name} in index.html`);
+    return m[0];
+  };
+  const saveClickMatch = INDEX_HTML.match(/saveTrackBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(saveClickMatch, 'Expected saveTrackBtn click listener in index.html');
+
+  const sessionStore = new Map();
+  const timers = new Map();
+  let nextTimerId = 1;
+  const sentMsgs = [];
+  const bannerCalls = [];
+  const lobbyInfoCalls = [];
+  const screenTransitions = [];
+
+  const makeScreen = (active = false) => {
+    const cls = new Set(active ? ['active'] : []);
+    return {
+      classList: {
+        contains: (c) => cls.has(c),
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c)
+      }
+    };
+  };
+  const makeBtn = (text) => {
+    const attrs = new Map();
+    const listeners = {};
+    return {
+      textContent: text,
+      disabled: false,
+      title: '',
+      attrs,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, fn) { listeners[ev] = fn; },
+      click() { if (listeners.click) listeners.click(); }
+    };
+  };
+
+  const screens = {
+    join: makeScreen(false),
+    lobby: makeScreen(false),
+    draw: makeScreen(true),
+    race: makeScreen(false),
+    finish: makeScreen(false)
+  };
+  const saveTrackBtn = makeBtn('Uložit trať');
+  const drawError = { id: 'drawError' };
+  const lobbyError = { id: 'lobbyError' };
+  const joinError = { id: 'joinError' };
+  const drawDimsLabel = { textContent: '' };
+
+  const sb = {
+    DRAW_DRAFT_KEY: 'f1_draw_draft',
+    MAX_TRACK_RAW_POINTS: 5000,
+    WS_ACTION_TIMEOUT_MS: 10000,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    MAP_NAMES: { standard: 'Standardní (1600 × 900)', large: 'Velká (2400 × 1350)' },
+    WebSocket: { OPEN: 1, CONNECTING: 0, CLOSED: 3 },
+    ws: { readyState: 1 },
+    myId: 1,
+    isHost: true,
+    myColor: '#e11d2e',
+    myCarModel: 'f1',
+    lastWelcomeReconnected: false,
+    pendingTrackSave: false,
+    activePresetKey: null,
+    isDrawingTrack: true,
+    drawPointerId: 7,
+    pendingDraw: { x: 100, y: 100 },
+    drawStrokePausedByPinch: false,
+    rawDrawPoints: [
+      { x: 200, y: 200 }, { x: 600, y: 200 }, { x: 600, y: 600 },
+      { x: 200, y: 600 }, { x: 200, y: 400 }, { x: 200, y: 250 }
+    ],
+    drawValidation: { ok: true, reason: 'Trať je platná' },
+    lobbyState: { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: 'europe', mapSize: 'standard', hasTrack: false, phase: 'lobby' },
+    raceMeta: { players: new Map() },
+    trackData: null,
+    trackDataMapSize: null,
+    serverState: null,
+    finishScreenMode: null,
+    drawBackdropSuppressed: false,
+    screens,
+    saveTrackBtn,
+    openDrawBtn: makeBtn('Nakreslit trať'),
+    drawError,
+    lobbyError,
+    joinError,
+    $: (id) => (id === 'drawDimsLabel' ? drawDimsLabel : null),
+    sessionStorage: {
+      getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+      setItem: (k, v) => { sessionStore.set(k, String(v)); },
+      removeItem: (k) => { sessionStore.delete(k); }
+    },
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => { timers.delete(id); },
+    saveSessionToken: () => {},
+    setReconnectStatusVisible: () => {},
+    updateLobbyUI: () => {},
+    restoreDrawDraftIfNeeded: () => {},
+    renderDrawCanvas: () => {},
+    tryApplyOAuthReturnInLobby: () => {},
+    cancelClearConfirm: () => {},
+    clearSinglePanState: () => {},
+    syncClientLoops: () => {},
+    syncDrawControls: () => { saveTrackBtn.disabled = !sb.drawValidation.ok || sb.isButtonBusy(saveTrackBtn); },
+    validateDrawTrack: () => sb.drawValidation,
+    recoverConnectionIfNeeded: () => {},
+    sendMsg: (obj) => { sentMsgs.push(obj); },
+    showBannerError: (el, msg) => { bannerCalls.push({ el: el.id, msg }); },
+    showLobbyInfo: (msg, durationMs) => { lobbyInfoCalls.push({ msg, durationMs }); },
+    showScreen: (name) => {
+      screenTransitions.push(name);
+      for (const [k, s] of Object.entries(screens)) {
+        if (k === name) s.classList.add('active');
+        else s.classList.remove('active');
+      }
+    }
+  };
+
+  vm.runInNewContext(`
+    const busyButtons = new WeakSet();
+    let trackSavePendingResolve = null;
+    let trackSavePendingTimer = null;
+    ${extractFn('saveDrawDraft')}
+    ${extractFn('loadDrawDraft')}
+    ${extractFn('isButtonBusy')}
+    ${extractAsyncFn('runAsyncButtonAction')}
+    ${extractFn('releaseTrackSavePending')}
+    ${extractFn('exitDrawEditorOnHostDemotion')}
+    ${extractFn('handleServerMessage')}
+    ${saveClickMatch[0]}
+    this.saveDrawDraft = saveDrawDraft;
+    this.loadDrawDraft = loadDrawDraft;
+    this.isButtonBusy = isButtonBusy;
+    this.releaseTrackSavePending = releaseTrackSavePending;
+    this.exitDrawEditorOnHostDemotion = exitDrawEditorOnHostDemotion;
+    this.handleServerMessage = handleServerMessage;
+  `, sb);
+
+  // 2a. welcome demotion while #drawScreen is active saves draft, clears pendingTrackSave, exits to #lobbyScreen, shows #lobbyInfo
+  sb.pendingTrackSave = true;
+  sb.handleServerMessage({ type: 'welcome', id: 1, isHost: false, reconnected: true, color: '#e11d2e' });
+  assert.equal(sb.pendingTrackSave, false, 'welcome demotion must clear pendingTrackSave');
+  assert.equal(screens.draw.classList.contains('active'), false, 'welcome demotion must exit #drawScreen');
+  assert.equal(screens.lobby.classList.contains('active'), true, 'welcome demotion must activate #lobbyScreen');
+  assert.ok(sessionStore.has('f1_draw_draft'), 'welcome demotion must preserve DRAW_DRAFT_KEY in sessionStorage');
+  const savedDraft = JSON.parse(sessionStore.get('f1_draw_draft'));
+  assert.equal(savedDraft.points.length, 6, 'Saved draft must contain the 6 in-progress draw points');
+  assert.equal(lobbyInfoCalls.length, 1, 'welcome demotion must show #lobbyInfo notice');
+  assert.match(lobbyInfoCalls[0].msg, /hostitel/i);
+
+  // 2b. lobby demotion while #drawScreen is active exits cleanly and does NOT clear existing DRAW_DRAFT_KEY when rawDrawPoints is empty
+  sb.isHost = true;
+  sb.rawDrawPoints = [];
+  sb.showScreen('draw');
+  lobbyInfoCalls.length = 0;
+  sb.handleServerMessage({ type: 'lobby', phase: 'lobby', mapSize: 'standard', players: [{ id: 1, isHost: false }, { id: 2, isHost: true }] });
+  assert.equal(screens.lobby.classList.contains('active'), true, 'lobby demotion must exit #drawScreen to #lobbyScreen');
+  assert.ok(sessionStore.has('f1_draw_draft'), 'lobby demotion must not clear existing DRAW_DRAFT_KEY');
+  assert.equal(lobbyInfoCalls.length, 1, 'lobby demotion must display #lobbyInfo notice');
+
+  // 2c. saveTrackBtn rejects non-host clicks before sending
+  sb.showScreen('draw');
+  sb.isHost = false;
+  sb.rawDrawPoints = savedDraft.points;
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 0, 'saveTrackBtn must not send WS message when isHost is false');
+  assert.equal(sb.pendingTrackSave, false, 'saveTrackBtn must not set pendingTrackSave when isHost is false');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /hostitel/i.test(c.msg)), 'saveTrackBtn must show host error banner when isHost is false');
+
+  // 2d. saveTrackBtn sets busy state, blocks repeated clicks, and clears/reports error on trackError
+  sb.isHost = true;
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 1, 'First saveTrackBtn click must send draw message');
+  assert.equal(sentMsgs[0].type, 'draw');
+  assert.equal(sb.pendingTrackSave, true);
+  assert.equal(saveTrackBtn.disabled, true, 'saveTrackBtn must be disabled while saving');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), 'true', 'saveTrackBtn must expose aria-busy="true" while saving');
+  assert.equal(saveTrackBtn.textContent, 'Ukládám…');
+  assert.equal(timers.size, 1, 'saveTrackBtn must start WS_ACTION_TIMEOUT_MS timer');
+  assert.equal([...timers.values()][0].ms, 10000);
+
+  // Repeated click while busy is ignored
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 1, 'Repeated saveTrackBtn click while busy must be ignored');
+
+  // trackError arrives -> clears pendingTrackSave, cancels timer, restores button, renders error
+  sb.handleServerMessage({ type: 'trackError', errors: ['Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.'] });
+  await Promise.resolve();
+  assert.equal(sb.pendingTrackSave, false, 'trackError must clear pendingTrackSave');
+  assert.equal(timers.size, 0, 'trackError must cancel track-save timeout timer');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'trackError must clear aria-busy on saveTrackBtn');
+  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'trackError must restore saveTrackBtn label');
+  assert.equal(saveTrackBtn.disabled, false, 'trackError must re-enable saveTrackBtn for valid track');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /hostitel/i.test(c.msg)), 'trackError must render server error message');
+
+  // 2e. Timeout after WS_ACTION_TIMEOUT_MS clears pendingTrackSave, restores button, and shows timeout error
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sb.pendingTrackSave, true);
+  assert.equal(timers.size, 1);
+  const timeoutEntry = [...timers.values()][0];
+  timeoutEntry.fn();
+  await Promise.resolve();
+  assert.equal(sb.pendingTrackSave, false, 'Save timeout must clear pendingTrackSave');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'Save timeout must clear aria-busy');
+  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'Save timeout must restore button label');
+  assert.equal(saveTrackBtn.disabled, false, 'Save timeout must re-enable saveTrackBtn');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /vypršelo/i.test(c.msg)), 'Save timeout must display timeout error banner');
+});
+
+

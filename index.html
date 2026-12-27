@@ -2333,12 +2333,12 @@
           }
         }
       }
-      function showLobbyInfo(msg) {
+      function showLobbyInfo(msg, durationMs = 3000) {
         lobbyInfo.textContent = msg || '';
         lobbyInfo.style.display = msg ? 'block' : 'none';
         if (msg) {
           announceStatus(msg, 'polite', { repeat: true });
-          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
+          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, durationMs);
         }
       }
       const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
@@ -5010,12 +5010,12 @@
       function leaveMultiplayerSession() {
         releaseJoinPending();
         releaseStartRacePending();
+        releaseTrackSavePending();
         Haptics.stop();
         intentionalLeave = true;
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
-        pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
         lastWelcomeReconnected = false;
@@ -5127,6 +5127,8 @@
       let joinPendingTimer = null;
       let startRacePendingResolve = null;
       let startRacePendingTimer = null;
+      let trackSavePendingResolve = null;
+      let trackSavePendingTimer = null;
       const WS_ACTION_TIMEOUT_MS = 10000;
 
       function releaseJoinPending() {
@@ -5143,6 +5145,34 @@
         if (typeof resolve === 'function') resolve();
       }
 
+      function releaseTrackSavePending() {
+        if (trackSavePendingTimer) { clearTimeout(trackSavePendingTimer); trackSavePendingTimer = null; }
+        pendingTrackSave = false;
+        const resolve = trackSavePendingResolve;
+        trackSavePendingResolve = null;
+        if (typeof resolve === 'function') resolve();
+      }
+
+      function exitDrawEditorOnHostDemotion() {
+        if (!screens.draw || !screens.draw.classList.contains('active')) return false;
+        if (typeof saveDrawDraft === 'function' && Array.isArray(rawDrawPoints) && rawDrawPoints.length > 0) {
+          saveDrawDraft();
+        }
+        releaseTrackSavePending();
+        if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+        isDrawingTrack = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        drawStrokePausedByPinch = false;
+        if (typeof clearSinglePanState === 'function') clearSinglePanState();
+        showBannerError(drawError, '');
+        showScreen('lobby');
+        if (typeof showLobbyInfo === 'function') {
+          showLobbyInfo('Oprávnění hostitele převzal jiný hráč. Rozpracovaná trať zůstala uložená jako koncept.', 6000);
+        }
+        return true;
+      }
+
       function canStartRace() {
         const list = lobbyState.players || [];
         return Boolean(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
@@ -5151,11 +5181,11 @@
       function resetSessionToJoin(errorMsg) {
         releaseJoinPending();
         releaseStartRacePending();
+        releaseTrackSavePending();
         clearQualCountdown();
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
-        pendingTrackSave = false;
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
@@ -5208,6 +5238,7 @@
           if (ws !== sock || intentionalLeave) return;
           releaseJoinPending();
           releaseStartRacePending();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           clearQualCountdown();
           syncClientLoops();
           const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -5234,6 +5265,7 @@
           if (ws !== sock) return;
           releaseJoinPending();
           releaseStartRacePending();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           if (screens.join.classList.contains('active')) {
             showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
               actionLabel: 'Zkusit znovu',
@@ -5395,6 +5427,7 @@
         if (msg.type === 'welcome') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
@@ -5403,13 +5436,18 @@
           updateLobbyUI();
           if (screens.join.classList.contains('active')) showScreen('lobby');
           else if (screens.draw.classList.contains('active')) {
-            restoreDrawDraftIfNeeded();
-            renderDrawCanvas();
+            if (!isHost) {
+              if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
+            } else {
+              restoreDrawDraftIfNeeded();
+              renderDrawCanvas();
+            }
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
             const savedDraft = readOAuthReturnDraft();
@@ -5487,6 +5525,9 @@
             if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           }
           updateLobbyUI();
+          if (!isHost && screens.draw && screens.draw.classList.contains('active')) {
+            if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
+          }
           if (msg.phase === 'lobby') {
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             serverState = null;
@@ -5517,7 +5558,8 @@
           renderMinimap();
           updateLobbyUI();
           if (pendingTrackSave) {
-            pendingTrackSave = false;
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            else pendingTrackSave = false;
             rawDrawPoints = [];
             if (typeof setActivePreset === 'function') setActivePreset(null);
             clearDrawDraft();
@@ -5532,7 +5574,8 @@
         } else if (msg.type === 'trackError') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
-          pendingTrackSave = false;
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+          else pendingTrackSave = false;
           const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
           showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'lobbyInfo') {
@@ -6736,7 +6779,7 @@
           );
         }
         if (saveTrackBtn) {
-          saveTrackBtn.disabled = !drawValidation.ok;
+          saveTrackBtn.disabled = !drawValidation.ok || isButtonBusy(saveTrackBtn);
           saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
         }
         if (drawStatusPill && drawStatusText) {
@@ -7234,11 +7277,16 @@
 
       $('cancelDrawBtn').addEventListener('click', () => {
         cancelClearConfirm();
+        releaseTrackSavePending();
         if (isHost) sendMsg({ type: 'editingTrack', editing: false });
         showScreen('lobby', openDrawBtn);
       });
 
       saveTrackBtn.addEventListener('click', () => {
+        if ((typeof isButtonBusy === 'function' && isButtonBusy(saveTrackBtn)) || (typeof trackSavePendingResolve !== 'undefined' && trackSavePendingResolve)) return;
+        if (typeof isHost !== 'undefined' && !isHost) {
+          return showBannerError(drawError, 'Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.');
+        }
         drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
         syncDrawControls();
         if (!drawValidation.ok) {
@@ -7248,12 +7296,30 @@
           recoverConnectionIfNeeded();
           return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
         }
-        pendingTrackSave = true;
-        if (activePresetKey) {
-          sendMsg({ type: 'presetTrack', preset: activePresetKey });
-        } else {
-          sendMsg({ type: 'draw', raw: rawDrawPoints });
+        showBannerError(drawError, '');
+        const dispatchTrackSave = () => {
+          pendingTrackSave = true;
+          if (activePresetKey) {
+            sendMsg({ type: 'presetTrack', preset: activePresetKey });
+          } else {
+            sendMsg({ type: 'draw', raw: rawDrawPoints });
+          }
+        };
+        if (typeof runAsyncButtonAction !== 'function') {
+          dispatchTrackSave();
+          return;
         }
+        runAsyncButtonAction(saveTrackBtn, 'Ukládám…', () => new Promise((resolve) => {
+          trackSavePendingResolve = resolve;
+          clearTimeout(trackSavePendingTimer);
+          trackSavePendingTimer = setTimeout(() => {
+            trackSavePendingTimer = null;
+            releaseTrackSavePending();
+            const errTarget = screens.draw && screens.draw.classList.contains('active') ? drawError : lobbyError;
+            showBannerError(errTarget, 'Uložení tratě vypršelo. Zkus to znovu.');
+          }, WS_ACTION_TIMEOUT_MS);
+          dispatchTrackSave();
+        }), { shouldDisableAfter: () => !drawValidation.ok || rawDrawPoints.length === 0 });
       });
 
       function renderDrawCanvas() {
