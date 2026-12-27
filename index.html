@@ -8681,7 +8681,7 @@
           }
         }
 
-        const showOffLap = activeMode === 'explosion' && !serverState.isQualifying;
+        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
         const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
         if (showOffLap && expThreat) {
