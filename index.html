@@ -4242,6 +4242,38 @@
         restoreQrFocus = false;
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+      const QR_MODAL_FOCUSABLE_SELECTOR = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      qrModal.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!qrModal.open && !qrModal.classList.contains('open')) return;
+        const focusables = Array.from(qrModal.querySelectorAll(QR_MODAL_FOCUSABLE_SELECTOR))
+          .filter((el) => isElementFocusable(el));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          if (document.activeElement !== qrModal) {
+            if (!qrModal.hasAttribute('tabindex')) qrModal.setAttribute('tabindex', '-1');
+            qrModal.focus();
+          }
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (focusables.length === 1) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || !focusables.includes(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !focusables.includes(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
