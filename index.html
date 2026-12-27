@@ -1197,7 +1197,7 @@
         <div class="draw-side-rail">
           <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
             <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
-            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
+            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1,0×" disabled>1,0×</button>
             <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
             <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
             <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>Otočit směr</button>
@@ -6149,7 +6149,7 @@
         ].filter(Boolean);
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`);
           applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
         }
         if (drawZoomResetChip) {

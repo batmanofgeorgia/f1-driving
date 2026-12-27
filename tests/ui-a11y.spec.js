@@ -799,6 +799,27 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
     ]);
 
+    // Verify #resetZoomBtn aria-label contains its visible textContent at default, zoomed, and reset states (WCAG 2.5.3)
+    const resetZoomBtn = page.locator('#resetZoomBtn');
+    const defaultZoomText = (await resetZoomBtn.textContent()).trim();
+    const defaultZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(defaultZoomText).toBe('1,0×');
+    expect(defaultZoomAria).toContain(defaultZoomText);
+
+    await page.click('#zoomInBtn');
+    await expect(resetZoomBtn).toBeEnabled();
+    const zoomedText = (await resetZoomBtn.textContent()).trim();
+    const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(zoomedText).not.toBe('1,0×');
+    expect(zoomedAria).toContain(zoomedText);
+
+    await resetZoomBtn.click();
+    await expect(resetZoomBtn).toBeDisabled();
+    const restoredZoomText = (await resetZoomBtn.textContent()).trim();
+    const restoredZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(restoredZoomText).toBe('1,0×');
+    expect(restoredZoomAria).toContain(restoredZoomText);
+
     // Select preset circuit, save track, return to lobby, verify transition focus
     await page.click('.preset-track-btn[data-preset="monza"]');
     await expect(page.locator('#saveTrackBtn')).toBeEnabled();
