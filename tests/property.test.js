@@ -3106,6 +3106,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Moje Monza'],
+      ['Přejmenovat', 'Přejmenovat trať Moje Monza'],
       ['Skrýt', 'Skrýt trať Moje Monza'],
       ['Smazat', 'Smazat trať Moje Monza']
     ]
@@ -3116,6 +3117,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Přejmenovat', 'Přejmenovat trať Spa & <Monako>'],
       ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
       ['Smazat', 'Smazat trať Spa & <Monako>']
     ]
@@ -3127,6 +3129,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Zveřejnit', 'Zveřejnit trať'],
       ['Smazat', 'Smazat trať']
     ]
@@ -3137,13 +3140,14 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Skrýt', 'Skrýt trať'],
       ['Smazat', 'Smazat trať']
     ]
   );
 
   // Focus restoration continues to work with li.track-row items
-  row2Btns[1].focus();
+  row2Btns[2].focus();
   sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
   assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
   assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
@@ -6472,7 +6476,7 @@ test('PROP-27 [security]: Non-object JSON bodies return 400 and API responses sa
       assert.equal(okData.ok, true);
     }
 
-    const oversizedBody = JSON.stringify({ name: 'A'.repeat(9 * 1024) });
+    const oversizedBody = JSON.stringify({ name: 'A'.repeat(260 * 1024) });
     const tooLargeRes = await fetch(`${baseUrl}/api/tracks/${TRACK_ID}`, {
       method: 'PATCH',
       headers: authHeaders,
@@ -16383,8 +16387,8 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   // 5. Cross-map-size loadBtn sends one atomic { type: 'draw', raw, mapSize: 'large' } without setTimeout or separate mapSize
   assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
   const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
-  const loadBtn = row1Btns[0];
-  const delBtn = row1Btns[2];
+  const loadBtn = row1Btns.find((b) => b.dataset.action === 'load');
+  const delBtn = row1Btns.find((b) => b.dataset.action === 'delete');
   loadBtn.dispatch('click');
   await new Promise((r) => setImmediate(r));
   assert.equal(sentMsgs.length, 1, 'Cross-map-size load must send exactly one WS message when biome matches');
@@ -16720,13 +16724,13 @@ test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/40
   assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new Error('HTTP 503'))), false);
   assert.equal(errSb.formatApiErrorMessage(new Error('Trať neobsahuje platnou geometrii.')), 'Trať neobsahuje platnou geometrii.');
 
-  // 2. All 5 cloud-track handlers route errors through formatApiErrorMessage
+  // 2. All 6 cloud-track handlers route errors through formatApiErrorMessage
   const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/);
   assert.ok(cloudBlockMatch, 'Cloud tracks block must exist in index.html');
   assert.equal(
     (cloudBlockMatch[0].match(/formatApiErrorMessage\(/g) || []).length,
-    5,
-    'All 5 cloud-track handlers (fetchCloudTracks, loadBtn, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
+    6,
+    'All 6 cloud-track handlers (fetchCloudTracks, loadBtn, renameForm, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
   );
 
   // 3. Server API responses on 503 (cloud disabled) and 404 (unknown route) use plain Czech without 'Supabase' or 'API endpoint'
@@ -16946,4 +16950,169 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+// PROP-37 [track-library]: Compact SVG preview paths, PATCH geometry overwrite, on-demand preview endpoint, and activeTrack metadata sync
+test('PROP-37 [track-library]: buildTrackPreviewPath, PATCH geometry overwrite, /preview endpoint, and activeTrack lobby metadata', async () => {
+  // 1. buildTrackPreviewPath downsamples 360 points into compact 28-point 64x64 SVG path
+  const monzaPts = srv.buildPresetTrackPoints('monza', 1600, 900);
+  const built = srv.buildAndValidateTrackForWorld(monzaPts, 1600, 900);
+  assert.equal(built.ok, true);
+  const previewPath = srv.buildTrackPreviewPath(built.track.center);
+  assert.ok(previewPath.startsWith('M') && previewPath.endsWith('Z'), 'Preview path must be a closed SVG path');
+  const coordMatches = previewPath.match(/[ML]\d+ \d+/g) || [];
+  assert.ok(coordMatches.length >= 24 && coordMatches.length <= 36, `Preview path must have 24..36 points, got ${coordMatches.length}`);
+  assert.ok(Buffer.byteLength(previewPath, 'utf8') < 250, 'Preview path must stay compact (<250 B)');
+  for (const token of coordMatches) {
+    const [, sx, sy] = token.match(/[ML](\d+) (\d+)/);
+    assert.ok(Number(sx) >= 8 && Number(sx) <= 56, `Preview X out of padded bounds: ${sx}`);
+    assert.ok(Number(sy) >= 8 && Number(sy) <= 56, `Preview Y out of padded bounds: ${sy}`);
+  }
+
+  // 2. Engine broadcasts activeTrack metadata for presets, custom draws, cloud loads, and trackMeta updates
+  const eng = srv.createGameEngine();
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Hostik' });
+  const initialLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(initialLobby.activeTrack, { id: null, name: 'Monza', ownerName: 'F1 Okruh', presetKey: 'monza' });
+
+  host.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  const monacoLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(monacoLobby.activeTrack, { id: null, name: 'Monako', ownerName: 'F1 Okruh', presetKey: 'monaco' });
+
+  const trackUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  host.clientSend({
+    type: 'draw',
+    raw: monzaPts,
+    mapSize: 'standard',
+    trackMeta: { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik' }
+  });
+  const cloudLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(cloudLobby.activeTrack, { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik', presetKey: null });
+
+  host.clientSend({
+    type: 'trackMeta',
+    trackMeta: { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik' }
+  });
+  const renamedLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(renamedLobby.activeTrack, { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik', presetKey: null });
+  host.clientSend({ type: 'leave' });
+
+  // 3. HTTP API: PATCH /api/tracks/:id geometry overwrite + GET /api/tracks/:id/preview
+  const http = require('http');
+  const USER_A = '11111111-1111-4111-8111-111111111111';
+  const TRACK_1 = '22222222-2222-4222-8222-222222222222';
+  const TRACK_PRIV_B = '33333333-3333-4333-8333-333333333333';
+  const store = new Map([
+    [TRACK_1, { id: TRACK_1, owner_id: USER_A, owner_name: 'Hostik', name: 'Old Track', map_size: 'standard', biome: 'europe', length: 2400, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }],
+    [TRACK_PRIV_B, { id: TRACK_PRIV_B, owner_id: '99999999-9999-4999-8999-999999999999', owner_name: 'Other', name: 'Secret', map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }]
+  ]);
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: USER_A, email: 'a@test.local', user_metadata: { full_name: 'Hostik' } }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '');
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.method === 'PATCH') {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = store.get(idParam);
+          if (!existing || existing.owner_id !== USER_A) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('[]');
+            return;
+          }
+          const next = { ...existing, ...patch };
+          store.set(idParam, next);
+          const { points: _pts, ...meta } = next;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([meta]));
+          return;
+        }
+        if (req.method === 'GET' && idParam) {
+          const row = store.get(idParam);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(row ? [row] : []));
+          return;
+        }
+        const rows = Array.from(store.values())
+          .filter((r) => r.owner_id === USER_A || r.is_public)
+          .map(({ points: _p, ...m }) => m);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(rows));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, { publicTracksCacheTtlMs: 0 });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // Invalid biome rejected with 400
+    const badBiomeRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ biome: 'mars' })
+    });
+    assert.equal(badBiomeRes.status, 400);
+
+    // Invalid points rejected with 400
+    const badPtsRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map_size: 'standard', points: [{ x: 10, y: 10 }] })
+    });
+    assert.equal(badPtsRes.status, 400);
+
+    // Valid geometry + biome + map_size overwrite succeeds and returns preview_path without points
+    const largeSilverstone = srv.buildPresetTrackPoints('silverstone', 2400, 1350);
+    const patchRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Updated Silverstone',
+        map_size: 'large',
+        biome: 'desert',
+        is_public: true,
+        points: largeSilverstone
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.track.name, 'Updated Silverstone');
+    assert.equal(patched.track.map_size, 'large');
+    assert.equal(patched.track.biome, 'desert');
+    assert.equal('points' in patched.track, false);
+    assert.ok(typeof patched.track.preview_path === 'string' && patched.track.preview_path.startsWith('M'));
+
+    // GET /api/tracks/:id/preview returns cached preview for owner/public and 404 for another user's private track
+    const prevRes = await fetch(`${base}/api/tracks/${TRACK_1}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(prevRes.status, 200);
+    const prevJson = await prevRes.json();
+    assert.equal(prevJson.id, TRACK_1);
+    assert.ok(prevJson.preview_path.startsWith('M') && prevJson.preview_path.endsWith('Z'));
+
+    const privPrevRes = await fetch(`${base}/api/tracks/${TRACK_PRIV_B}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(privPrevRes.status, 404);
+  } finally {
+    await app.close();
+    await new Promise((r) => mockSb.close(r));
+  }
+});
+
 
