@@ -3397,3 +3397,226 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('WCAG 2.2 SC 2.4.7 Settings disclosure focus ring clipping regression', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function tabToSelector(targetPage, selector, maxTabs = 60) {
+    await targetPage.evaluate(() => {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+    });
+    for (let i = 0; i < maxTabs; i++) {
+      await targetPage.keyboard.press('Tab');
+      const isTarget = await targetPage.evaluate(
+        (sel) => document.activeElement === document.querySelector(sel),
+        selector
+      );
+      if (isTarget) return true;
+    }
+    return false;
+  }
+
+  async function inspectFocusOutlineClipping(targetPage, summarySelector) {
+    return targetPage.evaluate((sel) => {
+      const summary = document.querySelector(sel);
+      if (!summary) return { found: false };
+      const details = summary.closest('details');
+      const cs = getComputedStyle(summary);
+      const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+      const outlineOffset = parseFloat(cs.outlineOffset) || 0;
+      const reach = outlineWidth + outlineOffset;
+      const rect = summary.getBoundingClientRect();
+      const outlineBox = {
+        top: rect.top - reach,
+        right: rect.right + reach,
+        bottom: rect.bottom + reach,
+        left: rect.left - reach,
+      };
+
+      const clippingOverflow = new Set(['hidden', 'clip', 'scroll', 'auto']);
+      const clippedAncestors = [];
+      let cur = summary.parentElement;
+      while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+        const acs = getComputedStyle(cur);
+        const aRect = cur.getBoundingClientRect();
+        const bLeft = parseFloat(acs.borderLeftWidth) || 0;
+        const bTop = parseFloat(acs.borderTopWidth) || 0;
+        const clipLeft = aRect.left + bLeft;
+        const clipRight = clipLeft + cur.clientWidth;
+        const clipTop = aRect.top + bTop;
+        const clipBottom = clipTop + cur.clientHeight;
+
+        const clipsX = clippingOverflow.has(acs.overflowX);
+        const clipsY = clippingOverflow.has(acs.overflowY);
+        const clippedEdges = [];
+
+        if (clipsX) {
+          if (outlineBox.left < clipLeft - 0.5) clippedEdges.push(`left(${(clipLeft - outlineBox.left).toFixed(1)}px)`);
+          if (outlineBox.right > clipRight + 0.5) clippedEdges.push(`right(${(outlineBox.right - clipRight).toFixed(1)}px)`);
+        }
+        if (clipsY) {
+          if (outlineBox.top < clipTop - 0.5) clippedEdges.push(`top(${(clipTop - outlineBox.top).toFixed(1)}px)`);
+          if (outlineBox.bottom > clipBottom + 0.5) clippedEdges.push(`bottom(${(outlineBox.bottom - clipBottom).toFixed(1)}px)`);
+        }
+        if (acs.clipPath && acs.clipPath !== 'none') {
+          clippedEdges.push(`clip-path(${acs.clipPath})`);
+        }
+
+        if (clippedEdges.length > 0) {
+          const desc = `${cur.tagName.toLowerCase()}${cur.id ? '#' + cur.id : ''}${cur.className && typeof cur.className === 'string' ? '.' + cur.className.trim().split(/\s+/).join('.') : ''}`;
+          clippedAncestors.push({
+            ancestor: desc,
+            overflowX: acs.overflowX,
+            overflowY: acs.overflowY,
+            clippedEdges,
+          });
+        }
+        cur = cur.parentElement;
+      }
+
+      const detailsCs = details ? getComputedStyle(details) : null;
+      const heading = summary.querySelector('.settings-details-heading');
+      const sub = summary.querySelector('.settings-details-sub');
+
+      return {
+        found: true,
+        isActive: document.activeElement === summary,
+        matchesFocusVisible: summary.matches(':focus-visible'),
+        isOpen: Boolean(details && details.open),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth,
+        outlineOffset,
+        outlineColor: cs.outlineColor,
+        borderTopLeftRadius: cs.borderTopLeftRadius,
+        borderTopRightRadius: cs.borderTopRightRadius,
+        borderBottomLeftRadius: cs.borderBottomLeftRadius,
+        borderBottomRightRadius: cs.borderBottomRightRadius,
+        detailsOverflowX: detailsCs ? detailsCs.overflowX : null,
+        detailsOverflowY: detailsCs ? detailsCs.overflowY : null,
+        clippedAncestors,
+        headingOverflowX: heading ? heading.scrollWidth - heading.clientWidth : 0,
+        subOverflowX: sub ? sub.scrollWidth - sub.clientWidth : 0,
+      };
+    }, summarySelector);
+  }
+
+  async function assertDisclosureFocusUnclipped(targetPage, detailsSelector, label) {
+    const summarySelector = `${detailsSelector} > summary`;
+    const details = targetPage.locator(detailsSelector);
+    const summary = targetPage.locator(summarySelector);
+    await expect(details).toBeVisible();
+    await expect(summary).toBeVisible();
+
+    for (const forcedColors of ['none', 'active']) {
+      await targetPage.emulateMedia({ forcedColors });
+
+      // Ensure collapsed first
+      const initiallyOpen = await details.evaluate((el) => el.open);
+      if (initiallyOpen) {
+        await details.evaluate((el) => { el.open = false; });
+      }
+
+      // 1. Collapsed state via Tab
+      const reachedCollapsed = await tabToSelector(targetPage, summarySelector);
+      expect(reachedCollapsed, `${label} (${forcedColors}, collapsed): expected Tab to reach ${summarySelector}`).toBe(true);
+      const collapsed = await inspectFocusOutlineClipping(targetPage, summarySelector);
+      expect(collapsed.matchesFocusVisible, `${label} (${forcedColors}, collapsed): expected :focus-visible`).toBe(true);
+      expect(collapsed.isOpen).toBe(false);
+      expect(collapsed.outlineStyle).toBe('solid');
+      expect(collapsed.outlineWidth).toBeGreaterThanOrEqual(3);
+      expect(collapsed.outlineOffset).toBeGreaterThanOrEqual(2);
+      expect(collapsed.detailsOverflowX).toBe('visible');
+      expect(collapsed.detailsOverflowY).toBe('visible');
+      expect(collapsed.borderTopLeftRadius).toBe('13px');
+      expect(collapsed.borderTopRightRadius).toBe('13px');
+      expect(collapsed.borderBottomLeftRadius).toBe('13px');
+      expect(collapsed.borderBottomRightRadius).toBe('13px');
+      expect(collapsed.clippedAncestors, `${label} (${forcedColors}, collapsed): outline clipped by ancestors: ${JSON.stringify(collapsed.clippedAncestors)}`).toEqual([]);
+      expect(collapsed.headingOverflowX).toBeLessThanOrEqual(1);
+      expect(collapsed.subOverflowX).toBeLessThanOrEqual(1);
+
+      // 2. Expanded state via keyboard Enter (retaining focus-visible on summary)
+      await targetPage.keyboard.press('Enter');
+      await expect(details).toHaveAttribute('open', '');
+      const expanded = await inspectFocusOutlineClipping(targetPage, summarySelector);
+      expect(expanded.isActive, `${label} (${forcedColors}, expanded): expected focus to remain on summary`).toBe(true);
+      expect(expanded.matchesFocusVisible, `${label} (${forcedColors}, expanded): expected :focus-visible`).toBe(true);
+      expect(expanded.isOpen).toBe(true);
+      expect(expanded.outlineStyle).toBe('solid');
+      expect(expanded.outlineWidth).toBeGreaterThanOrEqual(3);
+      expect(expanded.outlineOffset).toBeGreaterThanOrEqual(2);
+      expect(expanded.detailsOverflowX).toBe('visible');
+      expect(expanded.detailsOverflowY).toBe('visible');
+      expect(expanded.borderTopLeftRadius).toBe('13px');
+      expect(expanded.borderTopRightRadius).toBe('13px');
+      expect(expanded.borderBottomLeftRadius).toBe('0px');
+      expect(expanded.borderBottomRightRadius).toBe('0px');
+      expect(expanded.clippedAncestors, `${label} (${forcedColors}, expanded): outline clipped by ancestors: ${JSON.stringify(expanded.clippedAncestors)}`).toEqual([]);
+    }
+
+    await targetPage.emulateMedia({ forcedColors: 'none' });
+  }
+
+  test('renders unclipped focus ring on Host Settings and Guest Lobby disclosures across collapsed, expanded, and forced-colors states', async ({ page, browser }, testInfo) => {
+    const server = await startFreshServer();
+    let guestContext = null;
+    try {
+      // 1. Host Lobby -> Settings tab -> #personalPrefsDetails > summary
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'FocusRingHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', `Host Settings (${testInfo.project.name})`);
+
+      // 2. Guest Lobby -> #guestPersonalPrefsDetails > summary
+      const viewport = page.viewportSize() || { width: 1280, height: 800 };
+      guestContext = await browser.newContext({ viewport });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'FocusRingGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', `Guest Lobby (${testInfo.project.name})`);
+    } finally {
+      if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+});
