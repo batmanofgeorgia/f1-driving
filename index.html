@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0b0f19">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <title>F1 Driving</title>
+  <title>Připojení - F1 Driving</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     html, body { width: 100%; height: 100%; height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: #0b0f19; color: #f9fafb; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -37,6 +37,7 @@
       --hud-control-border: #94a3b8;
       --input-border: #94a3b8;
       --control-border: #7c8ca3;
+      --divider-border: #64748b;
       --touch-min: 44px;
       --radius-hud-sm: 8px;
       --radius-hud-md: 12px;
@@ -46,18 +47,19 @@
     .screen.active { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
     #joinScreen > .card, #finishScreen > .card { margin: auto 0; flex-shrink: 0; }
     .portrait-bottom-action { margin-top: 10px; }
+    .finish-cancel-hint { text-align: center; font-size: 11.5px; color: #94a3b8; margin-bottom: 8px; }
     #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; overflow-y: hidden; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
-    #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen > .card { position: relative; display: flex; flex-direction: column; max-height: calc(100% - 24px - env(safe-area-inset-bottom, 0px)); min-height: 0; overflow: hidden; margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
     #lobbyScreen > .card > h1,
     #lobbyScreen > .card > .error-banner,
-    #lobbyScreen > .card > .info-banner { flex-shrink: 0; }
+    #lobbyScreen > .card > .info-banner,
+    #lobbyScreen > .card > .guest-lobby-notice { flex-shrink: 0; }
     .lobby-scroll-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; margin: 0 -18px; padding: 4px 18px 12px; }
     .lobby-scroll-body::-webkit-scrollbar { width: 4px; }
     .lobby-scroll-body::-webkit-scrollbar-track { background: transparent; }
     .lobby-scroll-body::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 9999px; }
     .lobby-scroll-body::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.45); }
-    #lobbyScreen:not(.is-host) .lobby-scroll-body { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
     #lobbyTitle { min-height: var(--touch-min); display: flex; align-items: center; justify-content: center; padding: 0 96px; margin-bottom: 6px; }
     .lobby-exit-btn { position: absolute; top: 18px; right: 18px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 6px 11px; border-radius: 10px; background: #090d16; border: 1.5px solid var(--control-border); color: #e2e8f0; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
     .lobby-exit-btn::before { content: ""; width: 14px; height: 14px; flex-shrink: 0; background-color: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3Cpolyline points='16 17 21 12 16 7'/%3E%3Cline x1='21' y1='12' x2='9' y2='12'/%3E%3C/svg%3E") no-repeat center / contain; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4'/%3E%3Cpolyline points='16 17 21 12 16 7'/%3E%3Cline x1='21' y1='12' x2='9' y2='12'/%3E%3C/svg%3E") no-repeat center / contain; }
@@ -65,14 +67,25 @@
     .lobby-exit-btn:hover { background: #1e293b; border-color: #94a3b8; color: #ffffff; }
     .lobby-exit-btn:active { transform: scale(0.97); }
     .lobby-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
-    .guest-lobby-notice { text-align: center; font-size: 12.5px; color: #94a3b8; }
-    .guest-lobby-notice.is-editing-track { padding: 8px 12px; border-radius: 10px; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(251, 191, 36, 0.42); color: #fde68a; font-weight: 600; }
+    .guest-lobby-notice { margin: 0 -18px 8px; padding: 7px 18px; border-top: 1px solid rgba(148, 163, 184, 0.14); border-bottom: 1px solid rgba(148, 163, 184, 0.18); background: rgba(15, 23, 42, 0.72); text-align: center; font-size: 12px; font-weight: 600; line-height: 1.35; color: #cbd5e1; }
+    .guest-lobby-notice.is-editing-track { padding: 8px 18px; background: rgba(245, 158, 11, 0.15); border-top-color: rgba(251, 191, 36, 0.28); border-bottom-color: rgba(251, 191, 36, 0.34); color: #fde68a; font-weight: 700; }
     .guest-lobby-notice.is-editing-track::before { content: ""; display: inline-block; width: 14px; height: 14px; vertical-align: -2px; margin-right: 6px; background-color: #fbbf24; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9'/%3E%3Cpath d='M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z'/%3E%3C/svg%3E") no-repeat center / contain; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9'/%3E%3Cpath d='M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z'/%3E%3C/svg%3E") no-repeat center / contain; }
     .card { background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 16px; padding: 18px; width: 100%; max-width: 580px; box-shadow: 0 20px 45px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
     .hero-img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(245, 197, 24, 0.25); background: #090d16; }
-    .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner { background: linear-gradient(180deg, #3b111a 0%, #2c0f16 100%); border: 1px solid rgba(239, 68, 68, 0.85); color: #ffe4e6; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 10px; display: none; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .error-banner-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
+    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #fecdd3; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .error-banner-close:hover { background: rgba(239, 68, 68, 0.22); color: #ffffff; }
+    .error-banner-close:active { background: rgba(239, 68, 68, 0.34); }
+    .error-banner-close:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
+    .error-banner-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 8px; }
+    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+    .error-banner-action:hover { background: rgba(239, 68, 68, 0.28); border-color: #fca5a5; }
+    .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
+    .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
@@ -81,10 +94,17 @@
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1.5px solid var(--btn-primary-border); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
-    .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
+    .btn:disabled, .btn[aria-disabled="true"] { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
+    .btn[aria-busy="true"] { background: #1e293b; color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); cursor: progress; }
+    .btn-blue[aria-busy="true"] { background: rgba(37, 99, 235, 0.38); color: #dbeafe; border-color: rgba(147, 197, 253, 0.35); }
+    .btn-green[aria-busy="true"] { background: rgba(21, 128, 61, 0.38); color: #dcfce7; border-color: rgba(134, 239, 172, 0.35); }
+    @keyframes btnBusySpin { to { transform: rotate(360deg); } }
+    .btn[aria-busy="true"]::before { content: ""; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent; flex-shrink: 0; animation: btnBusySpin 0.8s linear infinite; }
     .btn-secondary { background: linear-gradient(180deg, #475569 0%, #334155 100%); color: #f3f4f6; border-color: var(--btn-border); }
+    .btn-track-del { background: rgba(127, 29, 29, 0.42); color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }
+    .btn-track-del:not(:disabled):hover { background: rgba(153, 27, 27, 0.65); }
     .btn-blue { background: var(--btn-blue-bg); border-color: var(--btn-blue-border); }
-    .btn-blue:not(:disabled):hover { background: var(--btn-blue-hover); }
+    .btn-blue:not(:disabled):not([aria-disabled="true"]):hover { background: var(--btn-blue-hover); }
     .btn-green { background: var(--btn-green-bg); border-color: var(--btn-green-border); }
     .btn-green:not(:disabled):hover { background: var(--btn-green-hover); }
     .btn-google { background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); color: #0f172a; border-color: #cbd5e1; margin-bottom: 8px; }
@@ -107,9 +127,11 @@
     .color-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 2px solid rgba(255, 255, 255, 0.8); }
     .host-badge { margin-left: auto; font-size: 10px; background: linear-gradient(180deg, #fde047, #eab308); color: #0f172a; padding: 2px 5px; border-radius: 4px; font-weight: 800; flex-shrink: 0; }
     .car-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-    .car-card { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 500; text-align: center; }
+    .car-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 500; text-align: center; }
     .car-card.selected { border: 3px solid #f5c518; padding: 4.5px 2.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #fff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .car-card.selected span::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
+    .car-card-color-dot { display: none; position: absolute; top: 5px; right: 5px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.85); pointer-events: none; }
+    .car-card.selected .car-card-color-dot { display: block; }
     .car-card canvas { width: 54px; height: 30px; display: block; }
     .car-card img { width: 66px; height: 36px; object-fit: contain; display: block; filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.72)); }
     .segmented-group { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -135,11 +157,11 @@
     .lobby-preset-btn { border-radius: 999px; padding: 6px 5px; font-size: 11.5px; line-height: 1.15; min-width: 0; }
     .lobby-preset-btn.selected { padding: 4.5px 3.5px; color: #f5c518; }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
+    .lobby-invite-dock[hidden] { display: none; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 0; }
     .invite-status { margin-top: 2px; font-size: 12px; font-weight: 600; color: #86efac; text-align: center; word-break: break-all; }
     .invite-status:empty { display: none; margin-top: 0; }
     .lobby-bottom-dock { position: static; flex-shrink: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 0 -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
-    #lobbyScreen:not(.is-host) .lobby-bottom-dock { display: none; }
     #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
@@ -148,12 +170,16 @@
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .track-row-sub { font-size: 11px; color: #94a3b8; }
+    .track-loading-row { display: flex; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #cbd5e1; }
+    .track-error-row { justify-content: space-between; gap: 10px; padding: 10px 12px; }
+    .track-error-text { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: #cbd5e1; }
+    .track-retry-btn { flex-shrink: 0; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
     .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
     .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
     .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .settings-panel-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #94a3b8; border-bottom: 1px solid #222c40; padding-bottom: 6px; margin-bottom: 1px; }
-    .settings-details { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .settings-details { background: #0c1220; border: 1.5px solid var(--control-border); border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
     .settings-details-summary::-webkit-details-marker { display: none; }
     .settings-details-summary:hover { background: rgba(30, 41, 59, 0.55); }
@@ -162,7 +188,7 @@
     .settings-details-sub { font-size: 11px; font-weight: 500; color: #94a3b8; line-height: 1.25; }
     .settings-details-chevron { width: 18px; height: 18px; color: #94a3b8; flex-shrink: 0; transition: transform 0.16s ease; }
     .settings-details[open] .settings-details-chevron { transform: rotate(90deg); }
-    .settings-details-body { border-top: 1px solid #222c40; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .settings-details-body { border-top: 1px solid var(--divider-border); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
     .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
     .cloud-tracks-section[hidden] { display: none; }
     .offline-note { background: #0c1220; border: 1px solid #242f45; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
@@ -199,7 +225,7 @@
     .draw-canvas-wrap { position: relative; flex: 1; min-height: clamp(140px, 32dvh, 220px); display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
     #drawError { margin-bottom: 0; padding: 6px 10px; font-size: 12.5px; line-height: 1.3; }
     .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; pointer-events: none; }
-    .draw-zoom-reset-chip { pointer-events: auto; margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 6px 12px; border-radius: 999px; background: rgba(26, 34, 48, 0.92); border: 1px solid rgba(100, 116, 139, 0.65); color: #f8fafc; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
+    .draw-zoom-reset-chip { pointer-events: auto; margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 6px 12px; border-radius: 999px; background: rgba(26, 34, 48, 0.92); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
     .draw-zoom-reset-chip:hover { background: rgba(35, 45, 63, 0.96); border-color: #94a3b8; }
     .draw-zoom-reset-chip:active { transform: scale(0.97); }
     .draw-zoom-reset-chip[hidden] { display: none; }
@@ -213,7 +239,7 @@
     .draw-status-pill.is-invalid .status-dot { background: #f87171; }
     .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
     .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
-    .draw-zoom-bar { display: grid; grid-template-columns: 1fr 1fr 1fr 1.45fr; gap: 6px; }
+    .draw-zoom-bar { display: grid; grid-template-columns: minmax(44px, 0.85fr) minmax(44px, 0.95fr) minmax(44px, 0.85fr) minmax(68px, 1.2fr) minmax(96px, 1.55fr); gap: 6px; }
     .draw-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 10px; border-radius: 10px; background: linear-gradient(180deg, #333f54 0%, #263040 100%); border: 1.5px solid var(--hud-control-border); color: #f1f5f9; font-size: 13.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); transition: background-color 0.15s, border-color 0.15s, opacity 0.15s, transform 0.08s; touch-action: manipulation; white-space: nowrap; }
     .draw-zoom-btn.draw-zoom-step { font-size: 18px; line-height: 1; }
     .draw-zoom-btn:hover:not(:disabled) { background: linear-gradient(180deg, #3d4c66 0%, #2d394c 100%); border-color: #cbd5e1; }
@@ -294,6 +320,7 @@
     #drawZoomResetChip:focus-visible,
     #zoomInBtn:focus-visible,
     #drawPanModeBtn:focus-visible,
+    #reverseTrackBtn:focus-visible,
     .draw-pan-btn:focus-visible,
     #dismissHintBtn:focus-visible,
     #autoGasBtn:focus-visible,
@@ -397,7 +424,7 @@
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.90); background-image: linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(20, 83, 45, 0.94) 100%); color: #ffffff; border: 6px double #f8fafc; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.pressed::before { content: "▲ AKTIVNÍ"; content: "▲ AKTIVNÍ" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #ffffff; letter-spacing: 0.8px; }
-    #gasPedal.coast-mode { bottom: calc(var(--gas-bottom) + var(--wheel-size) + 12px); width: auto; min-width: 84px; height: auto; min-height: 48px; padding: 6px 12px; gap: 2px; border-radius: var(--radius-hud-md); font-size: clamp(13px, 3.6vmin, 16px); line-height: 1.1; background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
+    #gasPedal.coast-mode { width: auto; min-width: 84px; height: auto; min-height: 48px; padding: 6px 12px; gap: 2px; border-radius: var(--radius-hud-md); font-size: clamp(13px, 3.6vmin, 16px); line-height: 1.1; background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
     #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: 9.5px; line-height: 1.1; font-weight: 800; color: #cbd5e1; letter-spacing: 0.7px; }
     #gasPedal.coast-mode.coasting { padding: 3px 9px; background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.coast-mode.coasting::before { content: "▼ VOLNOBĚH"; content: "▼ VOLNOBĚH" / ""; color: #fef3c7; }
@@ -413,7 +440,7 @@
     #raceScreen.spectator-mode #wheelModeCue { display: none; }
     #raceScreen.spectator-mode #steeringZone { pointer-events: none; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 66px); }
-    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; align-items: center; gap: 2px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(148, 163, 184, 0.48); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; align-items: center; gap: 2px; max-width: calc(100vw - 16px); padding: 4px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
     .spectator-nav-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border: 0; border-radius: 999px; background: transparent; color: #f8fafc; font-size: 20px; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
     .spectator-nav-btn:hover:not(:disabled) { background: rgba(51, 65, 85, 0.85); color: #facc15; }
@@ -422,7 +449,7 @@
     .spectator-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; flex-shrink: 0; }
     .spectator-dot[hidden] { display: none; }
     .spectator-label { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-    .spectator-sep { width: 1px; height: 22px; background: rgba(148, 163, 184, 0.42); margin: 0 2px; flex-shrink: 0; }
+    .spectator-sep { width: 1px; height: 22px; background: var(--divider-border); margin: 0 2px; flex-shrink: 0; }
     .spectator-overview-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
     .spectator-overview-btn:hover { background: rgba(51, 65, 85, 0.85); color: #f8fafc; }
     .spectator-overview-btn[aria-pressed="true"] { background: #f59e0b; color: #090d16; }
@@ -465,13 +492,14 @@
     @media (max-width: 440px) {
       #lobbyScreen { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px)); }
       #lobbyScreen > .card { padding: 12px 14px; }
-      #lobbyScreen .card h1 { font-size: 22px; margin-bottom: 4px; }
+      #lobbyScreen .card h1 { font-size: clamp(16px, 5vw, 21px); letter-spacing: 0.2px; margin-bottom: 4px; }
       #lobbyTitle { padding: 0 84px; }
       .lobby-exit-btn { top: 12px; right: 14px; padding: 6px 9px; font-size: 12px; }
       #lobbyScreen .lobby-tabs { margin: 7px 0; }
+      #lobbyScreen .guest-lobby-notice { margin: 0 -14px 6px; padding: 7px 14px; }
       #lobbyScreen .lobby-scroll-body { margin: 0 -14px; padding: 4px 14px 10px; }
-      #lobbyScreen:not(.is-host) .lobby-scroll-body { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
-      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px 0; margin: 0 -14px -12px; gap: 6px; }
+      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 0 -14px -12px; gap: 6px; }
+      #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
       #lobbyScreen .lobby-bottom-dock .lobby-tabs { margin: 0; }
       #lobbyScreen .tab-pane { gap: 7px; }
       #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
@@ -484,10 +512,13 @@
       .car-grid::-webkit-scrollbar { display: none; }
       .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
       .car-grid .car-card.selected { padding: 3.5px 2.5px; }
+      .car-grid .car-card-color-dot { top: 4px; right: 4px; width: 9px; height: 9px; }
       .car-grid .car-card img { width: 56px; height: 28px; }
       .car-grid .car-card canvas { width: 48px; height: 26px; }
       #lobbyTrackCanvas { max-width: 300px; }
       .draw-bottom-toolbar { min-width: 0; }
+      .draw-zoom-bar { gap: 5px; }
+      .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
       .preset-row { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 8px; padding: 2px; scrollbar-width: none; }
       .preset-row::-webkit-scrollbar { display: none; }
       .preset-row .preset-track-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px; white-space: nowrap; scroll-snap-align: start; font-size: 13px; }
@@ -526,15 +557,26 @@
         --gas-right: calc(clamp(10px, 2.5vmin, 18px) + env(safe-area-inset-right, 0px));
         --gas-bottom: calc(clamp(8px, 2.5vmin, 14px) + env(safe-area-inset-bottom, 0px));
       }
-      #lobbyScreen.active { overflow-y: auto; }
-      #lobbyScreen > .card { height: auto; max-height: none; overflow: visible; }
-      #lobbyScreen .lobby-scroll-body { flex: 0 0 auto; overflow-y: visible; margin: 0; padding: 0; }
-      #lobbyScreen.is-host .lobby-bottom-dock,
-      .lobby-bottom-dock { position: static; flex-direction: row; align-items: center; gap: 8px; padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; }
-      .lobby-bottom-dock .lobby-tabs { flex: 1 1 0; min-width: 0; padding: 2px; gap: 4px; }
-      .lobby-bottom-dock .tab-btn { min-height: var(--touch-min); padding: 6px 8px 4px; font-size: 13px; white-space: nowrap; }
-      .lobby-bottom-dock > .sticky-footer { flex: 1.15 1 0; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
-      .lobby-bottom-dock > .sticky-footer .btn { min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
+      #lobbyScreen.active { overflow-y: hidden; padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
+      #lobbyScreen > .card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; width: 100%; max-width: 820px; height: 100%; max-height: 100%; min-height: 0; margin-bottom: 0; padding: 10px 14px; overflow: hidden; }
+      #lobbyScreen.is-host > .card { grid-template-columns: minmax(0, 1fr) clamp(204px, 33%, 248px); grid-template-rows: auto auto auto auto minmax(0, 1fr); column-gap: 12px; }
+      #lobbyScreen > .card > #lobbyTitle { grid-column: 1 / -1; grid-row: 1; font-size: 20px; margin-bottom: 6px; padding: 0 88px; }
+      #lobbyScreen .lobby-exit-btn { top: 10px; right: 14px; }
+      #lobbyScreen > .card > #lobbyError { grid-column: 1 / -1; grid-row: 2; margin-bottom: 6px; }
+      #lobbyScreen > .card > #lobbyInfo { grid-column: 1 / -1; grid-row: 3; margin-bottom: 6px; }
+      #lobbyScreen > .card > #guestLobbyNotice { grid-column: 1 / -1; grid-row: 4; margin: 0 -14px 6px; padding: 6px 14px; }
+      #lobbyScreen .lobby-scroll-body { grid-column: 1; grid-row: 5; min-width: 0; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 4px 8px 0; }
+      #lobbyScreen:not(.is-host) .lobby-scroll-body { grid-column: 1 / -1; padding: 2px 0 8px; }
+      .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 6; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
+      #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 5; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
+      .lobby-bottom-dock > .lobby-invite-dock { flex: 0 0 auto; min-width: 0; }
+      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock { order: 2; }
+      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .invite-row { gap: 4px; }
+      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .btn-sm { padding: 6px 8px; font-size: 11.5px; line-height: 1.15; }
+      .lobby-bottom-dock .lobby-tabs { order: 1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
+      .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
+      .lobby-bottom-dock > .sticky-footer { order: 3; flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
+      .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
       #joinScreen .card h1 { font-size: 20px; line-height: 1.15; margin-bottom: 2px; }
@@ -592,6 +634,7 @@
       body[data-hand="right"] .draw-side-rail { grid-column: 1; grid-row: 1; }
       body[data-hand="right"] .draw-main { grid-column: 2; grid-row: 1; }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+      .draw-side-rail #reverseTrackBtn { grid-column: 1 / -1; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
       .preset-track-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
@@ -645,7 +688,8 @@
       .seg-btn.selected { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .seg-btn:disabled,
       .seg-btn.selected:disabled,
-      .btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
+      .btn:disabled,
+      .btn[aria-disabled="true"] { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       #gasPedal { background: ButtonFace; background-image: none; color: ButtonText; border: 3px solid ButtonText; box-shadow: none; }
       #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
       .hud-sound-btn,
@@ -736,6 +780,12 @@
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+      .error-banner { background: Canvas; background-image: none; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .error-banner-msg { color: CanvasText; }
+      .error-banner-close,
+      .error-banner-action { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .error-banner-close:focus-visible,
+      .error-banner-action:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .spectator-overview-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
     }
   </style>
@@ -744,6 +794,7 @@
   <main>
   <div id="srAlertAnnouncer" class="sr-only" role="alert" aria-live="assertive" aria-atomic="true"></div>
   <div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+  <div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <div id="reconnectBanner" class="reconnect-banner" style="display:none;">Obnovování spojení se serverem…</div>
   <section id="joinScreen" class="screen active">
     <div class="card">
@@ -769,10 +820,11 @@
 
   <section id="lobbyScreen" class="screen">
     <div class="card">
-      <h1 id="lobbyTitle" tabindex="-1">F1 Driving</h1>
+      <h1 id="lobbyTitle" tabindex="-1">Závodní lobby</h1>
       <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
+      <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
@@ -781,11 +833,6 @@
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
           <ul id="playersList" class="players-list" role="list"></ul>
         </div>
-        <div class="invite-row">
-          <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
-          <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
-        </div>
-        <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
           <div id="carModelGrid" class="car-grid" role="group" aria-labelledby="carModelGroupTitle"></div>
@@ -853,7 +900,6 @@
           </details>
         </div>
         <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
-        <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       </div>
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
@@ -865,7 +911,7 @@
             <button id="addOneBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
           </div>
           <div>
-            <h2 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h2>
+            <h3 class="section-title" id="botCountTitle">Počet AI botů (0 až 7, do max. 8 aut)</h3>
             <div class="segmented-group" role="group" aria-labelledby="botCountTitle" style="grid-template-columns: repeat(4, 1fr);">
               <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="0">0</button>
               <button type="button" class="seg-btn bot-count-btn" aria-pressed="false" data-bots="1">1</button>
@@ -878,7 +924,7 @@
             </div>
           </div>
           <div>
-            <h2 class="section-title" id="botDiffTitle">Obtížnost AI botů</h2>
+            <h3 class="section-title" id="botDiffTitle">Obtížnost AI botů</h3>
             <div class="segmented-group" role="group" aria-labelledby="botDiffTitle" style="grid-template-columns: repeat(2, 1fr);">
               <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="easy">Lehká</button>
               <button type="button" class="seg-btn bot-diff-btn" aria-pressed="false" data-bot-diff="medium">Střední</button>
@@ -887,7 +933,7 @@
             </div>
           </div>
           <div>
-            <h2 class="section-title" id="gameModeTitle">Herní režim</h2>
+            <h3 class="section-title" id="gameModeTitle">Herní režim</h3>
             <div class="segmented-group" role="group" aria-labelledby="gameModeTitle">
               <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="time">Časovka</button>
               <button type="button" class="seg-btn mode-btn" aria-pressed="false" data-mode="elimination">Vyřazování</button>
@@ -896,7 +942,7 @@
           </div>
           <p id="modeRuleCaption" class="mode-rule-caption">Časovka: 3 kola na nejlepší celkový čas.</p>
           <div>
-            <h2 class="section-title" id="speedTitle">Rychlost formulí</h2>
+            <h3 class="section-title" id="speedTitle">Rychlost formulí</h3>
             <div class="segmented-group" role="group" aria-labelledby="speedTitle">
               <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="slow">Pomalé</button>
               <button type="button" class="seg-btn speed-btn" aria-pressed="false" data-speed="normal">Normální</button>
@@ -908,7 +954,7 @@
         <section class="settings-panel" aria-labelledby="panelTrackConditionsTitle">
           <h2 class="settings-panel-title" id="panelTrackConditionsTitle">Trať a podmínky</h2>
           <div>
-            <h2 class="section-title" id="weatherTitle">Počasí na trati</h2>
+            <h3 class="section-title" id="weatherTitle">Počasí na trati</h3>
             <div class="segmented-group" role="group" aria-labelledby="weatherTitle">
               <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="sunny">Slunečno</button>
               <button type="button" class="seg-btn weather-btn" aria-pressed="false" data-weather="rain">Déšť</button>
@@ -916,7 +962,7 @@
             </div>
           </div>
           <div>
-            <h2 class="section-title" id="biomeTitle">Biom tratě</h2>
+            <h3 class="section-title" id="biomeTitle">Biom tratě</h3>
             <div class="segmented-group" role="group" aria-labelledby="biomeTitle">
               <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="europe">Evropa</button>
               <button type="button" class="seg-btn biome-btn" aria-pressed="false" data-biome="desert">Poušť (Noc)</button>
@@ -924,14 +970,14 @@
             </div>
           </div>
           <div>
-            <h2 class="section-title" id="mapSizeTitle">Velikost mapy</h2>
+            <h3 class="section-title" id="mapSizeTitle">Velikost mapy</h3>
             <div class="segmented-group" role="group" aria-labelledby="mapSizeTitle" style="grid-template-columns: repeat(2, 1fr);">
               <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="standard">Standardní</button>
               <button type="button" class="seg-btn map-size-btn" aria-pressed="false" data-map-size="large">Velká</button>
             </div>
           </div>
           <div>
-            <h2 class="section-title" id="qualifyingTitle">Kvalifikace před závodem</h2>
+            <h3 class="section-title" id="qualifyingTitle">Kvalifikace před závodem</h3>
             <div class="segmented-group" role="group" aria-labelledby="qualifyingTitle" style="grid-template-columns: repeat(2, 1fr);">
               <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="false">Rovnou závod</button>
               <button type="button" class="seg-btn qual-btn" aria-pressed="false" data-qualifying="true">Kvalifikace (1 kolo)</button>
@@ -1021,6 +1067,13 @@
       </div>
 
       <div class="lobby-bottom-dock">
+        <div id="lobbyInviteDock" class="lobby-invite-dock">
+          <div class="invite-row">
+            <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
+            <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
+          </div>
+          <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
+        </div>
         <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
           <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
           <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
@@ -1080,11 +1133,12 @@
           </div>
         </div>
         <div class="draw-side-rail">
-          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení a posunu">
+          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
             <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
             <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
             <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
             <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
+            <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>Otočit směr</button>
           </div>
           <div class="draw-bottom-toolbar">
             <div class="preset-row">
@@ -1211,7 +1265,8 @@
       <div class="finish-checkered-divider" aria-hidden="true"></div>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
-      <div class="portrait-bottom-action">
+      <div id="finishBottomAction" class="portrait-bottom-action">
+        <div id="finishCancelHint" class="finish-cancel-hint" style="display:none;">Vyžaduje potvrzení dalším stiskem</div>
         <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
         <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
       </div>
@@ -1385,6 +1440,37 @@
         if (style.display === 'none' || style.visibility === 'hidden') return false;
         return el.getClientRects().length > 0;
       }
+      function applyFocusSafeState(target, mutate, fallbacks = []) {
+        const activeBefore = document.activeElement;
+        const hadFocus = Boolean(
+          target
+          && activeBefore
+          && activeBefore !== document.body
+          && activeBefore !== document.documentElement
+          && (activeBefore === target || (typeof target.contains === 'function' && target.contains(activeBefore)))
+        );
+        if (typeof mutate === 'function') mutate();
+        if (!hadFocus || isElementFocusable(activeBefore)) return false;
+        for (const candidateOrFn of fallbacks) {
+          const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
+          if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
+            candidate.focus();
+            return true;
+          }
+        }
+        return false;
+      }
+      function focusFirstFocusable(candidates) {
+        if (!Array.isArray(candidates)) return null;
+        for (let i = 0; i < candidates.length; i++) {
+          const el = candidates[i];
+          if (isElementFocusable(el)) {
+            el.focus();
+            return el;
+          }
+        }
+        return null;
+      }
       const SCREEN_FOCUS_TARGETS = {
         join: () => $('playerNameInput'),
         lobby: () => screens.lobby.querySelector('h1'),
@@ -1392,12 +1478,49 @@
         race: () => screens.race,
         finish: () => $('finishTitle')
       };
+      const LOBBY_TAB_TITLES = {
+        race: 'Lobby: Závod - F1 Driving',
+        settings: 'Lobby: Nastavení - F1 Driving',
+        tracks: 'Lobby: Tratě - F1 Driving'
+      };
+      let finishMode = 'race';
+      function getActiveScreenName() {
+        for (const [key, el] of Object.entries(screens)) {
+          if (el && el.classList.contains('active')) return key;
+        }
+        return 'join';
+      }
+      function getActiveLobbyTabName() {
+        for (const [key, pane] of Object.entries(lobbyTabPanes)) {
+          if (pane && pane.classList.contains('active')) return key;
+        }
+        return 'race';
+      }
+      function syncDocumentTitle() {
+        const activeScreen = getActiveScreenName();
+        let title = 'Připojení - F1 Driving';
+        if (activeScreen === 'lobby') {
+          title = isHost
+            ? (LOBBY_TAB_TITLES[getActiveLobbyTabName()] || LOBBY_TAB_TITLES.race)
+            : 'Lobby - F1 Driving';
+        } else if (activeScreen === 'draw') {
+          title = 'Editor tratě - F1 Driving';
+        } else if (activeScreen === 'race') {
+          title = 'Závod - F1 Driving';
+        } else if (activeScreen === 'finish') {
+          title = finishMode === 'qual'
+            ? 'Kvalifikace, startovní rošt - F1 Driving'
+            : 'Výsledky závodu - F1 Driving';
+        }
+        if (document.title !== title) document.title = title;
+      }
       function showScreen(name, focusTarget) {
         if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
           closeQrModal(false);
         }
         if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
         if (typeof resetLobbyExitConfirm === 'function') resetLobbyExitConfirm();
+        if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
         if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name === 'join' || name === 'lobby' || name === 'finish') {
           serverState = null;
@@ -1405,6 +1528,7 @@
           biomeBatchHasLoadedAsset = false;
         }
         for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
+        syncDocumentTitle();
         if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
         if (name !== 'race') {
           if (typeof resetSpectatorState === 'function') resetSpectatorState();
@@ -1428,7 +1552,11 @@
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
+        if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
+          showBannerError(lobbyError, '');
+        }
         if (name !== 'finish') {
+          finishScreenMode = null;
           if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
         }
         if (name === 'join') {
@@ -1551,10 +1679,12 @@
 
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', hasExplicitCarModel = false, sessionToken = loadSessionToken();
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitConfirm = null;
       let lobbyExitConfirm = null;
+      let backToLobbyConfirm = null;
+      let finishScreenMode = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
@@ -1691,6 +1821,14 @@
       const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
       const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
       const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
+      const ONE_THUMB_MODE_GUIDANCE = 'blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.';
+      const CONTROL_MODE_COPY = {
+        oneThumbGuidance: ONE_THUMB_MODE_GUIDANCE,
+        lobbyHint: `Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: ${ONE_THUMB_MODE_GUIDANCE}`,
+        oneThumbCueIdle: 'VOLNOBĚH · TÁHNI VEN = PLYN',
+        oneThumbCueCoast: 'VOLNOBĚH · BLÍZKO STŘEDU',
+        oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
+      };
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
       let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
       let steeringOriginX = null, steeringOriginY = null;
@@ -1728,7 +1866,7 @@
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
       let raceMenuOpen = false;
@@ -1747,15 +1885,70 @@
         const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
         return mins + ':' + (rem < 10 ? '0' + rem : rem);
       }
-      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+      const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer'), srActionAnnouncer = $('srActionAnnouncer');
       const srAnnounceState = new Map();
-      const srAnnounceRaf = { assertive: 0, polite: 0 };
+      const srAnnounceRaf = { assertive: 0, status: 0, action: 0 };
+      const srAnnounceQueue = { assertive: [], status: [] };
+      const SR_ACTION_QUEUE_MAX = 8;
+      const SR_ACTION_DELAY_MS = 50;
+      const srActionQueue = [];
       const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+
+      function pumpActionAnnouncer(target) {
+        if (!target || srActionQueue.length === 0) {
+          srAnnounceRaf.action = 0;
+          return;
+        }
+        const nextText = srActionQueue.shift();
+        const commit = () => {
+          target.textContent = nextText;
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(() => {
+              srAnnounceRaf.action = 0;
+              if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+            }, SR_ACTION_DELAY_MS);
+          } else {
+            srAnnounceRaf.action = 0;
+            if (srActionQueue.length > 0) pumpActionAnnouncer(target);
+          }
+        };
+        if (target.textContent === nextText) {
+          target.textContent = '';
+          if (typeof setTimeout === 'function') {
+            srAnnounceRaf.action = setTimeout(commit, SR_ACTION_DELAY_MS);
+          } else {
+            commit();
+          }
+          return;
+        }
+        commit();
+      }
+
+      function scheduleSrAnnouncement(channel, target, text) {
+        srAnnounceRaf[channel] = requestAnimationFrame(() => {
+          srAnnounceRaf[channel] = 0;
+          target.textContent = text;
+          const queue = srAnnounceQueue[channel];
+          if (queue && queue.length > 0) {
+            const nextText = queue.shift();
+            scheduleSrAnnouncement(channel, target, nextText);
+          }
+        });
+      }
 
       function announceStatus(msg, politeness = 'polite', options = {}) {
         const opts = options || {};
         const level = politeness === 'assertive' ? 'assertive' : 'polite';
-        const target = level === 'assertive' ? srAlertAnnouncer : srStatusAnnouncer;
+        const hasDedicatedActionTarget = typeof srActionAnnouncer !== 'undefined' && Boolean(srActionAnnouncer);
+        const channel = level === 'assertive'
+          ? 'assertive'
+          : (opts.channel === 'status'
+              ? 'status'
+              : (opts.channel === 'action' || (opts.repeat && hasDedicatedActionTarget) ? 'action' : 'status'));
+        const actionTarget = hasDedicatedActionTarget ? srActionAnnouncer : srStatusAnnouncer;
+        const target = channel === 'assertive'
+          ? srAlertAnnouncer
+          : (channel === 'action' ? actionTarget : srStatusAnnouncer);
         const text = msg == null ? '' : String(msg).trim();
         const hasKey = typeof opts.key === 'string' && opts.key.length > 0;
         if (!text) {
@@ -1767,17 +1960,24 @@
           srAnnounceState.set(opts.key, text);
         }
         if (!target) return false;
-        if (srAnnounceRaf[level] && typeof cancelAnimationFrame === 'function') {
-          cancelAnimationFrame(srAnnounceRaf[level]);
-          srAnnounceRaf[level] = 0;
+        if (channel === 'action') {
+          if (srActionQueue.length >= SR_ACTION_QUEUE_MAX) srActionQueue.shift();
+          srActionQueue.push(text);
+          if (!srAnnounceRaf.action) pumpActionAnnouncer(target);
+          return true;
+        }
+        if (srAnnounceRaf[channel] && typeof requestAnimationFrame === 'function') {
+          const queue = srAnnounceQueue[channel];
+          if (queue && queue[queue.length - 1] !== text) {
+            if (queue.length >= 4) queue.shift();
+            queue.push(text);
+          }
+          return true;
         }
         if (opts.repeat || target.textContent === text) {
           target.textContent = '';
           if (typeof requestAnimationFrame === 'function') {
-            srAnnounceRaf[level] = requestAnimationFrame(() => {
-              srAnnounceRaf[level] = 0;
-              target.textContent = text;
-            });
+            scheduleSrAnnouncement(channel, target, text);
           } else {
             target.textContent = text;
           }
@@ -1791,10 +1991,46 @@
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
       }
 
+      const busyButtons = new WeakSet();
+      function isButtonBusy(button) {
+        return Boolean(button && busyButtons.has(button));
+      }
+
+      async function runAsyncButtonAction(button, pendingLabel, actionFn, options = {}) {
+        const isAriaDisabled = typeof button?.getAttribute === 'function' && button.getAttribute('aria-disabled') === 'true';
+        if (!button || busyButtons.has(button) || button.disabled || isAriaDisabled) return undefined;
+        const origText = button.textContent;
+        const useAriaDisabled = Boolean(options.ariaDisabledOnly);
+        busyButtons.add(button);
+        if (useAriaDisabled && typeof button.setAttribute === 'function') {
+          button.setAttribute('aria-disabled', 'true');
+        } else {
+          button.disabled = true;
+        }
+        button.setAttribute('aria-busy', 'true');
+        if (pendingLabel) button.textContent = pendingLabel;
+        try {
+          return await actionFn();
+        } finally {
+          busyButtons.delete(button);
+          if (typeof button.removeAttribute === 'function') {
+            button.removeAttribute('aria-busy');
+            if (useAriaDisabled) button.removeAttribute('aria-disabled');
+          }
+          if (!options.preserveLabel) button.textContent = origText;
+          if (!useAriaDisabled) {
+            button.disabled = typeof options.shouldDisableAfter === 'function'
+              ? Boolean(options.shouldDisableAfter())
+              : false;
+          }
+        }
+      }
+
       function createInlineConfirm(config) {
         const button = config && config.button;
-        if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+        if (!button) return { isArmed: () => false, reset() {}, cancel() {}, destroy() {} };
         let armed = false;
+        let destroyed = false;
 
         function applyDefaultState() {
           button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
@@ -1824,7 +2060,13 @@
           if (msg) announceStatus(msg, 'polite', { repeat: true });
         }
 
-        button.addEventListener('click', () => {
+        function onClick() {
+          if (destroyed || button.disabled) return;
+          if (typeof config.shouldConfirm === 'function' && !config.shouldConfirm()) {
+            reset(false);
+            if (typeof config.onConfirm === 'function') config.onConfirm();
+            return;
+          }
           if (!armed) {
             if (typeof config.canArm === 'function' && !config.canArm()) return;
             arm();
@@ -1832,29 +2074,51 @@
           }
           reset(false);
           if (typeof config.onConfirm === 'function') config.onConfirm();
-        });
+        }
 
-        button.addEventListener('blur', () => {
-          if (armed) reset(true);
-        });
+        function onBlur() {
+          if (!destroyed && armed) reset(true);
+        }
 
-        window.addEventListener('keydown', (e) => {
-          if (armed && e.key === 'Escape') {
+        function onKeyDown(e) {
+          if (!destroyed && armed && e.key === 'Escape') {
             e.preventDefault();
             reset(true);
           }
-        });
+        }
 
-        document.addEventListener('pointerdown', (e) => {
-          if (armed && e.target && !button.contains(e.target)) {
+        function onPointerDown(e) {
+          if (!destroyed && armed && e.target && !button.contains(e.target)) {
             reset(true);
           }
-        }, true);
+        }
+
+        button.addEventListener('click', onClick);
+        button.addEventListener('blur', onBlur);
+        window.addEventListener('keydown', onKeyDown);
+        document.addEventListener('pointerdown', onPointerDown, true);
+
+        function destroy() {
+          if (destroyed) return;
+          destroyed = true;
+          armed = false;
+          if (typeof button.removeEventListener === 'function') {
+            button.removeEventListener('click', onClick);
+            button.removeEventListener('blur', onBlur);
+          }
+          if (typeof window.removeEventListener === 'function') {
+            window.removeEventListener('keydown', onKeyDown);
+          }
+          if (typeof document.removeEventListener === 'function') {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+          }
+        }
 
         return {
           isArmed: () => armed,
           reset,
-          cancel: () => reset(true)
+          cancel: () => reset(true),
+          destroy
         };
       }
 
@@ -1916,17 +2180,55 @@
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
         clearBannerFieldError(el);
-        el.textContent = msg || '';
-        el.style.display = msg ? 'block' : 'none';
+        const text = msg ? String(msg) : '';
+        const opts = options || {};
+        const canBuildDom = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceChildren === 'function';
+        if (canBuildDom) {
+          if (!text) {
+            el.replaceChildren();
+          } else {
+            const row = document.createElement('div');
+            row.className = 'error-banner-row';
+            const msgEl = document.createElement('p');
+            msgEl.className = 'error-banner-msg';
+            msgEl.textContent = text;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'error-banner-close';
+            closeBtn.setAttribute('aria-label', 'Zavřít upozornění');
+            closeBtn.textContent = '×';
+            closeBtn.addEventListener('click', () => {
+              showBannerError(el, '');
+            });
+            row.append(msgEl, closeBtn);
+            if (opts.actionLabel && typeof opts.onAction === 'function') {
+              const actions = document.createElement('div');
+              actions.className = 'error-banner-actions';
+              const actionBtn = document.createElement('button');
+              actionBtn.type = 'button';
+              actionBtn.className = 'error-banner-action';
+              actionBtn.textContent = String(opts.actionLabel);
+              actionBtn.addEventListener('click', () => {
+                opts.onAction();
+              });
+              actions.appendChild(actionBtn);
+              el.replaceChildren(row, actions);
+            } else {
+              el.replaceChildren(row);
+            }
+          }
+        } else {
+          el.textContent = text;
+        }
+        el.style.display = text ? 'block' : 'none';
         const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
-        const isVisible = Boolean(msg);
+        const isVisible = Boolean(text);
         if (isDrawBanner && (wasVisible || isVisible) && typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
         }
-        if (!msg) return;
+        if (!text) return;
         announceStatus(msg, 'assertive', { repeat: true });
-        const opts = options || {};
         const field = opts.field || null;
         if (field) {
           field.setAttribute('aria-invalid', 'true');
@@ -2482,12 +2784,27 @@
           b.setAttribute('tabindex', isActive ? '0' : '-1');
           if (isActive) activeBtn = b;
         }
-        for (const [key, pane] of Object.entries(lobbyTabPanes)) {
-          if (pane) pane.classList.toggle('active', key === target);
+        const losingPane = Object.entries(lobbyTabPanes).find(([key, pane]) => (
+          key !== target && pane && pane.classList.contains('active')
+        ))?.[1] || null;
+        const togglePanes = () => {
+          for (const [key, pane] of Object.entries(lobbyTabPanes)) {
+            if (pane) pane.classList.toggle('active', key === target);
+          }
+        };
+        if (losingPane) {
+          applyFocusSafeState(losingPane, togglePanes, [activeBtn, $('lobbyTitle')]);
+        } else {
+          togglePanes();
         }
+        if (typeof screens !== 'undefined' && screens.lobby && screens.lobby.classList.contains('active') && typeof syncDocumentTitle === 'function') {
+          syncDocumentTitle();
+        }
+        const lobbyInviteDock = $('lobbyInviteDock');
+        if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
         const lobbyScrollBody = $('lobbyScrollBody');
         if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
-        if (moveFocus && activeBtn) activeBtn.focus();
+        if (moveFocus && activeBtn && isElementFocusable(activeBtn)) activeBtn.focus();
         if (target === 'tracks') {
           const authKey = authUser ? authUser.id : '';
           const isFresh = cloudTracksLoadedAt > 0
@@ -2856,23 +3173,126 @@
           offlineNote.hidden = enabled;
           if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
         }
-        if (!enabled) { loginBtn.style.display = 'none'; row.style.display = 'none'; return; }
-        if (authUser) {
-          loginBtn.style.display = 'none';
-          row.style.display = 'flex';
-          $('authStatusText').textContent = `Účet: ${authUser.display_name || authUser.email}`;
-        } else {
-          loginBtn.style.display = 'inline-flex';
-          row.style.display = 'none';
+        if (!enabled) {
+          applyFocusSafeState(
+            row,
+            () => {
+              loginBtn.style.display = 'none';
+              row.style.display = 'none';
+            },
+            [loginBtn, $('playerNameInput')]
+          );
+          return;
         }
+        if (authUser) {
+          applyFocusSafeState(
+            loginBtn,
+            () => {
+              loginBtn.style.display = 'none';
+              row.style.display = 'flex';
+              $('authStatusText').textContent = `Účet: ${authUser.display_name || authUser.email}`;
+            },
+            [$('logoutBtn'), $('playerNameInput')]
+          );
+        } else {
+          applyFocusSafeState(
+            row,
+            () => {
+              loginBtn.style.display = 'inline-flex';
+              row.style.display = 'none';
+            },
+            [loginBtn, $('playerNameInput')]
+          );
+        }
+      }
+
+      const TECHNICAL_ERROR_RE = /\b(?:HTTP\s*\d{3}|Supabase|API\s+endpoint|PostgREST|PGRST\w*|TypeError|SyntaxError|ReferenceError|Failed to fetch|NetworkError|Load failed|fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ERR_[A-Z_]+|AbortError|TimeoutError|Bad Gateway|Service Unavailable|Internal Server Error|Gateway Timeout|Unauthorized|Forbidden|Not Found|Too Many Requests)\b|<\/?[a-z][\s\S]*>/i;
+
+      function isSafeCzechErrorMessage(msg) {
+        if (typeof msg !== 'string') return false;
+        const trimmed = msg.trim();
+        if (!trimmed || trimmed.length > 240) return false;
+        return !TECHNICAL_ERROR_RE.test(trimmed);
+      }
+
+      function mapApiErrorMessage(errOrMessage, status) {
+        const isObj = errOrMessage && typeof errOrMessage === 'object';
+        const errName = isObj && typeof errOrMessage.name === 'string' ? errOrMessage.name : '';
+        const rawMsg = isObj
+          ? (typeof errOrMessage.message === 'string' ? errOrMessage.message.trim() : '')
+          : (typeof errOrMessage === 'string' ? errOrMessage.trim() : '');
+        let code = Number.isInteger(status) ? status : (isObj && Number.isInteger(errOrMessage.status) ? errOrMessage.status : 0);
+        if (!code && rawMsg) {
+          const httpMatch = rawMsg.match(/^HTTP\s+(\d{3})\b/i);
+          if (httpMatch) code = Number(httpMatch[1]);
+        }
+
+        if (errName === 'AbortError' || errName === 'TimeoutError' || /\b(?:timeout|timed out|aborted)\b/i.test(rawMsg)) {
+          return 'Požadavek vypršel. Zkontroluj připojení a zkus to znovu.';
+        }
+
+        if (!code) {
+          const isNetworkErr =
+            errName === 'TypeError' ||
+            /(?:Failed to fetch|NetworkError|Load failed|fetch failed|ECONNREFUSED|ENOTFOUND|ERR_NETWORK|ERR_INTERNET_DISCONNECTED)/i.test(rawMsg) ||
+            (typeof navigator !== 'undefined' && navigator && navigator.onLine === false);
+          if (isNetworkErr) {
+            return 'Nepodařilo se připojit k serveru. Zkontroluj připojení a zkus to znovu.';
+          }
+          return isSafeCzechErrorMessage(rawMsg)
+            ? rawMsg
+            : 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.';
+        }
+
+        if (code === 401) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Přihlášení vypršelo. Přihlas se prosím znovu.';
+        }
+        if (code === 403) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'K této akci nemáš oprávnění.';
+        }
+        if (code === 404) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Požadovaná položka nebyla nalezena.';
+        }
+        if (code === 429) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Příliš mnoho požadavků. Zkus to prosím za chvíli znovu.';
+        }
+        if (code === 503) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Cloudové ukládání tratí je momentálně nedostupné. Zkus to prosím později.';
+        }
+        if (code >= 500) {
+          return 'Server má momentálně potíže. Zkus to prosím za chvíli znovu.';
+        }
+        if (code >= 400 && code < 500) {
+          return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Požadavek se nepodařilo zpracovat. Zkontroluj zadané údaje a zkus to znovu.';
+        }
+        return isSafeCzechErrorMessage(rawMsg) ? rawMsg : 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.';
+      }
+
+      function formatApiErrorMessage(err) {
+        if (err && err.isUserMessage === true && typeof err.message === 'string' && err.message.trim()) {
+          return err.message.trim();
+        }
+        return mapApiErrorMessage(err, err && err.status);
       }
 
       async function apiFetch(url, opts = {}) {
         const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        const res = await fetch(url, { ...opts, headers });
+        let res;
+        try {
+          res = await fetch(url, { ...opts, headers });
+        } catch (err) {
+          const mapped = new Error(mapApiErrorMessage(err, 0));
+          mapped.isUserMessage = true;
+          throw mapped;
+        }
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (!res.ok) {
+          const mapped = new Error(mapApiErrorMessage(data && data.error, res.status));
+          mapped.status = res.status;
+          mapped.isUserMessage = true;
+          throw mapped;
+        }
         return data;
       }
 
@@ -2897,13 +3317,18 @@
         const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
         let sound_enabled = true;
         try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
+        let explicitCar = true;
+        try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
+        const prefs = {
+          display_name,
+          sound_preset: soundPreset,
+          sound_enabled
+        };
+        if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+          prefs.car_model = myCarModel;
+        }
         try {
-          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify({
-            display_name,
-            car_model: myCarModel,
-            sound_preset: soundPreset,
-            sound_enabled
-          }));
+          localStorage.setItem(GUEST_PREFS_KEY, JSON.stringify(prefs));
         } catch {}
       }
 
@@ -2911,9 +3336,13 @@
         writeLocalPrefs();
         if (!authToken || !appConfig.authEnabled) return;
         try {
+          let explicitCar = true;
+          try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
+          const body = { display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20), sound_preset: soundPreset };
+          if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) body.car_model = myCarModel;
           await apiFetch('/api/profile', {
             method: 'PUT',
-            body: JSON.stringify({ display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20), car_model: myCarModel, sound_preset: soundPreset })
+            body: JSON.stringify(body)
           });
         } catch {}
       }
@@ -2926,6 +3355,7 @@
           }
           if (typeof localPrefs.car_model === 'string' && CAR_MODEL_BY_ID[localPrefs.car_model]) {
             myCarModel = localPrefs.car_model;
+            try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
           }
           if (typeof localPrefs.sound_preset === 'string' && SOUND_PRESETS[localPrefs.sound_preset]) {
             soundPreset = localPrefs.sound_preset;
@@ -2974,7 +3404,10 @@
             }
             authUser = prof;
             if (prof.display_name) playerNameInput.value = prof.display_name;
-            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) myCarModel = prof.car_model;
+            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+              myCarModel = prof.car_model;
+              try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+            }
             if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
           } catch {
             authToken = null; authUser = null;
@@ -2983,6 +3416,18 @@
         }
         updateAuthUI();
         applySoundPreset();
+        if (callbackStatus === 'error' || callbackStatus === 'rejected') {
+          const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+          const oauthMsg = callbackStatus === 'error'
+            ? 'Přihlášení přes Google bylo zrušeno nebo se nezdařilo. Zkus to znovu, nebo pokračuj jako host.'
+            : 'Přihlášení přes Google se nepodařilo ověřit. Zkus to znovu.';
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, oauthMsg, {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleLogin(); }
+            });
+          }
+        }
       }
 
       const LOBBY_PHASE_LABELS = {
@@ -3038,8 +3483,23 @@
         }
       }
 
-      $('googleLoginBtn').addEventListener('click', async () => {
-        if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
+      async function startGoogleLogin() {
+        const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+        if (!appConfig.supabaseUrl) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google není na tomto serveru dostupné. Můžeš hrát jako host.');
+          }
+          return;
+        }
+        if (!window.crypto || !window.crypto.subtle) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google vyžaduje zabezpečené připojení (HTTPS). Jako host ale můžeš hrát i tak.');
+          }
+          return;
+        }
+        if (typeof showBannerError === 'function' && errEl) {
+          showBannerError(errEl, '');
+        }
         try {
           const codeVerifier = randomBase64Url(32);
           const state = randomBase64Url(24);
@@ -3053,8 +3513,16 @@
           authorizeUrl.searchParams.set('code_challenge_method', 'S256');
           authorizeUrl.searchParams.set('state', state);
           window.location.href = authorizeUrl.toString();
-        } catch {}
-      });
+        } catch {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google se nepodařilo spustit. Zkontroluj povolení úložiště prohlížeče a zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleLogin(); }
+            });
+          }
+        }
+      }
+      $('googleLoginBtn').addEventListener('click', startGoogleLogin);
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
@@ -3118,12 +3586,42 @@
       async function fetchCloudTracks() {
         const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
         const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
+        const destroyConfirms = (container) => {
+          if (container && Array.isArray(container._inlineConfirms)) {
+            for (const ctrl of container._inlineConfirms) {
+              if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+            }
+            container._inlineConfirms = [];
+          }
+        };
+        const renderLoadingRow = (container) => {
+          destroyConfirms(container);
+          const li = mkEl('li', 'track-row-sub track-loading-row', 'Načítám tratě…');
+          li.setAttribute('aria-busy', 'true');
+          container.replaceChildren(li);
+        };
+        const renderErrorRow = (container, message) => {
+          destroyConfirms(container);
+          const li = mkEl('li', 'track-row track-error-row');
+          const msgEl = mkEl('span', 'track-error-text', message);
+          const retryBtn = mkEl('button', 'btn btn-secondary btn-sm track-retry-btn', 'Zkusit znovu');
+          retryBtn.type = 'button';
+          retryBtn.addEventListener('click', () => { fetchCloudTracks(); });
+          li.append(msgEl, retryBtn);
+          container.replaceChildren(li);
+        };
         if (!appConfig.authEnabled) {
           if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
           if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
           if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
           if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
           if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+          destroyConfirms(myTracksListEl);
+          destroyConfirms(publicTracksListEl);
+          if (typeof destroyTrackListConfirms === 'function') {
+            destroyTrackListConfirms(myTracksListEl);
+            destroyTrackListConfirms(publicTracksListEl);
+          }
           myTracksListEl.replaceChildren();
           publicTracksListEl.replaceChildren();
           return;
@@ -3133,6 +3631,8 @@
         if (typeof cloudTracksInFlight !== 'undefined' && cloudTracksInFlight) {
           return cloudTracksInFlight;
         }
+        renderLoadingRow(myTracksListEl);
+        renderLoadingRow(publicTracksListEl);
         const run = (async () => {
           try {
             const data = await apiFetch('/api/tracks');
@@ -3145,7 +3645,13 @@
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
           } catch (err) {
-            myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+            if (typeof destroyTrackListConfirms === 'function') {
+              destroyTrackListConfirms(myTracksListEl);
+              destroyTrackListConfirms(publicTracksListEl);
+            }
+            const errDetail = typeof formatApiErrorMessage === 'function' ? formatApiErrorMessage(err) : '';
+            renderErrorRow(myTracksListEl, errDetail ? `Nepodařilo se načíst tvoje uložené tratě. ${errDetail}` : 'Nepodařilo se načíst tvoje uložené tratě.');
+            renderErrorRow(publicTracksListEl, errDetail ? `Nepodařilo se načíst veřejnou galerii. ${errDetail}` : 'Nepodařilo se načíst veřejnou galerii.');
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
@@ -3154,19 +3660,47 @@
         return run;
       }
 
+      const trackListConfirmControllers = new WeakMap();
+      const pendingTrackListFocus = new WeakMap();
+
+      function destroyTrackListConfirms(container) {
+        if (!container) return;
+        const controllers = trackListConfirmControllers.get(container);
+        if (!controllers) return;
+        for (const ctrl of controllers) {
+          try { ctrl.destroy(); } catch {}
+        }
+        trackListConfirmControllers.delete(container);
+      }
+
       function renderTrackList(container, list, isOwnerList) {
+        const captureButtonFocus = (btn) => {
+          if (!container || !btn || !btn.dataset || !btn.dataset.trackId) return null;
+          const rows = Array.from(container.querySelectorAll('.track-row'));
+          const rowEl = btn.closest('.track-row');
+          return {
+            trackId: btn.dataset.trackId,
+            action: btn.dataset.action || '',
+            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
+          };
+        };
         const activeEl = document.activeElement;
         let prevFocus = null;
         if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
-          const rows = Array.from(container.querySelectorAll('.track-row'));
-          const rowEl = activeEl.closest('.track-row');
-          prevFocus = {
-            trackId: activeEl.dataset.trackId,
-            action: activeEl.dataset.action || '',
-            rowIndex: rowEl ? rows.indexOf(rowEl) : -1
-          };
+          prevFocus = captureButtonFocus(activeEl);
+        } else if (container._pendingFocus) {
+          prevFocus = container._pendingFocus;
         }
+        container._pendingFocus = null;
+        if (Array.isArray(container._inlineConfirms)) {
+          for (const ctrl of container._inlineConfirms) {
+            if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+          }
+          container._inlineConfirms = [];
+        }
+        if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
         container.replaceChildren();
+        const rowConfirms = [];
         if (isOwnerList && !authUser) {
           container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
         } else if (!list.length) {
@@ -3175,6 +3709,7 @@
           for (const t of list) {
             const trackName = t.name == null ? '' : String(t.name).trim();
             const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
+            const trackStatusMsg = (state) => trackName ? `Trať „${trackName}“ ${state}.` : `Trať ${state}.`;
             const row = mkEl('li', 'track-row');
             const info = mkEl('div', 'track-row-info');
             info.append(
@@ -3187,31 +3722,46 @@
             loadBtn.dataset.action = 'load';
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
-              if (!isHost || loadBtn.disabled) return;
+              if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
+              showBannerError(lobbyError, '');
               let points = trackPointsCache.get(t.id);
               if (!points) {
-                loadBtn.disabled = true;
-                try {
+                const fetchPoints = async () => {
                   const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-                  points = data && data.track && data.track.points;
-                  if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
-                  trackPointsCache.set(t.id, points);
+                  const pts = data && data.track && data.track.points;
+                  if (!Array.isArray(pts) || !pts.length) throw new Error('Trať neobsahuje platnou geometrii.');
+                  trackPointsCache.set(t.id, pts);
+                  return pts;
+                };
+                try {
+                  points = typeof runAsyncButtonAction === 'function'
+                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints, { ariaDisabledOnly: true })
+                    : await (async () => {
+                        loadBtn.setAttribute('aria-disabled', 'true');
+                        loadBtn.setAttribute('aria-busy', 'true');
+                        try { return await fetchPoints(); }
+                        finally {
+                          loadBtn.removeAttribute('aria-disabled');
+                          loadBtn.removeAttribute('aria-busy');
+                        }
+                      })();
+                  if (!points) return;
                 } catch (e) {
-                  showBannerError(lobbyError, e.message);
+                  const msg = typeof formatApiErrorMessage === 'function'
+                    ? formatApiErrorMessage(e)
+                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                  showBannerError(lobbyError, msg);
                   return;
-                } finally {
-                  loadBtn.disabled = false;
                 }
               }
               if (!isHost) return;
               showBannerError(lobbyError, '');
               if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-              const doDraw = () => sendMsg({ type: 'draw', raw: points });
-              if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-                sendMsg({ type: 'mapSize', mapSize: t.map_size });
-                setTimeout(doDraw, 350);
-              } else doDraw();
+              const drawPayload = { type: 'draw', raw: points };
+              if (t.map_size) drawPayload.mapSize = t.map_size;
+              sendMsg(drawPayload);
               activateLobbyTab('race');
+              if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });
             row.append(info, loadBtn);
             if (isOwnerList) {
@@ -3221,37 +3771,104 @@
               pubBtn.dataset.trackId = String(t.id);
               pubBtn.dataset.action = 'toggle-public';
               pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-              pubBtn.addEventListener('click', async () => {
-                try {
-                  const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-                  const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
-                  if (typeof applyCloudTrackUpsert === 'function') {
-                    applyCloudTrackUpsert(patchedTrack);
-                  } else {
-                    fetchCloudTracks();
+              const captureFocusIntent = (btn) => {
+                if (document.activeElement === btn) {
+                  const rows = Array.from(container.querySelectorAll('.track-row'));
+                  container._pendingFocus = {
+                    trackId: btn.dataset.trackId,
+                    action: btn.dataset.action || '',
+                    rowIndex: rows.indexOf(row)
+                  };
+                }
+              };
+              pubBtn.addEventListener('click', () => {
+                showBannerError(lobbyError, '');
+                const doToggle = async () => {
+                  try {
+                    const nextPublic = !t.is_public;
+                    const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
+                    const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
+                    const isNowPublic = Boolean(patchedTrack.is_public);
+                    showBannerError(lobbyError, '');
+                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
+                    if (typeof applyCloudTrackUpsert === 'function') {
+                      applyCloudTrackUpsert(patchedTrack);
+                    } else {
+                      fetchCloudTracks();
+                    }
+                  } catch (e) {
+                    container._pendingFocus = null;
+                    const msg = typeof formatApiErrorMessage === 'function'
+                      ? formatApiErrorMessage(e)
+                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                    showBannerError(lobbyError, msg);
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
+                };
+                captureFocusIntent(pubBtn);
+                return typeof runAsyncButtonAction === 'function'
+                  ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
+                  : doToggle();
               });
-              const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
+              const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
               delBtn.type = 'button';
               delBtn.dataset.trackId = String(t.id);
               delBtn.dataset.action = 'delete';
               delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-              delBtn.addEventListener('click', async () => {
-                try {
-                  await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-                  trackPointsCache.delete(t.id);
-                  if (typeof applyCloudTrackDelete === 'function') {
-                    applyCloudTrackDelete(t.id);
-                  } else {
-                    fetchCloudTracks();
+              const runDelete = () => {
+                showBannerError(lobbyError, '');
+                const doDelete = async () => {
+                  try {
+                    await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                    trackPointsCache.delete(t.id);
+                    showBannerError(lobbyError, '');
+                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
+                    if (typeof applyCloudTrackDelete === 'function') {
+                      applyCloudTrackDelete(t.id);
+                    } else {
+                      fetchCloudTracks();
+                    }
+                  } catch (e) {
+                    container._pendingFocus = null;
+                    const msg = typeof formatApiErrorMessage === 'function'
+                      ? formatApiErrorMessage(e)
+                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                    showBannerError(lobbyError, msg);
                   }
-                } catch (e) { showBannerError(lobbyError, e.message); }
-              });
+                };
+                captureFocusIntent(delBtn);
+                return typeof runAsyncButtonAction === 'function'
+                  ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
+                  : doDelete();
+              };
+              if (typeof createInlineConfirm === 'function') {
+                const ctrl = createInlineConfirm({
+                  button: delBtn,
+                  armedClass: 'btn-confirm-danger',
+                  armedText: 'Potvrdit?',
+                  getDefaultText: () => 'Smazat',
+                  getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+                  getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
+                  getArmAnnouncement: () => (trackName
+                    ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
+                    : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
+                  getCancelAnnouncement: () => (trackName
+                    ? `Smazání tratě „${trackName}“ zrušeno.`
+                    : 'Smazání tratě zrušeno.'),
+                  canArm: () => !delBtn.disabled,
+                  onConfirm: runDelete
+                });
+                (container._inlineConfirms ||= []).push(ctrl);
+                rowConfirms.push(ctrl);
+              } else {
+                delBtn.addEventListener('click', runDelete);
+              }
               row.append(pubBtn, delBtn);
             }
             container.appendChild(row);
           }
+        }
+        if (typeof trackListConfirmControllers !== 'undefined' && rowConfirms.length > 0) {
+          trackListConfirmControllers.set(container, rowConfirms);
         }
         if (prevFocus) {
           const btns = Array.from(container.querySelectorAll('button[data-track-id]'));
@@ -3277,29 +3894,40 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
-        try {
-          const created = await apiFetch('/api/tracks', {
-            method: 'POST',
-            body: JSON.stringify({
-              name,
-              map_size: lobbyState.mapSize || 'standard',
-              biome: lobbyState.biome || 'europe',
-              points: trackData.center,
-              is_public: Boolean(favTrackPublicEl.checked),
-              owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
-            })
-          });
-          favTrackNameEl.value = '';
-          showBannerError(lobbyError, '');
-          showLobbyInfo(`Trať „${name}“ uložena.`);
-          if (created && created.track && created.track.id) {
-            trackPointsCache.set(created.track.id, trackData.center);
-            applyCloudTrackUpsert(created.track);
-          } else {
-            fetchCloudTracks();
+        showBannerError(lobbyError, '');
+        const doSave = async () => {
+          try {
+            const created = await apiFetch('/api/tracks', {
+              method: 'POST',
+              body: JSON.stringify({
+                name,
+                map_size: lobbyState.mapSize || 'standard',
+                biome: lobbyState.biome || 'europe',
+                points: trackData.center,
+                is_public: Boolean(favTrackPublicEl.checked),
+                owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
+              })
+            });
+            favTrackNameEl.value = '';
+            showBannerError(lobbyError, '');
+            showLobbyInfo(`Trať „${name}“ uložena.`);
+            if (created && created.track && created.track.id) {
+              trackPointsCache.set(created.track.id, trackData.center);
+              applyCloudTrackUpsert(created.track);
+            } else {
+              fetchCloudTracks();
+            }
+          } catch (err) {
+            const msg = typeof formatApiErrorMessage === 'function'
+              ? formatApiErrorMessage(err)
+              : ((err && err.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+            showBannerError(lobbyError, msg);
           }
-        } catch (err) {
-          showBannerError(lobbyError, err.message);
+        };
+        if (typeof runAsyncButtonAction === 'function') {
+          await runAsyncButtonAction(saveFavBtn, 'Ukládám…', doSave);
+        } else {
+          await doSave();
         }
       });
 
@@ -3945,7 +4573,7 @@
         applyAutoGasPref(true);
         const modeLabel = CONTROL_MODE_LABELS[nextMode] || 'Manuální';
         const announcement = nextMode === 'one_thumb'
-          ? `Plyn: ${modeLabel} — držení volantu přidává plyn, puštění je volnoběh.`
+          ? `Plyn: ${modeLabel} — ${CONTROL_MODE_COPY.oneThumbGuidance}`
           : `Plyn: ${modeLabel}`;
         announceStatus(announcement, 'polite', { repeat: true });
       });
@@ -3968,6 +4596,8 @@
         if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
       function leaveMultiplayerSession() {
+        releaseJoinPending();
+        releaseStartRacePending();
         Haptics.stop();
         intentionalLeave = true;
         clearTimeout(reconnectTimer);
@@ -4030,6 +4660,25 @@
           }
         }
       });
+      function isQualPauseFinishMode() {
+        return finishScreenMode === 'qualPause' || Boolean(lobbyState && lobbyState.phase === 'qualPause');
+      }
+      function resetBackToLobbyConfirm(announce = false) {
+        if (backToLobbyConfirm) backToLobbyConfirm.reset(announce);
+      }
+      backToLobbyConfirm = createInlineConfirm({
+        button: backToLobbyBtn,
+        armedClass: 'btn-confirm-danger',
+        armedText: 'Potvrdit?',
+        shouldConfirm: () => isQualPauseFinishMode(),
+        canArm: () => isHost && isQualPauseFinishMode(),
+        getDefaultText: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+        getDefaultAriaLabel: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+        getArmedAriaLabel: () => 'Potvrdit zrušení závodu',
+        getArmAnnouncement: () => 'Potvrď zrušení závodu dalším stiskem, nebo zruš klávesou Escape.',
+        getCancelAnnouncement: () => 'Zrušení závodu zrušeno.',
+        onConfirm: () => { if (isHost) sendMsg({ type: 'toLobby' }); }
+      });
 
       // WebSocket + Auto-Reconnect
       function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
@@ -4060,7 +4709,34 @@
           announceStatus('', 'assertive', { key: 'hudReconnect' });
         }
       }
+      let joinPendingResolve = null;
+      let joinPendingTimer = null;
+      let startRacePendingResolve = null;
+      let startRacePendingTimer = null;
+      const WS_ACTION_TIMEOUT_MS = 10000;
+
+      function releaseJoinPending() {
+        if (joinPendingTimer) { clearTimeout(joinPendingTimer); joinPendingTimer = null; }
+        const resolve = joinPendingResolve;
+        joinPendingResolve = null;
+        if (typeof resolve === 'function') resolve();
+      }
+
+      function releaseStartRacePending() {
+        if (startRacePendingTimer) { clearTimeout(startRacePendingTimer); startRacePendingTimer = null; }
+        const resolve = startRacePendingResolve;
+        startRacePendingResolve = null;
+        if (typeof resolve === 'function') resolve();
+      }
+
+      function canStartRace() {
+        const list = lobbyState.players || [];
+        return Boolean(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+      }
+
       function resetSessionToJoin(errorMsg) {
+        releaseJoinPending();
+        releaseStartRacePending();
         clearQualCountdown();
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
@@ -4080,6 +4756,13 @@
         showScreen('join');
         if (errorMsg) showBannerError(joinError, errorMsg);
       }
+      function formatWs1013Message(reason) {
+        const text = String(reason || '').toLowerCase();
+        if (text.includes('ip') || text.includes('too many')) {
+          return 'Z tvé sítě nebo zařízení je otevřeno příliš mnoho spojení. Zavři nepotřebné záložky a zkus to znovu.';
+        }
+        return 'Server je momentálně plný spojení. Zkus to za chvíli znovu.';
+      }
       function openSocket(isReconnect) {
         if (!isReconnect) intentionalLeave = false;
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
@@ -4089,15 +4772,15 @@
           if (ws !== sock) { try { sock.close(); } catch {} return; }
           reconnectAttempts = 0;
           if (!isReconnect) setReconnectStatusVisible(false);
-          else {
-            $('hudReconnect').style.display = 'none';
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-          }
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
             const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-            sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
+            const joinPayload = { type: 'join', name: rawName };
+            if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+              joinPayload.carModel = myCarModel;
+            }
+            sock.send(JSON.stringify(joinPayload));
           }
           syncClientLoops();
         });
@@ -4105,8 +4788,10 @@
           if (ws !== sock) return;
           try { handleServerMessage(JSON.parse(ev.data)); } catch {}
         });
-        sock.addEventListener('close', () => {
+        sock.addEventListener('close', (ev) => {
           if (ws !== sock || intentionalLeave) return;
+          releaseJoinPending();
+          releaseStartRacePending();
           clearQualCountdown();
           syncClientLoops();
           const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -4121,11 +4806,24 @@
             }, delayMs);
           } else if (myId !== null || sessionToken) {
             resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+          } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+            showBannerError(joinError, formatWs1013Message(ev.reason), {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
           }
         });
         sock.addEventListener('error', () => {
           if (ws !== sock) return;
-          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          releaseJoinPending();
+          releaseStartRacePending();
+          if (screens.join.classList.contains('active')) {
+            showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+          }
         });
       }
       function recoverConnectionIfNeeded() {
@@ -4151,18 +4849,27 @@
       window.addEventListener('online', refreshJoinLobbyStatusIfActive);
       window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
-        showBannerError(joinError, '');
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-        reconnectAttempts = 0;
-        clearSessionToken();
-        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-          const oldWs = ws;
-          ws = null;
-          try { oldWs.close(); } catch {}
-        }
-        saveProfilePrefs();
-        openSocket(false);
+        if (isButtonBusy(joinBtn) || joinPendingResolve) return;
+        runAsyncButtonAction(joinBtn, 'Připojuji…', () => new Promise((resolve) => {
+          joinPendingResolve = resolve;
+          clearTimeout(joinPendingTimer);
+          joinPendingTimer = setTimeout(() => {
+            joinPendingTimer = null;
+            releaseJoinPending();
+          }, WS_ACTION_TIMEOUT_MS);
+          showBannerError(joinError, '');
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+          reconnectAttempts = 0;
+          clearSessionToken();
+          if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            const oldWs = ws;
+            ws = null;
+            try { oldWs.close(); } catch {}
+          }
+          saveProfilePrefs();
+          openSocket(false);
+        }));
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
       playerNameInput.addEventListener('input', writeLocalPrefs);
@@ -4270,6 +4977,8 @@
 
       function handleServerMessage(msg) {
         if (msg.type === 'welcome') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
@@ -4281,6 +4990,8 @@
             renderDrawCanvas();
           }
         } else if (msg.type === 'error') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
             resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
@@ -4307,6 +5018,7 @@
           resetRaceFeelState();
           if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
         } else if (msg.type === 'lobby') {
+          if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
@@ -4334,10 +5046,19 @@
           }
           $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
           const me = (msg.players || []).find(p => p.id === myId);
-          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
+          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; if (me.color) myColor = me.color; }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
             drawTrackPreview(lobbyTrackCanvas, trackData);
+          }
+          if (msg.phase === 'qualPause') {
+            finishScreenMode = 'qualPause';
+          } else if (msg.phase === 'finish') {
+            finishScreenMode = 'finish';
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
+          } else {
+            finishScreenMode = null;
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           }
           updateLobbyUI();
           if (msg.phase === 'lobby') {
@@ -4382,6 +5103,8 @@
             }
           }
         } else if (msg.type === 'trackError') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           pendingTrackSave = false;
           const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
           showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
@@ -4445,6 +5168,8 @@
             clearDrivingInputs();
           }
           if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+            finishScreenMode = null;
+            if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; wasMyCarWrongWay = false; lastWrongWayCueAt = 0; showScreen('race');
             if (trackData && trackData.center && trackData.center.length >= 2) {
@@ -4520,7 +5245,10 @@
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
+          finishScreenMode = 'qualPause';
+          if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
+          finishMode = 'qual';
           $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
           const qualNoteEl = $('qualNote');
           if (qualNoteEl) {
@@ -4532,10 +5260,14 @@
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
         } else if (msg.type === 'finish') {
+          finishScreenMode = 'finish';
+          if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           if (typeof clearQualCountdown === 'function') clearQualCountdown();
+          finishMode = 'race';
           $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
@@ -4547,6 +5279,7 @@
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
           syncClientLoops();
         }
@@ -4561,14 +5294,17 @@
             const btn = mkEl('button', 'car-card');
             btn.type = 'button';
             btn.dataset.carModel = m.id;
+            const dot = mkEl('i', 'car-card-color-dot');
+            dot.setAttribute('aria-hidden', 'true');
             const img = document.createElement('img');
             img.src = `/assets/cars/${m.id}.webp`;
             img.alt = '';
             img.loading = 'lazy';
             img.decoding = 'async';
-            btn.append(img, mkEl('span', '', m.name));
+            btn.append(dot, img, mkEl('span', '', m.name));
             btn.addEventListener('click', () => {
               myCarModel = m.id;
+              hasExplicitCarModel = true;
               renderCarModelGrid();
               sendMsg({ type: 'carModel', carModel: m.id });
               saveProfilePrefs();
@@ -4577,12 +5313,21 @@
           }
         }
         for (const btn of grid.children) {
-          setPressedState(btn, btn.dataset.carModel === myCarModel);
+          const isSelected = btn.dataset.carModel === myCarModel;
+          setPressedState(btn, isSelected);
+          const dot = btn.querySelector('.car-card-color-dot');
+          if (dot) dot.style.backgroundColor = isSelected ? myColor : '';
         }
       }
 
+      function formatCzechCount(count, one, few, many) {
+        const n = Number.isFinite(Number(count)) ? Number(count) : 0;
+        const abs = Math.abs(n);
+        const word = abs === 1 ? one : (Number.isInteger(abs) && abs >= 2 && abs <= 4 ? few : many);
+        return `${n} ${word}`;
+      }
+
       function updateLobbyUI() {
-        showBannerError(lobbyError, '');
         const list = lobbyState.players || [];
         const humanCount = list.filter(p => !p.isBot).length;
         const maxBotsAllowed = Math.max(0, 8 - humanCount);
@@ -4619,7 +5364,7 @@
           mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
           mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
           mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
-          mkEl('span', 'pill', `${currentBotCount} botů`)
+          mkEl('span', 'pill', typeof formatCzechCount === 'function' ? formatCzechCount(currentBotCount, 'bot', 'boti', 'botů') : `${currentBotCount} botů`)
         ];
         if (currentBotCount > 0) {
           summaryPillEls.push(mkEl('span', 'pill', `AI: ${BOT_DIFF_NAMES[lobbyState.botDifficulty] || 'Střední'}`));
@@ -4655,6 +5400,7 @@
 
         if (screens.lobby && screens.lobby.classList.contains('active')) {
           renderCarModelGrid();
+          syncDocumentTitle();
         }
         trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
@@ -4665,7 +5411,17 @@
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
         const soloSettingsBannerEl = $('soloSettingsBanner');
-        if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        if (soloSettingsBannerEl) {
+          applyFocusSafeState(
+            soloSettingsBannerEl,
+            () => { soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+            [
+              () => document.querySelector('.bot-count-btn[aria-pressed="true"]'),
+              () => document.querySelector('.bot-count-btn'),
+              $('lobbyTitle')
+            ]
+          );
+        }
         const qualSoloNoteEl = $('qualSoloNote');
         if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
         const modeRuleCaptionEl = $('modeRuleCaption');
@@ -4675,14 +5431,25 @@
             : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
         }
         syncLobbyNoticeAnnouncements();
-        startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+        startRaceBtn.disabled = isButtonBusy(startRaceBtn) || !canStartRace();
+        const isQualPauseFinish = isQualPauseFinishMode();
         backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-        finishGuestWait.style.display = isHost ? 'none' : 'block';
+        backToLobbyBtn.classList.toggle('btn-secondary', isQualPauseFinish);
+        backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
+        if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
+        finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
+        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
+        if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
       }
 
-      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
+      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(lobbyError, '');
+          sendMsg(build(b));
+        }
+      }));
       bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
       bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
       bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
@@ -4693,6 +5460,7 @@
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
       bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
       const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
@@ -4737,8 +5505,22 @@
           showScreen('draw');
         }
       });
-      startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
-      backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
+      startRaceBtn.addEventListener('click', () => {
+        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        showBannerError(lobbyError, '');
+        runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
+          startRacePendingResolve = resolve;
+          clearTimeout(startRacePendingTimer);
+          startRacePendingTimer = setTimeout(() => {
+            startRacePendingTimer = null;
+            releaseStartRacePending();
+          }, WS_ACTION_TIMEOUT_MS);
+          stopSoundPresetPreview();
+          ensureAudio();
+          sendMsg({ type: 'start' });
+        }), { shouldDisableAfter: () => !canStartRace() });
+      });
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
@@ -4787,6 +5569,7 @@
       const drawZoomResetLabel = $('drawZoomResetLabel');
       const zoomInBtn = $('zoomInBtn');
       const drawPanModeBtn = $('drawPanModeBtn');
+      const reverseTrackBtn = $('reverseTrackBtn');
       const drawPanPad = $('drawPanPad');
       const panUpBtn = $('panUpBtn');
       const panDownBtn = $('panDownBtn');
@@ -4922,22 +5705,34 @@
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
+        const disableResetZoom = !zoomed;
+        const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+        const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
+        if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
+        if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
+        const zoomToolbarFallbacks = [
+          disableZoomIn ? null : zoomInBtn,
+          disableZoomOut ? null : zoomOutBtn,
+          drawPanModeBtn,
+          drawCanvas
+        ].filter(Boolean);
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
-          resetZoomBtn.disabled = !zoomed;
           resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
         }
         if (drawZoomResetChip) {
-          const chipFocusHeld = !zoomed && document.activeElement === drawZoomResetChip;
-          if (chipFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-            zoomInBtn.focus();
-          }
           if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
           drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-          drawZoomResetChip.hidden = !zoomed;
+          applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
         }
-        if (zoomOutBtn) zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
-        if (zoomInBtn) zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        if (zoomOutBtn) {
+          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+        }
+        if (zoomInBtn) {
+          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+        }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
           drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
@@ -4954,14 +5749,20 @@
         }
         const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
         if (drawPanPad) {
-          const panFocusHeld = !showPanPad && drawPanPad.contains(document.activeElement);
-          if (panFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-            zoomInBtn.focus();
+          applyFocusSafeState(
+            drawPanPad,
+            () => {
+              drawPanPad.hidden = !showPanPad;
+              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                if (btn) btn.disabled = !showPanPad;
+              }
+            },
+            zoomToolbarFallbacks
+          );
+        } else {
+          for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+            if (btn) btn.disabled = !showPanPad;
           }
-          drawPanPad.hidden = !showPanPad;
-        }
-        for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-          if (btn) btn.disabled = !showPanPad;
         }
         if (drawCanvas) {
           drawCanvas.dataset.zoom = drawZoom.toFixed(2);
@@ -5476,8 +6277,34 @@
       }
 
       function syncDrawControls() {
-        if (undoTrackBtn) undoTrackBtn.disabled = drawUndoStack.length === 0;
-        if (clearTrackBtn) clearTrackBtn.disabled = rawDrawPoints.length === 0;
+        const disableUndo = drawUndoStack.length === 0;
+        const disableClear = rawDrawPoints.length === 0;
+        const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
+        const cancelDrawBtn = $('cancelDrawBtn');
+        if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
+        if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
+        if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
+        if (undoTrackBtn) {
+          applyFocusSafeState(
+            undoTrackBtn,
+            () => { undoTrackBtn.disabled = disableUndo; },
+            disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
+        if (clearTrackBtn) {
+          applyFocusSafeState(
+            clearTrackBtn,
+            () => { clearTrackBtn.disabled = disableClear; },
+            disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
+        if (reverseTrackBtn) {
+          applyFocusSafeState(
+            reverseTrackBtn,
+            () => { reverseTrackBtn.disabled = disableReverse; },
+            [undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
         if (saveTrackBtn) {
           saveTrackBtn.disabled = !drawValidation.ok;
           saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
@@ -5935,6 +6762,22 @@
         });
       }
 
+      if (reverseTrackBtn) {
+        reverseTrackBtn.addEventListener('click', () => {
+          if (isDrawingTrack || rawDrawPoints.length < 6) return;
+          cancelClearConfirm();
+          pushDrawUndo(rawDrawPoints);
+          rawDrawPoints = [rawDrawPoints[0], ...rawDrawPoints.slice(1).reverse()];
+          setActivePreset(null);
+          saveDrawDraft();
+          showBannerError(drawError, '');
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          updateDrawKeyboardStatus('Směr jízdy otočen');
+          announceStatus('Směr jízdy tratě otočen', 'polite', { key: 'drawReverse', repeat: true });
+        });
+      }
+
       clearTrackConfirm = createInlineConfirm({
         button: clearTrackBtn,
         armedClass: 'btn-confirm-danger',
@@ -6080,35 +6923,172 @@
             ctx.restore();
           }
 
-          // Start dot & loop-closure snap ring
-          const p0 = rawDrawPoints[0];
-          if (isDrawingTrack) {
-            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
-            const snapReady = Boolean(drawValidation.nearStart);
-            ctx.save();
+          // Directional flow chevrons along loop or active stroke
+          const isClosedLoop = !isDrawingTrack && rawDrawPoints.length > 3;
+          const flowPts = (isClosedLoop && drawValidation && Array.isArray(drawValidation.smoothCenter) && drawValidation.smoothCenter.length >= 2)
+            ? drawValidation.smoothCenter
+            : rawDrawPoints;
+
+          const findForwardTangent = (pts) => {
+            if (!Array.isArray(pts) || pts.length < 2) return null;
+            const origin = pts[0];
+            for (let i = 1; i < pts.length; i++) {
+              const dx = pts[i].x - origin.x;
+              const dy = pts[i].y - origin.y;
+              const len = Math.hypot(dx, dy);
+              if (len > 1e-4) return { tx: dx / len, ty: dy / len };
+            }
+            return null;
+          };
+
+          const drawFlowChevron = (px, py, tx, ty, size, strokeColor, backingColor, lw) => {
+            const nx = -ty, ny = tx;
+            const tipX = px + tx * size;
+            const tipY = py + ty * size;
+            const backX = px - tx * size * 0.62;
+            const backY = py - ty * size * 0.62;
+            const wing = size * 0.82;
+            const lx = backX + nx * wing, ly = backY + ny * wing;
+            const rx = backX - nx * wing, ry = backY - ny * wing;
+            if (backingColor) {
+              ctx.beginPath();
+              ctx.moveTo(lx, ly);
+              ctx.lineTo(tipX, tipY);
+              ctx.lineTo(rx, ry);
+              ctx.strokeStyle = backingColor;
+              ctx.lineWidth = lw + Math.max(3, 2.4 / scale);
+              ctx.stroke();
+            }
             ctx.beginPath();
-            ctx.arc(p0.x, p0.y, DRAW_SNAP_RADIUS, 0, TAU);
-            ctx.fillStyle = snapReady ? 'rgba(34, 197, 94, 0.24)' : 'rgba(248, 113, 113, 0.12)';
-            ctx.fill();
-            ctx.strokeStyle = snapReady ? '#22c55e' : `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`;
-            ctx.lineWidth = Math.max(4, 3 / scale);
-            ctx.setLineDash([12, 8]);
+            ctx.moveTo(lx, ly);
+            ctx.lineTo(tipX, tipY);
+            ctx.lineTo(rx, ry);
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = lw;
             ctx.stroke();
-            ctx.restore();
-          } else {
+          };
+
+          if (flowPts.length >= 2) {
+            const CHEVRON_STEP = 240;
+            const startClearanceSq = 95 * 95;
+            const tipClearanceSq = 36 * 36;
+            const startRef = flowPts[0];
+            const tipRef = flowPts[flowPts.length - 1];
+            const segCount = isClosedLoop ? flowPts.length : flowPts.length - 1;
+            const chevSize = Math.max(13, Math.min(20, 15 / Math.max(0.75, Math.min(1.4, scale))));
+            const chevLw = Math.max(3.5, 3 / scale);
             ctx.save();
-            ctx.beginPath();
-            ctx.arc(p0.x, p0.y, 28, 0, TAU);
-            ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
-            ctx.lineWidth = Math.max(4, 2.5 / scale);
-            ctx.stroke();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            let accDist = 0;
+            let nextDist = CHEVRON_STEP * 0.5;
+            for (let i = 0; i < segCount; i++) {
+              const a = flowPts[i];
+              const b = flowPts[(i + 1) % flowPts.length];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const segLen = Math.hypot(dx, dy);
+              if (segLen < 1e-4) continue;
+              const tx = dx / segLen;
+              const ty = dy / segLen;
+              while (accDist + segLen >= nextDist) {
+                const t = (nextDist - accDist) / segLen;
+                const px = a.x + dx * t;
+                const py = a.y + dy * t;
+                const dStartSq = (px - startRef.x) ** 2 + (py - startRef.y) ** 2;
+                const dTipSq = isClosedLoop ? Infinity : ((px - tipRef.x) ** 2 + (py - tipRef.y) ** 2);
+                if (dStartSq >= startClearanceSq && dTipSq >= tipClearanceSq) {
+                  if (isClosedLoop) {
+                    drawFlowChevron(px, py, tx, ty, chevSize, '#f8fafc', 'rgba(15, 23, 42, 0.78)', chevLw);
+                  } else {
+                    drawFlowChevron(px, py, tx, ty, chevSize * 0.85, 'rgba(248, 250, 252, 0.75)', 'rgba(15, 23, 42, 0.45)', Math.max(2.6, 2.2 / scale));
+                  }
+                }
+                nextDist += CHEVRON_STEP;
+              }
+              accDist += segLen;
+            }
             ctx.restore();
           }
 
-          ctx.fillStyle = '#ef4444';
-          ctx.beginPath();
-          ctx.arc(p0.x, p0.y, 13, 0, TAU);
-          ctx.fill();
+          // Start/finish checkered line + launch arrow for closed loops, or start dot & snap ring while sketching
+          const p0 = rawDrawPoints[0];
+          const startTan = isClosedLoop ? findForwardTangent(flowPts) : null;
+          if (isClosedLoop && startTan) {
+            const s0 = flowPts[0];
+            const tx = startTan.tx, ty = startTan.ty;
+            const nx = -ty, ny = tx;
+            const roadWidth = ROAD_HALF * 2;
+            const cells = 12;
+            const cellH = roadWidth / cells;
+            const cellW = 8;
+
+            ctx.save();
+            // Two-row checkered start line perpendicular to initial tangent (matches drawVectorTrack)
+            for (let r = 0; r < cells; r++) {
+              const v0 = -roadWidth * 0.5 + r * cellH;
+              const v1 = v0 + cellH + 0.5;
+              for (let c = 0; c < 2; c++) {
+                const u0 = -cellW + c * cellW;
+                const u1 = u0 + cellW;
+                ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#0f172a';
+                ctx.beginPath();
+                ctx.moveTo(s0.x + u0 * tx + v0 * nx, s0.y + u0 * ty + v0 * ny);
+                ctx.lineTo(s0.x + u1 * tx + v0 * nx, s0.y + u1 * ty + v0 * ny);
+                ctx.lineTo(s0.x + u1 * tx + v1 * nx, s0.y + u1 * ty + v1 * ny);
+                ctx.lineTo(s0.x + u0 * tx + v1 * nx, s0.y + u0 * ty + v1 * ny);
+                ctx.closePath();
+                ctx.fill();
+              }
+            }
+
+            // High-contrast launch direction arrow just ahead of start line
+            const arrowBase = 20;
+            const arrowTip = 68;
+            const arrowHalfW = 24;
+            const notch = 30;
+            ctx.beginPath();
+            ctx.moveTo(s0.x + arrowTip * tx, s0.y + arrowTip * ty);
+            ctx.lineTo(s0.x + arrowBase * tx + arrowHalfW * nx, s0.y + arrowBase * ty + arrowHalfW * ny);
+            ctx.lineTo(s0.x + notch * tx, s0.y + notch * ty);
+            ctx.lineTo(s0.x + arrowBase * tx - arrowHalfW * nx, s0.y + arrowBase * ty - arrowHalfW * ny);
+            ctx.closePath();
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = Math.max(5, 3.2 / scale);
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+            ctx.fillStyle = '#22c55e';
+            ctx.fill();
+            ctx.restore();
+          } else {
+            if (isDrawingTrack) {
+              const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+              const snapReady = Boolean(drawValidation.nearStart);
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(p0.x, p0.y, DRAW_SNAP_RADIUS, 0, TAU);
+              ctx.fillStyle = snapReady ? 'rgba(34, 197, 94, 0.24)' : 'rgba(248, 113, 113, 0.12)';
+              ctx.fill();
+              ctx.strokeStyle = snapReady ? '#22c55e' : `rgba(248, 113, 113, ${0.55 + pulse * 0.35})`;
+              ctx.lineWidth = Math.max(4, 3 / scale);
+              ctx.setLineDash([12, 8]);
+              ctx.stroke();
+              ctx.restore();
+            } else {
+              ctx.save();
+              ctx.beginPath();
+              ctx.arc(p0.x, p0.y, 28, 0, TAU);
+              ctx.strokeStyle = 'rgba(248, 113, 113, 0.65)';
+              ctx.lineWidth = Math.max(4, 2.5 / scale);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            ctx.fillStyle = '#ef4444';
+            ctx.beginPath();
+            ctx.arc(p0.x, p0.y, 13, 0, TAU);
+            ctx.fill();
+          }
 
           // Numbered waypoint markers for sparse / keyboard-placed points
           if (rawDrawPoints.length > 1 && rawDrawPoints.length <= 40) {
@@ -6853,9 +7833,9 @@
         oneThumbThrottleActive = false;
         oneThumbCoastSteering = false;
         steeringWheel.classList.add('held');
-        const origin = positionFloatingWheel(e.clientX, e.clientY);
-        steeringOriginX = origin.x;
-        steeringOriginY = origin.y;
+        steeringOriginX = e.clientX;
+        steeringOriginY = e.clientY;
+        positionFloatingWheel(steeringOriginX, steeringOriginY);
         setThumbNubOffset(0, 0);
         try { steeringZone.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
@@ -6916,8 +7896,10 @@
               wheelModeCue.classList.toggle('coast-steering', coastSteeringVisual);
             }
             const cueText = gasPressed
-              ? 'PLYN · STŘED = VOLNOBĚH'
-              : (coastSteeringVisual ? 'VOLNOBĚH · BLÍZKO STŘEDU' : 'VOLNOBĚH · TÁHNI VEN = PLYN');
+              ? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueThrottle : 'PLYN · STŘED = VOLNOBĚH')
+              : (coastSteeringVisual
+                ? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueCoast : 'VOLNOBĚH · BLÍZKO STŘEDU')
+                : (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueIdle : 'VOLNOBĚH · TÁHNI VEN = PLYN'));
             if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
           }
         } else {
@@ -7049,6 +8031,16 @@
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
         if (typeof isLocalSpectating === 'function' && isLocalSpectating(serverState)) {
+          const inRaceMenu = Boolean(
+            raceMenuOpen ||
+            (raceMenuPopover && (
+              (e.target instanceof Node && raceMenuPopover.contains(e.target)) ||
+              (document.activeElement instanceof Node && raceMenuPopover.contains(document.activeElement))
+            ))
+          );
+          if (inRaceMenu || isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
+            return;
+          }
           if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
             e.preventDefault();
             if (!e.repeat) cycleSpectatorTarget(-1);
@@ -7148,8 +8140,15 @@
       function updateSpectatorPillUI(carsCollection) {
         if (!spectatorPill) return;
         const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
-        spectatorPill.hidden = !isActive;
-        if (!isActive) return;
+        if (!isActive) {
+          const hadPillFocus = Boolean(typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
+          if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          }
+          spectatorPill.hidden = true;
+          return;
+        }
+        spectatorPill.hidden = false;
 
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
         const target = resolveSpectatorTarget(activeCars);
@@ -7171,6 +8170,9 @@
           }
         }
         const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
+        if (!canCycle && (document.activeElement === spectatorPrevBtn || document.activeElement === spectatorNextBtn) && typeof focusFirstFocusable === 'function') {
+          focusFirstFocusable([spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+        }
         if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
         if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
       }
@@ -7218,6 +8220,7 @@
 
       function resetSpectatorState() {
         const wasActive = spectatorState.active;
+        const hadPillFocus = Boolean(spectatorPill && typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
         spectatorState.active = false;
         spectatorState.reason = null;
         spectatorState.mode = 'follow';
@@ -7225,7 +8228,6 @@
         spectatorState.camX = null;
         spectatorState.camY = null;
         if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
-        if (spectatorPill) spectatorPill.hidden = true;
         if (hudExplodedWarn) {
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
@@ -7234,6 +8236,10 @@
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
           gasPedal.hidden = isOneThumb;
         }
+        if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+          focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+        }
+        if (spectatorPill) spectatorPill.hidden = true;
         if (typeof announceStatus === 'function') {
           announceStatus('', 'polite', { key: 'spectatorTarget' });
           announceStatus('', 'polite', { key: 'hudExplodedWarn' });
@@ -7244,6 +8250,7 @@
         const reason = getLocalSpectatorReason(state, myId);
         const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
         const wasActive = spectatorState.active;
+        let hadGasFocus = false;
         spectatorState.active = nowActive;
         spectatorState.reason = reason;
 
@@ -7256,10 +8263,7 @@
           spectatorState.targetId = null;
           spectatorState.camX = null;
           spectatorState.camY = null;
-          if (typeof gasPedal !== 'undefined' && gasPedal) {
-            if (document.activeElement === gasPedal && typeof gasPedal.blur === 'function') gasPedal.blur();
-            gasPedal.hidden = true;
-          }
+          hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
           clearDrivingInputs();
         } else if (!nowActive && wasActive) {
           resetSpectatorState();
@@ -7268,6 +8272,12 @@
 
         if (nowActive) {
           updateSpectatorPillUI(state && state.cars);
+          if (hadGasFocus && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          }
+          if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
+            gasPedal.hidden = true;
+          }
         }
       }
 
@@ -8503,9 +9513,7 @@
           renderMinimap();
           syncSteeringZoneTop();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
-            const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
-            steeringOriginX = origin.x;
-            steeringOriginY = origin.y;
+            positionFloatingWheel(steeringOriginX, steeringOriginY);
           } else {
             steeringWheel.style.left = '';
             steeringWheel.style.right = '';
@@ -8973,6 +9981,7 @@
         }
       }
 
+      syncDocumentTitle();
       initConfigAndAuth();
       loadLobbyStatus();
       syncClientLoops();

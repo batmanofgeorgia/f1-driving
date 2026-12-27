@@ -826,9 +826,11 @@ function fastSegDistSq(sp, segI, px, py) {
   return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2;
 }
 
-function pickCarModelColor(modelId, fallbackIdx) {
+function pickCarModelColor(modelId, fallbackIdx, usedColors) {
   const m = CAR_MODEL_MAP[modelId];
-  return m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
+  const preferred = m ? m.color : PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
+  if (!usedColors || !usedColors.has(preferred)) return preferred;
+  return PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[fallbackIdx % PLAYER_COLORS.length];
 }
 
 function createGameEngine(options) {
@@ -1032,7 +1034,11 @@ function createGameEngine(options) {
       } else {
         bot.botSlotIdx = i;
         bot.botProfile = getBotProfileForIndex(i);
-        if (!bot.carModel || !CAR_MODEL_MAP[bot.carModel]) bot.carModel = CAR_MODELS[(humans.length + i) % CAR_MODELS.length].id;
+        if (!bot.carModel || !CAR_MODEL_MAP[bot.carModel] || usedModels.has(bot.carModel)) {
+          const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
+          bot.carModel = modelObj.id;
+          if (!usedColors.has(modelObj.color)) bot.color = modelObj.color;
+        }
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
         if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
       }
@@ -1616,7 +1622,7 @@ function createGameEngine(options) {
   }
 
   function buildFullStateJson() {
-    const includeOffLap = gameMode === 'explosion';
+    const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     for (let i = 0; i < players.length; i++) {
       const c = players[i].car;
@@ -1674,7 +1680,7 @@ function createGameEngine(options) {
     }
 
     // Subsequent 'race' ticks: deduplicate already-transmitted frozen cars
-    const includeOffLap = gameMode === 'explosion';
+    const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     let totalCars = 0;
     let includedCars = 0;
@@ -1695,6 +1701,10 @@ function createGameEngine(options) {
     broadcastRaceState(tickJson);
   }
 
+  function isConnectedHuman(p) {
+    return Boolean(p && !p.isBot && p.ws && p.ws.readyState === WebSocket.OPEN && p.disconnectedAt === null);
+  }
+
   function removeDisconnectedPlayer(targetPlayer) {
     if (!targetPlayer) return;
     if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
@@ -1709,12 +1719,14 @@ function createGameEngine(options) {
     if (wasHost) {
       hostEditingTrack = false;
       for (const p of players) p.isHost = false;
-      const newHost = remainingHumans.find(p => p.ws && p.ws.readyState === WebSocket.OPEN) || remainingHumans[0];
-      newHost.isHost = true;
-      sendTo(newHost.ws, {
-        type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
-        carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
-      });
+      const newHost = remainingHumans.find(p => isConnectedHuman(p));
+      if (newHost) {
+        newHost.isHost = true;
+        sendTo(newHost.ws, {
+          type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+          carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
+        });
+      }
     }
     refreshOpenWs();
     if (gamePhase === 'race' || gamePhase === 'countdown') {
@@ -1794,6 +1806,13 @@ function createGameEngine(options) {
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         existing.ws = ws;
         existing.disconnectedAt = null;
+        const hasOtherConnectedHost = players.some(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
+        if (!hasOtherConnectedHost) {
+          for (const p of players) p.isHost = false;
+          existing.isHost = true;
+        } else {
+          existing.isHost = false;
+        }
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
@@ -1828,11 +1847,18 @@ function createGameEngine(options) {
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
         const usedModels = new Set(humanPlayers.map(p => p.carModel));
+        const usedHumanColors = new Set(humanPlayers.map(p => p.color));
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
-        const color = pickCarModelColor(carModel, humanPlayers.length);
+        const color = pickCarModelColor(carModel, humanPlayers.length, usedHumanColors);
         const sessionToken = crypto.randomBytes(16).toString('hex');
+        const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
+        const shouldBeHost = !hasConnectedHost;
+        if (shouldBeHost) {
+          hostEditingTrack = false;
+          for (const p of players) p.isHost = false;
+        }
         joinedPlayer = {
-          id: nextPlayerId++, name: cleanName, color, carModel, isHost: humanPlayers.length === 0,
+          id: nextPlayerId++, name: cleanName, color, carModel, isHost: shouldBeHost,
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
           sessionToken, reconnectTimer: null, disconnectedAt: null
         };
@@ -1856,8 +1882,9 @@ function createGameEngine(options) {
         return;
       }
       if (msg.type === 'carModel' && gamePhase === 'lobby' && VALID_CAR_MODELS.includes(msg.carModel)) {
+        const usedHumanColors = new Set(players.filter(p => !p.isBot && p.id !== joinedPlayer.id).map(p => p.color));
         joinedPlayer.carModel = msg.carModel;
-        joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id);
+        joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id, usedHumanColors);
         syncBots();
         broadcastLobby();
         return;
@@ -1985,11 +2012,30 @@ function createGameEngine(options) {
           sendTo(ws, { type: 'trackError', errors: ['Příliš mnoho požadavků na změnu tratě. Počkej chvíli.'] });
           return;
         }
+        const prevMapSize = mapSize;
+        const prevWorldW = worldW;
+        const prevWorldH = worldH;
         const prevTrack = trackData;
         const prevTrackSource = activeTrackSource;
+        const restorePrevDrawState = () => {
+          mapSize = prevMapSize;
+          worldW = prevWorldW;
+          worldH = prevWorldH;
+          trackData = prevTrack;
+          activeTrackSource = prevTrackSource;
+        };
         try {
+          if (msg.mapSize !== undefined && isValidMapSize(msg.mapSize) && msg.mapSize !== mapSize) {
+            mapSize = msg.mapSize;
+            worldW = MAP_SIZES[mapSize].w;
+            worldH = MAP_SIZES[mapSize].h;
+          }
           const v = buildAndValidateTrack(msg.raw);
-          if (!v.ok) { sendTo(ws, { type: 'trackError', errors: v.errors }); return; }
+          if (!v.ok) {
+            restorePrevDrawState();
+            sendTo(ws, { type: 'trackError', errors: v.errors });
+            return;
+          }
           const normalized = [];
           for (let i = 0; i < msg.raw.length; i++) {
             const p = msg.raw[i];
@@ -2000,8 +2046,7 @@ function createGameEngine(options) {
           trackData = v.track;
           activeTrackSource = { type: 'custom', normalized };
         } catch (err) {
-          trackData = prevTrack;
-          activeTrackSource = prevTrackSource;
+          restorePrevDrawState();
           console.error('Failed to validate or index drawn track:', err);
           sendTo(ws, { type: 'trackError', errors: ['Trať se nepodařilo zpracovat. Zkus ji nakreslit znovu.'] });
           return;
@@ -2032,6 +2077,17 @@ function createGameEngine(options) {
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
       if (joinedPlayer.isHost) hostEditingTrack = false;
+      if (!inActiveRace && joinedPlayer.isHost) {
+        const nextHost = players.find(p => p.id !== joinedPlayer.id && isConnectedHuman(p));
+        if (nextHost) {
+          for (const p of players) p.isHost = false;
+          nextHost.isHost = true;
+          sendTo(nextHost.ws, {
+            type: 'welcome', id: nextHost.id, isHost: true, color: nextHost.color,
+            carModel: nextHost.carModel || 'f1', name: nextHost.name, sessionToken: nextHost.sessionToken
+          });
+        }
+      }
       refreshOpenWs();
       if (!inActiveRace) broadcastLobby();
       const target = joinedPlayer;
@@ -2082,6 +2138,9 @@ const DEFAULT_JWKS_REFRESH_COOLDOWN_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
 const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
+const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_TTL_MS = 60 * 1000;
+const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_MAX_ENTRIES = 128;
+const PUBLIC_TRACK_DETAIL_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
 const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 5000;
 
 function normalizeSupabaseUser(id, email, userMetadata) {
@@ -2691,6 +2750,65 @@ function sendJson(req, res, status, obj, options = {}) {
   res.end(body);
 }
 
+function createPublicTrackDetailCacheEntry(track) {
+  const raw = Buffer.from(JSON.stringify({ track }), 'utf8');
+  const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
+  return {
+    raw,
+    digest,
+    etags: {
+      br: `"${digest}-br"`,
+      gzip: `"${digest}-gzip"`,
+      identity: `"${digest}-identity"`
+    },
+    br: null,
+    gzip: null,
+    expiresAt: 0
+  };
+}
+
+function sendCachedPublicTrackDetail(req, res, entry) {
+  const encoding = negotiateJsonEncoding(req);
+  const etag = entry.etags[encoding];
+  if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
+    res.writeHead(304, withSecurityHeaders(req, {
+      'Cache-Control': PUBLIC_TRACK_DETAIL_CACHE_CONTROL,
+      ETag: etag,
+      Vary: 'Accept-Encoding'
+    }));
+    res.end();
+    return;
+  }
+
+  let body = entry.raw;
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': PUBLIC_TRACK_DETAIL_CACHE_CONTROL,
+    Vary: 'Accept-Encoding',
+    ETag: etag
+  };
+  if (encoding === 'br') {
+    if (!entry.br) {
+      entry.br = zlib.brotliCompressSync(entry.raw, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+        }
+      });
+    }
+    body = entry.br;
+    headers['Content-Encoding'] = 'br';
+  } else if (encoding === 'gzip') {
+    if (!entry.gzip) {
+      entry.gzip = zlib.gzipSync(entry.raw, { level: 6 });
+    }
+    body = entry.gzip;
+    headers['Content-Encoding'] = 'gzip';
+  }
+  res.writeHead(200, withSecurityHeaders(req, headers));
+  res.end(body);
+}
+
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
 
 function computeHtmlEtags(htmlCache, htmlCsp = '') {
@@ -3009,6 +3127,74 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     publicTracksInflight = promise;
     return promise;
   }
+  const publicTrackDetailCacheTtlMs = Number.isFinite(opts.publicTrackDetailCacheTtlMs) && opts.publicTrackDetailCacheTtlMs >= 0
+    ? opts.publicTrackDetailCacheTtlMs
+    : DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_TTL_MS;
+  const publicTrackDetailCacheMaxEntries = Number.isInteger(opts.publicTrackDetailCacheMaxEntries) && opts.publicTrackDetailCacheMaxEntries >= 0
+    ? opts.publicTrackDetailCacheMaxEntries
+    : DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_MAX_ENTRIES;
+  const isPublicTrackDetailCacheEnabled = publicTrackDetailCacheTtlMs > 0 && publicTrackDetailCacheMaxEntries > 0;
+  const publicTrackDetailCache = new Map();
+  const publicTrackDetailInflight = new Map();
+  let publicTrackDetailCacheVersion = 0;
+
+  function getCachedPublicTrackDetail(cacheKey) {
+    if (!isPublicTrackDetailCacheEnabled) return null;
+    const entry = publicTrackDetailCache.get(cacheKey);
+    if (!entry) return null;
+    if (Date.now() >= entry.expiresAt) {
+      publicTrackDetailCache.delete(cacheKey);
+      return null;
+    }
+    publicTrackDetailCache.delete(cacheKey);
+    publicTrackDetailCache.set(cacheKey, entry);
+    return entry;
+  }
+
+  function setCachedPublicTrackDetail(cacheKey, entry, version) {
+    if (!isPublicTrackDetailCacheEnabled || publicTrackDetailCacheVersion !== version) return;
+    entry.expiresAt = Date.now() + publicTrackDetailCacheTtlMs;
+    publicTrackDetailCache.delete(cacheKey);
+    publicTrackDetailCache.set(cacheKey, entry);
+    while (publicTrackDetailCache.size > publicTrackDetailCacheMaxEntries) {
+      const oldestKey = publicTrackDetailCache.keys().next().value;
+      publicTrackDetailCache.delete(oldestKey);
+    }
+  }
+
+  function invalidatePublicTrackDetailCache(id) {
+    publicTrackDetailCacheVersion++;
+    const cacheKey = typeof id === 'string' ? id.toLowerCase() : '';
+    if (cacheKey) {
+      publicTrackDetailCache.delete(cacheKey);
+      publicTrackDetailInflight.delete(cacheKey);
+    } else {
+      publicTrackDetailCache.clear();
+      publicTrackDetailInflight.clear();
+    }
+  }
+
+  async function fetchPublicTrackDetailCoalesced(id, cacheKey, trackFullSelect) {
+    const existing = publicTrackDetailInflight.get(cacheKey);
+    if (existing) return existing;
+    const version = publicTrackDetailCacheVersion;
+    const promise = (async () => {
+      try {
+        const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
+        const track = Array.isArray(rows) ? rows[0] : rows;
+        if (!track || track.is_public !== true) return null;
+        const entry = createPublicTrackDetailCacheEntry(track);
+        setCachedPublicTrackDetail(cacheKey, entry, version);
+        return entry;
+      } finally {
+        if (publicTrackDetailInflight.get(cacheKey) === promise) {
+          publicTrackDetailInflight.delete(cacheKey);
+        }
+      }
+    })();
+    publicTrackDetailInflight.set(cacheKey, promise);
+    return promise;
+  }
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -3098,7 +3284,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     }
 
     if (!sb.enabled) {
-      return sendJson(req, res, 503, { error: 'Databáze Supabase není na serveru nakonfigurována.' });
+      return sendJson(req, res, 503, { error: 'Cloudové ukládání tratí není na tomto serveru zapnuté.' });
     }
 
     try {
@@ -3187,20 +3373,41 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       const trackIdMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})$/i);
       if (trackIdMatch) {
         const id = trackIdMatch[1];
+        const cacheKey = id.toLowerCase();
         if (method === 'GET') {
-          const user = token ? await sb.verifyUser(token, { allowRlsPassThrough: true }) : null;
-          const filter = user
-            ? `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`
-            : `id=eq.${encodeURIComponent(id)}&is_public=eq.true`;
-          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token: user ? token : undefined });
+          const cached = getCachedPublicTrackDetail(cacheKey);
+          if (cached) {
+            return sendCachedPublicTrackDetail(req, res, cached);
+          }
+          if (!token) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const inflightPublic = publicTrackDetailInflight.get(cacheKey);
+          if (inflightPublic) {
+            const entry = await inflightPublic;
+            if (entry) return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const version = publicTrackDetailCacheVersion;
+          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+          if (!user) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
           const track = Array.isArray(rows) ? rows[0] : rows;
-          if (!track || (!track.is_public && (!user || track.owner_id !== user.id))) {
+          if (!track || (!track.is_public && track.owner_id !== user.id)) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          const trackCacheControl = track.is_public
-            ? 'public, max-age=300, stale-while-revalidate=60'
-            : 'no-store';
-          return sendJson(req, res, 200, { track }, { cacheControl: trackCacheControl, etag: true });
+          if (track.is_public === true) {
+            const entry = createPublicTrackDetailCacheEntry(track);
+            setCachedPublicTrackDetail(cacheKey, entry, version);
+            return sendCachedPublicTrackDetail(req, res, entry);
+          }
+          return sendJson(req, res, 200, { track }, { cacheControl: 'no-store', etag: true });
         }
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
@@ -3214,6 +3421,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           invalidatePublicTracksCache();
+          invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
         }
         if (method === 'DELETE') {
@@ -3221,11 +3429,12 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
           invalidatePublicTracksCache();
+          invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { ok: true });
         }
       }
 
-      return sendJson(req, res, 404, { error: 'API endpoint nenalezen.' });
+      return sendJson(req, res, 404, { error: 'Požadovaná služba nebyla nalezena.' });
     } catch (err) {
       if (res.writableEnded) return;
       if (err && err.expose === true) {
@@ -3373,6 +3582,8 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       stopGameTimers();
       stopPingTimer();
       connectionsByIp.clear();
+      publicTrackDetailCache.clear();
+      publicTrackDetailInflight.clear();
       engine.clearQualTimer(); engine.clearAllReconnectTimers(); engine.clearAllUnjoinedTimers();
       wss.close(() => server.close(() => resolve()));
     })
@@ -3402,6 +3613,7 @@ module.exports = {
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
+  pickCarModelColor,
   PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
