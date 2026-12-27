@@ -1555,11 +1555,11 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         { width: 844, height: 390 },
       ]) {
         await guestPage.setViewportSize(vp);
-        const isLandscape = vp.width > vp.height && vp.height <= 500;
         const guestMetrics = await guestPage.evaluate(() => {
           const notice = document.getElementById('guestLobbyNotice');
           const scrollBody = document.getElementById('lobbyScrollBody');
           const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const inviteDock = document.getElementById('lobbyInviteDock');
           const hostTabs = document.getElementById('hostTabsBar');
           const hostControls = document.getElementById('hostLobbyControls');
           const card = document.querySelector('#lobbyScreen > .card');
@@ -1571,21 +1571,18 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
             visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
             aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
             hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none',
-            dockVisibleAboveFold: dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+            inviteDockVisible: !inviteDock.hidden && dockRect.height > 0 && dockRect.bottom <= window.innerHeight + 1,
+            dockBelowScrollBody: scrollRect.bottom <= dockRect.top + 1,
             scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
-            sideRailNoOverlap: dockRect.left >= scrollRect.right - 1,
             hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
         expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.hostControlsHidden, `host-only controls hidden at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.dockVisibleAboveFold, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
-        if (isLandscape) {
-          expect(guestMetrics.sideRailNoOverlap, `guest side rail does not overlap scroll body at ${vp.width}x${vp.height}`).toBe(true);
-        } else {
-          expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
-        }
+        expect(guestMetrics.hostControlsHidden, `guest host controls hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.inviteDockVisible, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockBelowScrollBody, `guest invite dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
       }
 
