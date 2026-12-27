@@ -83,7 +83,7 @@
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1.5px solid var(--btn-primary-border); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
     .btn:not(.btn-secondary):not(.btn-blue):not(.btn-green):not(.btn-google):not(:disabled):hover { background: var(--btn-primary-hover); }
     .btn:active { transform: scale(0.98); }
-    .btn:disabled { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
+    .btn:disabled, .btn[aria-disabled="true"] { background: #334155; color: #64748b; border-color: transparent; box-shadow: none; cursor: not-allowed; transform: none; }
     .btn[aria-busy="true"] { background: #1e293b; color: #cbd5e1; border-color: rgba(148, 163, 184, 0.35); cursor: progress; }
     .btn-blue[aria-busy="true"] { background: rgba(37, 99, 235, 0.38); color: #dbeafe; border-color: rgba(147, 197, 253, 0.35); }
     .btn-green[aria-busy="true"] { background: rgba(21, 128, 61, 0.38); color: #dcfce7; border-color: rgba(134, 239, 172, 0.35); }
@@ -93,7 +93,7 @@
     .btn-track-del { background: rgba(127, 29, 29, 0.42); color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }
     .btn-track-del:not(:disabled):hover { background: rgba(153, 27, 27, 0.65); }
     .btn-blue { background: var(--btn-blue-bg); border-color: var(--btn-blue-border); }
-    .btn-blue:not(:disabled):hover { background: var(--btn-blue-hover); }
+    .btn-blue:not(:disabled):not([aria-disabled="true"]):hover { background: var(--btn-blue-hover); }
     .btn-green { background: var(--btn-green-bg); border-color: var(--btn-green-border); }
     .btn-green:not(:disabled):hover { background: var(--btn-green-hover); }
     .btn-google { background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%); color: #0f172a; border-color: #cbd5e1; margin-bottom: 8px; }
@@ -662,7 +662,8 @@
       .seg-btn.selected { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .seg-btn:disabled,
       .seg-btn.selected:disabled,
-      .btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
+      .btn:disabled,
+      .btn[aria-disabled="true"] { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       #gasPedal { background: ButtonFace; background-image: none; color: ButtonText; border: 3px solid ButtonText; box-shadow: none; }
       #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
       .hud-sound-btn,
@@ -1396,6 +1397,26 @@
         if (style.display === 'none' || style.visibility === 'hidden') return false;
         return el.getClientRects().length > 0;
       }
+      function applyFocusSafeState(target, mutate, fallbacks = []) {
+        const activeBefore = document.activeElement;
+        const hadFocus = Boolean(
+          target
+          && activeBefore
+          && activeBefore !== document.body
+          && activeBefore !== document.documentElement
+          && (activeBefore === target || (typeof target.contains === 'function' && target.contains(activeBefore)))
+        );
+        if (typeof mutate === 'function') mutate();
+        if (!hadFocus || isElementFocusable(activeBefore)) return false;
+        for (const candidateOrFn of fallbacks) {
+          const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
+          if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
+            candidate.focus();
+            return true;
+          }
+        }
+        return false;
+      }
       function focusFirstFocusable(candidates) {
         if (!Array.isArray(candidates)) return null;
         for (let i = 0; i < candidates.length; i++) {
@@ -1880,21 +1901,32 @@
       }
 
       async function runAsyncButtonAction(button, pendingLabel, actionFn, options = {}) {
-        if (!button || busyButtons.has(button) || button.disabled) return undefined;
+        const isAriaDisabled = typeof button?.getAttribute === 'function' && button.getAttribute('aria-disabled') === 'true';
+        if (!button || busyButtons.has(button) || button.disabled || isAriaDisabled) return undefined;
         const origText = button.textContent;
+        const useAriaDisabled = Boolean(options.ariaDisabledOnly);
         busyButtons.add(button);
-        button.disabled = true;
+        if (useAriaDisabled && typeof button.setAttribute === 'function') {
+          button.setAttribute('aria-disabled', 'true');
+        } else {
+          button.disabled = true;
+        }
         button.setAttribute('aria-busy', 'true');
         if (pendingLabel) button.textContent = pendingLabel;
         try {
           return await actionFn();
         } finally {
           busyButtons.delete(button);
-          if (typeof button.removeAttribute === 'function') button.removeAttribute('aria-busy');
+          if (typeof button.removeAttribute === 'function') {
+            button.removeAttribute('aria-busy');
+            if (useAriaDisabled) button.removeAttribute('aria-disabled');
+          }
           if (!options.preserveLabel) button.textContent = origText;
-          button.disabled = typeof options.shouldDisableAfter === 'function'
-            ? Boolean(options.shouldDisableAfter())
-            : false;
+          if (!useAriaDisabled) {
+            button.disabled = typeof options.shouldDisableAfter === 'function'
+              ? Boolean(options.shouldDisableAfter())
+              : false;
+          }
         }
       }
 
@@ -2617,8 +2649,18 @@
           b.setAttribute('tabindex', isActive ? '0' : '-1');
           if (isActive) activeBtn = b;
         }
-        for (const [key, pane] of Object.entries(lobbyTabPanes)) {
-          if (pane) pane.classList.toggle('active', key === target);
+        const losingPane = Object.entries(lobbyTabPanes).find(([key, pane]) => (
+          key !== target && pane && pane.classList.contains('active')
+        ))?.[1] || null;
+        const togglePanes = () => {
+          for (const [key, pane] of Object.entries(lobbyTabPanes)) {
+            if (pane) pane.classList.toggle('active', key === target);
+          }
+        };
+        if (losingPane) {
+          applyFocusSafeState(losingPane, togglePanes, [activeBtn, $('lobbyTitle')]);
+        } else {
+          togglePanes();
         }
         if (typeof screens !== 'undefined' && screens.lobby && screens.lobby.classList.contains('active') && typeof syncDocumentTitle === 'function') {
           syncDocumentTitle();
@@ -2627,7 +2669,7 @@
         if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
         const lobbyScrollBody = $('lobbyScrollBody');
         if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
-        if (moveFocus && activeBtn) activeBtn.focus();
+        if (moveFocus && activeBtn && isElementFocusable(activeBtn)) activeBtn.focus();
         if (target === 'tracks') {
           const authKey = authUser ? authUser.id : '';
           const isFresh = cloudTracksLoadedAt > 0
@@ -2996,14 +3038,36 @@
           offlineNote.hidden = enabled;
           if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
         }
-        if (!enabled) { loginBtn.style.display = 'none'; row.style.display = 'none'; return; }
+        if (!enabled) {
+          applyFocusSafeState(
+            row,
+            () => {
+              loginBtn.style.display = 'none';
+              row.style.display = 'none';
+            },
+            [loginBtn, $('playerNameInput')]
+          );
+          return;
+        }
         if (authUser) {
-          loginBtn.style.display = 'none';
-          row.style.display = 'flex';
-          $('authStatusText').textContent = `Účet: ${authUser.display_name || authUser.email}`;
+          applyFocusSafeState(
+            loginBtn,
+            () => {
+              loginBtn.style.display = 'none';
+              row.style.display = 'flex';
+              $('authStatusText').textContent = `Účet: ${authUser.display_name || authUser.email}`;
+            },
+            [$('logoutBtn'), $('playerNameInput')]
+          );
         } else {
-          loginBtn.style.display = 'inline-flex';
-          row.style.display = 'none';
+          applyFocusSafeState(
+            row,
+            () => {
+              loginBtn.style.display = 'inline-flex';
+              row.style.display = 'none';
+            },
+            [loginBtn, $('playerNameInput')]
+          );
         }
       }
 
@@ -3488,7 +3552,7 @@
             loadBtn.dataset.action = 'load';
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
-              if (!isHost || loadBtn.disabled) return;
+              if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
               let points = trackPointsCache.get(t.id);
               if (!points) {
                 const fetchPoints = async () => {
@@ -3500,11 +3564,15 @@
                 };
                 try {
                   points = typeof runAsyncButtonAction === 'function'
-                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints)
+                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints, { ariaDisabledOnly: true })
                     : await (async () => {
-                        loadBtn.disabled = true;
+                        loadBtn.setAttribute('aria-disabled', 'true');
+                        loadBtn.setAttribute('aria-busy', 'true');
                         try { return await fetchPoints(); }
-                        finally { loadBtn.disabled = false; }
+                        finally {
+                          loadBtn.removeAttribute('aria-disabled');
+                          loadBtn.removeAttribute('aria-busy');
+                        }
                       })();
                   if (!points) return;
                 } catch (e) {
@@ -5125,7 +5193,17 @@
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
         $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
         const soloSettingsBannerEl = $('soloSettingsBanner');
-        if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        if (soloSettingsBannerEl) {
+          applyFocusSafeState(
+            soloSettingsBannerEl,
+            () => { soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+            [
+              () => document.querySelector('.bot-count-btn[aria-pressed="true"]'),
+              () => document.querySelector('.bot-count-btn'),
+              $('lobbyTitle')
+            ]
+          );
+        }
         const qualSoloNoteEl = $('qualSoloNote');
         if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
         const modeRuleCaptionEl = $('modeRuleCaption');
@@ -5402,22 +5480,34 @@
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
+        const disableResetZoom = !zoomed;
+        const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+        const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
+        if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
+        if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
+        const zoomToolbarFallbacks = [
+          disableZoomIn ? null : zoomInBtn,
+          disableZoomOut ? null : zoomOutBtn,
+          drawPanModeBtn,
+          drawCanvas
+        ].filter(Boolean);
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
-          resetZoomBtn.disabled = !zoomed;
           resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
         }
         if (drawZoomResetChip) {
-          const chipFocusHeld = !zoomed && document.activeElement === drawZoomResetChip;
-          if (chipFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-            zoomInBtn.focus();
-          }
           if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
           drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-          drawZoomResetChip.hidden = !zoomed;
+          applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
         }
-        if (zoomOutBtn) zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
-        if (zoomInBtn) zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+        if (zoomOutBtn) {
+          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+        }
+        if (zoomInBtn) {
+          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+        }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
           drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
@@ -5434,14 +5524,20 @@
         }
         const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
         if (drawPanPad) {
-          const panFocusHeld = !showPanPad && drawPanPad.contains(document.activeElement);
-          if (panFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-            zoomInBtn.focus();
+          applyFocusSafeState(
+            drawPanPad,
+            () => {
+              drawPanPad.hidden = !showPanPad;
+              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                if (btn) btn.disabled = !showPanPad;
+              }
+            },
+            zoomToolbarFallbacks
+          );
+        } else {
+          for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+            if (btn) btn.disabled = !showPanPad;
           }
-          drawPanPad.hidden = !showPanPad;
-        }
-        for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-          if (btn) btn.disabled = !showPanPad;
         }
         if (drawCanvas) {
           drawCanvas.dataset.zoom = drawZoom.toFixed(2);
@@ -5956,9 +6052,34 @@
       }
 
       function syncDrawControls() {
-        if (undoTrackBtn) undoTrackBtn.disabled = drawUndoStack.length === 0;
-        if (clearTrackBtn) clearTrackBtn.disabled = rawDrawPoints.length === 0;
-        if (reverseTrackBtn) reverseTrackBtn.disabled = isDrawingTrack || rawDrawPoints.length < 6;
+        const disableUndo = drawUndoStack.length === 0;
+        const disableClear = rawDrawPoints.length === 0;
+        const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
+        const cancelDrawBtn = $('cancelDrawBtn');
+        if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
+        if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
+        if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
+        if (undoTrackBtn) {
+          applyFocusSafeState(
+            undoTrackBtn,
+            () => { undoTrackBtn.disabled = disableUndo; },
+            disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
+        if (clearTrackBtn) {
+          applyFocusSafeState(
+            clearTrackBtn,
+            () => { clearTrackBtn.disabled = disableClear; },
+            disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
+        if (reverseTrackBtn) {
+          applyFocusSafeState(
+            reverseTrackBtn,
+            () => { reverseTrackBtn.disabled = disableReverse; },
+            [undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
+          );
+        }
         if (saveTrackBtn) {
           saveTrackBtn.disabled = !drawValidation.ok;
           saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
