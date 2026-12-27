@@ -148,8 +148,8 @@ function buildPresetTrackPoints(key, worldW = 1600, worldH = 900) {
 }
 const MIXED_TIERS = ['hard', 'medium', 'easy', 'hard', 'medium', 'easy', 'medium'];
 const BOT_DRIVER_NAMES = [
-  '[BOT] Verstappen', '[BOT] Hamilton', '[BOT] Leclerc', '[BOT] Norris',
-  '[BOT] Alonso', '[BOT] Piastri', '[BOT] Sainz', '[BOT] Russell'
+  'Verstappen', 'Hamilton', 'Leclerc', 'Norris',
+  'Alonso', 'Piastri', 'Sainz', 'Russell'
 ];
 const BOT_DIFFICULTY_PROFILES = {
   easy: { speedFactor: 0.78, cornerSpeedFactor: 0.62, lookAhead: 14, wobbleAmp: 12, reactionRate: 4.5 },
@@ -1024,7 +1024,7 @@ function createGameEngine(options) {
       if (!bot) {
         const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
         const color = !usedColors.has(modelObj.color) ? modelObj.color : (PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8]);
-        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
+        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
         bot = {
           id: nextPlayerId++, name, color, carModel: modelObj.id, isHost: false, isBot: true,
           botSlotIdx: i, botProfile: getBotProfileForIndex(i),
@@ -1040,7 +1040,7 @@ function createGameEngine(options) {
           if (!usedColors.has(modelObj.color)) bot.color = modelObj.color;
         }
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
-        if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
+        if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
       }
       usedModels.add(bot.carModel);
       usedColors.add(bot.color);
@@ -1189,12 +1189,13 @@ function createGameEngine(options) {
         finished: false, eliminated: false, exploded: false, explosionOrder: 0, eliminationOrder: 0,
         off: false, offSecondsLap: 0, offSecondsTotal: 0, maxSpeedKmh: 0, speedKmh: 0,
         wrongWayTicks: 0, wrongWay: false,
-        nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1,
+        nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1, liveGap: 0,
         cooldowns: new Float32Array(8), hasCooldown: false
       };
       p.inputHeading = startHeading;
       p.inputGas = false;
     });
+    updateCarRankings();
     refreshOpenWs();
   }
 
@@ -1212,7 +1213,28 @@ function createGameEngine(options) {
       while (j >= 0 && compareCars(rankScratch[j], cur) > 0) { rankScratch[j + 1] = rankScratch[j]; j--; }
       rankScratch[j + 1] = cur;
     }
-    for (let i = 0; i < n; i++) rankScratch[i].rank = i + 1;
+    const leader = n > 0 ? rankScratch[0] : null;
+    const trackLen = (trackData && trackData.length > 0) ? trackData.length : 2400;
+    const maxRoadSpeed = MAX_SPEED * (SPEED_SCALES[gameSpeed] || 1);
+    const pxPerIdx = trackLen / TRACK_N;
+    for (let i = 0; i < n; i++) {
+      const c = rankScratch[i];
+      c.rank = i + 1;
+      if (i === 0 || !leader || c.finished || c.eliminated || c.exploded) {
+        c.liveGap = 0;
+      } else {
+        const deltaProg = Math.max(0, leader.progress - c.progress);
+        if (deltaProg >= TRACK_N) {
+          c.liveGap = -Math.floor(deltaProg / TRACK_N);
+        } else if (deltaProg <= 0.05) {
+          c.liveGap = 0;
+        } else {
+          const distPx = deltaProg * pxPerIdx;
+          const refSpeed = Math.max(maxRoadSpeed * 0.82, ((leader.speed || 0) + (c.speed || 0)) * 0.5);
+          c.liveGap = Math.min(99.9, Math.round((distPx / refSpeed) * 10) / 10);
+        }
+      }
+    }
     rankLen = n;
   }
 
@@ -1615,7 +1637,8 @@ function createGameEngine(options) {
   function serializeCarTuple(c, includeOffLap) {
     const flags = (c.finished ? 1 : 0) | (c.eliminated ? 2 : 0) | (c.exploded ? 4 : 0) | (c.off ? 8 : 0) | (c.inSlipstream ? 16 : 0) | (c.wrongWay ? 32 : 0);
     const st = Math.round((c.steer || 0) * 100) / 100;
-    const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank}`;
+    const gap = c.liveGap ? (c.liveGap < 0 ? Math.round(c.liveGap) : Math.round(c.liveGap * 10) / 10) : 0;
+    const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank},${gap}`;
     if (!includeOffLap) return base + ']';
     const offL = c.offSecondsLap === 0 ? 0 : Math.round(c.offSecondsLap * 100) / 100;
     return `${base},${offL}]`;

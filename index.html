@@ -382,16 +382,26 @@
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
-    #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 3px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
-    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; color: #fee2e2; }
-    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; }
+    #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 5px 5px; font-size: 10px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 20; }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 3px; padding: 1.5px 2px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row.is-me { background: rgba(245, 184, 0, 0.16); box-shadow: inset 2px 0 0 #f5b800; }
+    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; box-shadow: none; color: #fee2e2; }
+    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; box-shadow: none; }
     #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
     #leaderboard .lb-cutline::before,
     #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
-    #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-    #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-rank { flex: 0 0 auto; min-width: 10px; text-align: center; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    #leaderboard .lb-row.is-me .lb-rank { color: #f5b800; }
+    #leaderboard .lb-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    #leaderboard .lb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #leaderboard .lb-code { display: none; letter-spacing: 0.04em; }
+    #leaderboard .lb-full { display: inline; }
+    #leaderboard .lb-ai { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding: 1px 2.5px; border-radius: 3px; background: #7bd0ff; color: #00354a; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
+    #leaderboard .lb-ai[hidden] { display: none; }
+    #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-row.is-me .lb-status { color: #f8fafc; font-weight: 800; }
+    #leaderboard .lb-status.is-leader { color: #ffd98b; font-weight: 800; }
+    #leaderboard .lb-status.is-terminal { color: #e2e8f0; }
     #leaderboard .lb-status.is-off-target { color: #fde047; font-weight: 800; }
     #leaderboard .lb-status.is-off-self-danger { color: #fca5a5; font-weight: 800; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
@@ -554,6 +564,14 @@
       .preset-row .preset-track-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px; white-space: nowrap; scroll-snap-align: start; font-size: 13px; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { padding: 4px 4px; font-size: 9.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 2px; padding: 1.5px 2px; }
+      #leaderboard .lb-rank { min-width: 8px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
       .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
       .hud-spectator-tag { display: none; }
@@ -572,10 +590,15 @@
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
-      #leaderboard { padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard { padding: 4px 4px; font-size: 9.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 2px; padding: 1.5px 2px; }
       #leaderboard .lb-cutline { font-size: 8.5px; margin: 1.5px 0; }
-      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #leaderboard .lb-rank { min-width: 8px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
@@ -633,10 +656,15 @@
       .race-menu-popover .hud-exit-btn { width: 100%; min-height: var(--touch-min); padding: 0 10px; font-size: 11.5px; white-space: nowrap; }
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
       #minimapCanvas { width: 112px; height: 63px; }
-      #leaderboard { padding: 4px 6px; font-size: 10px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard { padding: 4px 5px; font-size: 10px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 3px; padding: 1.5px 2px; }
       #leaderboard .lb-cutline { font-size: 8px; margin: 1.5px 0; }
-      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #leaderboard .lb-rank { min-width: 9px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2.5px; font-size: 7.5px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8.5px; letter-spacing: -0.02em; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
       #startLights .light { width: clamp(16px, 5.5vh, 24px); width: clamp(16px, 5.5dvh, 24px); height: clamp(16px, 5.5vh, 24px); height: clamp(16px, 5.5dvh, 24px); }
@@ -813,8 +841,10 @@
       #leaderboard .lb-cutline { color: CanvasText; }
       #leaderboard .lb-cutline::before,
       #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
+      #leaderboard .lb-row.is-me { border-left: 3px solid Highlight; box-shadow: none; }
       #leaderboard .lb-row.is-drop-zone,
       #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
+      #leaderboard .lb-ai { forced-color-adjust: none; background: Highlight; color: HighlightText; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
@@ -5342,6 +5372,7 @@
           name: meta.name || 'Hráč',
           color: meta.color || '#e11d2e',
           carModel: meta.carModel || 'f1',
+          isBot: Boolean(meta.isBot),
           x: entry[1],
           y: entry[2],
           heading: entry[3],
@@ -5356,7 +5387,8 @@
           wrongWay: Boolean(flags & 32),
           speedKmh: entry[8],
           rank: entry[9],
-          offSecondsLap: entry.length > 10 ? entry[10] : 0
+          liveGap: entry.length > 10 ? entry[10] : 0,
+          offSecondsLap: entry.length > 11 ? entry[11] : 0
         };
       }
 
@@ -9157,6 +9189,60 @@
         leaderboardRowPool.length = 0;
       }
 
+      function stripBotPrefix(name) {
+        return String(name || 'Hráč').replace(/^\[BOT\]\s*/i, '').trim() || 'Hráč';
+      }
+
+      function buildDriverCodeMap(cars) {
+        const groups = new Map();
+        const usedCodes = new Set();
+        const codeMap = new Map();
+        for (let i = 0; i < cars.length; i++) {
+          const car = cars[i];
+          const clean = stripBotPrefix(car.name);
+          const ascii = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+          const alnum = ascii.replace(/[^A-Z0-9]/g, '');
+          const base = alnum.length > 0 ? alnum.slice(0, 3) : 'HRA';
+          let list = groups.get(base);
+          if (!list) { list = []; groups.set(base, list); }
+          list.push(car);
+        }
+        groups.forEach((list, base) => {
+          if (list.length === 1) {
+            codeMap.set(list[0].id, base);
+            usedCodes.add(base);
+          }
+        });
+        groups.forEach((list, base) => {
+          if (list.length <= 1) return;
+          const ordered = list.slice().sort((a, b) => {
+            const na = Number(a.id), nb = Number(b.id);
+            if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+            return String(a.id).localeCompare(String(b.id));
+          });
+          const prefix = (base.length >= 2 ? base.slice(0, 2) : (base + 'X').slice(0, 2));
+          let seq = 1;
+          for (let i = 0; i < ordered.length; i++) {
+            let candidate = prefix + String(seq);
+            while (usedCodes.has(candidate) && seq < 99) {
+              seq++;
+              candidate = prefix + String(seq);
+            }
+            usedCodes.add(candidate);
+            codeMap.set(ordered[i].id, candidate);
+            seq++;
+          }
+        });
+        return codeMap;
+      }
+
+      function formatLiveGap(car, isLeader) {
+        if (isLeader) return 'VED';
+        const gap = Number(car.liveGap) || 0;
+        if (gap < 0) return '+' + Math.abs(Math.round(gap)) + 'K';
+        return '+' + Math.max(0, gap).toFixed(1) + 's';
+      }
+
       function updateLeaderboard() {
         if (!leaderboardEl || !serverState || !serverState.cars) return;
         const lbList = ensureLeaderboardList();
@@ -9176,6 +9262,7 @@
         const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
         const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
         const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
+        const codeMap = buildDriverCodeMap(cars);
 
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
@@ -9184,11 +9271,21 @@
         const count = leaderboardSortBuf.length;
         while (leaderboardRowPool.length < count) {
           const row = mkEl('li', 'lb-row');
+          const rankEl = mkEl('span', 'lb-rank', '');
           const dot = mkColorDot('lb-dot', '');
-          const nameEl = mkEl('span', 'lb-name', '');
+          const nameEl = mkEl('span', 'lb-name');
+          const codeEl = mkEl('span', 'lb-code', '');
+          const fullEl = mkEl('span', 'lb-full', '');
+          nameEl.append(codeEl, fullEl);
+          const aiEl = mkEl('span', 'lb-ai', 'AI');
+          aiEl.hidden = true;
           const statusEl = mkEl('span', 'lb-status', '');
-          row.append(dot, nameEl, statusEl);
-          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
+          row.append(rankEl, dot, nameEl, aiEl, statusEl);
+          leaderboardRowPool.push({
+            row, rankEl, dot, nameEl, codeEl, fullEl, aiEl, statusEl,
+            rankText: '', codeText: '', fullText: '', isBot: false,
+            statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: ''
+          });
         }
 
         if (count > leaderboardActiveCount) {
@@ -9207,6 +9304,7 @@
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
           const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+          const isLeader = i === 0;
           const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
           const status = car.finished
             ? 'DOJEL'
@@ -9216,20 +9314,40 @@
                 ? 'VYBOUCHL'
                 : isExplosionMode
                   ? `${offSec.toFixed(1)}s`
-                  : 'K' + Math.min(lapsTarget, car.lap || 1);
-          const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
+                  : formatLiveGap(car, isLeader);
+          const rankText = String(car.rank || '?');
+          const cleanName = stripBotPrefix(car.name);
+          const codeText = codeMap.get(car.id) || 'HRA';
+          const fullText = `${cleanName}${car.id === myId ? ' (ty)' : ''}`;
+          const isBot = Boolean(car.isBot);
           const color = car.color || '#fff';
           const isMe = car.id === myId;
           const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
           if (isDropZone && !firstDropRow) firstDropRow = entry.row;
           const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
-          const statusMod = isRivalVuln
-            ? 'is-off-target'
-            : (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
+          const statusMod = !isCarActive
+            ? 'is-terminal'
+            : isRivalVuln
+              ? 'is-off-target'
+              : (isExplosionMode && isMe && expThreat && expThreat.tier === 'danger')
+                ? 'is-off-self-danger'
+                : (!isExplosionMode && isLeader ? 'is-leader' : '');
 
-          if (entry.nameText !== nameText) {
-            entry.nameEl.textContent = nameText;
-            entry.nameText = nameText;
+          if (entry.rankText !== rankText) {
+            entry.rankEl.textContent = rankText;
+            entry.rankText = rankText;
+          }
+          if (entry.codeText !== codeText) {
+            entry.codeEl.textContent = codeText;
+            entry.codeText = codeText;
+          }
+          if (entry.fullText !== fullText) {
+            entry.fullEl.textContent = fullText;
+            entry.fullText = fullText;
+          }
+          if (entry.isBot !== isBot) {
+            entry.aiEl.hidden = !isBot;
+            entry.isBot = isBot;
           }
           if (entry.statusText !== status) {
             entry.statusEl.textContent = status;
@@ -9241,6 +9359,7 @@
           }
           if (entry.isMe !== isMe) {
             entry.row.style.fontWeight = isMe ? '900' : '';
+            if (entry.row.classList) entry.row.classList.toggle('is-me', isMe);
             entry.isMe = isMe;
           }
           if (entry.isDropZone !== isDropZone) {
@@ -9253,7 +9372,7 @@
           }
           if (entry.statusMod !== statusMod) {
             if (entry.statusEl.classList) {
-              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger', 'is-leader', 'is-terminal');
               if (statusMod) entry.statusEl.classList.add(statusMod);
             }
             entry.statusMod = statusMod;
