@@ -74,7 +74,18 @@
     .card h1 { font-size: 26px; font-weight: 800; text-align: center; color: #f9fafb; letter-spacing: 0.5px; margin-bottom: 4px; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6); }
     .subtitle { text-align: center; color: #94a3b8; font-size: 13px; margin-bottom: 12px; }
     .hero-img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(245, 197, 24, 0.25); background: #090d16; }
-    .error-banner { background: linear-gradient(180deg, #991b1b, #7f1d1d); border: 1px solid #ef4444; color: #fecaca; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner { background: linear-gradient(180deg, #3b111a 0%, #2c0f16 100%); border: 1px solid rgba(239, 68, 68, 0.85); color: #ffe4e6; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 10px; display: none; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
+    .error-banner-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .error-banner-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
+    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #fecdd3; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .error-banner-close:hover { background: rgba(239, 68, 68, 0.22); color: #ffffff; }
+    .error-banner-close:active { background: rgba(239, 68, 68, 0.34); }
+    .error-banner-close:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
+    .error-banner-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 8px; }
+    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+    .error-banner-action:hover { background: rgba(239, 68, 68, 0.28); border-color: #fca5a5; }
+    .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
+    .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
@@ -180,6 +191,17 @@
     .settings-details-body { border-top: 1px solid var(--divider-border); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
     .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
     .cloud-tracks-section[hidden] { display: none; }
+    .tracks-signin-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .tracks-signin-card[hidden] { display: none; }
+    .tracks-signin-title { font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; margin: 0; }
+    .tracks-signin-copy { font-size: 13px; line-height: 1.45; color: #cbd5e1; margin: 0; }
+    .tracks-google-btn { margin-bottom: 0; background: #ffffff; color: #0f172a; border-color: #e2e8f0; gap: 10px; }
+    .tracks-google-btn:hover { background: #f1f5f9; }
+    .google-g-icon { width: 18px; height: 18px; flex-shrink: 0; display: block; }
+    .track-draft-recovery-banner { display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; background: rgba(37, 99, 235, 0.16); border: 1px solid rgba(96, 165, 250, 0.6); border-radius: 10px; padding: 9px 11px; margin-bottom: 8px; }
+    .track-draft-recovery-banner[hidden] { display: none; }
+    .track-draft-recovery-text { flex: 1 1 180px; font-size: 12px; line-height: 1.35; color: #dbeafe; font-weight: 600; margin: 0; }
+    .track-draft-recovery-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
     .offline-note { background: #0c1220; border: 1px solid #242f45; border-radius: 12px; padding: 11px 12px; font-size: 12.5px; line-height: 1.45; color: #cbd5e1; }
     .offline-note[hidden] { display: none; }
     .lobby-status-wrap { display: flex; justify-content: center; margin-bottom: 10px; }
@@ -332,7 +354,13 @@
     .hud-chip.lap-toast.visible { display: inline-flex; align-items: center; opacity: 1; transform: translateY(0); }
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
     .hud-chip.lap-toast.record { background: linear-gradient(90deg, rgba(161, 98, 7, 0.95), rgba(15, 23, 42, 0.94)); border-color: #fde047; color: #fef9c3; box-shadow: 0 6px 20px rgba(245, 197, 24, 0.28); }
+    .hud-chip.lap-toast.elimination { background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(30, 15, 22, 0.96)); border-color: #f87171; color: #fef2f2; box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35); }
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
+    .hud-chip.elim-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; letter-spacing: 0.3px; box-shadow: 0 0 12px rgba(239, 68, 68, 0.42); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    .hud-chip.elim-safe { background: rgba(20, 83, 45, 0.92); border-color: #4ade80; color: #f0fdf4; letter-spacing: 0.2px; }
+    .hud-chip.off-tier-warn { background: rgba(146, 64, 14, 0.95); border: 1.5px solid #fbbf24; color: #fef3c7; }
+    .hud-chip.off-tier-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; box-shadow: 0 0 12px rgba(239, 68, 68, 0.38); animation: dangerChipPulse 1.4s ease-in-out infinite; }
+    @keyframes dangerChipPulse { 0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 0 16px rgba(248, 113, 113, 0.72); } }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
     .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
@@ -342,10 +370,17 @@
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 0; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 3px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; color: #fee2e2; }
+    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; }
+    #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
+    #leaderboard .lb-cutline::before,
+    #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
     #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
     #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-status.is-off-target { color: #fde047; font-weight: 800; }
+    #leaderboard .lb-status.is-off-self-danger { color: #fca5a5; font-weight: 800; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
     #startLights .start-lights-row { display: flex; align-items: center; gap: 10px; }
     #startLights .light { width: 28px; height: 28px; border-radius: 50%; background: #0f172a; border: 2px dashed #94a3b8; }
@@ -517,7 +552,8 @@
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8.5px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
@@ -576,7 +612,8 @@
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 6px; font-size: 10px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 0; }
+      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard .lb-cutline { font-size: 8px; margin: 1.5px 0; }
       #leaderboard .lb-dot { width: 7px; height: 7px; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
@@ -741,10 +778,25 @@
       .race-menu-pill[aria-expanded="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
       .race-menu-popover { background: Canvas; border: 2px solid CanvasText; }
       .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .hud-chip.elim-danger,
+      .hud-chip.off-tier-danger { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .hud-chip.elim-safe,
+      .hud-chip.off-tier-warn { background: Canvas; color: CanvasText; border: 2px dashed CanvasText; box-shadow: none; }
+      #leaderboard .lb-cutline { color: CanvasText; }
+      #leaderboard .lb-cutline::before,
+      #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
+      #leaderboard .lb-row.is-drop-zone,
+      #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
+      .error-banner { background: Canvas; background-image: none; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .error-banner-msg { color: CanvasText; }
+      .error-banner-close,
+      .error-banner-action { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .error-banner-close:focus-visible,
+      .error-banner-action:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .spectator-overview-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
     }
   </style>
@@ -785,6 +837,13 @@
       <div id="lobbyInfo" class="info-banner"></div>
       <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
+      <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" hidden style="display:none;">
+        <p id="trackDraftRecoveryText" class="track-draft-recovery-text">Rozpracovaná trať před přihlášením je připravena k obnovení.</p>
+        <div class="track-draft-recovery-actions">
+          <button id="restoreTrackDraftBtn" type="button" class="btn btn-blue btn-sm">Obnovit trať</button>
+          <button id="dismissTrackDraftBtn" type="button" class="btn btn-secondary btn-sm">Zavřít</button>
+        </div>
+      </div>
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
@@ -858,7 +917,10 @@
             </div>
           </details>
         </div>
-        <div id="soloNote" style="text-align:center; font-size:12.5px; color:#f5c518; display:none;">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI boty v záložce Nastavení!</div>
+        <div id="soloNote" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI bota pro další režimy.</p>
+          <button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        </div>
       </div>
 
       <!-- TAB 2: NASTAVENÍ (host-only) -->
@@ -1003,7 +1065,20 @@
           Cloudové ukládání a veřejná galerie tratí jsou na tomto serveru vypnuté. Můžeš dál vybírat vestavěné okruhy F1 v záložce Závod nebo si nakreslit vlastní trať.
         </div>
         <div id="cloudTracksSection" class="cloud-tracks-section" hidden style="display:none;">
-          <div>
+          <section id="tracksSignInCard" class="tracks-signin-card" aria-labelledby="tracksSignInTitle" hidden style="display:none;">
+            <h2 id="tracksSignInTitle" class="tracks-signin-title">Uložení tratě do účtu</h2>
+            <p class="tracks-signin-copy">Přihlas se přes Google pro uložení vlastní tratě a přístup k Moje uložené tratě. Tvůj pokoj i rozpracovaná trať zůstanou po návratu zachovány.</p>
+            <button id="tracksGoogleLoginBtn" type="button" class="btn btn-google tracks-google-btn">
+              <svg aria-hidden="true" class="google-g-icon" viewBox="0 0 24 24">
+                <path d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z" fill="#4285F4"/>
+                <path d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" fill="#34A853"/>
+                <path d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" fill="#FBBC05"/>
+                <path d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" fill="#EA4335"/>
+              </svg>
+              <span>Přihlásit se přes Google</span>
+            </button>
+          </section>
+          <div id="cloudTrackSaveBlock">
             <h2 class="section-title">Uložit aktuální trať do účtu</h2>
             <label for="favTrackName">Název tratě:</label>
             <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
@@ -1013,7 +1088,7 @@
             </label>
             <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
           </div>
-          <div>
+          <div id="myTracksBlock">
             <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
             <ul id="myTracksList" class="track-list" role="list" aria-labelledby="myTracksTitle"></ul>
           </div>
@@ -1135,9 +1210,10 @@
         </div>
         <div class="hud-alerts">
           <div id="hudLapToast" class="hud-chip lap-toast"></div>
+          <div id="hudElimStatus" class="hud-chip" style="display:none;"></div>
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
           <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
-          <div id="hudOffLap" class="hud-chip" aria-live="off" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
+          <div id="hudOffLap" class="hud-chip" aria-live="off" data-threat-tier="safe" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
           <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
           <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
           <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
@@ -1517,6 +1593,9 @@
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
         }
+        if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
+          showBannerError(lobbyError, '');
+        }
         if (name !== 'finish') {
           finishScreenMode = null;
           if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
@@ -1677,7 +1756,8 @@
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
-      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
+      const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95, ELIMINATION_TRAUMA = 0.7;
+      const EXPLOSION_OFF_THRESHOLD = 0.05;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
@@ -1828,7 +1908,7 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
@@ -1856,7 +1936,7 @@
       const SR_ACTION_QUEUE_MAX = 8;
       const SR_ACTION_DELAY_MS = 50;
       const srActionQueue = [];
-      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
+      const HUD_ANNOUNCE_KEYS = ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'];
 
       function pumpActionAnnouncer(target) {
         if (!target || srActionQueue.length === 0) {
@@ -2105,8 +2185,9 @@
         const soloEl = $('soloNote');
         const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
         const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+        const soloTextEl = soloEl && typeof soloEl.querySelector === 'function' ? soloEl.querySelector('.solo-settings-text') : null;
         announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
-        announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+        announceStatus(soloVisible ? (soloTextEl ? soloTextEl.textContent : soloEl.textContent) : '', 'polite', { key: 'lobbySoloNote' });
       }
 
       const bannerErrorFields = new WeakMap();
@@ -2144,17 +2225,55 @@
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
         clearBannerFieldError(el);
-        el.textContent = msg || '';
-        el.style.display = msg ? 'block' : 'none';
+        const text = msg ? String(msg) : '';
+        const opts = options || {};
+        const canBuildDom = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceChildren === 'function';
+        if (canBuildDom) {
+          if (!text) {
+            el.replaceChildren();
+          } else {
+            const row = document.createElement('div');
+            row.className = 'error-banner-row';
+            const msgEl = document.createElement('p');
+            msgEl.className = 'error-banner-msg';
+            msgEl.textContent = text;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'error-banner-close';
+            closeBtn.setAttribute('aria-label', 'Zavřít upozornění');
+            closeBtn.textContent = '×';
+            closeBtn.addEventListener('click', () => {
+              showBannerError(el, '');
+            });
+            row.append(msgEl, closeBtn);
+            if (opts.actionLabel && typeof opts.onAction === 'function') {
+              const actions = document.createElement('div');
+              actions.className = 'error-banner-actions';
+              const actionBtn = document.createElement('button');
+              actionBtn.type = 'button';
+              actionBtn.className = 'error-banner-action';
+              actionBtn.textContent = String(opts.actionLabel);
+              actionBtn.addEventListener('click', () => {
+                opts.onAction();
+              });
+              actions.appendChild(actionBtn);
+              el.replaceChildren(row, actions);
+            } else {
+              el.replaceChildren(row);
+            }
+          }
+        } else {
+          el.textContent = text;
+        }
+        el.style.display = text ? 'block' : 'none';
         const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
-        const isVisible = Boolean(msg);
+        const isVisible = Boolean(text);
         if (isDrawBanner && (wasVisible || isVisible) && typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
         }
-        if (!msg) return;
+        if (!text) return;
         announceStatus(msg, 'assertive', { repeat: true });
-        const opts = options || {};
         const field = opts.field || null;
         if (field) {
           field.setAttribute('aria-invalid', 'true');
@@ -2321,8 +2440,9 @@
         const FALLBACK_MODE_LABELS = { off: 'Vypnuto', light: 'Jemná', full: 'Plná' };
         const MODE_ORDER = ['full', 'light', 'off'];
         const EVENTS = {
-          explosion:  { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',  rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
-          finish:     { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
+          explosion:   { priority: 100, cooldownMs: 600,  pattern: [120, 40, 180],     rimKey: 'explosion',   rimRgb: '239,68,68',  borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
+          elimination: { priority: 95,  cooldownMs: 600,  pattern: [90, 45, 130],      rimKey: 'elimination', rimRgb: '220,38,38',  borderHex: '#dc2626', peakAlpha: 0.9,  durationMs: 520 },
+          finish:      { priority: 90,  cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish',    rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
           collision:  { priority: 80,  cooldownMs: 250,  pattern: [28],               rimKey: 'collision',  rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
           startGo:    { priority: 75,  cooldownMs: 800,  pattern: [70],               rimKey: 'startGo',    rimRgb: '34,197,94',  borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
           lapRecord:  { priority: 65,  cooldownMs: 500,  pattern: [30, 30, 50],       rimKey: 'lapRecord',  rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.82, durationMs: 480, wheelClass: 'tactile-lap-record' },
@@ -2984,6 +3104,43 @@
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
+      const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
+      const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+
+      function clearOAuthReturnDraft() {
+        try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
+      }
+
+      function saveOAuthReturnDraft(draft) {
+        if (!draft || typeof draft !== 'object') return;
+        try {
+          sessionStorage.setItem(OAUTH_RETURN_DRAFT_KEY, JSON.stringify({
+            ...draft,
+            savedAt: Date.now()
+          }));
+        } catch {}
+      }
+
+      function readOAuthReturnDraft() {
+        try {
+          const raw = sessionStorage.getItem(OAUTH_RETURN_DRAFT_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          const savedAt = Number(parsed.savedAt);
+          if (!Number.isFinite(savedAt) || (Date.now() - savedAt) > OAUTH_RETURN_DRAFT_TTL_MS) {
+            clearOAuthReturnDraft();
+            return null;
+          }
+          return parsed;
+        } catch {
+          clearOAuthReturnDraft();
+          return null;
+        }
+      }
 
       function base64UrlEncode(bytes) {
         let bin = '';
@@ -3035,6 +3192,7 @@
 
         if (oauthError) {
           clearOAuthSessionState();
+          clearOAuthReturnDraft();
           clearOAuthQueryParams();
           return 'error';
         }
@@ -3049,9 +3207,11 @@
         clearOAuthQueryParams();
 
         if (!code || !returnedState || !expectedState || !codeVerifier || returnedState !== expectedState) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
         if (!appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          clearOAuthReturnDraft();
           return 'rejected';
         }
 
@@ -3064,7 +3224,10 @@
             },
             body: JSON.stringify({ auth_code: code, code_verifier: codeVerifier })
           });
-          if (!res.ok) return 'rejected';
+          if (!res.ok) {
+            clearOAuthReturnDraft();
+            return 'rejected';
+          }
           const data = await res.json().catch(() => ({}));
           if (data && typeof data.access_token === 'string' && data.access_token) {
             authToken = data.access_token;
@@ -3072,6 +3235,7 @@
             return 'exchanged';
           }
         } catch {}
+        clearOAuthReturnDraft();
         return 'rejected';
       }
 
@@ -3079,6 +3243,9 @@
         const loginBtn = $('googleLoginBtn'), row = $('authStatusRow');
         const tracksBtn = $('tabBtnTracks'), tracksPane = $('tabTracks');
         const cloudSec = $('cloudTracksSection'), offlineNote = $('cloudTracksOfflineNote');
+        const tracksSignInCard = $('tracksSignInCard');
+        const cloudTrackSaveBlock = $('cloudTrackSaveBlock');
+        const myTracksBlock = $('myTracksBlock');
         const enabled = Boolean(appConfig.authEnabled);
         if (tracksBtn) {
           tracksBtn.hidden = !enabled;
@@ -3099,6 +3266,9 @@
           if (offlineNote.style) offlineNote.style.display = enabled ? 'none' : 'block';
         }
         if (!enabled) {
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
           applyFocusSafeState(
             row,
             () => {
@@ -3110,6 +3280,9 @@
           return;
         }
         if (authUser) {
+          if (tracksSignInCard) { tracksSignInCard.hidden = true; if (tracksSignInCard.style) tracksSignInCard.style.display = 'none'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = false; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = ''; }
+          if (myTracksBlock) { myTracksBlock.hidden = false; if (myTracksBlock.style) myTracksBlock.style.display = ''; }
           applyFocusSafeState(
             loginBtn,
             () => {
@@ -3120,6 +3293,9 @@
             [$('logoutBtn'), $('playerNameInput')]
           );
         } else {
+          if (tracksSignInCard) { tracksSignInCard.hidden = false; if (tracksSignInCard.style) tracksSignInCard.style.display = 'flex'; }
+          if (cloudTrackSaveBlock) { cloudTrackSaveBlock.hidden = true; if (cloudTrackSaveBlock.style) cloudTrackSaveBlock.style.display = 'none'; }
+          if (myTracksBlock) { myTracksBlock.hidden = true; if (myTracksBlock.style) myTracksBlock.style.display = 'none'; }
           applyFocusSafeState(
             row,
             () => {
@@ -3341,6 +3517,21 @@
         }
         updateAuthUI();
         applySoundPreset();
+        if (typeof tryApplyOAuthReturnInLobby === 'function') {
+          tryApplyOAuthReturnInLobby();
+        }
+        if (callbackStatus === 'error' || callbackStatus === 'rejected') {
+          const errEl = typeof joinError !== 'undefined' ? joinError : $('joinError');
+          const oauthMsg = callbackStatus === 'error'
+            ? 'Přihlášení přes Google bylo zrušeno nebo se nezdařilo. Zkus to znovu, nebo pokračuj jako host.'
+            : 'Přihlášení přes Google se nepodařilo ověřit. Zkus to znovu.';
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, oauthMsg, {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleLogin(); }
+            });
+          }
+        }
       }
 
       const LOBBY_PHASE_LABELS = {
@@ -3396,9 +3587,49 @@
         }
       }
 
-      $('googleLoginBtn').addEventListener('click', async () => {
-        if (!appConfig.supabaseUrl || !window.crypto || !window.crypto.subtle) return;
+      function buildTracksOAuthReturnDraft() {
+        const nameEl = typeof favTrackNameEl !== 'undefined' ? favTrackNameEl : $('favTrackName');
+        const pubEl = typeof favTrackPublicEl !== 'undefined' ? favTrackPublicEl : $('favTrackPublic');
+        const name = nameEl && typeof nameEl.value === 'string' ? nameEl.value.trim().slice(0, 30) : '';
+        const isPublic = Boolean(pubEl && pubEl.checked);
+        let track = null;
+        if (typeof trackData !== 'undefined' && trackData && Array.isArray(trackData.center) && trackData.center.length >= 6) {
+          const pts = trackData.center.map((p) => ({
+            x: Math.round(Number(p.x) * 10) / 10,
+            y: Math.round(Number(p.y) * 10) / 10
+          }));
+          const biome = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.biome) ? lobbyState.biome : 'europe';
+          const mapSize = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.mapSize) ? lobbyState.mapSize : 'standard';
+          track = { points: pts, biome, mapSize };
+        }
+        return { tab: 'tracks', name, isPublic, track };
+      }
+
+      async function startGoogleOAuthLogin(options = {}) {
+        const errEl = (options && options.fromTracksTab && typeof lobbyError !== 'undefined')
+          ? lobbyError
+          : (typeof joinError !== 'undefined' ? joinError : $('joinError'));
+        if (!appConfig.supabaseUrl) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google není na tomto serveru dostupné. Můžeš hrát jako host.');
+          }
+          return;
+        }
+        if (!window.crypto || !window.crypto.subtle) {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google vyžaduje zabezpečené připojení (HTTPS). Jako host ale můžeš hrát i tak.');
+          }
+          return;
+        }
+        if (typeof showBannerError === 'function' && errEl) {
+          showBannerError(errEl, '');
+        }
         try {
+          if (options && options.fromTracksTab) {
+            saveOAuthReturnDraft(buildTracksOAuthReturnDraft());
+          } else {
+            clearOAuthReturnDraft();
+          }
           const codeVerifier = randomBase64Url(32);
           const state = randomBase64Url(24);
           const codeChallenge = await sha256Base64Url(codeVerifier);
@@ -3411,8 +3642,24 @@
           authorizeUrl.searchParams.set('code_challenge_method', 'S256');
           authorizeUrl.searchParams.set('state', state);
           window.location.href = authorizeUrl.toString();
-        } catch {}
-      });
+        } catch {
+          if (typeof showBannerError === 'function' && errEl) {
+            showBannerError(errEl, 'Přihlášení přes Google se nepodařilo spustit. Zkontroluj povolení úložiště prohlížeče a zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { startGoogleOAuthLogin(options); }
+            });
+          }
+        }
+      }
+      function startGoogleLogin(options = {}) {
+        return startGoogleOAuthLogin(options);
+      }
+
+      $('googleLoginBtn').addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: false }));
+      const tracksGoogleLoginBtn = $('tracksGoogleLoginBtn');
+      if (tracksGoogleLoginBtn) {
+        tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
+      }
       $('logoutBtn').addEventListener('click', () => {
         authToken = null; authUser = null;
         trackPointsCache.clear();
@@ -3422,6 +3669,8 @@
         cloudTracksLoadedAuthKey = null;
         try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
         clearOAuthSessionState();
+        clearOAuthReturnDraft();
+        if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
         updateAuthUI();
       });
 
@@ -3613,6 +3862,7 @@
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
+              showBannerError(lobbyError, '');
               let points = trackPointsCache.get(t.id);
               if (!points) {
                 const fetchPoints = async () => {
@@ -3671,6 +3921,7 @@
                 }
               };
               pubBtn.addEventListener('click', () => {
+                showBannerError(lobbyError, '');
                 const doToggle = async () => {
                   try {
                     const nextPublic = !t.is_public;
@@ -3703,6 +3954,7 @@
               delBtn.dataset.action = 'delete';
               delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
               const runDelete = () => {
+                showBannerError(lobbyError, '');
                 const doDelete = async () => {
                   try {
                     await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
@@ -3781,6 +4033,7 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+        showBannerError(lobbyError, '');
         const doSave = async () => {
           try {
             const created = await apiFetch('/api/tracks', {
@@ -3964,7 +4217,7 @@
       let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
       let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
-      const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
+      const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
 
       function makeDistortionCurve(k = 2.5) {
         const curve = new Float32Array(256);
@@ -4075,6 +4328,12 @@
       }
       function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
       function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
+      function playEliminationSound() {
+        if (!soundOn || !audioCtx) return;
+        playTone(440, 0.16, 'triangle', 0.18, 0);
+        playTone(330, 0.18, 'triangle', 0.18, 0.13);
+        playTone(220, 0.30, 'sawtooth', 0.16, 0.27);
+      }
       function playLapCue(kind) {
         if (!soundOn || !audioCtx) return;
         if (kind === 'record') {
@@ -4187,14 +4446,19 @@
           lapToastTimer = null;
         }
         hudLapToast.textContent = text;
-        hudLapToast.classList.remove('final', 'record');
+        hudLapToast.classList.remove('final', 'record', 'elimination');
         if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
         if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
+        if (variant === 'elimination') hudLapToast.classList.add('elimination');
         hudLapToast.classList.add('visible');
-        announceStatus(text, 'polite', { repeat: true });
+        if (variant === 'elimination') {
+          announceStatus(text, 'assertive', { repeat: true });
+        } else {
+          announceStatus(text, 'polite', { repeat: true });
+        }
         lapToastTimer = setTimeout(() => {
           lapToastTimer = null;
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }, LAP_TOAST_DURATION_MS);
       }
@@ -4239,7 +4503,7 @@
           lapToastTimer = null;
         }
         if (hudLapToast) {
-          hudLapToast.classList.remove('visible', 'final', 'record');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
           hudLapToast.textContent = '';
         }
         camTrauma = 0;
@@ -4467,6 +4731,94 @@
         });
       }
 
+      let lastWelcomeReconnected = false;
+      const trackDraftRecoveryBannerEl = $('trackDraftRecoveryBanner');
+      const restoreTrackDraftBtnEl = $('restoreTrackDraftBtn');
+      const dismissTrackDraftBtnEl = $('dismissTrackDraftBtn');
+
+      function hideTrackDraftRecoveryBanner() {
+        if (!trackDraftRecoveryBannerEl) return;
+        trackDraftRecoveryBannerEl.hidden = true;
+        trackDraftRecoveryBannerEl.style.display = 'none';
+      }
+
+      function showTrackDraftRecoveryBanner(draft) {
+        if (!trackDraftRecoveryBannerEl || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+        const textEl = $('trackDraftRecoveryText');
+        if (textEl) {
+          const nameSuffix = draft.name ? ` („${draft.name}“)` : '';
+          textEl.textContent = `Rozpracovaná trať${nameSuffix} z předchozí relace je připravena k obnovení.`;
+        }
+        trackDraftRecoveryBannerEl.hidden = false;
+        trackDraftRecoveryBannerEl.style.display = 'flex';
+      }
+
+      function applyDraftFormFields(draft) {
+        if (!draft) return;
+        if (typeof draft.name === 'string' && draft.name && favTrackNameEl && !favTrackNameEl.value) {
+          favTrackNameEl.value = draft.name.slice(0, 30);
+        }
+        if (typeof draft.isPublic === 'boolean' && favTrackPublicEl) {
+          favTrackPublicEl.checked = draft.isPublic;
+        }
+      }
+
+      function tryApplyOAuthReturnInLobby(opts = {}) {
+        const draft = readOAuthReturnDraft();
+        if (!draft || draft.tab !== 'tracks') {
+          hideTrackDraftRecoveryBanner();
+          return;
+        }
+        if (!appConfig.authEnabled || !authUser) return;
+        if (myId === null || !isHost || !screens.lobby || !screens.lobby.classList.contains('active')) return;
+        const reconnected = opts.reconnected !== undefined ? Boolean(opts.reconnected) : lastWelcomeReconnected;
+        if (reconnected) {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+          return;
+        }
+        if (draft.track && Array.isArray(draft.track.points) && draft.track.points.length >= 6) {
+          showTrackDraftRecoveryBanner(draft);
+        } else {
+          applyDraftFormFields(draft);
+          clearOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          cloudTracksLoadedAt = 0;
+          activateLobbyTab('tracks');
+        }
+      }
+
+      if (restoreTrackDraftBtnEl) {
+        restoreTrackDraftBtnEl.addEventListener('click', () => {
+          const draft = readOAuthReturnDraft();
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+          if (!isHost || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+          showBannerError(lobbyError, '');
+          if (draft.track.biome && draft.track.biome !== lobbyState.biome) {
+            sendMsg({ type: 'biome', biome: draft.track.biome });
+          }
+          const drawPayload = { type: 'draw', raw: draft.track.points };
+          if (draft.track.mapSize) drawPayload.mapSize = draft.track.mapSize;
+          sendMsg(drawPayload);
+          applyDraftFormFields(draft);
+          if (appConfig.authEnabled && authUser) {
+            cloudTracksLoadedAt = 0;
+            activateLobbyTab('tracks');
+          }
+          showLobbyInfo('Rozpracovaná trať obnovena.');
+        });
+      }
+      if (dismissTrackDraftBtnEl) {
+        dismissTrackDraftBtnEl.addEventListener('click', () => {
+          hideTrackDraftRecoveryBanner();
+          clearOAuthReturnDraft();
+        });
+      }
+
       function resetHudExitConfirm(announce = false) {
         if (hudExitConfirm) hudExitConfirm.reset(announce);
       }
@@ -4481,6 +4833,8 @@
         pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         myId = null;
         isHost = false;
         lobbyState.biome = null;
@@ -4620,6 +4974,8 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
+        lastWelcomeReconnected = false;
+        hideTrackDraftRecoveryBanner();
         clearSessionToken();
         lobbyState.biome = null; raceMeta.biome = null;
         knownCars.clear(); lastStateQual = null;
@@ -4631,6 +4987,13 @@
         showScreen('join');
         if (errorMsg) showBannerError(joinError, errorMsg);
       }
+      function formatWs1013Message(reason) {
+        const text = String(reason || '').toLowerCase();
+        if (text.includes('ip') || text.includes('too many')) {
+          return 'Z tvé sítě nebo zařízení je otevřeno příliš mnoho spojení. Zavři nepotřebné záložky a zkus to znovu.';
+        }
+        return 'Server je momentálně plný spojení. Zkus to za chvíli znovu.';
+      }
       function openSocket(isReconnect) {
         if (!isReconnect) intentionalLeave = false;
         const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
@@ -4640,10 +5003,6 @@
           if (ws !== sock) { try { sock.close(); } catch {} return; }
           reconnectAttempts = 0;
           if (!isReconnect) setReconnectStatusVisible(false);
-          else {
-            $('hudReconnect').style.display = 'none';
-            announceStatus('', 'assertive', { key: 'hudReconnect' });
-          }
           if (isReconnect && sessionToken) {
             sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
           } else {
@@ -4660,7 +5019,7 @@
           if (ws !== sock) return;
           try { handleServerMessage(JSON.parse(ev.data)); } catch {}
         });
-        sock.addEventListener('close', () => {
+        sock.addEventListener('close', (ev) => {
           if (ws !== sock || intentionalLeave) return;
           releaseJoinPending();
           releaseStartRacePending();
@@ -4678,13 +5037,24 @@
             }, delayMs);
           } else if (myId !== null || sessionToken) {
             resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+          } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+            showBannerError(joinError, formatWs1013Message(ev.reason), {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
           }
         });
         sock.addEventListener('error', () => {
           if (ws !== sock) return;
           releaseJoinPending();
           releaseStartRacePending();
-          if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+          if (screens.join.classList.contains('active')) {
+            showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+          }
         });
       }
       function recoverConnectionIfNeeded() {
@@ -4841,6 +5211,7 @@
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+          lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
@@ -4850,12 +5221,18 @@
             restoreDrawDraftIfNeeded();
             renderDrawCanvas();
           }
+          tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
-            resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
+            const savedDraft = readOAuthReturnDraft();
+            const hasSavedTrack = Boolean(savedDraft && savedDraft.track && Array.isArray(savedDraft.track.points) && savedDraft.track.points.length >= 6);
+            const expiredMsg = hasSavedTrack
+              ? 'Relace vypršela. Připoj se znovu — rozpracovaná trať zůstala uložená pro obnovení.'
+              : (msg.message || 'Relace vypršela. Připoj se znovu.');
+            resetSessionToJoin(expiredMsg);
             return;
           }
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -5022,6 +5399,7 @@
           const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
+            if (typeof playedEliminatedIds !== 'undefined') playedEliminatedIds.clear();
             clearSkidMarks();
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
@@ -5059,6 +5437,7 @@
 
           if (msg.phase === 'race') {
             const nowMs = performance.now();
+            const newlyEliminated = [];
             for (let i = 0; i < cars.length; i++) {
               const sc = cars[i];
               if (sc.exploded && !playedExplodedIds.has(sc.id)) {
@@ -5067,6 +5446,24 @@
                 spawnExplosionBurst(sc.x, sc.y);
                 if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
               }
+              if (sc.eliminated && !playedEliminatedIds.has(sc.id)) {
+                playedEliminatedIds.add(sc.id);
+                newlyEliminated.push(sc);
+              }
+            }
+            if (newlyEliminated.length > 0) {
+              playEliminationSound();
+              const myEliminated = newlyEliminated.some(sc => sc.id === myId);
+              if (myEliminated) {
+                if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('elimination');
+                addCameraTrauma(ELIMINATION_TRAUMA);
+              }
+              const elimNames = newlyEliminated.map(sc => sc.name || `#${sc.id}`);
+              const toastText = myEliminated
+                ? (elimNames.length > 1 ? `VYŘAZEN! Vypadli: ${elimNames.join(', ')}` : 'VYŘAZEN Z KOLA!')
+                : (elimNames.length > 1 ? `VYŘAZENI: ${elimNames.join(', ')}` : `VYŘAZEN: ${elimNames[0]}`);
+              showLapToast(toastText, 'elimination');
+              lastHudUpdate = 0;
             }
             for (let i = 0; i < cars.length; i++) {
               const a = cars[i];
@@ -5173,7 +5570,6 @@
       }
 
       function updateLobbyUI() {
-        showBannerError(lobbyError, '');
         const list = lobbyState.players || [];
         const humanCount = list.filter(p => !p.isBot).length;
         const maxBotsAllowed = Math.max(0, 8 - humanCount);
@@ -5255,7 +5651,7 @@
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) {
           applyFocusSafeState(
@@ -5290,7 +5686,12 @@
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
       }
 
-      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
+      const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => {
+        if (isHost) {
+          showBannerError(lobbyError, '');
+          sendMsg(build(b));
+        }
+      }));
       bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
       bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
       bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
@@ -5301,7 +5702,10 @@
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
       bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
       const addOneBotBtn = $('addOneBotBtn');
+      if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
+      const soloAddBotBtn = $('soloAddBotBtn');
+      if (soloAddBotBtn) soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 
       document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
         soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
@@ -5348,6 +5752,7 @@
       startRaceBtn.addEventListener('click', () => {
         if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
         if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        showBannerError(lobbyError, '');
         runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
           startRacePendingResolve = resolve;
           clearTimeout(startRacePendingTimer);
@@ -8435,6 +8840,76 @@
       let leaderboardActiveCount = 0;
       const leaderboardSortBuf = [];
       let leaderboardListEl = null;
+      let leaderboardCutlineEl = null;
+
+      function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {
+        const dropIds = new Set();
+        if (mode !== 'elimination' || isQualifying || !Array.isArray(cars) || cars.length === 0) {
+          return { active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds };
+        }
+        const activeCars = [];
+        let anyFinished = false;
+        let maxActiveLap = 1;
+        for (let i = 0; i < cars.length; i++) {
+          const c = cars[i];
+          if (!c) continue;
+          if (c.finished) { anyFinished = true; continue; }
+          if (c.eliminated || c.exploded) continue;
+          activeCars.push(c);
+          const lapNum = Math.max(1, Number(c.lap) || 1);
+          if (lapNum > maxActiveLap) maxActiveLap = lapNum;
+        }
+        if (anyFinished || activeCars.length <= 1) {
+          return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds };
+        }
+        activeCars.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+        const actLen = activeCars.length;
+        const targetLaps = Math.max(1, Number(lapsTarget) || 3);
+        const nextCutLap = Math.min(targetLaps, maxActiveLap);
+        const victimCount = Math.min(actLen - 1, Math.ceil((actLen - 1) / Math.max(1, targetLaps - nextCutLap + 1)));
+        const safeCount = actLen - victimCount;
+        for (let i = safeCount; i < actLen; i++) {
+          dropIds.add(activeCars[i].id);
+        }
+        return { active: victimCount > 0, victimCount, activeCount: actLen, safeCount, nextCutLap, activeCars, dropIds };
+      }
+
+      function computeExplosionThreat(myCar, cars) {
+        if (!myCar || myCar.finished || myCar.eliminated || myCar.exploded || !Array.isArray(cars)) {
+          return { tier: 'safe', myOff: 0, vulnerableToCount: 0, activeRivalCount: 0 };
+        }
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myOff = Math.max(0, Number(myCar.offSecondsLap) || 0);
+        let activeRivalCount = 0;
+        let vulnerableToCount = 0;
+        let maxRivalOff = 0;
+        for (let i = 0; i < cars.length; i++) {
+          const r = cars[i];
+          if (!r || r.id === myCar.id || r.finished || r.eliminated || r.exploded) continue;
+          activeRivalCount++;
+          const rOff = Math.max(0, Number(r.offSecondsLap) || 0);
+          if (rOff > maxRivalOff) maxRivalOff = rOff;
+          if (myOff - rOff > offThresh) vulnerableToCount++;
+        }
+        let tier = 'safe';
+        if (activeRivalCount > 0 && vulnerableToCount > 0) {
+          if (vulnerableToCount === activeRivalCount || (myOff - maxRivalOff) > offThresh) {
+            tier = 'danger';
+          } else {
+            tier = 'warn';
+          }
+        }
+        return { tier, myOff, vulnerableToCount, activeRivalCount };
+      }
+
+      function ensureLeaderboardCutline() {
+        if (!leaderboardCutlineEl) {
+          leaderboardCutlineEl = mkEl('li', 'lb-cutline');
+          leaderboardCutlineEl.setAttribute('aria-hidden', 'true');
+          leaderboardCutlineEl.appendChild(mkEl('span', '', 'VYŘAZENÍ'));
+        }
+        return leaderboardCutlineEl;
+      }
 
       function ensureLeaderboardList() {
         if (!leaderboardEl) return null;
@@ -8463,6 +8938,21 @@
         const lbList = ensureLeaderboardList();
         if (!lbList) return;
         const cars = serverState.cars;
+        const meta = typeof raceMeta !== 'undefined' && raceMeta ? raceMeta : null;
+        const lobby = typeof lobbyState !== 'undefined' && lobbyState ? lobbyState : null;
+        const activeMode = (meta && meta.mode) || (lobby && lobby.mode) || 'time';
+        const isQualifying = Boolean(serverState.isQualifying);
+        const lapsTarget = serverState.lapsTarget || (meta && meta.lapsTarget) || 3;
+        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying) : null;
+        const showElimCutline = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0);
+        const isExplosionMode = activeMode === 'explosion' && !isQualifying;
+        const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+        const myCar = cars.find(c => c.id === myId) || null;
+        const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+        const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
+        const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
+
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
         leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
@@ -8474,7 +8964,7 @@
           const nameEl = mkEl('span', 'lb-name', '');
           const statusEl = mkEl('span', 'lb-status', '');
           row.append(dot, nameEl, statusEl);
-          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
+          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
         }
 
         if (count > leaderboardActiveCount) {
@@ -8488,13 +8978,31 @@
         }
         leaderboardActiveCount = count;
 
+        let firstDropRow = null;
         for (let i = 0; i < count; i++) {
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
-          const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
+          const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+          const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
+          const status = car.finished
+            ? 'DOJEL'
+            : car.eliminated
+              ? 'VYŘAZEN'
+              : car.exploded
+                ? 'VYBOUCHL'
+                : isExplosionMode
+                  ? `${offSec.toFixed(1)}s`
+                  : 'K' + Math.min(lapsTarget, car.lap || 1);
           const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
           const color = car.color || '#fff';
           const isMe = car.id === myId;
+          const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
+          if (isDropZone && !firstDropRow) firstDropRow = entry.row;
+          const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
+          const statusMod = isRivalVuln
+            ? 'is-off-target'
+            : (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
+
           if (entry.nameText !== nameText) {
             entry.nameEl.textContent = nameText;
             entry.nameText = nameText;
@@ -8511,6 +9019,30 @@
             entry.row.style.fontWeight = isMe ? '900' : '';
             entry.isMe = isMe;
           }
+          if (entry.isDropZone !== isDropZone) {
+            if (entry.row.classList) entry.row.classList.toggle('is-drop-zone', isDropZone);
+            entry.isDropZone = isDropZone;
+          }
+          if (entry.isRivalVuln !== isRivalVuln) {
+            if (entry.row.classList) entry.row.classList.toggle('is-rival-vulnerable', isRivalVuln);
+            entry.isRivalVuln = isRivalVuln;
+          }
+          if (entry.statusMod !== statusMod) {
+            if (entry.statusEl.classList) {
+              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+              if (statusMod) entry.statusEl.classList.add(statusMod);
+            }
+            entry.statusMod = statusMod;
+          }
+        }
+
+        if (firstDropRow) {
+          const cutEl = ensureLeaderboardCutline();
+          if (cutEl.parentNode !== lbList || cutEl.nextSibling !== firstDropRow) {
+            lbList.insertBefore(cutEl, firstDropRow);
+          }
+        } else if (leaderboardCutlineEl && leaderboardCutlineEl.parentNode) {
+          leaderboardCutlineEl.remove();
         }
       }
 
@@ -8556,9 +9088,54 @@
         hudSlipEl.style.display = showSlip ? 'block' : 'none';
         announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
+        const activeMode = raceMeta.mode || lobbyState.mode;
+        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
+        if (hudElimStatus) {
+          const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+          if (showElimChip) {
+            const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
+            const inDropZone = elimCtx.dropIds.has(myCar.id);
+            const nextElimText = inDropZone
+              ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
+              : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
+            if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
+            hudElimStatus.classList.toggle('elim-danger', inDropZone);
+            hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+            hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+            hudElimStatus.style.display = 'block';
+            announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+          } else {
+            hudElimStatus.style.display = 'none';
+            hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+            delete hudElimStatus.dataset.elimZone;
+            announceStatus('', 'assertive', { key: 'hudElimStatus' });
+          }
+        }
+
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
+        const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
         hudOffLap.style.display = showOffLap ? 'block' : 'none';
-        if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+        if (showOffLap && expThreat) {
+          const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+          const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
+          const nextOffLapText = baseOffLapText + tierSuffix;
+          if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
+          hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+          hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+          hudOffLap.dataset.threatTier = expThreat.tier;
+          if (expThreat.tier === 'danger') {
+            announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+          } else if (expThreat.tier === 'warn') {
+            announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+          } else {
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
+        } else {
+          hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+          hudOffLap.dataset.threatTier = 'safe';
+          announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+        }
 
         const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
         if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {

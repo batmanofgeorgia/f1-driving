@@ -14206,6 +14206,307 @@ test('PROP-31 [perf]: drawRealistic3DFormula1Car caches headlight & rear rain gr
   assert.notEqual(ctx2.radialGrads[0], ctx1.radialGrads[0], 'Second context must not reuse first context rear rain gradient');
 });
 
+// PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle
+test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-1013 surfacing, hudReconnect persistence, and scoped lobbyError lifecycle', async () => {
+  const vm = require('node:vm');
+
+  // 1. showBannerError builds dismissible DOM with optional retry button and clears linked field aria-invalid on dismiss
+  const helperMatch = INDEX_HTML.match(
+    /const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(helperMatch, 'showBannerError helper block must exist');
+
+  function makeDomEl(tag) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      id: '',
+      className: '',
+      type: '',
+      textContent: '',
+      children: [],
+      style: { display: 'none' },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (listeners.has(ev)) listeners.get(ev).delete(fn);
+      },
+      dispatch(ev) {
+        for (const fn of Array.from(listeners.get(ev) || [])) fn();
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      findByClass(cls) {
+        if (this.className === cls) return this;
+        for (const c of this.children) {
+          const hit = c.findByClass(cls);
+          if (hit) return hit;
+        }
+        return null;
+      }
+    };
+    return el;
+  }
+
+  const announced = [];
+  const bannerSandbox = {
+    document: { createElement: (tag) => makeDomEl(tag) },
+    prefersReducedMotion: true,
+    announceStatus: (msg, level, opts) => announced.push({ msg, level, opts })
+  };
+  vm.createContext(bannerSandbox);
+  vm.runInContext(`${helperMatch[0]}\nthis.__exports = { showBannerError, clearBannerFieldError };`, bannerSandbox);
+
+  const joinBanner = makeDomEl('div');
+  joinBanner.id = 'joinError';
+  const linkedField = makeDomEl('input');
+  let retryCalls = 0;
+
+  bannerSandbox.__exports.showBannerError(joinBanner, 'Test chyba', {
+    field: linkedField,
+    actionLabel: 'Zkusit znovu',
+    onAction: () => { retryCalls++; }
+  });
+
+  assert.equal(joinBanner.style.display, 'block');
+  const msgEl = joinBanner.findByClass('error-banner-msg');
+  const closeBtn = joinBanner.findByClass('error-banner-close');
+  const actionBtn = joinBanner.findByClass('error-banner-action');
+  assert.ok(msgEl && msgEl.textContent === 'Test chyba', 'Message body must render text');
+  assert.ok(closeBtn && closeBtn.getAttribute('aria-label') === 'Zavřít upozornění', 'Close button must expose Czech aria-label');
+  assert.ok(actionBtn && actionBtn.textContent === 'Zkusit znovu', 'Retry action button must render label');
+  assert.equal(linkedField.getAttribute('aria-invalid'), 'true');
+  assert.equal(announced[announced.length - 1].level, 'assertive');
+
+  actionBtn.dispatch('click');
+  assert.equal(retryCalls, 1, 'Clicking retry action must invoke onAction');
+
+  closeBtn.dispatch('click');
+  assert.equal(joinBanner.style.display, 'none', 'Clicking close button must hide banner');
+  assert.equal(joinBanner.children.length, 0, 'Clicking close button must clear banner DOM');
+  assert.equal(linkedField.getAttribute('aria-invalid'), null, 'Dismissing banner must clear linked field aria-invalid');
+
+  // 2. OAuth callback ('error' / 'rejected') and missing crypto.subtle / storage failure surface errors in #joinError
+  const authStart = INDEX_HTML.indexOf('// Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)');
+  const authEnd = INDEX_HTML.indexOf('// Cloud tracks (myTracks + publicTracks gallery)');
+  assert.ok(authStart !== -1 && authEnd > authStart, 'OAuth block markers must exist');
+  const authBlockSrc = INDEX_HTML.slice(authStart, authEnd);
+
+  function createAuthTestCtx(initialPath, { hasSubtle = true, throwOnStorage = false } = {}) {
+    const bannerCalls = [];
+    let currentUrl = new URL(initialPath, 'http://192.168.1.5:3000');
+    const elements = {
+      googleLoginBtn: { style: { display: 'none' }, listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+      authStatusRow: { style: { display: 'none' } },
+      authStatusText: { textContent: '' },
+      logoutBtn: { listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; } },
+      joinError: { id: 'joinError', style: { display: 'none' } }
+    };
+    const storageMap = new Map();
+    const sessionStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { if (throwOnStorage) throw new Error('QuotaExceededError'); storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); }
+    };
+    const localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    const locationObj = {
+      get origin() { return currentUrl.origin; },
+      get pathname() { return currentUrl.pathname; },
+      get search() { return currentUrl.search; },
+      get hash() { return currentUrl.hash; },
+      get href() { return currentUrl.href; },
+      set href(val) { currentUrl = new URL(val, 'http://192.168.1.5:3000'); }
+    };
+    const cryptoObj = hasSubtle
+      ? globalThis.crypto
+      : { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) };
+    const sandbox = {
+      window: {
+        location: locationObj,
+        history: { replaceState(_s, _t, next) { currentUrl = new URL(next, 'http://192.168.1.5:3000'); } },
+        crypto: cryptoObj
+      },
+      crypto: cryptoObj,
+      localStorage,
+      sessionStorage,
+      TextEncoder,
+      btoa,
+      URL,
+      URLSearchParams,
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({ authEnabled: true, supabaseUrl: 'https://demo.supabase.co', supabaseAnonKey: 'anon' })
+      }),
+      $: (id) => elements[id],
+      joinError: elements.joinError,
+      showBannerError: (el, msg, opts) => bannerCalls.push({ el, msg, opts }),
+      appConfig: { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' },
+      authToken: null,
+      authUser: null,
+      playerNameInput: { value: 'Hráč' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      CAR_MODEL_BY_ID: { f1: true },
+      SOUND_PRESETS: { f1: true },
+      applySoundPreset: () => {},
+      renderCarModelGrid: () => {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; }
+    };
+    vm.runInNewContext(authBlockSrc, sandbox);
+    return { sandbox, elements, bannerCalls, getHref: () => currentUrl.href };
+  }
+
+  // 2a. ?error=access_denied surfaces joinError with Zkusit znovu retry
+  const hOAuthErr = createAuthTestCtx('/?error=access_denied');
+  await hOAuthErr.sandbox.initConfigAndAuth();
+  assert.equal(hOAuthErr.bannerCalls.length, 1);
+  assert.equal(hOAuthErr.bannerCalls[0].el, hOAuthErr.elements.joinError);
+  assert.match(hOAuthErr.bannerCalls[0].msg, /Google/i);
+  assert.equal(hOAuthErr.bannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+  assert.equal(typeof hOAuthErr.bannerCalls[0].opts.onAction, 'function');
+
+  // 2b. Invalid OAuth state (?code=x&state=bad) surfaces joinError with Zkusit znovu retry
+  const hOAuthRej = createAuthTestCtx('/?code=abc&state=bad');
+  await hOAuthRej.sandbox.initConfigAndAuth();
+  assert.equal(hOAuthRej.bannerCalls.length, 1);
+  assert.match(hOAuthRej.bannerCalls[0].msg, /ověřit/i);
+  assert.equal(hOAuthRej.bannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+
+  // 2c. Missing window.crypto.subtle shows HTTPS notice in #joinError
+  const hHttp = createAuthTestCtx('/', { hasSubtle: false });
+  await hHttp.sandbox.initConfigAndAuth();
+  await hHttp.elements.googleLoginBtn.listeners.click();
+  assert.equal(hHttp.bannerCalls.length, 1);
+  assert.match(hHttp.bannerCalls[0].msg, /HTTPS/i);
+  assert.match(hHttp.bannerCalls[0].msg, /host/i);
+
+  // 2d. sessionStorage exception in googleLoginBtn shows Czech error with retry
+  const hStorageErr = createAuthTestCtx('/', { hasSubtle: true, throwOnStorage: true });
+  await hStorageErr.sandbox.initConfigAndAuth();
+  await hStorageErr.elements.googleLoginBtn.listeners.click();
+  const lastStorageCall = hStorageErr.bannerCalls[hStorageErr.bannerCalls.length - 1];
+  assert.match(lastStorageCall.msg, /úložiště|nepodařilo/i);
+  assert.equal(lastStorageCall.opts.actionLabel, 'Zkusit znovu');
+
+  // 3. openSocket: WebSocket 1013 close on #joinScreen shows Czech limit copy + retry + refreshes loadLobbyStatus,
+  //    and reconnect open leaves #hudReconnect visible until welcome
+  const wsHelperMatch = INDEX_HTML.match(
+    /function formatWs1013Message\(reason\)\s*\{[\s\S]*?\n      \}\n      function openSocket\(isReconnect\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(wsHelperMatch, 'formatWs1013Message and openSocket must exist');
+
+  const sockets = [];
+  class FakeWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners[ev]) this.listeners[ev] = [];
+      this.listeners[ev].push(fn);
+    }
+    emit(ev, payload) {
+      for (const fn of (this.listeners[ev] || [])) fn(payload);
+    }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() {}
+  }
+
+  const wsBannerCalls = [];
+  let lobbyStatusRefreshes = 0;
+  let connectAndJoinCalls = 0;
+  let reconnectStatusCalls = [];
+  const hudReconnectEl = { style: { display: 'block' } };
+
+  const wsSandbox = {
+    WebSocket: FakeWebSocket,
+    window: { location: { protocol: 'http:', host: '127.0.0.1:3000' } },
+    $: (id) => (id === 'hudReconnect' ? hudReconnectEl : null),
+    ws: null,
+    myId: null,
+    sessionToken: '',
+    intentionalLeave: false,
+    reconnectAttempts: 0,
+    MAX_RECONNECT_ATTEMPTS: 5,
+    reconnectTimer: null,
+    playerNameInput: { value: 'Tester' },
+    myCarModel: 'f1',
+    joinError: { id: 'joinError' },
+    screens: {
+      join: { classList: { contains: (c) => c === 'active' } },
+      race: { classList: { contains: () => false } }
+    },
+    isInSessionScreen: () => false,
+    clearQualCountdown: () => {},
+    syncClientLoops: () => {},
+    releaseJoinPending: () => {},
+    releaseStartRacePending: () => {},
+    hasExplicitCarModel: false,
+    CAR_MODEL_BY_ID: { f1: true },
+    setReconnectStatusVisible: (v) => { reconnectStatusCalls.push(v); },
+    resetSessionToJoin: () => {},
+    showBannerError: (el, msg, opts) => { wsBannerCalls.push({ el, msg, opts }); },
+    loadLobbyStatus: () => { lobbyStatusRefreshes++; },
+    connectAndJoin: () => { connectAndJoinCalls++; },
+    handleServerMessage: () => {},
+    clearTimeout,
+    setTimeout
+  };
+  vm.createContext(wsSandbox);
+  vm.runInContext(`${wsHelperMatch[0]}\nthis.openSocket = openSocket;`, wsSandbox);
+
+  // 3a. Server global limit 1013 close
+  wsSandbox.openSocket(false);
+  sockets[0].emit('close', { code: 1013, reason: 'Server connection limit reached' });
+  assert.equal(wsBannerCalls.length, 1);
+  assert.match(wsBannerCalls[0].msg, /plný spojení/i);
+  assert.equal(wsBannerCalls[0].opts.actionLabel, 'Zkusit znovu');
+  assert.equal(lobbyStatusRefreshes, 1, '1013 close must refresh loadLobbyStatus');
+  wsBannerCalls[0].opts.onAction();
+  assert.equal(connectAndJoinCalls, 1, 'Retry action on 1013 banner must call connectAndJoin');
+
+  // 3b. Per-IP limit 1013 close
+  wsSandbox.openSocket(false);
+  sockets[1].emit('close', { code: 1013, reason: 'Too many connections from this IP' });
+  assert.equal(wsBannerCalls.length, 2);
+  assert.match(wsBannerCalls[1].msg, /příliš mnoho spojení/i);
+  assert.equal(lobbyStatusRefreshes, 2);
+
+  // 3c. Reconnect open does NOT hide #hudReconnect before welcome
+  wsSandbox.sessionToken = 'tok-123';
+  hudReconnectEl.style.display = 'block';
+  reconnectStatusCalls = [];
+  wsSandbox.openSocket(true);
+  sockets[2].emit('open');
+  assert.equal(hudReconnectEl.style.display, 'block', '#hudReconnect must stay visible on reconnect open until welcome');
+  assert.equal(reconnectStatusCalls.length, 0, 'Reconnect open must not call setReconnectStatusVisible(false)');
+
+  // 4. updateLobbyUI must not unconditionally clear #lobbyError; showScreen clears #lobbyError when leaving lobby
+  const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateLobbyMatch, 'updateLobbyUI must exist');
+  assert.equal(
+    updateLobbyMatch[0].includes("showBannerError(lobbyError, '')"),
+    false,
+    'updateLobbyUI must not clear #lobbyError on incoming lobby/track broadcasts'
+  );
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\(name, focusTarget\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.match(
+    showScreenMatch[0],
+    /name !== 'lobby'[\s\S]*?showBannerError\(lobbyError,\s*''\)/,
+    'showScreen must clear #lobbyError when navigating away from lobby'
+  );
+});
+
 test('PROP-32 [a11y]: Dedicated #srActionAnnouncer polite live region isolates user confirmations with bounded FIFO queue and 50 ms repeat clear', () => {
   const vm = require('vm');
 
@@ -14891,6 +15192,634 @@ test('PROP-32 [resilience]: Bounded AbortSignal timeouts cap stalled Supabase fe
       envApp.close(),
       new Promise((resolve) => mockSb.close(resolve))
     ]);
+  }
+});
+
+// PROP-33 [ux]: Inline Google sign-in card on #tabTracks, OAuth return draft persistence & cleanup, and #tabRace +1 bot button
+test('PROP-33 [ux]: Inline Google sign-in on #tabTracks with OAuth return draft recovery and #tabRace +1 bot action', async () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS checks for #tabTracks sign-in card, #trackDraftRecoveryBanner, and #soloNote +1 bot button
+  assert.ok(INDEX_HTML.includes('id="tracksSignInCard"'), '#tabTracks must include #tracksSignInCard');
+  assert.ok(INDEX_HTML.includes('id="tracksGoogleLoginBtn"'), '#tracksSignInCard must include #tracksGoogleLoginBtn');
+  assert.ok(INDEX_HTML.includes('id="cloudTrackSaveBlock"'), '#cloudTracksSection must wrap save form in #cloudTrackSaveBlock');
+  assert.ok(INDEX_HTML.includes('id="myTracksBlock"'), '#cloudTracksSection must wrap My Saved Tracks in #myTracksBlock');
+  assert.ok(INDEX_HTML.includes('id="trackDraftRecoveryBanner"'), '#lobbyScreen must include #trackDraftRecoveryBanner');
+  assert.ok(INDEX_HTML.includes('id="restoreTrackDraftBtn"'), '#trackDraftRecoveryBanner must include #restoreTrackDraftBtn');
+  assert.ok(INDEX_HTML.includes('id="soloAddBotBtn"'), '#soloNote on #tabRace must include #soloAddBotBtn');
+  assert.ok(
+    INDEX_HTML.includes("soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"),
+    '#soloAddBotBtn must send bots: 1 when host clicks'
+  );
+  assert.ok(
+    INDEX_HTML.includes('<button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>'),
+    '#soloAddBotBtn must reuse .solo-add-bot-btn with --touch-min sizing'
+  );
+
+  // 2. Behavioral VM check on extracted OAuth block: updateAuthUI, startGoogleOAuthLogin, draft save & cleanup
+  const authBlockMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Cloud tracks)/
+  );
+  assert.ok(authBlockMatch, 'OAuth PKCE block not found in index.html');
+
+  const sessionMap = new Map();
+  const localMap = new Map();
+  let leaveCalled = false;
+  let currentUrl = new URL('http://127.0.0.1:3000/');
+  const makeNode = (display = 'none') => ({
+    hidden: display === 'none',
+    style: { display },
+    textContent: '',
+    value: '',
+    checked: false,
+    listeners: {},
+    classList: { contains: () => false },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; }
+  });
+  const elements = {
+    googleLoginBtn: makeNode('none'),
+    tracksGoogleLoginBtn: makeNode('inline-flex'),
+    authStatusRow: makeNode('none'),
+    authStatusText: makeNode(''),
+    logoutBtn: makeNode('inline-flex'),
+    tabBtnTracks: makeNode('none'),
+    tabTracks: makeNode('none'),
+    cloudTracksSection: makeNode('none'),
+    cloudTracksOfflineNote: makeNode('none'),
+    tracksSignInCard: makeNode('none'),
+    cloudTrackSaveBlock: makeNode(''),
+    myTracksBlock: makeNode(''),
+    favTrackName: Object.assign(makeNode(''), { value: 'Moje Test Trať' }),
+    favTrackPublic: Object.assign(makeNode(''), { checked: true })
+  };
+
+  const sandbox = {
+    window: {
+      location: {
+        get origin() { return currentUrl.origin; },
+        get pathname() { return currentUrl.pathname; },
+        get search() { return currentUrl.search; },
+        get hash() { return currentUrl.hash; },
+        get href() { return currentUrl.href; },
+        set href(v) { currentUrl = new URL(v, 'http://127.0.0.1:3000'); }
+      },
+      history: { replaceState(_s, _t, next) { currentUrl = new URL(next, 'http://127.0.0.1:3000'); } },
+      crypto: globalThis.crypto
+    },
+    localStorage: {
+      getItem: (k) => (localMap.has(k) ? localMap.get(k) : null),
+      setItem: (k, v) => localMap.set(String(k), String(v)),
+      removeItem: (k) => localMap.delete(k)
+    },
+    sessionStorage: {
+      getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+      setItem: (k, v) => sessionMap.set(String(k), String(v)),
+      removeItem: (k) => sessionMap.delete(k)
+    },
+    crypto: globalThis.crypto,
+    TextEncoder,
+    btoa,
+    URL,
+    URLSearchParams,
+    Date,
+    Number,
+    Array,
+    Boolean,
+    JSON,
+    Math,
+    $: (id) => elements[id],
+    appConfig: { authEnabled: true, supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'anon-key' },
+    authToken: null,
+    authUser: null,
+    playerNameInput: { value: 'Hráč' },
+    myCarModel: 'f1',
+    soundPreset: 'f1',
+    CAR_MODEL_BY_ID: { f1: true },
+    SOUND_PRESETS: { f1: true },
+    applySoundPreset: () => {},
+    trackPointsCache: new Map(),
+    cloudMyTracks: [],
+    cloudPublicTracks: [],
+    cloudTracksLoadedAt: 0,
+    cloudTracksLoadedAuthKey: null,
+    trackData: { center: [{ x: 10, y: 20 }, { x: 100, y: 20 }, { x: 100, y: 120 }, { x: 10, y: 120 }, { x: 10, y: 80 }, { x: 10, y: 40 }] },
+    lobbyState: { biome: 'monaco', mapSize: 'large' },
+    leaveMultiplayerSession: () => { leaveCalled = true; },
+    showBannerError: () => {},
+    applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; }
+  };
+
+  vm.runInNewContext(authBlockMatch[0], sandbox);
+
+  // Signed-out host with authEnabled=true sees #tracksSignInCard and hides save form & my tracks
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, false);
+  assert.equal(elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(elements.cloudTrackSaveBlock.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.style.display, 'none');
+  assert.equal(elements.myTracksBlock.hidden, true);
+  assert.equal(elements.myTracksBlock.style.display, 'none');
+
+  // Clicking #tracksGoogleLoginBtn launches PKCE OAuth, saves return draft, and does NOT call leaveMultiplayerSession()
+  await elements.tracksGoogleLoginBtn.listeners.click();
+  assert.equal(leaveCalled, false, 'Inline Google login must not call leaveMultiplayerSession()');
+  assert.equal(currentUrl.origin, 'https://example.supabase.co');
+  assert.equal(currentUrl.pathname, '/auth/v1/authorize');
+  assert.equal(currentUrl.searchParams.get('code_challenge_method'), 'S256');
+  const savedDraft = JSON.parse(sessionMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Moje Test Trať');
+  assert.equal(savedDraft.isPublic, true);
+  assert.equal(savedDraft.track.biome, 'monaco');
+  assert.equal(savedDraft.track.mapSize, 'large');
+  assert.equal(savedDraft.track.points.length, 6);
+
+  // Signed-in host sees save form & my tracks and hides #tracksSignInCard
+  sandbox.authUser = { id: 'u-1', display_name: 'Karel' };
+  sandbox.updateAuthUI();
+  assert.equal(elements.tracksSignInCard.hidden, true);
+  assert.equal(elements.cloudTrackSaveBlock.hidden, false);
+  assert.equal(elements.myTracksBlock.hidden, false);
+
+  // Explicit logout clears return draft
+  elements.logoutBtn.listeners.click();
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'Explicit logout must clear OAuth return draft');
+
+  // OAuth error clears return draft
+  sessionMap.set('f1DrivingOAuthReturnDraftV11', JSON.stringify({ tab: 'tracks', savedAt: Date.now() }));
+  currentUrl = new URL('http://127.0.0.1:3000/?error=access_denied');
+  const errStatus = await sandbox.handleOAuthCallback();
+  assert.equal(errStatus, 'error');
+  assert.equal(sessionMap.get('f1DrivingOAuthReturnDraftV11'), undefined, 'OAuth error must clear OAuth return draft');
+});
+
+test('PROP-33 [hud]: Mode-aware elimination cut-line formula, explosion threat tiers, and elimination alert wiring', () => {
+  const vm = require('vm');
+  const elimMatch = INDEX_HTML.match(/function computeEliminationContext\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const threatMatch = INDEX_HTML.match(/function computeExplosionThreat\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(elimMatch, 'computeEliminationContext must exist in index.html');
+  assert.ok(threatMatch, 'computeExplosionThreat must exist in index.html');
+
+  const sandbox = { EXPLOSION_OFF_THRESHOLD: 0.05 };
+  vm.runInNewContext(`
+    ${elimMatch[0]}
+    ${threatMatch[0]}
+    this.computeEliminationContext = computeEliminationContext;
+    this.computeExplosionThreat = computeExplosionThreat;
+  `, sandbox);
+
+  // 1. 7-car elimination Lap 1 (3 laps total): P6 & P7 drop (victims = 2)
+  const makeCars = (n, lap = 1) => Array.from({ length: n }, (_, i) => ({
+    id: i + 1, name: `Car ${i + 1}`, rank: i + 1, lap,
+    finished: false, eliminated: false, exploded: false, offSecondsLap: 0
+  }));
+  const lap1 = sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', false);
+  assert.equal(lap1.active, true);
+  assert.equal(lap1.victimCount, 2);
+  assert.equal(lap1.safeCount, 5);
+  assert.deepEqual(Array.from(lap1.dropIds), [6, 7]);
+
+  // 2. Lap 2 with 5 active + 2 already eliminated: P4 & P5 drop (victims = 2)
+  const lap2Cars = makeCars(7, 2);
+  lap2Cars[5].eliminated = true;
+  lap2Cars[6].eliminated = true;
+  const lap2 = sandbox.computeEliminationContext(lap2Cars, 3, 'elimination', false);
+  assert.equal(lap2.active, true);
+  assert.equal(lap2.activeCount, 5);
+  assert.equal(lap2.victimCount, 2);
+  assert.deepEqual(Array.from(lap2.dropIds), [4, 5]);
+
+  // 3. Lap 3 with 3 active: P2 & P3 drop (victims = 2)
+  const lap3Cars = makeCars(7, 3);
+  for (let i = 3; i < 7; i++) lap3Cars[i].eliminated = true;
+  const lap3 = sandbox.computeEliminationContext(lap3Cars, 3, 'elimination', false);
+  assert.equal(lap3.active, true);
+  assert.equal(lap3.victimCount, 2);
+  assert.deepEqual(Array.from(lap3.dropIds), [2, 3]);
+
+  // 4. Qualifying, non-elimination, solo, or finished race disables cut-line
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'elimination', true).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(7, 1), 3, 'time', false).active, false);
+  assert.equal(sandbox.computeEliminationContext(makeCars(1, 1), 3, 'elimination', false).active, false);
+  const finCars = makeCars(3, 3);
+  finCars[0].finished = true;
+  assert.equal(sandbox.computeEliminationContext(finCars, 3, 'elimination', false).active, false);
+
+  // 5. Explosion threat tiers with 0.05s server threshold
+  const expCars = [
+    { id: 1, offSecondsLap: 0.04, finished: false, eliminated: false, exploded: false },
+    { id: 2, offSecondsLap: 0.0, finished: false, eliminated: false, exploded: false },
+    { id: 3, offSecondsLap: 0.8, finished: false, eliminated: false, exploded: false }
+  ];
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', '<= 0.05s gap must stay safe');
+
+  expCars[0].offSecondsLap = 0.2; // > 0.05s above Car 2 (0.0), below Car 3 (0.8) => warn
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'warn', 'Vulnerable to some rivals must be warn');
+
+  expCars[0].offSecondsLap = 0.9; // > 0.05s above all rivals => danger
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'danger', 'Above all active rivals by > 0.05s must be danger');
+
+  expCars[0].exploded = true;
+  assert.equal(sandbox.computeExplosionThreat(expCars[0], expCars).tier, 'safe', 'Eliminated/exploded car must stay safe');
+
+  // 6. Wiring checks in index.html
+  assert.ok(INDEX_HTML.includes('id="hudElimStatus"'), '#hudElimStatus chip must exist in index.html');
+  assert.ok(INDEX_HTML.includes('playedEliminatedIds'), 'playedEliminatedIds tracking set must exist in index.html');
+  assert.ok(INDEX_HTML.includes('function playEliminationSound()'), 'playEliminationSound must exist in index.html');
+  assert.ok(INDEX_HTML.includes("triggerTactileFeedback('elimination')"), 'Elimination must trigger tactile feedback');
+  assert.ok(INDEX_HTML.includes('addCameraTrauma(ELIMINATION_TRAUMA)'), 'Elimination must add camera trauma');
+  assert.ok(INDEX_HTML.includes("'hudElimStatus'") && INDEX_HTML.includes("'hudOffLapThreat'"), 'HUD_ANNOUNCE_KEYS must include hudElimStatus and hudOffLapThreat');
+});
+
+// PROP-33 [perf]: Bounded public track detail LRU+TTL cache with pre-encoded buffers, in-flight coalescing, 304 short-circuit, private isolation & version-guarded invalidation
+test('PROP-33 [perf]: Bounded public track detail cache coalesces misses, reuses pre-encoded buffers, short-circuits 304, isolates private tracks, evicts LRU/TTL & guards mutations', async () => {
+  const zlibMod = require('zlib');
+  const rawHttpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks)
+      }));
+    });
+    req.on('error', reject);
+  });
+
+  const makeJwt = (payloadObj) => {
+    const b64u = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+    return `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u(payloadObj)}.sig`;
+  };
+
+  const OWNER_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const OTHER_ID = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const TRACK_A = '11111111-aaaa-4111-8111-111111111111';
+  const TRACK_B = '22222222-bbbb-4222-8222-222222222222';
+  const TRACK_C = '33333333-cccc-4333-8333-333333333333';
+  const TRACK_PRIV = '44444444-dddd-4444-8444-444444444444';
+  const TRACK_MISSING = '55555555-eeee-4555-8555-555555555555';
+
+  let OWNER_JWT = '';
+  let OTHER_JWT = '';
+
+  const preset = srv.getCachedPresetTrack('monza', 'standard');
+  const presetTrack = preset.track || preset;
+  const makeTrackRow = (id, name, isPublic, ownerId = OWNER_ID) => ({
+    id,
+    owner_id: ownerId,
+    owner_name: 'Owner',
+    name,
+    map_size: 'standard',
+    biome: 'europe',
+    length: presetTrack.length,
+    is_public: isPublic,
+    created_at: '2026-01-01T00:00:00.000Z',
+    points: presetTrack.center
+  });
+
+  const db = new Map([
+    [TRACK_A, makeTrackRow(TRACK_A, 'Track A', true)],
+    [TRACK_B, makeTrackRow(TRACK_B, 'Track B', true)],
+    [TRACK_C, makeTrackRow(TRACK_C, 'Track C', true)],
+    [TRACK_PRIV, makeTrackRow(TRACK_PRIV, 'Secret Track', false)]
+  ]);
+
+  let detailQueryCalls = 0;
+  let holdNextGetForId = null;
+  let releaseHeldGet = null;
+  let heldGetStarted = null;
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === OWNER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_ID, email: 'owner@f1.cz', user_metadata: { name: 'Owner' } }));
+        return;
+      }
+      if (bearer === OTHER_JWT) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OTHER_ID, email: 'other@f1.cz', user_metadata: { name: 'Other' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Unauthorized' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '').toLowerCase();
+
+      if (req.method === 'PATCH') {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = db.get(idParam);
+          if (existing) {
+            if (typeof patch.name === 'string') existing.name = patch.name;
+            if (typeof patch.is_public === 'boolean') existing.is_public = patch.is_public;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(existing ? [existing] : []));
+        });
+        return;
+      }
+
+      if (req.method === 'DELETE') {
+        db.delete(idParam);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'GET') {
+        detailQueryCalls += 1;
+        const row = db.get(idParam);
+        const orParam = u.searchParams.get('or') || '';
+        const isPublicOnly = u.searchParams.get('is_public') === 'eq.true';
+        let visible = null;
+        if (row) {
+          if (row.is_public === true) {
+            visible = { ...row };
+          } else if (!isPublicOnly && orParam.includes(`owner_id.eq.${row.owner_id}`) && bearer === OWNER_JWT) {
+            visible = { ...row };
+          }
+        }
+        const finish = () => {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(visible ? [visible] : []));
+        };
+        if (holdNextGetForId && holdNextGetForId === idParam) {
+          holdNextGetForId = null;
+          releaseHeldGet = () => {
+            releaseHeldGet = null;
+            finish();
+          };
+          if (heldGetStarted) {
+            const notify = heldGetStarted;
+            heldGetStarted = null;
+            notify();
+          }
+          return;
+        }
+        setTimeout(finish, 15);
+        return;
+      }
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  OWNER_JWT = makeJwt({ sub: OWNER_ID, email: 'owner@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+  OTHER_JWT = makeJwt({ sub: OTHER_ID, email: 'other@f1.cz', iss: `${sbUrl}/auth/v1`, aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 });
+
+  // App 1: LRU maxEntries = 2, normal TTL
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60 * 1000,
+    publicTrackDetailCacheMaxEntries: 2
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  // App 2: Short TTL (60 ms) for expiration test
+  const appShortTtl = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 60,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appShortTtl.server.listen(0, '127.0.0.1', r));
+  const baseShortTtl = `http://127.0.0.1:${appShortTtl.server.address().port}`;
+
+  // App 3: Disabled cache (ttl = 0)
+  const appDisabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTrackDetailCacheTtlMs: 0,
+    publicTrackDetailCacheMaxEntries: 16
+  });
+  await new Promise((r) => appDisabled.server.listen(0, '127.0.0.1', r));
+  const baseDisabled = `http://127.0.0.1:${appDisabled.server.address().port}`;
+
+  const origBrotli = zlibMod.brotliCompressSync;
+  const origGzip = zlibMod.gzipSync;
+  let brotliCalls = 0;
+  let gzipCalls = 0;
+  zlibMod.brotliCompressSync = (...args) => { brotliCalls += 1; return origBrotli(...args); };
+  zlibMod.gzipSync = (...args) => { gzipCalls += 1; return origGzip(...args); };
+
+  try {
+    // 1. Concurrent miss coalescing (10 concurrent requests including mixed-case UUID -> 1 Supabase query, 1 brotli compression)
+    detailQueryCalls = 0; brotliCalls = 0; gzipCalls = 0;
+    const concReqs = Array.from({ length: 10 }, (_, idx) => {
+      const idVariant = idx % 2 === 0 ? TRACK_A : TRACK_A.toUpperCase();
+      return rawHttpGet(`${base}/api/tracks/${idVariant}`, { 'Accept-Encoding': 'br' });
+    });
+    const concRes = await Promise.all(concReqs);
+    assert.equal(detailQueryCalls, 1, '10 concurrent misses for same public track must coalesce into 1 Supabase query');
+    assert.equal(brotliCalls, 1, 'Pre-encoded brotli buffer must be compressed only once across concurrent hits');
+    const etagBr = concRes[0].headers.etag;
+    assert.ok(etagBr && etagBr.endsWith('-br"'), `Expected brotli ETag, got ${etagBr}`);
+    for (const r of concRes) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['content-encoding'], 'br');
+      assert.equal(r.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r.headers.vary, 'Accept-Encoding');
+      assert.equal(r.headers.etag, etagBr);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      const parsed = JSON.parse(zlib.brotliDecompressSync(r.body).toString('utf8'));
+      assert.equal(parsed.track.id, TRACK_A);
+      assert.equal(parsed.track.name, 'Track A');
+    }
+
+    // 2. Sequential cache hits across br, gzip, identity & authenticated requests (0 extra Supabase queries, lazy 1x gzip)
+    for (let i = 0; i < 5; i++) {
+      const r = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        Authorization: i % 2 === 0 ? `Bearer ${OWNER_JWT}` : `Bearer ${OTHER_JWT}`
+      });
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.etag, etagBr);
+    }
+    assert.equal(detailQueryCalls, 1, 'Sequential anonymous & authenticated hits must trigger 0 extra Supabase queries');
+    assert.equal(brotliCalls, 1, 'Sequential brotli hits must reuse cached buffer without re-compressing');
+
+    const gz1 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    const gz2 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz1.status, 200);
+    assert.equal(gz2.status, 200);
+    assert.equal(gz1.headers['content-encoding'], 'gzip');
+    assert.equal(gzipCalls, 1, 'Gzip buffer must be compressed lazily once and reused on subsequent hits');
+    assert.equal(detailQueryCalls, 1);
+    assert.equal(JSON.parse(zlib.gunzipSync(gz1.body).toString('utf8')).track.id, TRACK_A);
+
+    const idRes = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, { 'Accept-Encoding': 'identity' });
+    assert.equal(idRes.status, 200);
+    assert.equal(idRes.headers['content-encoding'], undefined);
+    assert.equal(JSON.parse(idRes.body.toString('utf8')).track.id, TRACK_A);
+    assert.equal(detailQueryCalls, 1);
+
+    // 3. HTTP 304 short-circuit without Supabase reads or compression
+    const brBefore304 = brotliCalls;
+    const gzBefore304 = gzipCalls;
+    for (let i = 0; i < 5; i++) {
+      const r304 = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`, {
+        'Accept-Encoding': 'br',
+        'If-None-Match': etagBr
+      });
+      assert.equal(r304.status, 304);
+      assert.equal(r304.body.length, 0);
+      assert.equal(r304.headers.etag, etagBr);
+      assert.equal(r304.headers['cache-control'], 'public, max-age=300, stale-while-revalidate=60');
+      assert.equal(r304.headers.vary, 'Accept-Encoding');
+      assert.equal(r304.headers['x-content-type-options'], 'nosniff');
+    }
+    assert.equal(detailQueryCalls, 1, 'Conditional 304 responses must not query Supabase');
+    assert.equal(brotliCalls, brBefore304, 'Conditional 304 responses must not run brotli compression');
+    assert.equal(gzipCalls, gzBefore304, 'Conditional 304 responses must not run gzip compression');
+
+    // 4. Private track cache isolation & 404 non-caching
+    detailQueryCalls = 0;
+    const privOwner1 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner1.status, 200);
+    assert.equal(privOwner1.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 1);
+
+    const privOwner2 = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, {
+      Authorization: `Bearer ${OWNER_JWT}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(privOwner2.status, 200);
+    assert.equal(privOwner2.headers['cache-control'], 'no-store');
+    assert.equal(detailQueryCalls, 2, 'Private track must never be served from public cache');
+
+    const privAnon = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`);
+    assert.equal(privAnon.status, 404, 'Anonymous user must never receive private track from cache');
+    const privOther = await rawHttpGet(`${base}/api/tracks/${TRACK_PRIV}`, { Authorization: `Bearer ${OTHER_JWT}` });
+    assert.equal(privOther.status, 404, 'Other authenticated user must never receive private track from cache');
+
+    detailQueryCalls = 0;
+    const miss1 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    const miss2 = await rawHttpGet(`${base}/api/tracks/${TRACK_MISSING}`);
+    assert.equal(miss1.status, 404);
+    assert.equal(miss2.status, 404);
+    assert.equal(detailQueryCalls, 2, 'HTTP 404 misses must never be cached');
+
+    // 5. LRU eviction at publicTrackDetailCacheMaxEntries = 2
+    // Currently cache has [TRACK_A]. Fetch TRACK_B -> [TRACK_A, TRACK_B].
+    // Access TRACK_A -> promotes TRACK_A -> [TRACK_B, TRACK_A].
+    // Fetch TRACK_C -> evicts TRACK_B -> [TRACK_A, TRACK_C].
+    detailQueryCalls = 0;
+    const resB1 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB1.status, 200);
+    assert.equal(detailQueryCalls, 1);
+
+    const resAHit = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(resAHit.status, 200);
+    assert.equal(detailQueryCalls, 1, 'TRACK_A must still be cached and promoted to MRU');
+
+    const resC1 = await rawHttpGet(`${base}/api/tracks/${TRACK_C}`, { Authorization: `Bearer ${OWNER_JWT}` });
+    assert.equal(resC1.status, 200);
+    assert.equal(detailQueryCalls, 2, 'Authenticated miss for public TRACK_C queries Supabase once and populates cache');
+
+    // TRACK_A and TRACK_C must both be cached hits; TRACK_B must have been evicted
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_C}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'TRACK_A and TRACK_C must remain cached after TRACK_B eviction');
+
+    const resB2 = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(resB2.status, 200);
+    assert.equal(detailQueryCalls, 3, 'Evicted LRU entry TRACK_B must trigger a fresh Supabase query');
+
+    // 6. TTL expiration & disabled-cache mode
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 1, 'Second request within TTL must hit cache');
+    await new Promise((r) => setTimeout(r, 85));
+    assert.equal((await rawHttpGet(`${baseShortTtl}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Request after TTL expiration must re-fetch from Supabase');
+
+    detailQueryCalls = 0;
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks/${TRACK_A}`)).status, 200);
+    assert.equal(detailQueryCalls, 2, 'Disabled cache (ttl=0) must query Supabase on every sequential request');
+
+    // 7. Version-guarded invalidation on PATCH (rename + in-flight stale GET race)
+    // First ensure TRACK_B is cached, then start a held GET for TRACK_A (currently evicted)
+    detailQueryCalls = 0;
+    const heldStartedPromise = new Promise((resolve) => { heldGetStarted = resolve; });
+    holdNextGetForId = TRACK_A;
+    const staleGetPromise = rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    await heldStartedPromise;
+
+    // While stale GET is in flight, PATCH renames TRACK_A
+    const renameRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Track A Renamed' })
+    });
+    assert.equal(renameRes.status, 200);
+
+    // Release stale GET; version guard must prevent it from repopulating cache with old name
+    releaseHeldGet();
+    const staleRes = await staleGetPromise;
+    assert.equal(staleRes.status, 200);
+    assert.equal(JSON.parse(staleRes.body.toString('utf8')).track.name, 'Track A');
+
+    const freshAfterRename = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(freshAfterRename.status, 200);
+    assert.equal(JSON.parse(freshAfterRename.body.toString('utf8')).track.name, 'Track A Renamed', 'Stale in-flight GET must not repopulate cache after PATCH rename');
+
+    // 8. PATCH is_public: false immediately evicts from public cache so anonymous users get 404
+    const unpubRes = await fetch(`${base}/api/tracks/${TRACK_A}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${OWNER_JWT}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(unpubRes.status, 200);
+    const anonAfterUnpub = await rawHttpGet(`${base}/api/tracks/${TRACK_A}`);
+    assert.equal(anonAfterUnpub.status, 404, 'PATCH is_public=false must immediately evict track from public cache');
+
+    // 9. DELETE immediately evicts cached track and blocks stale in-flight GET
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${TRACK_B}`)).status, 200);
+    const delRes = await fetch(`${base}/api/tracks/${TRACK_B}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${OWNER_JWT}` }
+    });
+    assert.equal(delRes.status, 200);
+    const afterDel = await rawHttpGet(`${base}/api/tracks/${TRACK_B}`);
+    assert.equal(afterDel.status, 404, 'DELETE must immediately evict track from public cache');
+  } finally {
+    if (releaseHeldGet) {
+      const fn = releaseHeldGet;
+      releaseHeldGet = null;
+      fn();
+    }
+    zlibMod.brotliCompressSync = origBrotli;
+    zlibMod.gzipSync = origGzip;
+    for (const inst of [app, appShortTtl, appDisabled]) {
+      if (typeof inst.server.closeAllConnections === 'function') inst.server.closeAllConnections();
+      await inst.close();
+    }
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await new Promise((r) => mockSb.close(r));
   }
 });
 
