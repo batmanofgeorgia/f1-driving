@@ -3137,10 +3137,203 @@
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
+      const AUTH_REFRESH_TOKEN_KEY = 'f1DrivingAuthRefreshTokenV11';
+      const AUTH_EXPIRES_AT_KEY = 'f1DrivingAuthExpiresAtV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
       const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
       const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+      let authRefreshToken = null;
+      let authExpiresAt = 0;
+      let authRefreshInFlight = null;
+      let lastAuthRefreshTransient = false;
+
+      function readStoredAuthToken() {
+        try {
+          const val = localStorage.getItem(AUTH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredRefreshToken() {
+        try {
+          const val = localStorage.getItem(AUTH_REFRESH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredAuthExpiresAt() {
+        try {
+          const raw = Number(localStorage.getItem(AUTH_EXPIRES_AT_KEY));
+          return Number.isFinite(raw) && raw > 0 ? raw : 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function computeAuthExpiresAt(data) {
+        if (!data || typeof data !== 'object') return 0;
+        const expAt = Number(data.expires_at);
+        if (Number.isFinite(expAt) && expAt > 0) {
+          return expAt > 1e12 ? Math.floor(expAt) : Math.floor(expAt * 1000);
+        }
+        const expIn = Number(data.expires_in);
+        if (Number.isFinite(expIn) && expIn > 0) {
+          return Math.floor(Date.now() + expIn * 1000);
+        }
+        return 0;
+      }
+
+      function persistAuthSession(data, options = {}) {
+        if (!data || typeof data.access_token !== 'string' || !data.access_token) return false;
+        const replaceRefreshIfMissing = Boolean(options && options.replaceRefreshIfMissing);
+        authToken = data.access_token;
+        try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+        if (typeof data.refresh_token === 'string' && data.refresh_token) {
+          authRefreshToken = data.refresh_token;
+          try { localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, authRefreshToken); } catch {}
+        } else if (replaceRefreshIfMissing) {
+          authRefreshToken = null;
+          try { localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY); } catch {}
+        }
+        const nextExpiresAt = computeAuthExpiresAt(data);
+        if (nextExpiresAt > 0) {
+          authExpiresAt = nextExpiresAt;
+          try { localStorage.setItem(AUTH_EXPIRES_AT_KEY, String(nextExpiresAt)); } catch {}
+        } else {
+          authExpiresAt = 0;
+          try { localStorage.removeItem(AUTH_EXPIRES_AT_KEY); } catch {}
+        }
+        return true;
+      }
+
+      function clearStoredAuthCredentials() {
+        authToken = null;
+        authRefreshToken = null;
+        authExpiresAt = 0;
+        try {
+          localStorage.removeItem(AUTH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_EXPIRES_AT_KEY);
+        } catch {}
+      }
+
+      function clearCachedPrivateTracks() {
+        try {
+          if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+          if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = null;
+          if (typeof trackPointsCache !== 'undefined' && trackPointsCache && typeof trackPointsCache.clear === 'function') {
+            trackPointsCache.clear();
+          }
+          if (typeof renderTrackList === 'function' && typeof myTracksListEl !== 'undefined' && myTracksListEl) {
+            renderTrackList(myTracksListEl, [], true);
+          }
+        } catch {}
+      }
+
+      function handleExpiredAuthSession() {
+        clearStoredAuthCredentials();
+        authUser = null;
+        clearCachedPrivateTracks();
+        if (typeof updateAuthUI === 'function') updateAuthUI();
+      }
+
+      async function refreshAuthSession(failedAccessToken = null) {
+        lastAuthRefreshTransient = false;
+        if (!appConfig || !appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          return false;
+        }
+        if (authRefreshInFlight) {
+          return authRefreshInFlight;
+        }
+        const run = (async () => {
+          const storedAccess = readStoredAuthToken();
+          const storedRefresh = readStoredRefreshToken();
+          const storedExpiresAt = readStoredAuthExpiresAt();
+          if (failedAccessToken && storedAccess && storedAccess !== failedAccessToken) {
+            authToken = storedAccess;
+            if (storedRefresh) authRefreshToken = storedRefresh;
+            authExpiresAt = storedExpiresAt;
+            return true;
+          }
+          if (failedAccessToken && authToken && authToken !== failedAccessToken) {
+            return true;
+          }
+          const refreshToken = storedRefresh || authRefreshToken;
+          if (!refreshToken) {
+            return false;
+          }
+          let res;
+          try {
+            res = await fetch(`${appConfig.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: appConfig.supabaseAnonKey
+              },
+              body: JSON.stringify({ refresh_token: refreshToken })
+            });
+          } catch {
+            lastAuthRefreshTransient = true;
+            return false;
+          }
+          if (!res.ok) {
+            if (res.status >= 500 || res.status === 0) {
+              lastAuthRefreshTransient = true;
+              return false;
+            }
+            const latestAccess = readStoredAuthToken();
+            const latestRefresh = readStoredRefreshToken();
+            if (failedAccessToken && latestAccess && latestAccess !== failedAccessToken) {
+              authToken = latestAccess;
+              if (latestRefresh) authRefreshToken = latestRefresh;
+              authExpiresAt = readStoredAuthExpiresAt();
+              return true;
+            }
+            return false;
+          }
+          const data = await res.json().catch(() => ({}));
+          if (persistAuthSession(data, { replaceRefreshIfMissing: false })) {
+            return true;
+          }
+          return false;
+        })();
+        authRefreshInFlight = run;
+        try {
+          return await run;
+        } finally {
+          if (authRefreshInFlight === run) authRefreshInFlight = null;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('storage', (ev) => {
+          if (!ev || (ev.key !== null && ev.key !== AUTH_TOKEN_KEY && ev.key !== AUTH_REFRESH_TOKEN_KEY && ev.key !== AUTH_EXPIRES_AT_KEY)) {
+            return;
+          }
+          const nextAccess = readStoredAuthToken();
+          const nextRefresh = readStoredRefreshToken();
+          const nextExpiresAt = readStoredAuthExpiresAt();
+          if (!nextAccess) {
+            authToken = null;
+            authRefreshToken = null;
+            authExpiresAt = 0;
+            if (authUser) {
+              authUser = null;
+              clearCachedPrivateTracks();
+              if (typeof updateAuthUI === 'function') updateAuthUI();
+            }
+          } else {
+            authToken = nextAccess;
+            authRefreshToken = nextRefresh;
+            authExpiresAt = nextExpiresAt;
+          }
+        });
+      }
 
       function clearOAuthReturnDraft() {
         try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
@@ -3264,9 +3457,7 @@
             return 'rejected';
           }
           const data = await res.json().catch(() => ({}));
-          if (data && typeof data.access_token === 'string' && data.access_token) {
-            authToken = data.access_token;
-            try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+          if (persistAuthSession(data, { replaceRefreshIfMissing: true })) {
             return 'exchanged';
           }
         } catch {}
@@ -3412,17 +3603,59 @@
       }
 
       async function apiFetch(url, opts = {}) {
-        const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        let res;
-        try {
-          res = await fetch(url, { ...opts, headers });
-        } catch (err) {
-          const mapped = new Error(mapApiErrorMessage(err, 0));
-          mapped.isUserMessage = true;
-          throw mapped;
+        const {
+          skipAuthRefresh = false,
+          skipExpiredAuthHandler = false,
+          ...fetchOpts
+        } = opts || {};
+        const baseHeaders = { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) };
+        const explicitAuth = baseHeaders.Authorization || baseHeaders.authorization || '';
+        let requestToken = null;
+        if (explicitAuth) {
+          const bearerMatch = String(explicitAuth).match(/^Bearer\s+(.+)$/i);
+          requestToken = bearerMatch ? bearerMatch[1].trim() : null;
+        } else if (authToken) {
+          requestToken = authToken;
+          baseHeaders.Authorization = `Bearer ${authToken}`;
         }
-        const data = await res.json().catch(() => ({}));
+        const isAuthenticated = Boolean(explicitAuth || authToken);
+        const executeRequest = async (headers) => {
+          let res;
+          try {
+            res = await fetch(url, { ...fetchOpts, headers });
+          } catch (err) {
+            const mapped = new Error(mapApiErrorMessage(err, 0));
+            mapped.status = 0;
+            mapped.isUserMessage = true;
+            throw mapped;
+          }
+          const data = await res.json().catch(() => ({}));
+          return { res, data };
+        };
+
+        let { res, data } = await executeRequest(baseHeaders);
+        if (!res.ok && res.status === 401 && isAuthenticated) {
+          if (!skipAuthRefresh && typeof refreshAuthSession === 'function') {
+            const refreshed = await refreshAuthSession(requestToken);
+            if (refreshed && authToken) {
+              const retryHeaders = { ...baseHeaders };
+              delete retryHeaders.authorization;
+              retryHeaders.Authorization = `Bearer ${authToken}`;
+              ({ res, data } = await executeRequest(retryHeaders));
+              if (res.ok) return data;
+              if (res.status === 401 && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            } else {
+              const isTransientRefreshFailure = typeof lastAuthRefreshTransient !== 'undefined' && Boolean(lastAuthRefreshTransient);
+              if (!isTransientRefreshFailure && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            }
+          } else if (!skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+            handleExpiredAuthSession();
+          }
+        }
         if (!res.ok) {
           const mapped = new Error(mapApiErrorMessage(data && data.error, res.status));
           mapped.status = res.status;
@@ -3507,13 +3740,15 @@
         const hasOAuthParams = Boolean(searchParams.get('code') || searchParams.get('state') || searchParams.get('error'));
         let initialToken = authToken;
         if (!initialToken && !hasOAuthParams) {
-          try { initialToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+          initialToken = readStoredAuthToken();
         }
         const configPromise = apiFetch('/api/config');
         let profilePromise = null;
         if (!hasOAuthParams && initialToken) {
           profilePromise = apiFetch('/api/profile', {
-            headers: { Authorization: `Bearer ${initialToken}` }
+            headers: { Authorization: `Bearer ${initialToken}` },
+            skipAuthRefresh: true,
+            skipExpiredAuthHandler: true
           }).then(
             (prof) => ({ ok: true, prof }),
             (err) => ({ ok: false, err })
@@ -3525,29 +3760,81 @@
           if (initialToken) {
             authToken = initialToken;
           } else {
-            try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+            authToken = readStoredAuthToken();
           }
         }
-        if (appConfig.authEnabled && authToken) {
+        if (!authRefreshToken && callbackStatus !== 'error') {
+          authRefreshToken = readStoredRefreshToken();
+        }
+        if (!authExpiresAt && callbackStatus !== 'error') {
+          authExpiresAt = readStoredAuthExpiresAt();
+        }
+        if (appConfig.authEnabled && (authToken || authRefreshToken)) {
           try {
-            let prof;
-            if (profilePromise && authToken === initialToken) {
+            let prof = null;
+            if (!authToken && authRefreshToken) {
+              const refreshed = await refreshAuthSession(null);
+              if (refreshed && authToken) {
+                prof = await apiFetch('/api/profile', {
+                  skipAuthRefresh: true,
+                  skipExpiredAuthHandler: true
+                });
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              }
+            } else if (profilePromise && authToken === initialToken) {
               const result = await profilePromise;
               if (!result.ok) throw result.err;
               prof = result.prof;
             } else {
-              prof = await apiFetch('/api/profile');
+              prof = await apiFetch('/api/profile', {
+                skipAuthRefresh: true,
+                skipExpiredAuthHandler: true
+              });
             }
-            authUser = prof;
-            if (prof.display_name) playerNameInput.value = prof.display_name;
-            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
-              myCarModel = prof.car_model;
-              try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+            if (prof) {
+              authUser = prof;
+              if (prof.display_name) playerNameInput.value = prof.display_name;
+              if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+                myCarModel = prof.car_model;
+                try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+              }
+              if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
             }
-            if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
-          } catch {
-            authToken = null; authUser = null;
-            try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+          } catch (err) {
+            const errStatus = err && Number.isInteger(err.status) ? err.status : 0;
+            if (errStatus === 401) {
+              const refreshed = await refreshAuthSession(authToken);
+              if (refreshed && authToken) {
+                try {
+                  const prof = await apiFetch('/api/profile', {
+                    skipAuthRefresh: true,
+                    skipExpiredAuthHandler: true
+                  });
+                  authUser = prof;
+                  if (prof.display_name) playerNameInput.value = prof.display_name;
+                  if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+                    myCarModel = prof.car_model;
+                    try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+                  }
+                  if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
+                } catch (retryErr) {
+                  const retryStatus = retryErr && Number.isInteger(retryErr.status) ? retryErr.status : 0;
+                  if (retryStatus === 401) {
+                    handleExpiredAuthSession();
+                  } else {
+                    authUser = null;
+                  }
+                }
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              } else {
+                authUser = null;
+              }
+            } else {
+              // Preserve stored tokens on transient network (status 0) or 5xx startup failures
+              authUser = null;
+            }
           }
         }
         updateAuthUI();
@@ -3696,13 +3983,13 @@
         tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
       }
       $('logoutBtn').addEventListener('click', () => {
-        authToken = null; authUser = null;
-        trackPointsCache.clear();
-        cloudMyTracks = [];
-        cloudPublicTracks = [];
-        cloudTracksLoadedAt = 0;
-        cloudTracksLoadedAuthKey = null;
-        try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+        clearStoredAuthCredentials();
+        authUser = null;
+        if (typeof trackPointsCache !== 'undefined' && trackPointsCache && typeof trackPointsCache.clear === 'function') trackPointsCache.clear();
+        if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+        if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
+        if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+        if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = null;
         clearOAuthSessionState();
         clearOAuthReturnDraft();
         if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
@@ -3717,6 +4004,23 @@
       let cloudTracksLoadedAt = 0;
       let cloudTracksLoadedAuthKey = null;
       let cloudTracksInFlight = null;
+
+      function getTracksAuthErrorBannerOptions(err) {
+        if (err && err.status === 401 && typeof startGoogleOAuthLogin === 'function') {
+          return {
+            actionLabel: 'Přihlásit se přes Google',
+            onAction: () => startGoogleOAuthLogin({ fromTracksTab: true })
+          };
+        }
+        return null;
+      }
+
+      function showTracksBannerError(msg, err) {
+        if (typeof showBannerError !== 'function' || typeof lobbyError === 'undefined' || !lobbyError) return;
+        const bannerOpts = getTracksAuthErrorBannerOptions(err);
+        if (bannerOpts) showBannerError(lobbyError, msg, bannerOpts);
+        else showBannerError(lobbyError, msg);
+      }
 
       function renderCloudTracksState() {
         renderTrackList(myTracksListEl, cloudMyTracks, true);
@@ -3826,6 +4130,9 @@
             const errDetail = typeof formatApiErrorMessage === 'function' ? formatApiErrorMessage(err) : '';
             renderErrorRow(myTracksListEl, errDetail ? `Nepodařilo se načíst tvoje uložené tratě. ${errDetail}` : 'Nepodařilo se načíst tvoje uložené tratě.');
             renderErrorRow(publicTracksListEl, errDetail ? `Nepodařilo se načíst veřejnou galerii. ${errDetail}` : 'Nepodařilo se načíst veřejnou galerii.');
+            if (err && err.status === 401) {
+              showTracksBannerError(errDetail || 'Přihlášení vypršelo. Přihlas se prosím znovu.', err);
+            }
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
@@ -3924,7 +4231,7 @@
                   const msg = typeof formatApiErrorMessage === 'function'
                     ? formatApiErrorMessage(e)
                     : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                  showBannerError(lobbyError, msg);
+                  showTracksBannerError(msg, e);
                   return;
                 }
               }
@@ -3975,7 +4282,7 @@
                     const msg = typeof formatApiErrorMessage === 'function'
                       ? formatApiErrorMessage(e)
                       : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showBannerError(lobbyError, msg);
+                    showTracksBannerError(msg, e);
                   }
                 };
                 captureFocusIntent(pubBtn);
@@ -4006,7 +4313,7 @@
                     const msg = typeof formatApiErrorMessage === 'function'
                       ? formatApiErrorMessage(e)
                       : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showBannerError(lobbyError, msg);
+                    showTracksBannerError(msg, e);
                   }
                 };
                 captureFocusIntent(delBtn);
@@ -4095,7 +4402,7 @@
             const msg = typeof formatApiErrorMessage === 'function'
               ? formatApiErrorMessage(err)
               : ((err && err.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-            showBannerError(lobbyError, msg);
+            showTracksBannerError(msg, err);
           }
         };
         if (typeof runAsyncButtonAction === 'function') {
