@@ -852,6 +852,8 @@ function createGameEngine(options) {
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
   const frozenBroadcastIds = new Set();
+  const pendingCollisions = new Map();
+  const lastCollisionEmitAt = new Map();
 
   function resetBroadcastTracking() {
     lastBroadcastPhase = null;
@@ -860,6 +862,8 @@ function createGameEngine(options) {
     lastCountdownCeil = -1;
     forceFullStateBroadcast = false;
     frozenBroadcastIds.clear();
+    pendingCollisions.clear();
+    lastCollisionEmitAt.clear();
     for (let i = 0; i < players.length; i++) {
       if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
     }
@@ -1592,6 +1596,19 @@ function createGameEngine(options) {
           updateCarTrackPosition(survivorCar, sp);
           clampCarBoundsAndSpeed(survivorCar, maxRoadSpeed, maxOffSpeed);
         } else {
+          const minId = a.id < b.id ? a.id : b.id;
+          const maxId = a.id < b.id ? b.id : a.id;
+          const colKey = `${minId}-${maxId}`;
+          const lastEmitAt = lastCollisionEmitAt.get(colKey);
+          if (!pendingCollisions.has(colKey) && (lastEmitAt === undefined || raceTime - lastEmitAt >= 0.5)) {
+            lastCollisionEmitAt.set(colKey, raceTime);
+            pendingCollisions.set(colKey, [
+              minId,
+              maxId,
+              Math.round((a.x + b.x) * 0.5),
+              Math.round((a.y + b.y) * 0.5)
+            ]);
+          }
           const half = overlap * 0.5;
           a.x -= nx * half; a.y -= ny * half; b.x += nx * half; b.y += ny * half;
           const relN = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
@@ -1621,6 +1638,16 @@ function createGameEngine(options) {
     return `${base},${offL}]`;
   }
 
+  function serializePendingCollisionsJson() {
+    if (gamePhase !== 'race' || pendingCollisions.size === 0) return '';
+    let out = '';
+    for (const c of pendingCollisions.values()) {
+      if (out) out += ',';
+      out += `[${c[0]},${c[1]},${c[2]},${c[3]}]`;
+    }
+    return `,"col":[${out}]`;
+  }
+
   function buildFullStateJson() {
     const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
@@ -1634,17 +1661,24 @@ function createGameEngine(options) {
       const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
       return `{"type":"state","phase":"countdown","cd":${cd},"cars":[${carsJson}]}`;
     }
-    return `{"type":"state","phase":"${gamePhase}","cars":[${carsJson}]}`;
+    return `{"type":"state","phase":"${gamePhase}","cars":[${carsJson}]${serializePendingCollisionsJson()}}`;
   }
 
   function broadcastState() {
-    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') return;
-    if (openWsList.length === 0) return;
+    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') {
+      pendingCollisions.clear();
+      return;
+    }
+    if (openWsList.length === 0) {
+      pendingCollisions.clear();
+      return;
+    }
 
     const phaseChanged = lastBroadcastPhase !== gamePhase;
     const sendFull = phaseChanged || forceFullStateBroadcast;
 
     if (gamePhase === 'countdown') {
+      pendingCollisions.clear();
       const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
       const lightsOn = Math.min(5, Math.floor(Math.max(0, COUNTDOWN_DURATION - cd) / 0.64) + 1);
       const cdNum = Math.ceil(cd);
@@ -1676,6 +1710,7 @@ function createGameEngine(options) {
       lastBroadcastPhase = gamePhase;
       forceFullStateBroadcast = false;
       broadcastFullStateRaw(json);
+      pendingCollisions.clear();
       return;
     }
 
@@ -1695,10 +1730,12 @@ function createGameEngine(options) {
       includedCars++;
       if (isFrozen) frozenBroadcastIds.add(c.id);
     }
+    const colJson = serializePendingCollisionsJson();
     const tickJson = includedCars < totalCars
-      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`
-      : `{"type":"state","phase":"race","cars":[${carsJson}]}`;
+      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]${colJson}}`
+      : `{"type":"state","phase":"race","cars":[${carsJson}]${colJson}}`;
     broadcastRaceState(tickJson);
+    pendingCollisions.clear();
   }
 
   function isConnectedHuman(p) {
