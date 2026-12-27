@@ -835,6 +835,8 @@
       <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
       <div id="lobbyError" class="error-banner"></div>
       <div id="lobbyInfo" class="info-banner"></div>
+      <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
+      <div id="lobbyScrollBody" class="lobby-scroll-body">
       <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" hidden style="display:none;">
         <p id="trackDraftRecoveryText" class="track-draft-recovery-text">Rozpracovaná trať před přihlášením je připravena k obnovení.</p>
         <div class="track-draft-recovery-actions">
@@ -842,8 +844,6 @@
           <button id="dismissTrackDraftBtn" type="button" class="btn btn-secondary btn-sm">Zavřít</button>
         </div>
       </div>
-      <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
-      <div id="lobbyScrollBody" class="lobby-scroll-body">
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
         <div id="summaryPills" class="summary-pills"></div>
@@ -4791,13 +4791,9 @@
           if (draft.track.biome && draft.track.biome !== lobbyState.biome) {
             sendMsg({ type: 'biome', biome: draft.track.biome });
           }
-          const doDraw = () => sendMsg({ type: 'draw', raw: draft.track.points });
-          if (draft.track.mapSize && draft.track.mapSize !== (lobbyState.mapSize || 'standard')) {
-            sendMsg({ type: 'mapSize', mapSize: draft.track.mapSize });
-            setTimeout(doDraw, 350);
-          } else {
-            doDraw();
-          }
+          const drawPayload = { type: 'draw', raw: draft.track.points };
+          if (draft.track.mapSize) drawPayload.mapSize = draft.track.mapSize;
+          sendMsg(drawPayload);
           applyDraftFormFields(draft);
           if (appConfig.authEnabled && authUser) {
             cloudTracksLoadedAt = 0;
