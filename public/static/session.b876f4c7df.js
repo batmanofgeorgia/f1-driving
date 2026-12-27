@@ -8,14 +8,23 @@ attachDescribedBy,
 detachDescribedBy,
 clearBannerFieldError,
 showBannerError,
+isSafeCzechErrorMessage,
+mapApiErrorMessage,
+formatApiErrorMessage,
 apiFetch,
 readLocalPrefs,
 writeLocalPrefs,
 saveProfilePrefs,
 updateAuthUI,
+clearOAuthReturnDraft,
+saveOAuthReturnDraft,
+readOAuthReturnDraft,
+startGoogleOAuthLogin,
+startGoogleLogin,
 loadLobbyStatus,
 startLobbyStatusLoop,
 stopLobbyStatusLoop,
+refreshJoinLobbyStatusIfActive,
 loadQrModule
 } = boot;
 const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
@@ -75,6 +84,14 @@ return manifest[bucket].includes(key);
 let raceAssetBatchBiome = null;
 let biomeBatchHasLoadedAsset = false;
 let biomeBatchRegistering = false;
+function hasPendingBiomeAssets(biome) {
+const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+const batchAssets = getBiomeAssetUrls(b);
+for (let i = 0; i < batchAssets.length; i++) {
+if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return true;
+}
+return false;
+}
 function scheduleTrackRebake(bucket, key, didLoad = true) {
 if (!trackData) return;
 const inRace = Boolean(screens.race && screens.race.classList.contains('active'));
@@ -85,12 +102,10 @@ if (didLoad !== false) biomeBatchHasLoadedAsset = true;
 }
 if (biomeBatchRegistering) return;
 if (!inRace && raceAssetBatchBiome !== b) return;
-const batchAssets = getBiomeAssetUrls(b);
-for (let i = 0; i < batchAssets.length; i++) {
-if (ASSET_LOAD_STATE.get(batchAssets[i].url) === 'loading') return;
-}
+if (hasPendingBiomeAssets(b)) return;
 if (!biomeBatchHasLoadedAsset) return;
 biomeBatchHasLoadedAsset = false;
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 bakedWorldKey = null;
 const w = (raceMeta.weather || lobbyState.weather) || 'sunny';
 bakeRealistic3DTrack(trackData, w, b);
@@ -169,6 +184,37 @@ const style = window.getComputedStyle(el);
 if (style.display === 'none' || style.visibility === 'hidden') return false;
 return el.getClientRects().length > 0;
 }
+function applyFocusSafeState(target, mutate, fallbacks = []) {
+const activeBefore = document.activeElement;
+const hadFocus = Boolean(
+target
+&& activeBefore
+&& activeBefore !== document.body
+&& activeBefore !== document.documentElement
+&& (activeBefore === target || (typeof target.contains === 'function' && target.contains(activeBefore)))
+);
+if (typeof mutate === 'function') mutate();
+if (!hadFocus || isElementFocusable(activeBefore)) return false;
+for (const candidateOrFn of fallbacks) {
+const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
+if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
+candidate.focus();
+return true;
+}
+}
+return false;
+}
+function focusFirstFocusable(candidates) {
+if (!Array.isArray(candidates)) return null;
+for (let i = 0; i < candidates.length; i++) {
+const el = candidates[i];
+if (isElementFocusable(el)) {
+el.focus();
+return el;
+}
+}
+return null;
+}
 const SCREEN_FOCUS_TARGETS = {
 join: () => $('playerNameInput'),
 lobby: () => screens.lobby.querySelector('h1'),
@@ -176,12 +222,49 @@ draw: () => screens.draw.querySelector('.preset-track-btn'),
 race: () => screens.race,
 finish: () => $('finishTitle')
 };
+const LOBBY_TAB_TITLES = {
+race: 'Lobby: Závod - F1 Driving',
+settings: 'Lobby: Nastavení - F1 Driving',
+tracks: 'Lobby: Tratě - F1 Driving'
+};
+let finishMode = 'race';
+function getActiveScreenName() {
+for (const [key, el] of Object.entries(screens)) {
+if (el && el.classList.contains('active')) return key;
+}
+return 'join';
+}
+function getActiveLobbyTabName() {
+for (const [key, pane] of Object.entries(lobbyTabPanes)) {
+if (pane && pane.classList.contains('active')) return key;
+}
+return 'race';
+}
+function syncDocumentTitle() {
+const activeScreen = getActiveScreenName();
+let title = 'Připojení - F1 Driving';
+if (activeScreen === 'lobby') {
+title = isHost
+? (LOBBY_TAB_TITLES[getActiveLobbyTabName()] || LOBBY_TAB_TITLES.race)
+: 'Lobby - F1 Driving';
+} else if (activeScreen === 'draw') {
+title = 'Editor tratě - F1 Driving';
+} else if (activeScreen === 'race') {
+title = 'Závod - F1 Driving';
+} else if (activeScreen === 'finish') {
+title = finishMode === 'qual'
+? 'Kvalifikace, startovní rošt - F1 Driving'
+: 'Výsledky závodu - F1 Driving';
+}
+if (document.title !== title) document.title = title;
+}
 function showScreen(name, focusTarget) {
 if (name !== 'lobby' && qrModal && (qrModal.open || qrModal.classList.contains('open'))) {
 closeQrModal(false);
 }
 if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
 if (typeof resetLobbyExitConfirm === 'function') resetLobbyExitConfirm();
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
 if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
 if (name === 'join' || name === 'lobby' || name === 'finish') {
 serverState = null;
@@ -189,8 +272,10 @@ raceAssetBatchBiome = null;
 biomeBatchHasLoadedAsset = false;
 }
 for (const k of Object.keys(screens)) screens[k].classList.toggle('active', k === name);
+syncDocumentTitle();
 if (typeof syncLobbyNoticeAnnouncements === 'function') syncLobbyNoticeAnnouncements(name === 'lobby');
 if (name !== 'race') {
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 if (typeof resetSpectatorState === 'function') resetSpectatorState();
 if (typeof clearDrivingInputs === 'function') clearDrivingInputs();
 if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
@@ -212,7 +297,11 @@ if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
 if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
 if (typeof clearSinglePanState === 'function') clearSinglePanState();
 }
+if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
+showBannerError(lobbyError, '');
+}
 if (name !== 'finish') {
+finishScreenMode = null;
 if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'finishStatus' });
 }
 if (name === 'join') {
@@ -229,10 +318,10 @@ if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
 if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
 if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
 } else if (name === 'race') {
-ensureCarSpritesLoaded();
 const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
 const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
 ensureBiomeAssetsLoaded(activeBiome);
+ensureCarSpritesLoaded();
 if (trackData && typeof ensureTrackBaked === 'function') ensureTrackBaked(trackData, activeWeather, activeBiome, false);
 resizeRaceCanvas();
 if (typeof resizeMinimapCanvas === 'function') resizeMinimapCanvas();
@@ -331,17 +420,22 @@ if (hydrated.length > 0) rawDrawPoints = hydrated;
 }
 }
 }
-let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', sessionToken = loadSessionToken();
+let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', hasExplicitCarModel = false, sessionToken = loadSessionToken();
 let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
 let hudExitConfirm = null;
 let lobbyExitConfirm = null;
+let backToLobbyConfirm = null;
+let finishScreenMode = null;
 let trackData = null, trackDataMapSize = null, showFpsDebug = false;
 let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
 let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
 const knownCars = new Map();
 let lastStateQual = null;
 let bakedWorldCanvas = null, bakedWorldKey = null, bakedWorldDirty = false, turfPatternCanvas = null, asphaltPatternCanvas = null;
-let bakedTrackCurv = null, bakedKerbIndices = null;
+let bakedTrackCurv = null, bakedKerbIndices = null, bakedTrackCurvSource = null;
+let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
+const TRACK_BAKE_FALLBACK_MS = 500;
+const FLOODLIGHT_GLOW_RADIUS = 82;
 let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
 let drawPointerId = null, pendingDraw = null;
 const drawActivePointers = new Map();
@@ -362,7 +456,8 @@ let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
 let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
 let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
 const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
-const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95;
+const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95, ELIMINATION_TRAUMA = 0.7;
+const EXPLOSION_OFF_THRESHOLD = 0.05;
 let camTrauma = 0, camShakePhase = 0;
 const camShakeOut = { x: 0, y: 0 };
 const camCenterOut = { x: 0, y: 0 };
@@ -450,7 +545,7 @@ reducedMotionQuery.addListener(onReducedMotionChange);
 }
 }
 let lastFrameTime = performance.now(), skidFrameCounter = 0;
-let renderRafId = null, inputTimerId = null, lobbyStatusTimerId = null;
+let renderRafId = null, inputTimerId = null;
 let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
 const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
 const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
@@ -461,6 +556,14 @@ const AUTO_GAS_KEY = 'f1DrivingAutoGasV11';
 const CONTROL_MODE_KEY = 'f1DrivingControlModeV1';
 const CONTROL_MODES = ['manual', 'auto_gas', 'one_thumb'];
 const CONTROL_MODE_LABELS = { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' };
+const ONE_THUMB_MODE_GUIDANCE = 'blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.';
+const CONTROL_MODE_COPY = {
+oneThumbGuidance: ONE_THUMB_MODE_GUIDANCE,
+lobbyHint: `Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: ${ONE_THUMB_MODE_GUIDANCE}`,
+oneThumbCueIdle: 'VOLNOBĚH · TÁHNI VEN = PLYN',
+oneThumbCueCoast: 'VOLNOBĚH · BLÍZKO STŘEDU',
+oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
+};
 const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
 let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
 let steeringOriginX = null, steeringOriginY = null;
@@ -495,9 +598,9 @@ const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanv
 const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
 const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
 const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast');
+const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus');
 const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
-const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
+const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
 const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
 const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
 let raceMenuOpen = false;
@@ -515,11 +618,45 @@ function formatRaceTime(sec) {
 const s = Math.max(0, Number(sec) || 0), mins = Math.floor(s / 60), rem = (s % 60).toFixed(1);
 return mins + ':' + (rem < 10 ? '0' + rem : rem);
 }
-const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer');
+const srAlertAnnouncer = $('srAlertAnnouncer'), srStatusAnnouncer = $('srStatusAnnouncer'), srActionAnnouncer = $('srActionAnnouncer');
+const busyButtons = new WeakSet();
+function isButtonBusy(button) {
+return Boolean(button && busyButtons.has(button));
+}
+async function runAsyncButtonAction(button, pendingLabel, actionFn, options = {}) {
+const isAriaDisabled = typeof button?.getAttribute === 'function' && button.getAttribute('aria-disabled') === 'true';
+if (!button || busyButtons.has(button) || button.disabled || isAriaDisabled) return undefined;
+const origText = button.textContent;
+const useAriaDisabled = Boolean(options.ariaDisabledOnly);
+busyButtons.add(button);
+if (useAriaDisabled && typeof button.setAttribute === 'function') {
+button.setAttribute('aria-disabled', 'true');
+} else {
+button.disabled = true;
+}
+button.setAttribute('aria-busy', 'true');
+if (pendingLabel) button.textContent = pendingLabel;
+try {
+return await actionFn();
+} finally {
+busyButtons.delete(button);
+if (typeof button.removeAttribute === 'function') {
+button.removeAttribute('aria-busy');
+if (useAriaDisabled) button.removeAttribute('aria-disabled');
+}
+if (!options.preserveLabel) button.textContent = origText;
+if (!useAriaDisabled) {
+button.disabled = typeof options.shouldDisableAfter === 'function'
+? Boolean(options.shouldDisableAfter())
+: false;
+}
+}
+}
 function createInlineConfirm(config) {
 const button = config && config.button;
-if (!button) return { isArmed: () => false, reset() {}, cancel() {} };
+if (!button) return { isArmed: () => false, reset() {}, cancel() {}, destroy() {} };
 let armed = false;
+let destroyed = false;
 function applyDefaultState() {
 button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
 if (config.armedClass) button.classList.remove(config.armedClass);
@@ -545,7 +682,13 @@ if (armedAria) button.setAttribute('aria-label', armedAria);
 const msg = typeof config.getArmAnnouncement === 'function' ? config.getArmAnnouncement() : '';
 if (msg) announceStatus(msg, 'polite', { repeat: true });
 }
-button.addEventListener('click', () => {
+function onClick() {
+if (destroyed || button.disabled) return;
+if (typeof config.shouldConfirm === 'function' && !config.shouldConfirm()) {
+reset(false);
+if (typeof config.onConfirm === 'function') config.onConfirm();
+return;
+}
 if (!armed) {
 if (typeof config.canArm === 'function' && !config.canArm()) return;
 arm();
@@ -553,25 +696,45 @@ return;
 }
 reset(false);
 if (typeof config.onConfirm === 'function') config.onConfirm();
-});
-button.addEventListener('blur', () => {
-if (armed) reset(true);
-});
-window.addEventListener('keydown', (e) => {
-if (armed && e.key === 'Escape') {
+}
+function onBlur() {
+if (!destroyed && armed) reset(true);
+}
+function onKeyDown(e) {
+if (!destroyed && armed && e.key === 'Escape') {
 e.preventDefault();
 reset(true);
 }
-});
-document.addEventListener('pointerdown', (e) => {
-if (armed && e.target && !button.contains(e.target)) {
+}
+function onPointerDown(e) {
+if (!destroyed && armed && e.target && !button.contains(e.target)) {
 reset(true);
 }
-}, true);
+}
+button.addEventListener('click', onClick);
+button.addEventListener('blur', onBlur);
+window.addEventListener('keydown', onKeyDown);
+document.addEventListener('pointerdown', onPointerDown, true);
+function destroy() {
+if (destroyed) return;
+destroyed = true;
+armed = false;
+if (typeof button.removeEventListener === 'function') {
+button.removeEventListener('click', onClick);
+button.removeEventListener('blur', onBlur);
+}
+if (typeof window.removeEventListener === 'function') {
+window.removeEventListener('keydown', onKeyDown);
+}
+if (typeof document.removeEventListener === 'function') {
+document.removeEventListener('pointerdown', onPointerDown, true);
+}
+}
 return {
 isArmed: () => armed,
 reset,
-cancel: () => reset(true)
+cancel: () => reset(true),
+destroy
 };
 }
 function syncFinishStatusAnnouncement() {
@@ -592,8 +755,9 @@ const guestEl = guestLobbyNotice || $('guestLobbyNotice');
 const soloEl = $('soloNote');
 const guestVisible = Boolean(lobbyActive && guestEl && guestEl.style.display !== 'none');
 const soloVisible = Boolean(lobbyActive && soloEl && soloEl.style.display !== 'none');
+const soloTextEl = soloEl && typeof soloEl.querySelector === 'function' ? soloEl.querySelector('.solo-settings-text') : null;
 announceStatus(guestVisible ? guestEl.textContent : '', 'polite', { key: 'lobbyGuestNotice' });
-announceStatus(soloVisible ? soloEl.textContent : '', 'polite', { key: 'lobbySoloNote' });
+announceStatus(soloVisible ? (soloTextEl ? soloTextEl.textContent : soloEl.textContent) : '', 'polite', { key: 'lobbySoloNote' });
 }
 function showLobbyInfo(msg) {
 lobbyInfo.textContent = msg || '';
@@ -729,6 +893,7 @@ const FALLBACK_MODE_LABELS = { off: 'Vypnuto', light: 'Jemná', full: 'Plná' };
 const MODE_ORDER = ['full', 'light', 'off'];
 const EVENTS = {
 explosion: { priority: 100, cooldownMs: 600, pattern: [120, 40, 180], rimKey: 'explosion', rimRgb: '239,68,68', borderHex: '#ef4444', peakAlpha: 0.95, durationMs: 560 },
+elimination: { priority: 95, cooldownMs: 600, pattern: [90, 45, 130], rimKey: 'elimination', rimRgb: '220,38,38', borderHex: '#dc2626', peakAlpha: 0.9, durationMs: 520 },
 finish: { priority: 90, cooldownMs: 1000, pattern: [45, 35, 45, 35, 90], rimKey: 'finish', rimRgb: '245,197,24', borderHex: '#f5c518', peakAlpha: 0.88, durationMs: 700 },
 collision: { priority: 80, cooldownMs: 250, pattern: [28], rimKey: 'collision', rimRgb: '251,146,60', borderHex: '#fb923c', peakAlpha: 0.82, durationMs: 320 },
 startGo: { priority: 75, cooldownMs: 800, pattern: [70], rimKey: 'startGo', rimRgb: '34,197,94', borderHex: '#22c55e', peakAlpha: 0.75, durationMs: 420 },
@@ -1075,14 +1240,29 @@ b.setAttribute('aria-selected', String(isActive));
 b.setAttribute('tabindex', isActive ? '0' : '-1');
 if (isActive) activeBtn = b;
 }
+const losingPane = Object.entries(lobbyTabPanes).find(([key, pane]) => (
+key !== target && pane && pane.classList.contains('active')
+))?.[1] || null;
+const togglePanes = () => {
 for (const [key, pane] of Object.entries(lobbyTabPanes)) {
 if (pane) pane.classList.toggle('active', key === target);
 }
+};
+if (losingPane) {
+applyFocusSafeState(losingPane, togglePanes, [activeBtn, $('lobbyTitle')]);
+} else {
+togglePanes();
+}
+if (typeof screens !== 'undefined' && screens.lobby && screens.lobby.classList.contains('active') && typeof syncDocumentTitle === 'function') {
+syncDocumentTitle();
+}
+const lobbyInviteDock = $('lobbyInviteDock');
+if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
 const lobbyScrollBody = $('lobbyScrollBody');
 if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
-if (moveFocus && activeBtn) activeBtn.focus();
+if (moveFocus && activeBtn && isElementFocusable(activeBtn)) activeBtn.focus();
 if (target === 'tracks') {
-const authKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+const authKey = (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser).id : '';
 const isFresh = cloudTracksLoadedAt > 0
 && cloudTracksLoadedAuthKey === authKey
 && (Date.now() - cloudTracksLoadedAt) < CLOUD_TRACKS_MIN_REFRESH_MS;
@@ -1350,25 +1530,55 @@ cloudPublicTracks = upsertTrackById(cloudPublicTracks, track);
 cloudPublicTracks = removeTrackById(cloudPublicTracks, track.id);
 }
 cloudTracksLoadedAt = Date.now();
-cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+cloudTracksLoadedAuthKey = (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser).id : '';
 renderCloudTracksState();
 }
 function applyCloudTrackDelete(trackId) {
 cloudMyTracks = removeTrackById(cloudMyTracks, trackId);
 cloudPublicTracks = removeTrackById(cloudPublicTracks, trackId);
 cloudTracksLoadedAt = Date.now();
-cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+cloudTracksLoadedAuthKey = (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser).id : '';
 renderCloudTracksState();
 }
 async function fetchCloudTracks() {
 const cloudSec = typeof $ === 'function' ? $('cloudTracksSection') : null;
 const offlineNote = typeof $ === 'function' ? $('cloudTracksOfflineNote') : null;
+const destroyConfirms = (container) => {
+if (container && Array.isArray(container._inlineConfirms)) {
+for (const ctrl of container._inlineConfirms) {
+if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+}
+container._inlineConfirms = [];
+}
+};
+const renderLoadingRow = (container) => {
+destroyConfirms(container);
+const li = mkEl('li', 'track-row-sub track-loading-row', 'Načítám tratě…');
+li.setAttribute('aria-busy', 'true');
+container.replaceChildren(li);
+};
+const renderErrorRow = (container, message) => {
+destroyConfirms(container);
+const li = mkEl('li', 'track-row track-error-row');
+const msgEl = mkEl('span', 'track-error-text', message);
+const retryBtn = mkEl('button', 'btn btn-secondary btn-sm track-retry-btn', 'Zkusit znovu');
+retryBtn.type = 'button';
+retryBtn.addEventListener('click', () => { fetchCloudTracks(); });
+li.append(msgEl, retryBtn);
+container.replaceChildren(li);
+};
 if (!appConfig.authEnabled) {
 if (cloudSec) { cloudSec.hidden = true; cloudSec.style.display = 'none'; }
 if (offlineNote) { offlineNote.hidden = false; offlineNote.style.display = 'block'; }
 if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
 if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
 if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+destroyConfirms(myTracksListEl);
+destroyConfirms(publicTracksListEl);
+if (typeof destroyTrackListConfirms === 'function') {
+destroyTrackListConfirms(myTracksListEl);
+destroyTrackListConfirms(publicTracksListEl);
+}
 myTracksListEl.replaceChildren();
 publicTracksListEl.replaceChildren();
 return;
@@ -1378,6 +1588,8 @@ if (offlineNote) { offlineNote.hidden = true; offlineNote.style.display = 'none'
 if (typeof cloudTracksInFlight !== 'undefined' && cloudTracksInFlight) {
 return cloudTracksInFlight;
 }
+renderLoadingRow(myTracksListEl);
+renderLoadingRow(publicTracksListEl);
 const run = (async () => {
 try {
 const data = await apiFetch('/api/tracks');
@@ -1386,11 +1598,17 @@ const pubList = Array.isArray(data && data.publicTracks) ? data.publicTracks : [
 if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = myList;
 if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = pubList;
 if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = Date.now();
-if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).id : '';
+if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser) ? (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser).id : '';
 renderTrackList(myTracksListEl, myList, true);
 renderTrackList(publicTracksListEl, pubList, false);
 } catch (err) {
-myTracksListEl.replaceChildren(mkEl('li', 'track-row-sub', err.message));
+if (typeof destroyTrackListConfirms === 'function') {
+destroyTrackListConfirms(myTracksListEl);
+destroyTrackListConfirms(publicTracksListEl);
+}
+const errDetail = typeof formatApiErrorMessage === 'function' ? formatApiErrorMessage(err) : '';
+renderErrorRow(myTracksListEl, errDetail ? `Nepodařilo se načíst tvoje uložené tratě. ${errDetail}` : 'Nepodařilo se načíst tvoje uložené tratě.');
+renderErrorRow(publicTracksListEl, errDetail ? `Nepodařilo se načíst veřejnou galerii. ${errDetail}` : 'Nepodařilo se načíst veřejnou galerii.');
 } finally {
 if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
 }
@@ -1398,20 +1616,46 @@ if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
 if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = run;
 return run;
 }
+const trackListConfirmControllers = new WeakMap();
+const pendingTrackListFocus = new WeakMap();
+function destroyTrackListConfirms(container) {
+if (!container) return;
+const controllers = trackListConfirmControllers.get(container);
+if (!controllers) return;
+for (const ctrl of controllers) {
+try { ctrl.destroy(); } catch {}
+}
+trackListConfirmControllers.delete(container);
+}
 function renderTrackList(container, list, isOwnerList) {
+const captureButtonFocus = (btn) => {
+if (!container || !btn || !btn.dataset || !btn.dataset.trackId) return null;
+const rows = Array.from(container.querySelectorAll('.track-row'));
+const rowEl = btn.closest('.track-row');
+return {
+trackId: btn.dataset.trackId,
+action: btn.dataset.action || '',
+rowIndex: rowEl ? rows.indexOf(rowEl) : -1
+};
+};
 const activeEl = document.activeElement;
 let prevFocus = null;
 if (activeEl && container.contains(activeEl) && activeEl.dataset && activeEl.dataset.trackId) {
-const rows = Array.from(container.querySelectorAll('.track-row'));
-const rowEl = activeEl.closest('.track-row');
-prevFocus = {
-trackId: activeEl.dataset.trackId,
-action: activeEl.dataset.action || '',
-rowIndex: rowEl ? rows.indexOf(rowEl) : -1
-};
+prevFocus = captureButtonFocus(activeEl);
+} else if (container._pendingFocus) {
+prevFocus = container._pendingFocus;
 }
+container._pendingFocus = null;
+if (Array.isArray(container._inlineConfirms)) {
+for (const ctrl of container._inlineConfirms) {
+if (ctrl && typeof ctrl.destroy === 'function') ctrl.destroy();
+}
+container._inlineConfirms = [];
+}
+if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
 container.replaceChildren();
-if (isOwnerList && !(typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser)) {
+const rowConfirms = [];
+if (isOwnerList && !(typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser)) {
 container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
 } else if (!list.length) {
 container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
@@ -1419,6 +1663,7 @@ container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš 
 for (const t of list) {
 const trackName = t.name == null ? '' : String(t.name).trim();
 const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
+const trackStatusMsg = (state) => trackName ? `Trať „${trackName}“ ${state}.` : `Trať ${state}.`;
 const row = mkEl('li', 'track-row');
 const info = mkEl('div', 'track-row-info');
 info.append(
@@ -1431,31 +1676,46 @@ loadBtn.dataset.trackId = String(t.id);
 loadBtn.dataset.action = 'load';
 loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
 loadBtn.addEventListener('click', async () => {
-if (!isHost || loadBtn.disabled) return;
+if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
+showBannerError(lobbyError, '');
 let points = trackPointsCache.get(t.id);
 if (!points) {
-loadBtn.disabled = true;
-try {
+const fetchPoints = async () => {
 const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-points = data && data.track && data.track.points;
-if (!Array.isArray(points) || !points.length) throw new Error('Trať neobsahuje platnou geometrii.');
-trackPointsCache.set(t.id, points);
+const pts = data && data.track && data.track.points;
+if (!Array.isArray(pts) || !pts.length) throw new Error('Trať neobsahuje platnou geometrii.');
+trackPointsCache.set(t.id, pts);
+return pts;
+};
+try {
+points = typeof runAsyncButtonAction === 'function'
+? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints, { ariaDisabledOnly: true })
+: await (async () => {
+loadBtn.setAttribute('aria-disabled', 'true');
+loadBtn.setAttribute('aria-busy', 'true');
+try { return await fetchPoints(); }
+finally {
+loadBtn.removeAttribute('aria-disabled');
+loadBtn.removeAttribute('aria-busy');
+}
+})();
+if (!points) return;
 } catch (e) {
-showBannerError(lobbyError, e.message);
+const msg = typeof formatApiErrorMessage === 'function'
+? formatApiErrorMessage(e)
+: ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+showBannerError(lobbyError, msg);
 return;
-} finally {
-loadBtn.disabled = false;
 }
 }
 if (!isHost) return;
 showBannerError(lobbyError, '');
 if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-const doDraw = () => sendMsg({ type: 'draw', raw: points });
-if (t.map_size && t.map_size !== (lobbyState.mapSize || 'standard')) {
-sendMsg({ type: 'mapSize', mapSize: t.map_size });
-setTimeout(doDraw, 350);
-} else doDraw();
+const drawPayload = { type: 'draw', raw: points };
+if (t.map_size) drawPayload.mapSize = t.map_size;
+sendMsg(drawPayload);
 activateLobbyTab('race');
+if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
 });
 row.append(info, loadBtn);
 if (isOwnerList) {
@@ -1465,37 +1725,104 @@ pubBtn.type = 'button';
 pubBtn.dataset.trackId = String(t.id);
 pubBtn.dataset.action = 'toggle-public';
 pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-pubBtn.addEventListener('click', async () => {
+const captureFocusIntent = (btn) => {
+if (document.activeElement === btn) {
+const rows = Array.from(container.querySelectorAll('.track-row'));
+container._pendingFocus = {
+trackId: btn.dataset.trackId,
+action: btn.dataset.action || '',
+rowIndex: rows.indexOf(row)
+};
+}
+};
+pubBtn.addEventListener('click', () => {
+showBannerError(lobbyError, '');
+const doToggle = async () => {
 try {
-const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: !t.is_public }) });
-const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: !t.is_public };
+const nextPublic = !t.is_public;
+const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
+const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
+const isNowPublic = Boolean(patchedTrack.is_public);
+showBannerError(lobbyError, '');
+if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
 if (typeof applyCloudTrackUpsert === 'function') {
 applyCloudTrackUpsert(patchedTrack);
 } else {
 fetchCloudTracks();
 }
-} catch (e) { showBannerError(lobbyError, e.message); }
+} catch (e) {
+container._pendingFocus = null;
+const msg = typeof formatApiErrorMessage === 'function'
+? formatApiErrorMessage(e)
+: ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+showBannerError(lobbyError, msg);
+}
+};
+captureFocusIntent(pubBtn);
+return typeof runAsyncButtonAction === 'function'
+? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
+: doToggle();
 });
-const delBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Smazat');
+const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
 delBtn.type = 'button';
 delBtn.dataset.trackId = String(t.id);
 delBtn.dataset.action = 'delete';
 delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-delBtn.addEventListener('click', async () => {
+const runDelete = () => {
+showBannerError(lobbyError, '');
+const doDelete = async () => {
 try {
 await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
 trackPointsCache.delete(t.id);
+showBannerError(lobbyError, '');
+if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
 if (typeof applyCloudTrackDelete === 'function') {
 applyCloudTrackDelete(t.id);
 } else {
 fetchCloudTracks();
 }
-} catch (e) { showBannerError(lobbyError, e.message); }
+} catch (e) {
+container._pendingFocus = null;
+const msg = typeof formatApiErrorMessage === 'function'
+? formatApiErrorMessage(e)
+: ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+showBannerError(lobbyError, msg);
+}
+};
+captureFocusIntent(delBtn);
+return typeof runAsyncButtonAction === 'function'
+? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
+: doDelete();
+};
+if (typeof createInlineConfirm === 'function') {
+const ctrl = createInlineConfirm({
+button: delBtn,
+armedClass: 'btn-confirm-danger',
+armedText: 'Potvrdit?',
+getDefaultText: () => 'Smazat',
+getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
+getArmAnnouncement: () => (trackName
+? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
+: 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
+getCancelAnnouncement: () => (trackName
+? `Smazání tratě „${trackName}“ zrušeno.`
+: 'Smazání tratě zrušeno.'),
+canArm: () => !delBtn.disabled,
+onConfirm: runDelete
 });
+(container._inlineConfirms ||= []).push(ctrl);
+rowConfirms.push(ctrl);
+} else {
+delBtn.addEventListener('click', runDelete);
+}
 row.append(pubBtn, delBtn);
 }
 container.appendChild(row);
 }
+}
+if (typeof trackListConfirmControllers !== 'undefined' && rowConfirms.length > 0) {
+trackListConfirmControllers.set(container, rowConfirms);
 }
 if (prevFocus) {
 const btns = Array.from(container.querySelectorAll('button[data-track-id]'));
@@ -1516,10 +1843,12 @@ if (restoreTarget && isElementFocusable(restoreTarget)) restoreTarget.focus();
 }
 saveFavBtn.addEventListener('click', async () => {
 if (!isHost) return showBannerError(lobbyError, 'Trať může uložit jen hostitel.');
-if (!(typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser)) return showBannerError(lobbyError, 'Pro uložení tratě do cloudu se přihlas přes Google.');
+if (!(typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser)) return showBannerError(lobbyError, 'Pro uložení tratě do cloudu se přihlas přes Google.');
 if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
 const name = (favTrackNameEl.value || '').trim();
 if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+showBannerError(lobbyError, '');
+const doSave = async () => {
 try {
 const created = await apiFetch('/api/tracks', {
 method: 'POST',
@@ -1529,7 +1858,7 @@ map_size: lobbyState.mapSize || 'standard',
 biome: lobbyState.biome || 'europe',
 points: trackData.center,
 is_public: Boolean(favTrackPublicEl.checked),
-owner_name: (typeof boot !== "undefined" && boot ? boot.getAuthUser() : authUser).display_name || playerNameInput.value || 'Hráč'
+owner_name: (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser).display_name || playerNameInput.value || 'Hráč'
 })
 });
 favTrackNameEl.value = '';
@@ -1542,17 +1871,26 @@ applyCloudTrackUpsert(created.track);
 fetchCloudTracks();
 }
 } catch (err) {
-showBannerError(lobbyError, err.message);
+const msg = typeof formatApiErrorMessage === 'function'
+? formatApiErrorMessage(err)
+: ((err && err.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+showBannerError(lobbyError, msg);
+}
+};
+if (typeof runAsyncButtonAction === 'function') {
+await runAsyncButtonAction(saveFavBtn, 'Ukládám…', doSave);
+} else {
+await doSave();
 }
 });
 async function openQrModal() {
+const url = window.location.origin + '/';
 const qrMod = await loadQrModule();
-const url = window.location.origin + "/";
-$("qrContainer").replaceChildren(qrMod.buildQrSvg(url));
-$("qrUrlLabel").textContent = url;
+$('qrContainer').replaceChildren(qrMod.buildQrSvg(url));
+$('qrUrlLabel').textContent = url;
 restoreQrFocus = true;
-qrModal.classList.add("open");
-if (typeof qrModal.showModal === "function" && !qrModal.open) {
+qrModal.classList.add('open');
+if (typeof qrModal.showModal === 'function' && !qrModal.open) {
 qrModal.showModal();
 }
 closeQrBtn.focus();
@@ -1579,7 +1917,7 @@ electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff
 let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
 let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
 let soundPreviewTimer = null, soundPreviewActive = false;
-const playedExplodedIds = new Set(), lastCollisionSoundAt = {};
+const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
 function makeDistortionCurve(k = 2.5) {
 const curve = new Float32Array(256);
 for (let i = 0; i < 256; i++) { const x = (i * 2 / 255) - 1; curve[i] = k === 0 ? x : Math.tanh(k * x); }
@@ -1689,6 +2027,12 @@ src.connect(f); f.connect(g); g.connect(audioCtx.destination); src.start();
 }
 function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
 function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
+function playEliminationSound() {
+if (!soundOn || !audioCtx) return;
+playTone(440, 0.16, 'triangle', 0.18, 0);
+playTone(330, 0.18, 'triangle', 0.18, 0.13);
+playTone(220, 0.30, 'sawtooth', 0.16, 0.27);
+}
 function playLapCue(kind) {
 if (!soundOn || !audioCtx) return;
 if (kind === 'record') {
@@ -1801,14 +2145,19 @@ clearTimeout(lapToastTimer);
 lapToastTimer = null;
 }
 hudLapToast.textContent = text;
-hudLapToast.classList.remove('final', 'record');
+hudLapToast.classList.remove('final', 'record', 'elimination');
 if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
 if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
+if (variant === 'elimination') hudLapToast.classList.add('elimination');
 hudLapToast.classList.add('visible');
+if (variant === 'elimination') {
+announceStatus(text, 'assertive', { repeat: true });
+} else {
 announceStatus(text, 'polite', { repeat: true });
+}
 lapToastTimer = setTimeout(() => {
 lapToastTimer = null;
-hudLapToast.classList.remove('visible', 'final', 'record');
+hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
 hudLapToast.textContent = '';
 }, LAP_TOAST_DURATION_MS);
 }
@@ -1853,7 +2202,7 @@ clearTimeout(lapToastTimer);
 lapToastTimer = null;
 }
 if (hudLapToast) {
-hudLapToast.classList.remove('visible', 'final', 'record');
+hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
 hudLapToast.textContent = '';
 }
 camTrauma = 0;
@@ -2061,7 +2410,7 @@ ensureAudio();
 applyAutoGasPref(true);
 const modeLabel = CONTROL_MODE_LABELS[nextMode] || 'Manuální';
 const announcement = nextMode === 'one_thumb'
-? `Plyn: ${modeLabel} — držení volantu přidává plyn, puštění je volnoběh.`
+? `Plyn: ${modeLabel} — ${CONTROL_MODE_COPY.oneThumbGuidance}`
 : `Plyn: ${modeLabel}`;
 announceStatus(announcement, 'polite', { repeat: true });
 });
@@ -2079,10 +2428,94 @@ announceStatus(getHapticsCopy().fullLabel, 'polite', { repeat: true });
 if (e.detail > 0) hapticsToggleBtn.blur();
 });
 }
+let lastWelcomeReconnected = false;
+const trackDraftRecoveryBannerEl = $('trackDraftRecoveryBanner');
+const restoreTrackDraftBtnEl = $('restoreTrackDraftBtn');
+const dismissTrackDraftBtnEl = $('dismissTrackDraftBtn');
+function hideTrackDraftRecoveryBanner() {
+if (!trackDraftRecoveryBannerEl) return;
+trackDraftRecoveryBannerEl.hidden = true;
+trackDraftRecoveryBannerEl.style.display = 'none';
+}
+function showTrackDraftRecoveryBanner(draft) {
+if (!trackDraftRecoveryBannerEl || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+const textEl = $('trackDraftRecoveryText');
+if (textEl) {
+const nameSuffix = draft.name ? ` („${draft.name}“)` : '';
+textEl.textContent = `Rozpracovaná trať${nameSuffix} z předchozí relace je připravena k obnovení.`;
+}
+trackDraftRecoveryBannerEl.hidden = false;
+trackDraftRecoveryBannerEl.style.display = 'flex';
+}
+function applyDraftFormFields(draft) {
+if (!draft) return;
+if (typeof draft.name === 'string' && draft.name && favTrackNameEl && !favTrackNameEl.value) {
+favTrackNameEl.value = draft.name.slice(0, 30);
+}
+if (typeof draft.isPublic === 'boolean' && favTrackPublicEl) {
+favTrackPublicEl.checked = draft.isPublic;
+}
+}
+function tryApplyOAuthReturnInLobby(opts = {}) {
+const draft = readOAuthReturnDraft();
+if (!draft || draft.tab !== 'tracks') {
+hideTrackDraftRecoveryBanner();
+return;
+}
+if (!appConfig.authEnabled || !(typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser)) return;
+if (myId === null || !isHost || !screens.lobby || !screens.lobby.classList.contains('active')) return;
+const reconnected = opts.reconnected !== undefined ? Boolean(opts.reconnected) : lastWelcomeReconnected;
+if (reconnected) {
+applyDraftFormFields(draft);
+clearOAuthReturnDraft();
+hideTrackDraftRecoveryBanner();
+cloudTracksLoadedAt = 0;
+activateLobbyTab('tracks');
+return;
+}
+if (draft.track && Array.isArray(draft.track.points) && draft.track.points.length >= 6) {
+showTrackDraftRecoveryBanner(draft);
+} else {
+applyDraftFormFields(draft);
+clearOAuthReturnDraft();
+hideTrackDraftRecoveryBanner();
+cloudTracksLoadedAt = 0;
+activateLobbyTab('tracks');
+}
+}
+if (restoreTrackDraftBtnEl) {
+restoreTrackDraftBtnEl.addEventListener('click', () => {
+const draft = readOAuthReturnDraft();
+hideTrackDraftRecoveryBanner();
+clearOAuthReturnDraft();
+if (!isHost || !draft || !draft.track || !Array.isArray(draft.track.points) || draft.track.points.length < 6) return;
+showBannerError(lobbyError, '');
+if (draft.track.biome && draft.track.biome !== lobbyState.biome) {
+sendMsg({ type: 'biome', biome: draft.track.biome });
+}
+const drawPayload = { type: 'draw', raw: draft.track.points };
+if (draft.track.mapSize) drawPayload.mapSize = draft.track.mapSize;
+sendMsg(drawPayload);
+applyDraftFormFields(draft);
+if (appConfig.authEnabled && (typeof boot !== 'undefined' && boot ? boot.getAuthUser() : authUser)) {
+cloudTracksLoadedAt = 0;
+activateLobbyTab('tracks');
+}
+showLobbyInfo('Rozpracovaná trať obnovena.');
+});
+}
+if (dismissTrackDraftBtnEl) {
+dismissTrackDraftBtnEl.addEventListener('click', () => {
+hideTrackDraftRecoveryBanner();
+clearOAuthReturnDraft();
+});
+}
 function resetHudExitConfirm(announce = false) {
 if (hudExitConfirm) hudExitConfirm.reset(announce);
 }
 function leaveMultiplayerSession() {
+releaseJoinPending();
+releaseStartRacePending();
 Haptics.stop();
 intentionalLeave = true;
 clearTimeout(reconnectTimer);
@@ -2091,6 +2524,8 @@ reconnectAttempts = 0;
 pendingTrackSave = false;
 sendMsg({ type: 'leave' });
 clearSessionToken();
+lastWelcomeReconnected = false;
+hideTrackDraftRecoveryBanner();
 myId = null;
 isHost = false;
 lobbyState.biome = null;
@@ -2145,6 +2580,25 @@ leaveMultiplayerSession();
 }
 }
 });
+function isQualPauseFinishMode() {
+return finishScreenMode === 'qualPause' || Boolean(lobbyState && lobbyState.phase === 'qualPause');
+}
+function resetBackToLobbyConfirm(announce = false) {
+if (backToLobbyConfirm) backToLobbyConfirm.reset(announce);
+}
+backToLobbyConfirm = createInlineConfirm({
+button: backToLobbyBtn,
+armedClass: 'btn-confirm-danger',
+armedText: 'Potvrdit?',
+shouldConfirm: () => isQualPauseFinishMode(),
+canArm: () => isHost && isQualPauseFinishMode(),
+getDefaultText: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+getDefaultAriaLabel: () => (isQualPauseFinishMode() ? 'Zrušit závod' : 'Zpět do lobby'),
+getArmedAriaLabel: () => 'Potvrdit zrušení závodu',
+getArmAnnouncement: () => 'Potvrď zrušení závodu dalším stiskem, nebo zruš klávesou Escape.',
+getCancelAnnouncement: () => 'Zrušení závodu zrušeno.',
+onConfirm: () => { if (isHost) sendMsg({ type: 'toLobby' }); }
+});
 function sendMsg(obj) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 function isInSessionScreen() {
 return screens.lobby.classList.contains('active')
@@ -2173,7 +2627,30 @@ if (bannerEl) bannerEl.style.display = 'none';
 announceStatus('', 'assertive', { key: 'hudReconnect' });
 }
 }
+let joinPendingResolve = null;
+let joinPendingTimer = null;
+let startRacePendingResolve = null;
+let startRacePendingTimer = null;
+const WS_ACTION_TIMEOUT_MS = 10000;
+function releaseJoinPending() {
+if (joinPendingTimer) { clearTimeout(joinPendingTimer); joinPendingTimer = null; }
+const resolve = joinPendingResolve;
+joinPendingResolve = null;
+if (typeof resolve === 'function') resolve();
+}
+function releaseStartRacePending() {
+if (startRacePendingTimer) { clearTimeout(startRacePendingTimer); startRacePendingTimer = null; }
+const resolve = startRacePendingResolve;
+startRacePendingResolve = null;
+if (typeof resolve === 'function') resolve();
+}
+function canStartRace() {
+const list = lobbyState.players || [];
+return Boolean(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+}
 function resetSessionToJoin(errorMsg) {
+releaseJoinPending();
+releaseStartRacePending();
 clearQualCountdown();
 clearTimeout(reconnectTimer);
 reconnectTimer = null;
@@ -2182,6 +2659,8 @@ pendingTrackSave = false;
 const oldWs = ws;
 ws = null;
 myId = null; isHost = false;
+lastWelcomeReconnected = false;
+hideTrackDraftRecoveryBanner();
 clearSessionToken();
 lobbyState.biome = null; raceMeta.biome = null;
 knownCars.clear(); lastStateQual = null;
@@ -2193,6 +2672,13 @@ try { oldWs.close(); } catch {}
 showScreen('join');
 if (errorMsg) showBannerError(joinError, errorMsg);
 }
+function formatWs1013Message(reason) {
+const text = String(reason || '').toLowerCase();
+if (text.includes('ip') || text.includes('too many')) {
+return 'Z tvé sítě nebo zařízení je otevřeno příliš mnoho spojení. Zavři nepotřebné záložky a zkus to znovu.';
+}
+return 'Server je momentálně plný spojení. Zkus to za chvíli znovu.';
+}
 function openSocket(isReconnect) {
 if (!isReconnect) intentionalLeave = false;
 const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
@@ -2202,15 +2688,15 @@ sock.addEventListener('open', () => {
 if (ws !== sock) { try { sock.close(); } catch {} return; }
 reconnectAttempts = 0;
 if (!isReconnect) setReconnectStatusVisible(false);
-else {
-$('hudReconnect').style.display = 'none';
-announceStatus('', 'assertive', { key: 'hudReconnect' });
-}
 if (isReconnect && sessionToken) {
 sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
 } else {
 const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-sock.send(JSON.stringify({ type: 'join', name: rawName, carModel: myCarModel }));
+const joinPayload = { type: 'join', name: rawName };
+if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+joinPayload.carModel = myCarModel;
+}
+sock.send(JSON.stringify(joinPayload));
 }
 syncClientLoops();
 });
@@ -2218,8 +2704,10 @@ sock.addEventListener('message', (ev) => {
 if (ws !== sock) return;
 try { handleServerMessage(JSON.parse(ev.data)); } catch {}
 });
-sock.addEventListener('close', () => {
+sock.addEventListener('close', (ev) => {
 if (ws !== sock || intentionalLeave) return;
+releaseJoinPending();
+releaseStartRacePending();
 clearQualCountdown();
 syncClientLoops();
 const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -2234,11 +2722,24 @@ if (sessionToken && isInSessionScreen()) openSocket(true);
 }, delayMs);
 } else if (myId !== null || sessionToken) {
 resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+} else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+showBannerError(joinError, formatWs1013Message(ev.reason), {
+actionLabel: 'Zkusit znovu',
+onAction: () => { connectAndJoin(); }
+});
+if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
 }
 });
 sock.addEventListener('error', () => {
 if (ws !== sock) return;
-if (screens.join.classList.contains('active')) showBannerError(joinError, 'Nepodařilo se připojit k serveru.');
+releaseJoinPending();
+releaseStartRacePending();
+if (screens.join.classList.contains('active')) {
+showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+actionLabel: 'Zkusit znovu',
+onAction: () => { connectAndJoin(); }
+});
+}
 });
 }
 function recoverConnectionIfNeeded() {
@@ -2254,6 +2755,14 @@ openSocket(true);
 window.addEventListener('pageshow', recoverConnectionIfNeeded);
 window.addEventListener('online', recoverConnectionIfNeeded);
 function connectAndJoin() {
+if (isButtonBusy(joinBtn) || joinPendingResolve) return;
+runAsyncButtonAction(joinBtn, 'Připojuji…', () => new Promise((resolve) => {
+joinPendingResolve = resolve;
+clearTimeout(joinPendingTimer);
+joinPendingTimer = setTimeout(() => {
+joinPendingTimer = null;
+releaseJoinPending();
+}, WS_ACTION_TIMEOUT_MS);
 showBannerError(joinError, '');
 clearTimeout(reconnectTimer);
 reconnectTimer = null;
@@ -2266,6 +2775,7 @@ try { oldWs.close(); } catch {}
 }
 saveProfilePrefs();
 openSocket(false);
+}));
 }
 function pushSnapshot(carsArr, resetAll) {
 if (resetAll) { snapHead = 0; snapCount = 0; renderCars.clear(); }
@@ -2362,7 +2872,10 @@ return decoded;
 }
 function handleServerMessage(msg) {
 if (msg.type === 'welcome') {
+if (typeof releaseJoinPending === 'function') releaseJoinPending();
+if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
 myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+lastWelcomeReconnected = Boolean(msg.reconnected);
 if (msg.carModel) myCarModel = msg.carModel;
 if (msg.sessionToken) saveSessionToken(msg.sessionToken);
 setReconnectStatusVisible(false);
@@ -2372,10 +2885,18 @@ else if (screens.draw.classList.contains('active')) {
 restoreDrawDraftIfNeeded();
 renderDrawCanvas();
 }
+tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
 } else if (msg.type === 'error') {
+if (typeof releaseJoinPending === 'function') releaseJoinPending();
+if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
 const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
 if (isExpired) {
-resetSessionToJoin(msg.message || 'Relace vypršela. Připoj se znovu.');
+const savedDraft = readOAuthReturnDraft();
+const hasSavedTrack = Boolean(savedDraft && savedDraft.track && Array.isArray(savedDraft.track.points) && savedDraft.track.points.length >= 6);
+const expiredMsg = hasSavedTrack
+? 'Relace vypršela. Připoj se znovu — rozpracovaná trať zůstala uložená pro obnovení.'
+: (msg.message || 'Relace vypršela. Připoj se znovu.');
+resetSessionToJoin(expiredMsg);
 return;
 }
 const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
@@ -2393,12 +2914,13 @@ raceMeta.isQualifying = Boolean(msg.isQualifying);
 raceMeta.lapsTarget = msg.lapsTarget || (msg.isQualifying ? 1 : 3);
 raceMeta.players.clear();
 for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
-if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
 ensureBiomeAssetsLoaded(raceMeta.biome);
+if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
 clearSkidMarks();
 resetRaceFeelState();
 if (trackData) ensureTrackBaked(trackData, raceMeta.weather, raceMeta.biome, false);
 } else if (msg.type === 'lobby') {
+if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
 const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
 lobbyState = msg;
 if (!lobbyState.weather) lobbyState.weather = 'sunny';
@@ -2409,13 +2931,15 @@ WORLD_W = msg.worldW; WORLD_H = msg.worldH;
 drawCursor = { x: Math.round(WORLD_W * 0.5), y: Math.round(WORLD_H * 0.5) };
 if (typeof clampDrawCursor === 'function') clampDrawCursor();
 if (!msg.hasTrack) {
-trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
 rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
 if (typeof setActivePreset === 'function') setActivePreset(null);
 clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
 } else if (trackData) {
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 trackDataMapSize = lobbyState.mapSize || 'standard';
-bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
 drawTrackPreview(lobbyTrackCanvas, trackData);
 renderMinimap();
 }
@@ -2426,10 +2950,20 @@ if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); refreshDraw
 }
 $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
 const me = (msg.players || []).find(p => p.id === myId);
-if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; }
+if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; if (me.color) myColor = me.color; }
 if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
 drawTrackPreview(lobbyTrackCanvas, trackData);
+}
+if (msg.phase === 'qualPause') {
+finishScreenMode = 'qualPause';
+} else if (msg.phase === 'finish') {
+finishScreenMode = 'finish';
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
+} else {
+finishScreenMode = null;
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
 }
 updateLobbyUI();
 if (msg.phase === 'lobby') {
@@ -2449,7 +2983,8 @@ trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 's
 drawBackdropSuppressed = false;
 showBannerError(drawError, '');
 clearSkidMarks();
-bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null;
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
 if (screens.race && screens.race.classList.contains('active')) {
 const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
 const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
@@ -2474,6 +3009,8 @@ showScreen('lobby', openDrawBtn);
 }
 }
 } else if (msg.type === 'trackError') {
+if (typeof releaseJoinPending === 'function') releaseJoinPending();
+if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
 pendingTrackSave = false;
 const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
 showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
@@ -2518,12 +3055,13 @@ const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
 const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
 const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
 if (isRacePhase) {
-if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
 ensureBiomeAssetsLoaded(activeBiome);
+if (typeof ensureCarSpritesLoaded === 'function') ensureCarSpritesLoaded();
 }
 const isPhaseTransition = (msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby';
 if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
 playedExplodedIds.clear();
+if (typeof playedEliminatedIds !== 'undefined') playedEliminatedIds.clear();
 clearSkidMarks();
 if (typeof resetSpectatorState === 'function') resetSpectatorState();
 if (typeof resetLeaderboard === 'function') resetLeaderboard();
@@ -2533,6 +3071,8 @@ if ((prevPhase === 'countdown' || prevPhase === 'race') && msg.phase !== 'countd
 clearDrivingInputs();
 }
 if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+finishScreenMode = null;
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
 if (typeof clearQualCountdown === 'function') clearQualCountdown();
 renderCars.clear(); particleCount = 0; clearSkidMarks(); wasMyCarOff = false; wasMyCarSlip = false; wasMyCarKerb = false; wasMyCarWrongWay = false; lastWrongWayCueAt = 0; showScreen('race');
 if (trackData && trackData.center && trackData.center.length >= 2) {
@@ -2555,6 +3095,7 @@ if (myLapCar) processLapFeedback(myLapCar, serverState.lapsTarget, msg.phase);
 }
 if (msg.phase === 'race') {
 const nowMs = performance.now();
+const newlyEliminated = [];
 for (let i = 0; i < cars.length; i++) {
 const sc = cars[i];
 if (sc.exploded && !playedExplodedIds.has(sc.id)) {
@@ -2563,6 +3104,24 @@ playExplosionSound();
 spawnExplosionBurst(sc.x, sc.y);
 if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
 }
+if (sc.eliminated && !playedEliminatedIds.has(sc.id)) {
+playedEliminatedIds.add(sc.id);
+newlyEliminated.push(sc);
+}
+}
+if (newlyEliminated.length > 0) {
+playEliminationSound();
+const myEliminated = newlyEliminated.some(sc => sc.id === myId);
+if (myEliminated) {
+if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('elimination');
+addCameraTrauma(ELIMINATION_TRAUMA);
+}
+const elimNames = newlyEliminated.map(sc => sc.name || `#${sc.id}`);
+const toastText = myEliminated
+? (elimNames.length > 1 ? `VYŘAZEN! Vypadli: ${elimNames.join(', ')}` : 'VYŘAZEN Z KOLA!')
+: (elimNames.length > 1 ? `VYŘAZENI: ${elimNames.join(', ')}` : `VYŘAZEN: ${elimNames[0]}`);
+showLapToast(toastText, 'elimination');
+lastHudUpdate = 0;
 }
 for (let i = 0; i < cars.length; i++) {
 const a = cars[i];
@@ -2586,7 +3145,10 @@ if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
 updateHUD();
 syncClientLoops();
 } else if (msg.type === 'qualFinish') {
+finishScreenMode = 'qualPause';
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
 updateEngineSound(0, false, false); updateRainSound('sunny', false);
+finishMode = 'qual';
 $('finishTitle').textContent = 'F1 Driving — Kvalifikace, startovní rošt';
 const qualNoteEl = $('qualNote');
 if (qualNoteEl) {
@@ -2598,10 +3160,14 @@ renderResultsList(msg.results || [], true);
 serverState = null;
 showScreen('finish');
 if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
 if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
 syncClientLoops();
 } else if (msg.type === 'finish') {
+finishScreenMode = 'finish';
+if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
 if (typeof clearQualCountdown === 'function') clearQualCountdown();
+finishMode = 'race';
 $('finishTitle').textContent = 'F1 Driving — Výsledky závodu';
 $('qualNote').style.display = 'none';
 updateEngineSound(0, false, false); updateRainSound('sunny', false);
@@ -2613,6 +3179,7 @@ renderResultsList(msg.results || [], false);
 serverState = null;
 showScreen('finish');
 if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
 if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
 syncClientLoops();
 }
@@ -2626,14 +3193,17 @@ for (const m of CAR_MODELS) {
 const btn = mkEl('button', 'car-card');
 btn.type = 'button';
 btn.dataset.carModel = m.id;
+const dot = mkEl('i', 'car-card-color-dot');
+dot.setAttribute('aria-hidden', 'true');
 const img = document.createElement('img');
 img.src = `/assets/cars/${m.id}.webp`;
 img.alt = '';
 img.loading = 'lazy';
 img.decoding = 'async';
-btn.append(img, mkEl('span', '', m.name));
+btn.append(dot, img, mkEl('span', '', m.name));
 btn.addEventListener('click', () => {
 myCarModel = m.id;
+hasExplicitCarModel = true;
 renderCarModelGrid();
 sendMsg({ type: 'carModel', carModel: m.id });
 saveProfilePrefs();
@@ -2642,11 +3212,19 @@ grid.appendChild(btn);
 }
 }
 for (const btn of grid.children) {
-setPressedState(btn, btn.dataset.carModel === myCarModel);
+const isSelected = btn.dataset.carModel === myCarModel;
+setPressedState(btn, isSelected);
+const dot = btn.querySelector('.car-card-color-dot');
+if (dot) dot.style.backgroundColor = isSelected ? myColor : '';
 }
+}
+function formatCzechCount(count, one, few, many) {
+const n = Number.isFinite(Number(count)) ? Number(count) : 0;
+const abs = Math.abs(n);
+const word = abs === 1 ? one : (Number.isInteger(abs) && abs >= 2 && abs <= 4 ? few : many);
+return `${n} ${word}`;
 }
 function updateLobbyUI() {
-showBannerError(lobbyError, '');
 const list = lobbyState.players || [];
 const humanCount = list.filter(p => !p.isBot).length;
 const maxBotsAllowed = Math.max(0, 8 - humanCount);
@@ -2681,7 +3259,7 @@ mkEl('span', 'pill', SPEED_NAMES[lobbyState.speed] || 'Normální'),
 mkEl('span', 'pill', WEATHER_NAMES[lobbyState.weather] || 'Slunečno'),
 mkEl('span', 'pill', BIOME_NAMES[lobbyState.biome] || 'Evropa'),
 mkEl('span', 'pill', MAP_NAMES[lobbyState.mapSize] || 'Standardní'),
-mkEl('span', 'pill', `${currentBotCount} botů`)
+mkEl('span', 'pill', typeof formatCzechCount === 'function' ? formatCzechCount(currentBotCount, 'bot', 'boti', 'botů') : `${currentBotCount} botů`)
 ];
 if (currentBotCount > 0) {
 summaryPillEls.push(mkEl('span', 'pill', `AI: ${BOT_DIFF_NAMES[lobbyState.botDifficulty] || 'Střední'}`));
@@ -2714,6 +3292,7 @@ syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbySta
 syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
 if (screens.lobby && screens.lobby.classList.contains('active')) {
 renderCarModelGrid();
+syncDocumentTitle();
 }
 trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
 hostLobbyControls.style.display = isHost ? 'flex' : 'none';
@@ -2722,9 +3301,19 @@ const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
 guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
 guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
 guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-$('soloNote').style.display = (isHost && isSingleCar) ? 'block' : 'none';
+$('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
 const soloSettingsBannerEl = $('soloSettingsBanner');
-if (soloSettingsBannerEl) soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+if (soloSettingsBannerEl) {
+applyFocusSafeState(
+soloSettingsBannerEl,
+() => { soloSettingsBannerEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+[
+() => document.querySelector('.bot-count-btn[aria-pressed="true"]'),
+() => document.querySelector('.bot-count-btn'),
+$('lobbyTitle')
+]
+);
+}
 const qualSoloNoteEl = $('qualSoloNote');
 if (qualSoloNoteEl) qualSoloNoteEl.style.display = (isHost && isSingleCar) ? 'block' : 'none';
 const modeRuleCaptionEl = $('modeRuleCaption');
@@ -2734,13 +3323,24 @@ modeRuleCaptionEl.textContent = isSingleCar
 : (MODE_RULE_CAPTIONS[lobbyState.mode] || MODE_RULE_CAPTIONS.time);
 }
 syncLobbyNoticeAnnouncements();
-startRaceBtn.disabled = !(isHost && list.length >= 1 && lobbyState.hasTrack && (list.length >= 2 || lobbyState.mode === 'time'));
+startRaceBtn.disabled = isButtonBusy(startRaceBtn) || !canStartRace();
+const isQualPauseFinish = isQualPauseFinishMode();
 backToLobbyBtn.style.display = isHost ? 'inline-flex' : 'none';
-finishGuestWait.style.display = isHost ? 'none' : 'block';
+backToLobbyBtn.classList.toggle('btn-secondary', isQualPauseFinish);
+backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
+if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
+finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
+if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
+if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
 if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
 if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
 }
-const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => { if (isHost) sendMsg(build(b)); }));
+const bindHostBtns = (sel, build) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => {
+if (isHost) {
+showBannerError(lobbyError, '');
+sendMsg(build(b));
+}
+}));
 bindHostBtns('.bot-count-btn', b => ({ type: 'bots', count: Number(b.dataset.bots) }));
 bindHostBtns('.bot-diff-btn', b => ({ type: 'botDifficulty', difficulty: b.dataset.botDiff }));
 bindHostBtns('.mode-btn', b => ({ type: 'mode', mode: b.dataset.mode }));
@@ -2751,7 +3351,10 @@ bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSiz
 bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
 bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
 const addOneBotBtn = $('addOneBotBtn');
+if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
 if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
+const soloAddBotBtn = $('soloAddBotBtn');
+if (soloAddBotBtn) soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
 document.querySelectorAll('.sound-preset-btn').forEach(b => b.addEventListener('click', () => {
 soundPreset = b.dataset.soundPreset; ensureAudio(); applySoundPreset(); playSoundPresetPreview(soundPreset); saveProfilePrefs();
 }));
@@ -2792,8 +3395,22 @@ sendMsg({ type: 'editingTrack', editing: true });
 showScreen('draw');
 }
 });
-startRaceBtn.addEventListener('click', () => { if (isHost) { stopSoundPresetPreview(); ensureAudio(); sendMsg({ type: 'start' }); } });
-backToLobbyBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'toLobby' }); });
+startRaceBtn.addEventListener('click', () => {
+if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
+if (!ws || ws.readyState !== WebSocket.OPEN) return;
+showBannerError(lobbyError, '');
+runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
+startRacePendingResolve = resolve;
+clearTimeout(startRacePendingTimer);
+startRacePendingTimer = setTimeout(() => {
+startRacePendingTimer = null;
+releaseStartRacePending();
+}, WS_ACTION_TIMEOUT_MS);
+stopSoundPresetPreview();
+ensureAudio();
+sendMsg({ type: 'start' });
+}), { shouldDisableAfter: () => !canStartRace() });
+});
 const PRESET_CIRCUITS = {
 monza: [
 [0.20, 0.78], [0.76, 0.78], [0.85, 0.72], [0.86, 0.56], [0.78, 0.48],
@@ -2838,6 +3455,7 @@ const drawZoomResetChip = $('drawZoomResetChip');
 const drawZoomResetLabel = $('drawZoomResetLabel');
 const zoomInBtn = $('zoomInBtn');
 const drawPanModeBtn = $('drawPanModeBtn');
+const reverseTrackBtn = $('reverseTrackBtn');
 const drawPanPad = $('drawPanPad');
 const panUpBtn = $('panUpBtn');
 const panDownBtn = $('panDownBtn');
@@ -2959,22 +3577,34 @@ function updateZoomPillUI() {
 const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
 const canPan = drawZoom > 1.01;
 const label = drawZoom.toFixed(1).replace('.', ',') + '×';
+const disableResetZoom = !zoomed;
+const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
+const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
+if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
+if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
+const zoomToolbarFallbacks = [
+disableZoomIn ? null : zoomInBtn,
+disableZoomOut ? null : zoomOutBtn,
+drawPanModeBtn,
+drawCanvas
+].filter(Boolean);
 if (resetZoomBtn) {
 resetZoomBtn.textContent = label;
-resetZoomBtn.disabled = !zoomed;
 resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
 }
 if (drawZoomResetChip) {
-const chipFocusHeld = !zoomed && document.activeElement === drawZoomResetChip;
-if (chipFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-zoomInBtn.focus();
-}
 if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
 drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-drawZoomResetChip.hidden = !zoomed;
+applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
 }
-if (zoomOutBtn) zoomOutBtn.disabled = drawZoom <= DRAW_MIN_ZOOM + 0.001;
-if (zoomInBtn) zoomInBtn.disabled = drawZoom >= DRAW_MAX_ZOOM - 0.001;
+if (zoomOutBtn) {
+applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+}
+if (zoomInBtn) {
+applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+}
 if (drawPanModeBtn) {
 const isPan = drawInteractionMode === 'pan';
 drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
@@ -2991,14 +3621,20 @@ hasKeyboardFocus = false;
 }
 const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
 if (drawPanPad) {
-const panFocusHeld = !showPanPad && drawPanPad.contains(document.activeElement);
-if (panFocusHeld && zoomInBtn && screens.draw && screens.draw.classList.contains('active')) {
-zoomInBtn.focus();
-}
+applyFocusSafeState(
+drawPanPad,
+() => {
 drawPanPad.hidden = !showPanPad;
-}
 for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
 if (btn) btn.disabled = !showPanPad;
+}
+},
+zoomToolbarFallbacks
+);
+} else {
+for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+if (btn) btn.disabled = !showPanPad;
+}
 }
 if (drawCanvas) {
 drawCanvas.dataset.zoom = drawZoom.toFixed(2);
@@ -3475,8 +4111,34 @@ else if (tooShort) reason = `Příliš krátká (${Math.round(totalLength)} / ${
 return { ok, empty: false, drawing: false, length: totalLength, reason, crossesSelf, tooClose, tooShort, badRawSegs: null, smoothCenter: center, badSmoothSegs };
 }
 function syncDrawControls() {
-if (undoTrackBtn) undoTrackBtn.disabled = drawUndoStack.length === 0;
-if (clearTrackBtn) clearTrackBtn.disabled = rawDrawPoints.length === 0;
+const disableUndo = drawUndoStack.length === 0;
+const disableClear = rawDrawPoints.length === 0;
+const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
+const cancelDrawBtn = $('cancelDrawBtn');
+if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
+if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
+if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
+if (undoTrackBtn) {
+applyFocusSafeState(
+undoTrackBtn,
+() => { undoTrackBtn.disabled = disableUndo; },
+disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
+);
+}
+if (clearTrackBtn) {
+applyFocusSafeState(
+clearTrackBtn,
+() => { clearTrackBtn.disabled = disableClear; },
+disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
+);
+}
+if (reverseTrackBtn) {
+applyFocusSafeState(
+reverseTrackBtn,
+() => { reverseTrackBtn.disabled = disableReverse; },
+[undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
+);
+}
 if (saveTrackBtn) {
 saveTrackBtn.disabled = !drawValidation.ok;
 saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
@@ -3893,6 +4555,21 @@ if (typeof syncClientLoops === 'function') syncClientLoops();
 updateDrawKeyboardStatus();
 });
 }
+if (reverseTrackBtn) {
+reverseTrackBtn.addEventListener('click', () => {
+if (isDrawingTrack || rawDrawPoints.length < 6) return;
+cancelClearConfirm();
+pushDrawUndo(rawDrawPoints);
+rawDrawPoints = [rawDrawPoints[0], ...rawDrawPoints.slice(1).reverse()];
+setActivePreset(null);
+saveDrawDraft();
+showBannerError(drawError, '');
+refreshDrawValidationAndUI();
+if (typeof syncClientLoops === 'function') syncClientLoops();
+updateDrawKeyboardStatus('Směr jízdy otočen');
+announceStatus('Směr jízdy tratě otočen', 'polite', { key: 'drawReverse', repeat: true });
+});
+}
 clearTrackConfirm = createInlineConfirm({
 button: clearTrackBtn,
 armedClass: 'btn-confirm-danger',
@@ -4022,7 +4699,134 @@ ctx.stroke();
 }
 ctx.restore();
 }
+const isClosedLoop = !isDrawingTrack && rawDrawPoints.length > 3;
+const flowPts = (isClosedLoop && drawValidation && Array.isArray(drawValidation.smoothCenter) && drawValidation.smoothCenter.length >= 2)
+? drawValidation.smoothCenter
+: rawDrawPoints;
+const findForwardTangent = (pts) => {
+if (!Array.isArray(pts) || pts.length < 2) return null;
+const origin = pts[0];
+for (let i = 1; i < pts.length; i++) {
+const dx = pts[i].x - origin.x;
+const dy = pts[i].y - origin.y;
+const len = Math.hypot(dx, dy);
+if (len > 1e-4) return { tx: dx / len, ty: dy / len };
+}
+return null;
+};
+const drawFlowChevron = (px, py, tx, ty, size, strokeColor, backingColor, lw) => {
+const nx = -ty, ny = tx;
+const tipX = px + tx * size;
+const tipY = py + ty * size;
+const backX = px - tx * size * 0.62;
+const backY = py - ty * size * 0.62;
+const wing = size * 0.82;
+const lx = backX + nx * wing, ly = backY + ny * wing;
+const rx = backX - nx * wing, ry = backY - ny * wing;
+if (backingColor) {
+ctx.beginPath();
+ctx.moveTo(lx, ly);
+ctx.lineTo(tipX, tipY);
+ctx.lineTo(rx, ry);
+ctx.strokeStyle = backingColor;
+ctx.lineWidth = lw + Math.max(3, 2.4 / scale);
+ctx.stroke();
+}
+ctx.beginPath();
+ctx.moveTo(lx, ly);
+ctx.lineTo(tipX, tipY);
+ctx.lineTo(rx, ry);
+ctx.strokeStyle = strokeColor;
+ctx.lineWidth = lw;
+ctx.stroke();
+};
+if (flowPts.length >= 2) {
+const CHEVRON_STEP = 240;
+const startClearanceSq = 95 * 95;
+const tipClearanceSq = 36 * 36;
+const startRef = flowPts[0];
+const tipRef = flowPts[flowPts.length - 1];
+const segCount = isClosedLoop ? flowPts.length : flowPts.length - 1;
+const chevSize = Math.max(13, Math.min(20, 15 / Math.max(0.75, Math.min(1.4, scale))));
+const chevLw = Math.max(3.5, 3 / scale);
+ctx.save();
+ctx.lineCap = 'round';
+ctx.lineJoin = 'round';
+let accDist = 0;
+let nextDist = CHEVRON_STEP * 0.5;
+for (let i = 0; i < segCount; i++) {
+const a = flowPts[i];
+const b = flowPts[(i + 1) % flowPts.length];
+const dx = b.x - a.x;
+const dy = b.y - a.y;
+const segLen = Math.hypot(dx, dy);
+if (segLen < 1e-4) continue;
+const tx = dx / segLen;
+const ty = dy / segLen;
+while (accDist + segLen >= nextDist) {
+const t = (nextDist - accDist) / segLen;
+const px = a.x + dx * t;
+const py = a.y + dy * t;
+const dStartSq = (px - startRef.x) ** 2 + (py - startRef.y) ** 2;
+const dTipSq = isClosedLoop ? Infinity : ((px - tipRef.x) ** 2 + (py - tipRef.y) ** 2);
+if (dStartSq >= startClearanceSq && dTipSq >= tipClearanceSq) {
+if (isClosedLoop) {
+drawFlowChevron(px, py, tx, ty, chevSize, '#f8fafc', 'rgba(15, 23, 42, 0.78)', chevLw);
+} else {
+drawFlowChevron(px, py, tx, ty, chevSize * 0.85, 'rgba(248, 250, 252, 0.75)', 'rgba(15, 23, 42, 0.45)', Math.max(2.6, 2.2 / scale));
+}
+}
+nextDist += CHEVRON_STEP;
+}
+accDist += segLen;
+}
+ctx.restore();
+}
 const p0 = rawDrawPoints[0];
+const startTan = isClosedLoop ? findForwardTangent(flowPts) : null;
+if (isClosedLoop && startTan) {
+const s0 = flowPts[0];
+const tx = startTan.tx, ty = startTan.ty;
+const nx = -ty, ny = tx;
+const roadWidth = ROAD_HALF * 2;
+const cells = 12;
+const cellH = roadWidth / cells;
+const cellW = 8;
+ctx.save();
+for (let r = 0; r < cells; r++) {
+const v0 = -roadWidth * 0.5 + r * cellH;
+const v1 = v0 + cellH + 0.5;
+for (let c = 0; c < 2; c++) {
+const u0 = -cellW + c * cellW;
+const u1 = u0 + cellW;
+ctx.fillStyle = (r + c) % 2 === 0 ? '#f8fafc' : '#0f172a';
+ctx.beginPath();
+ctx.moveTo(s0.x + u0 * tx + v0 * nx, s0.y + u0 * ty + v0 * ny);
+ctx.lineTo(s0.x + u1 * tx + v0 * nx, s0.y + u1 * ty + v0 * ny);
+ctx.lineTo(s0.x + u1 * tx + v1 * nx, s0.y + u1 * ty + v1 * ny);
+ctx.lineTo(s0.x + u0 * tx + v1 * nx, s0.y + u0 * ty + v1 * ny);
+ctx.closePath();
+ctx.fill();
+}
+}
+const arrowBase = 20;
+const arrowTip = 68;
+const arrowHalfW = 24;
+const notch = 30;
+ctx.beginPath();
+ctx.moveTo(s0.x + arrowTip * tx, s0.y + arrowTip * ty);
+ctx.lineTo(s0.x + arrowBase * tx + arrowHalfW * nx, s0.y + arrowBase * ty + arrowHalfW * ny);
+ctx.lineTo(s0.x + notch * tx, s0.y + notch * ty);
+ctx.lineTo(s0.x + arrowBase * tx - arrowHalfW * nx, s0.y + arrowBase * ty - arrowHalfW * ny);
+ctx.closePath();
+ctx.strokeStyle = '#0f172a';
+ctx.lineWidth = Math.max(5, 3.2 / scale);
+ctx.lineJoin = 'round';
+ctx.stroke();
+ctx.fillStyle = '#22c55e';
+ctx.fill();
+ctx.restore();
+} else {
 if (isDrawingTrack) {
 const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
 const snapReady = Boolean(drawValidation.nearStart);
@@ -4049,6 +4853,7 @@ ctx.fillStyle = '#ef4444';
 ctx.beginPath();
 ctx.arc(p0.x, p0.y, 13, 0, TAU);
 ctx.fill();
+}
 if (rawDrawPoints.length > 1 && rawDrawPoints.length <= 40) {
 ctx.save();
 const markerR = Math.max(12, Math.min(18, 14 / Math.max(0.75, Math.min(1.4, scale))));
@@ -4128,11 +4933,86 @@ c.fillRect(x, y, 2, 2);
 }
 return asphaltPatternCanvas;
 }
+function getFloodlightGlowSprite() {
+if (floodlightGlowCanvas) return floodlightGlowCanvas;
+const r = FLOODLIGHT_GLOW_RADIUS;
+const size = r * 2;
+floodlightGlowCanvas = document.createElement('canvas');
+floodlightGlowCanvas.width = size;
+floodlightGlowCanvas.height = size;
+const c = floodlightGlowCanvas.getContext('2d');
+const lg = c.createRadialGradient(r, r, 4, r, r, r);
+lg.addColorStop(0, 'rgba(254,243,199,0.34)');
+lg.addColorStop(1, 'rgba(254,243,199,0)');
+c.fillStyle = lg;
+c.beginPath();
+c.arc(r, r, r, 0, TAU);
+c.fill();
+return floodlightGlowCanvas;
+}
+function ensureTrackCurvature(td) {
+if (!td || !td.center || td.center.length < 3) return null;
+const center = td.center, N = center.length;
+if (bakedTrackCurvSource === td && bakedTrackCurv && bakedTrackCurv.length === N && bakedKerbIndices) {
+return bakedTrackCurv;
+}
+const curv = new Float32Array(N);
+let kerbCount = 0;
+for (let i = 0; i < N; i++) {
+const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+curv[i] = normalizeAngle(a2 - a1);
+if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
+}
+bakedTrackCurv = curv;
+bakedKerbIndices = new Uint16Array(kerbCount);
+for (let i = 0, k = 0; i < N; i++) {
+if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
+}
+bakedTrackCurvSource = td;
+return curv;
+}
+function cancelTrackBakeFallbackTimer() {
+if (trackBakeFallbackTimer !== null) {
+clearTimeout(trackBakeFallbackTimer);
+trackBakeFallbackTimer = null;
+}
+trackBakeFallbackKey = null;
+}
+function scheduleDeferredTrackBake(td, weather, biome) {
+if (!td || !td.center || td.center.length < 3) return;
+const w = weather || 'sunny', b = biome || 'europe';
+const key = `${w}|${b}|${WORLD_W}`;
+if (trackBakeFallbackTimer !== null && trackBakeFallbackKey === key) return;
+cancelTrackBakeFallbackTimer();
+trackBakeFallbackKey = key;
+trackBakeFallbackTimer = setTimeout(() => {
+trackBakeFallbackTimer = null;
+const expectedKey = trackBakeFallbackKey;
+trackBakeFallbackKey = null;
+if (!trackData || !trackData.center || trackData.center.length < 3) return;
+const inRaceScreen = Boolean(screens.race && screens.race.classList.contains('active'));
+const inRacePhase = Boolean(serverState && (serverState.phase === 'countdown' || serverState.phase === 'race'));
+if (!inRaceScreen && !inRacePhase && raceAssetBatchBiome !== b) return;
+const curW = (raceMeta.weather || lobbyState.weather) || w;
+const curB = (inRaceScreen ? getActiveBiome() : (raceMeta.biome || raceAssetBatchBiome || lobbyState.biome)) || b;
+const curKey = `${curW}|${curB}|${WORLD_W}`;
+if (expectedKey && curKey !== expectedKey) return;
+if (bakedWorldCanvas && bakedWorldKey === curKey && !bakedWorldDirty) return;
+bakeRealistic3DTrack(trackData, curW, curB);
+}, TRACK_BAKE_FALLBACK_MS);
+}
 function ensureTrackBaked(td, weather, biome, clearSkids = false) {
 if (!td || !td.center || td.center.length < 3) return false;
+if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(td);
 const w = weather || 'sunny', b = biome || 'europe';
 const key = `${w}|${b}|${WORLD_W}`;
 if (!bakedWorldCanvas || bakedWorldKey !== key || (clearSkids && bakedWorldDirty)) {
+if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(b) && !(bakedWorldCanvas && bakedWorldKey === key && clearSkids && bakedWorldDirty)) {
+if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(td, w, b);
+return false;
+}
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 bakeRealistic3DTrack(td, w, b);
 return true;
 }
@@ -4147,6 +5027,7 @@ bakedWorldCanvas.width = WORLD_W; bakedWorldCanvas.height = WORLD_H;
 const w = weather || 'sunny', b = biome || 'europe';
 bakedWorldKey = `${w}|${b}|${WORLD_W}`;
 bakedWorldDirty = false;
+if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
 const ctx = bakedWorldCanvas.getContext('2d'), center = td.center, N = center.length;
 const tex = IMG_ASSETS.textures, props = IMG_ASSETS.props;
 const ready = img => img && img.complete && img.naturalWidth > 0;
@@ -4199,49 +5080,59 @@ ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
 ctx.restore();
 } else if (b === 'europe') {
 ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
+ctx.beginPath();
 for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
-ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0); ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H); ctx.closePath(); ctx.fill();
+ctx.moveTo(x, 0);
+ctx.lineTo(x + 48, 0);
+ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H);
+ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
+ctx.closePath();
 }
+ctx.fill();
 }
-const curv = new Float32Array(N);
-let kerbCount = 0;
-for (let i = 0; i < N; i++) {
-const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
-const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-curv[i] = normalizeAngle(a2 - a1);
-if (Math.abs(curv[i]) >= KERB_CURV_THRESH) kerbCount++;
-}
-bakedTrackCurv = curv;
-bakedKerbIndices = new Uint16Array(kerbCount);
-for (let i = 0, k = 0; i < N; i++) {
-if (Math.abs(curv[i]) >= KERB_CURV_THRESH) bakedKerbIndices[k++] = i;
-}
+const curv = ensureTrackCurvature(td);
 if (td.left && td.right) {
 const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
+const rimPath = new Path2D();
+const gravelPath = new Path2D();
+let hasGravel = false;
+for (let i = 0; i < N; i += 2) {
+if (Math.abs(curv[i]) < 0.16) continue;
+const edge = curv[i] > 0 ? td.right[i] : td.left[i];
+const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
+const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
+rimPath.moveTo(gx + 29, gy);
+rimPath.arc(gx, gy, 29, 0, TAU);
+gravelPath.moveTo(gx + 26, gy);
+gravelPath.arc(gx, gy, 26, 0, TAU);
+hasGravel = true;
+}
+if (hasGravel) {
 ctx.save();
 ctx.fillStyle = 'rgba(0,0,0,0.28)';
-for (let i = 0; i < N; i += 2) {
-if (Math.abs(curv[i]) < 0.16) continue;
-const edge = curv[i] > 0 ? td.right[i] : td.left[i];
-const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-ctx.beginPath(); ctx.arc(gx, gy, 29, 0, TAU); ctx.fill();
-}
+ctx.fill(rimPath);
 ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
-for (let i = 0; i < N; i += 2) {
-if (Math.abs(curv[i]) < 0.16) continue;
-const edge = curv[i] > 0 ? td.right[i] : td.left[i];
-const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-ctx.beginPath(); ctx.arc(gx, gy, 26, 0, TAU); ctx.fill();
-}
+ctx.fill(gravelPath);
 ctx.restore();
 }
+}
+const centerPath = new Path2D();
+centerPath.moveTo(center[0].x, center[0].y);
+for (let i = 1; i < N; i++) centerPath.lineTo(center[i].x, center[i].y);
+centerPath.closePath();
 const strokeTrack = (ox, oy, style, width, dash) => {
-ctx.beginPath(); ctx.moveTo(center[0].x + ox, center[0].y + oy);
-for (let i = 1; i < N; i++) ctx.lineTo(center[i].x + ox, center[i].y + oy);
-ctx.closePath(); ctx.strokeStyle = style; ctx.lineWidth = width;
-if (dash) ctx.setLineDash(dash); ctx.stroke(); if (dash) ctx.setLineDash([]);
+ctx.strokeStyle = style;
+ctx.lineWidth = width;
+if (dash) ctx.setLineDash(dash);
+if (ox !== 0 || oy !== 0) {
+ctx.save();
+ctx.translate(ox, oy);
+ctx.stroke(centerPath);
+ctx.restore();
+} else {
+ctx.stroke(centerPath);
+}
+if (dash) ctx.setLineDash([]);
 };
 ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 strokeTrack(6, 8, 'rgba(0,0,0,0.52)', (ROAD_HALF + 14) * 2);
@@ -4250,16 +5141,28 @@ strokeTrack(0, 0, b === 'monaco' ? '#cbd5e1' : '#64748b', (ROAD_HALF + 11.5) * 2
 strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2);
 const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
 const curbB = '#f8fafc';
-ctx.lineWidth = 10;
+const curbPathA = new Path2D();
+const curbPathB = new Path2D();
+let hasCurbA = false, hasCurbB = false;
 for (let i = 0; i < N; i++) {
 if (Math.abs(curv[i]) < 0.11) continue;
 const next = (i + 1) % N;
-ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
-for (const side of [td.left, td.right]) {
-if (!side) continue;
-ctx.beginPath(); ctx.moveTo(side[i].x, side[i].y); ctx.lineTo(side[next].x, side[next].y); ctx.stroke();
+const useA = ((i >> 1) & 1) === 0;
+const path = useA ? curbPathA : curbPathB;
+if (td.left) {
+path.moveTo(td.left[i].x, td.left[i].y);
+path.lineTo(td.left[next].x, td.left[next].y);
+if (useA) hasCurbA = true; else hasCurbB = true;
+}
+if (td.right) {
+path.moveTo(td.right[i].x, td.right[i].y);
+path.lineTo(td.right[next].x, td.right[next].y);
+if (useA) hasCurbA = true; else hasCurbB = true;
 }
 }
+ctx.lineWidth = 10;
+if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
 const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
 strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
 const aspPat = ready(tex.asphalt) ? ctx.createPattern(tex.asphalt, 'repeat') : ctx.createPattern(getAsphaltPatternTile(), 'repeat');
@@ -4271,27 +5174,32 @@ if (w === 'rain') strokeTrack(6, -4, 'rgba(186,230,253,0.18)', ROAD_HALF * 0.38,
 if (td.left && td.right && td.left.length > 2) {
 ctx.strokeStyle = w === 'rain' ? 'rgba(226,232,240,0.65)' : 'rgba(248,250,252,0.86)';
 ctx.lineWidth = 2.4;
+ctx.beginPath();
 for (const edge of [td.left, td.right]) {
-ctx.beginPath(); ctx.moveTo(edge[0].x, edge[0].y);
+ctx.moveTo(edge[0].x, edge[0].y);
 for (let i = 1; i < edge.length; i++) ctx.lineTo(edge[i].x, edge[i].y);
-ctx.closePath(); ctx.stroke();
+ctx.closePath();
 }
+ctx.stroke();
 }
 if (td.left && td.right) {
 const rowBehind = (N - 16) % N;
 const lats = [-42, -14, 14, 42];
 ctx.strokeStyle = 'rgba(248,250,252,0.75)'; ctx.lineWidth = 2;
+ctx.beginPath();
 for (const rowIdx of [0, rowBehind]) {
 const cPt = center[rowIdx], nPt = center[(rowIdx + 1) % N];
 const ang = Math.atan2(nPt.y - cPt.y, nPt.x - cPt.x);
 const tx = Math.cos(ang), ty = Math.sin(ang);
 for (const lat of lats) {
 const bx = cPt.x - ty * lat - tx * 8, by = cPt.y + tx * lat - ty * 8;
-ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
-ctx.beginPath(); ctx.moveTo(10, -8); ctx.lineTo(14, -8); ctx.lineTo(14, 8); ctx.lineTo(10, 8); ctx.stroke();
-ctx.restore();
+ctx.moveTo(bx + 10 * tx + 8 * ty, by + 10 * ty - 8 * tx);
+ctx.lineTo(bx + 14 * tx + 8 * ty, by + 14 * ty - 8 * tx);
+ctx.lineTo(bx + 14 * tx - 8 * ty, by + 14 * ty + 8 * tx);
+ctx.lineTo(bx + 10 * tx - 8 * ty, by + 10 * ty + 8 * tx);
 }
 }
+ctx.stroke();
 }
 if (td.left && td.right && td.left[0] && td.right[0]) {
 const l0 = td.left[0], r0 = td.right[0], c0 = center[0], c1 = center[1];
@@ -4314,6 +5222,24 @@ ctx.fillStyle = '#e11d2e'; ctx.beginPath(); ctx.arc(1, k * 14, 2.5, 0, TAU); ctx
 }
 ctx.restore();
 }
+const propCellSize = 150;
+const propGridCols = Math.ceil(WORLD_W / propCellSize);
+const propGridRows = Math.ceil(WORLD_H / propCellSize);
+const propRoadGrid = new Array(propGridCols * propGridRows);
+for (let ci = 0; ci < N; ci += 3) {
+const cx = Math.max(0, Math.min(propGridCols - 1, Math.floor(center[ci].x / propCellSize)));
+const cy = Math.max(0, Math.min(propGridRows - 1, Math.floor(center[ci].y / propCellSize)));
+const cellIdx = cy * propGridCols + cx;
+if (!propRoadGrid[cellIdx]) propRoadGrid[cellIdx] = [ci];
+else propRoadGrid[cellIdx].push(ci);
+}
+const floodlightGlowSprite = b === 'desert' ? getFloodlightGlowSprite() : null;
+const floodlightPolePath = b === 'desert' ? new Path2D() : null;
+const floodlightBulbPath = b === 'desert' ? new Path2D() : null;
+const propShadowPath = (b === 'europe' || b === 'desert') ? new Path2D() : null;
+const deferredProps = (b === 'europe' || b === 'desert') ? [] : null;
+let hasFloodlights = false;
+let hasPropShadows = false;
 const step = b === 'europe' ? 92 : 112;
 for (let gx = 58; gx < WORLD_W - 58; gx += step) {
 for (let gy = 58; gy < WORLD_H - 58; gy += step) {
@@ -4323,8 +5249,23 @@ if (h % 100 >= threshold) continue;
 const px = gx + (((h >> 3) % 44) - 22);
 const py = gy + (((h >> 8) % 44) - 22);
 let nearRoad = false;
-for (let ci = 0; ci < N; ci += 3) {
-if ((center[ci].x - px) ** 2 + (center[ci].y - py) ** 2 < 21500) { nearRoad = true; break; }
+const pcx = Math.max(0, Math.min(propGridCols - 1, Math.floor(px / propCellSize)));
+const pcy = Math.max(0, Math.min(propGridRows - 1, Math.floor(py / propCellSize)));
+const minNy = pcy > 0 ? pcy - 1 : 0;
+const maxNy = pcy < propGridRows - 1 ? pcy + 1 : propGridRows - 1;
+const minNx = pcx > 0 ? pcx - 1 : 0;
+const maxNx = pcx < propGridCols - 1 ? pcx + 1 : propGridCols - 1;
+for (let ny = minNy; ny <= maxNy && !nearRoad; ny++) {
+const rowBase = ny * propGridCols;
+for (let nx = minNx; nx <= maxNx && !nearRoad; nx++) {
+const cell = propRoadGrid[rowBase + nx];
+if (!cell) continue;
+for (let k = 0; k < cell.length; k++) {
+const pt = center[cell[k]];
+const dx = pt.x - px, dy = pt.y - py;
+if (dx * dx + dy * dy < 21500) { nearRoad = true; break; }
+}
+}
 }
 if (nearRoad) continue;
 const rot = ((h >> 12) % 360) * (Math.PI / 180);
@@ -4332,29 +5273,26 @@ const scale = 0.78 + ((h >> 6) % 42) / 100;
 if (b === 'europe') {
 const treeImg = ((h & 3) === 0 ? props.tree2 : props.tree1);
 const sz = 66 * scale;
-ctx.fillStyle = 'rgba(0,0,0,0.38)';
-ctx.beginPath(); ctx.ellipse(px + 7 * scale, py + 9 * scale, sz * 0.42, sz * 0.36, 0.25, 0, TAU); ctx.fill();
-if (ready(treeImg)) {
-ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-ctx.drawImage(treeImg, -sz / 2, -sz / 2, sz, sz);
-ctx.restore();
-} else {
-ctx.fillStyle = '#14532d'; ctx.beginPath(); ctx.arc(px, py, 20 * scale, 0, TAU); ctx.fill();
-}
+const sx = px + 7 * scale, sy = py + 9 * scale, rx = sz * 0.42, ry = sz * 0.36;
+propShadowPath.moveTo(sx + rx * Math.cos(0.25), sy + rx * Math.sin(0.25));
+propShadowPath.ellipse(sx, sy, rx, ry, 0.25, 0, TAU);
+hasPropShadows = true;
+deferredProps.push({ img: ready(treeImg) ? treeImg : null, px, py, rot, sz, scale });
 } else if (b === 'desert') {
 if ((h & 3) === 0 && ready(props.palm)) {
 const sz = 62 * scale;
-ctx.fillStyle = 'rgba(0,0,0,0.34)';
-ctx.beginPath(); ctx.ellipse(px + 8 * scale, py + 10 * scale, sz * 0.38, sz * 0.30, 0.3, 0, TAU); ctx.fill();
-ctx.save(); ctx.translate(px, py); ctx.rotate(rot);
-ctx.drawImage(props.palm, -sz / 2, -sz / 2, sz, sz);
-ctx.restore();
+const sx = px + 8 * scale, sy = py + 10 * scale, rx = sz * 0.38, ry = sz * 0.30;
+propShadowPath.moveTo(sx + rx * Math.cos(0.3), sy + rx * Math.sin(0.3));
+propShadowPath.ellipse(sx, sy, rx, ry, 0.3, 0, TAU);
+hasPropShadows = true;
+deferredProps.push({ img: props.palm, px, py, rot, sz, scale });
 } else {
-const lg = ctx.createRadialGradient(px, py, 4, px, py, 82);
-lg.addColorStop(0, 'rgba(254,243,199,0.34)'); lg.addColorStop(1, 'rgba(254,243,199,0)');
-ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(px, py, 82, 0, TAU); ctx.fill();
-ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(px, py, 5.5, 0, TAU); ctx.fill();
-ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(px, py, 3, 0, TAU); ctx.fill();
+ctx.drawImage(floodlightGlowSprite, px - FLOODLIGHT_GLOW_RADIUS, py - FLOODLIGHT_GLOW_RADIUS);
+floodlightPolePath.moveTo(px + 5.5, py);
+floodlightPolePath.arc(px, py, 5.5, 0, TAU);
+floodlightBulbPath.moveTo(px + 3, py);
+floodlightBulbPath.arc(px, py, 3, 0, TAU);
+hasFloodlights = true;
 }
 } else if (b === 'monaco') {
 if (py > WORLD_H * 0.77) {
@@ -4390,6 +5328,34 @@ ctx.fillStyle = '#64748b'; ctx.fillRect(px - 22, py - 16, 42, 30);
 }
 }
 }
+}
+if (hasPropShadows) {
+ctx.fillStyle = b === 'europe' ? 'rgba(0,0,0,0.38)' : 'rgba(0,0,0,0.34)';
+ctx.fill(propShadowPath);
+let fallbackTreePath = null;
+for (let i = 0; i < deferredProps.length; i++) {
+const p = deferredProps[i];
+if (p.img) {
+ctx.save(); ctx.translate(p.px, p.py); ctx.rotate(p.rot);
+ctx.drawImage(p.img, -p.sz / 2, -p.sz / 2, p.sz, p.sz);
+ctx.restore();
+} else {
+if (!fallbackTreePath) fallbackTreePath = new Path2D();
+const tr = 20 * p.scale;
+fallbackTreePath.moveTo(p.px + tr, p.py);
+fallbackTreePath.arc(p.px, p.py, tr, 0, TAU);
+}
+}
+if (fallbackTreePath) {
+ctx.fillStyle = '#14532d';
+ctx.fill(fallbackTreePath);
+}
+}
+if (hasFloodlights) {
+ctx.fillStyle = '#e2e8f0';
+ctx.fill(floodlightPolePath);
+ctx.fillStyle = '#fef08a';
+ctx.fill(floodlightBulbPath);
 }
 if (b === 'desert') {
 ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
@@ -4428,12 +5394,13 @@ ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
 ctx.restore();
 } else if (b === 'europe') {
 ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
-for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
 ctx.beginPath();
+for (let x = -WORLD_H; x < WORLD_W + WORLD_H; x += 96) {
 ctx.moveTo(x, 0); ctx.lineTo(x + 48, 0);
 ctx.lineTo(x + 48 - WORLD_H * 0.35, WORLD_H); ctx.lineTo(x - WORLD_H * 0.35, WORLD_H);
-ctx.closePath(); ctx.fill();
+ctx.closePath();
 }
+ctx.fill();
 }
 const center = td && td.center;
 if (!center || center.length < 3) return;
@@ -4456,6 +5423,10 @@ strokeTrack(0, 0, b === 'desert' ? '#3f3429' : '#1e293b', (ROAD_HALF + 8.5) * 2)
 if (td.left && td.right && td.left.length === N && td.right.length === N) {
 const curbA = b === 'monaco' ? '#2563eb' : '#dc2626';
 const curbB = '#f8fafc';
+const hasPath2D = typeof Path2D === 'function';
+const curbPathA = hasPath2D ? new Path2D() : null;
+const curbPathB = hasPath2D ? new Path2D() : null;
+let hasCurbA = false, hasCurbB = false;
 ctx.lineWidth = 10;
 for (let i = 0; i < N; i++) {
 const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
@@ -4465,9 +5436,21 @@ while (da > Math.PI) da -= TAU;
 while (da < -Math.PI) da += TAU;
 if (Math.abs(da) < 0.11) continue;
 const next = (i + 1) % N;
-ctx.strokeStyle = ((i >> 1) & 1) === 0 ? curbA : curbB;
+const useA = ((i >> 1) & 1) === 0;
+if (hasPath2D) {
+const path = useA ? curbPathA : curbPathB;
+path.moveTo(td.left[i].x, td.left[i].y); path.lineTo(td.left[next].x, td.left[next].y);
+path.moveTo(td.right[i].x, td.right[i].y); path.lineTo(td.right[next].x, td.right[next].y);
+if (useA) hasCurbA = true; else hasCurbB = true;
+} else {
+ctx.strokeStyle = useA ? curbA : curbB;
 ctx.beginPath(); ctx.moveTo(td.left[i].x, td.left[i].y); ctx.lineTo(td.left[next].x, td.left[next].y); ctx.stroke();
 ctx.beginPath(); ctx.moveTo(td.right[i].x, td.right[i].y); ctx.lineTo(td.right[next].x, td.right[next].y); ctx.stroke();
+}
+}
+if (hasPath2D) {
+if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
+if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
 }
 }
 const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
@@ -4728,9 +5711,9 @@ steeringPointerId = e.pointerId;
 oneThumbThrottleActive = false;
 oneThumbCoastSteering = false;
 steeringWheel.classList.add('held');
-const origin = positionFloatingWheel(e.clientX, e.clientY);
-steeringOriginX = origin.x;
-steeringOriginY = origin.y;
+steeringOriginX = e.clientX;
+steeringOriginY = e.clientY;
+positionFloatingWheel(steeringOriginX, steeringOriginY);
 setThumbNubOffset(0, 0);
 try { steeringZone.setPointerCapture(e.pointerId); } catch {}
 updateGasVisual();
@@ -4790,8 +5773,10 @@ wheelModeCue.classList.toggle('throttle-active', gasPressed);
 wheelModeCue.classList.toggle('coast-steering', coastSteeringVisual);
 }
 const cueText = gasPressed
-? 'PLYN · STŘED = VOLNOBĚH'
-: (coastSteeringVisual ? 'VOLNOBĚH · BLÍZKO STŘEDU' : 'VOLNOBĚH · TÁHNI VEN = PLYN');
+? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueThrottle : 'PLYN · STŘED = VOLNOBĚH')
+: (coastSteeringVisual
+? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueCoast : 'VOLNOBĚH · BLÍZKO STŘEDU')
+: (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueIdle : 'VOLNOBĚH · TÁHNI VEN = PLYN'));
 if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
 }
 } else {
@@ -4922,6 +5907,16 @@ return;
 if (e.ctrlKey || e.metaKey || e.altKey) return;
 if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
 if (typeof isLocalSpectating === 'function' && isLocalSpectating(serverState)) {
+const inRaceMenu = Boolean(
+raceMenuOpen ||
+(raceMenuPopover && (
+(e.target instanceof Node && raceMenuPopover.contains(e.target)) ||
+(document.activeElement instanceof Node && raceMenuPopover.contains(document.activeElement))
+))
+);
+if (inRaceMenu || isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) {
+return;
+}
 if (e.code === 'ArrowLeft' || e.key === 'ArrowLeft') {
 e.preventDefault();
 if (!e.repeat) cycleSpectatorTarget(-1);
@@ -5016,8 +6011,15 @@ return activeCars[0];
 function updateSpectatorPillUI(carsCollection) {
 if (!spectatorPill) return;
 const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
-spectatorPill.hidden = !isActive;
-if (!isActive) return;
+if (!isActive) {
+const hadPillFocus = Boolean(typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
+if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+}
+spectatorPill.hidden = true;
+return;
+}
+spectatorPill.hidden = false;
 const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
 const target = resolveSpectatorTarget(activeCars);
 const isOverview = spectatorState.mode === 'overview' || !target;
@@ -5037,6 +6039,9 @@ spectatorDot.style.backgroundColor = target.color;
 }
 }
 const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
+if (!canCycle && (document.activeElement === spectatorPrevBtn || document.activeElement === spectatorNextBtn) && typeof focusFirstFocusable === 'function') {
+focusFirstFocusable([spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+}
 if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
 if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
 }
@@ -5081,6 +6086,7 @@ announceStatus('Celá trať — přehled všech aktivních vozů', 'polite', { k
 }
 function resetSpectatorState() {
 const wasActive = spectatorState.active;
+const hadPillFocus = Boolean(spectatorPill && typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
 spectatorState.active = false;
 spectatorState.reason = null;
 spectatorState.mode = 'follow';
@@ -5088,7 +6094,6 @@ spectatorState.targetId = null;
 spectatorState.camX = null;
 spectatorState.camY = null;
 if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
-if (spectatorPill) spectatorPill.hidden = true;
 if (hudExplodedWarn) {
 hudExplodedWarn.classList.remove('finished-banner');
 hudExplodedWarn.style.display = 'none';
@@ -5097,6 +6102,10 @@ if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
 const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
 gasPedal.hidden = isOneThumb;
 }
+if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
+focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+}
+if (spectatorPill) spectatorPill.hidden = true;
 if (typeof announceStatus === 'function') {
 announceStatus('', 'polite', { key: 'spectatorTarget' });
 announceStatus('', 'polite', { key: 'hudExplodedWarn' });
@@ -5106,6 +6115,7 @@ function syncSpectatorMode(state) {
 const reason = getLocalSpectatorReason(state, myId);
 const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
 const wasActive = spectatorState.active;
+let hadGasFocus = false;
 spectatorState.active = nowActive;
 spectatorState.reason = reason;
 if (screens.race && screens.race.classList) {
@@ -5116,10 +6126,7 @@ spectatorState.mode = 'follow';
 spectatorState.targetId = null;
 spectatorState.camX = null;
 spectatorState.camY = null;
-if (typeof gasPedal !== 'undefined' && gasPedal) {
-if (document.activeElement === gasPedal && typeof gasPedal.blur === 'function') gasPedal.blur();
-gasPedal.hidden = true;
-}
+hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
 clearDrivingInputs();
 } else if (!nowActive && wasActive) {
 resetSpectatorState();
@@ -5127,6 +6134,12 @@ return;
 }
 if (nowActive) {
 updateSpectatorPillUI(state && state.cars);
+if (hadGasFocus && typeof focusFirstFocusable === 'function') {
+focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+}
+if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
+gasPedal.hidden = true;
+}
 }
 }
 if (spectatorPill) {
@@ -5236,6 +6249,73 @@ const leaderboardRowPool = [];
 let leaderboardActiveCount = 0;
 const leaderboardSortBuf = [];
 let leaderboardListEl = null;
+let leaderboardCutlineEl = null;
+function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {
+const dropIds = new Set();
+if (mode !== 'elimination' || isQualifying || !Array.isArray(cars) || cars.length === 0) {
+return { active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds };
+}
+const activeCars = [];
+let anyFinished = false;
+let maxActiveLap = 1;
+for (let i = 0; i < cars.length; i++) {
+const c = cars[i];
+if (!c) continue;
+if (c.finished) { anyFinished = true; continue; }
+if (c.eliminated || c.exploded) continue;
+activeCars.push(c);
+const lapNum = Math.max(1, Number(c.lap) || 1);
+if (lapNum > maxActiveLap) maxActiveLap = lapNum;
+}
+if (anyFinished || activeCars.length <= 1) {
+return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds };
+}
+activeCars.sort((a, b) => (a.rank || 99) - (b.rank || 99));
+const actLen = activeCars.length;
+const targetLaps = Math.max(1, Number(lapsTarget) || 3);
+const nextCutLap = Math.min(targetLaps, maxActiveLap);
+const victimCount = Math.min(actLen - 1, Math.ceil((actLen - 1) / Math.max(1, targetLaps - nextCutLap + 1)));
+const safeCount = actLen - victimCount;
+for (let i = safeCount; i < actLen; i++) {
+dropIds.add(activeCars[i].id);
+}
+return { active: victimCount > 0, victimCount, activeCount: actLen, safeCount, nextCutLap, activeCars, dropIds };
+}
+function computeExplosionThreat(myCar, cars) {
+if (!myCar || myCar.finished || myCar.eliminated || myCar.exploded || !Array.isArray(cars)) {
+return { tier: 'safe', myOff: 0, vulnerableToCount: 0, activeRivalCount: 0 };
+}
+const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+const myOff = Math.max(0, Number(myCar.offSecondsLap) || 0);
+let activeRivalCount = 0;
+let vulnerableToCount = 0;
+let maxRivalOff = 0;
+for (let i = 0; i < cars.length; i++) {
+const r = cars[i];
+if (!r || r.id === myCar.id || r.finished || r.eliminated || r.exploded) continue;
+activeRivalCount++;
+const rOff = Math.max(0, Number(r.offSecondsLap) || 0);
+if (rOff > maxRivalOff) maxRivalOff = rOff;
+if (myOff - rOff > offThresh) vulnerableToCount++;
+}
+let tier = 'safe';
+if (activeRivalCount > 0 && vulnerableToCount > 0) {
+if (vulnerableToCount === activeRivalCount || (myOff - maxRivalOff) > offThresh) {
+tier = 'danger';
+} else {
+tier = 'warn';
+}
+}
+return { tier, myOff, vulnerableToCount, activeRivalCount };
+}
+function ensureLeaderboardCutline() {
+if (!leaderboardCutlineEl) {
+leaderboardCutlineEl = mkEl('li', 'lb-cutline');
+leaderboardCutlineEl.setAttribute('aria-hidden', 'true');
+leaderboardCutlineEl.appendChild(mkEl('span', '', 'VYŘAZENÍ'));
+}
+return leaderboardCutlineEl;
+}
 function ensureLeaderboardList() {
 if (!leaderboardEl) return null;
 if (!leaderboardListEl || leaderboardListEl.parentNode !== leaderboardEl) {
@@ -5261,6 +6341,20 @@ if (!leaderboardEl || !serverState || !serverState.cars) return;
 const lbList = ensureLeaderboardList();
 if (!lbList) return;
 const cars = serverState.cars;
+const meta = typeof raceMeta !== 'undefined' && raceMeta ? raceMeta : null;
+const lobby = typeof lobbyState !== 'undefined' && lobbyState ? lobbyState : null;
+const activeMode = (meta && meta.mode) || (lobby && lobby.mode) || 'time';
+const isQualifying = Boolean(serverState.isQualifying);
+const lapsTarget = serverState.lapsTarget || (meta && meta.lapsTarget) || 3;
+const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying) : null;
+const showElimCutline = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0);
+const isExplosionMode = activeMode === 'explosion' && !isQualifying;
+const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
+const myCar = cars.find(c => c.id === myId) || null;
+const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
+const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
 leaderboardSortBuf.length = cars.length;
 for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
 leaderboardSortBuf.sort((a, b) => (a.rank || 99) - (b.rank || 99));
@@ -5271,7 +6365,7 @@ const dot = mkColorDot('lb-dot', '');
 const nameEl = mkEl('span', 'lb-name', '');
 const statusEl = mkEl('span', 'lb-status', '');
 row.append(dot, nameEl, statusEl);
-leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false });
+leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
 }
 if (count > leaderboardActiveCount) {
 for (let i = leaderboardActiveCount; i < count; i++) {
@@ -5283,13 +6377,30 @@ leaderboardRowPool[i].row.remove();
 }
 }
 leaderboardActiveCount = count;
+let firstDropRow = null;
 for (let i = 0; i < count; i++) {
 const car = leaderboardSortBuf[i];
 const entry = leaderboardRowPool[i];
-const status = car.finished ? 'DOJEL' : car.eliminated ? 'VYŘAZEN' : car.exploded ? 'VYBOUCHL' : 'K' + Math.min(3, car.lap || 1);
+const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
+const status = car.finished
+? 'DOJEL'
+: car.eliminated
+? 'VYŘAZEN'
+: car.exploded
+? 'VYBOUCHL'
+: isExplosionMode
+? `${offSec.toFixed(1)}s`
+: 'K' + Math.min(lapsTarget, car.lap || 1);
 const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
 const color = car.color || '#fff';
 const isMe = car.id === myId;
+const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
+if (isDropZone && !firstDropRow) firstDropRow = entry.row;
+const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
+const statusMod = isRivalVuln
+? 'is-off-target'
+: (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
 if (entry.nameText !== nameText) {
 entry.nameEl.textContent = nameText;
 entry.nameText = nameText;
@@ -5306,6 +6417,29 @@ if (entry.isMe !== isMe) {
 entry.row.style.fontWeight = isMe ? '900' : '';
 entry.isMe = isMe;
 }
+if (entry.isDropZone !== isDropZone) {
+if (entry.row.classList) entry.row.classList.toggle('is-drop-zone', isDropZone);
+entry.isDropZone = isDropZone;
+}
+if (entry.isRivalVuln !== isRivalVuln) {
+if (entry.row.classList) entry.row.classList.toggle('is-rival-vulnerable', isRivalVuln);
+entry.isRivalVuln = isRivalVuln;
+}
+if (entry.statusMod !== statusMod) {
+if (entry.statusEl.classList) {
+entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+if (statusMod) entry.statusEl.classList.add(statusMod);
+}
+entry.statusMod = statusMod;
+}
+}
+if (firstDropRow) {
+const cutEl = ensureLeaderboardCutline();
+if (cutEl.parentNode !== lbList || cutEl.nextSibling !== firstDropRow) {
+lbList.insertBefore(cutEl, firstDropRow);
+}
+} else if (leaderboardCutlineEl && leaderboardCutlineEl.parentNode) {
+leaderboardCutlineEl.remove();
 }
 }
 let lastHudUpdate = 0, lastStartLightsOn = 0;
@@ -5348,9 +6482,53 @@ triggerTactileFeedback('slipstream', { now: hudNow });
 wasMyCarSlip = showSlip;
 hudSlipEl.style.display = showSlip ? 'block' : 'none';
 announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
-const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion';
+const activeMode = raceMeta.mode || lobbyState.mode;
+const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
+if (hudElimStatus) {
+const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+if (showElimChip) {
+const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
+const inDropZone = elimCtx.dropIds.has(myCar.id);
+const nextElimText = inDropZone
+? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
+: `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
+if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
+hudElimStatus.classList.toggle('elim-danger', inDropZone);
+hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+hudElimStatus.style.display = 'block';
+announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+} else {
+hudElimStatus.style.display = 'none';
+hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+delete hudElimStatus.dataset.elimZone;
+announceStatus('', 'assertive', { key: 'hudElimStatus' });
+}
+}
+const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
+const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
 hudOffLap.style.display = showOffLap ? 'block' : 'none';
-if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+if (showOffLap && expThreat) {
+const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
+const nextOffLapText = baseOffLapText + tierSuffix;
+if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
+hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+hudOffLap.dataset.threatTier = expThreat.tier;
+if (expThreat.tier === 'danger') {
+announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+} else if (expThreat.tier === 'warn') {
+announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+} else {
+announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+}
+} else {
+hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+hudOffLap.dataset.threatTier = 'safe';
+announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+}
 const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
 if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
 triggerTactileFeedback('offTrack', { now: hudNow });
@@ -5421,7 +6599,27 @@ announceStatus('', 'polite', { key: 'countdownBanner' });
 }
 }
 const CAR_SPRITE_W = 96, CAR_SPRITE_H = 64, CAR_SPRITE_CX = 48, CAR_SPRITE_CY = 32;
-const carSpriteCache = new Map(), labelWidthCache = new Map();
+const carSpriteCache = new Map(), labelWidthCache = new Map(), carLightGradientCache = new WeakMap();
+function getCarLightGradients(ctx, needHeadlight = false, needRearRain = false) {
+let entry = carLightGradientCache.get(ctx);
+if (!entry) {
+entry = { headlightBeam: null, rearRainGlow: null };
+carLightGradientCache.set(ctx, entry);
+}
+if (needHeadlight && !entry.headlightBeam) {
+const beam = ctx.createLinearGradient(20, 0, 62, 0);
+beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
+entry.headlightBeam = beam;
+}
+if (needRearRain && !entry.rearRainGlow) {
+const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
+rg.addColorStop(0, 'rgba(255,30,30,0.82)');
+rg.addColorStop(1, 'rgba(255,30,30,0)');
+entry.rearRainGlow = rg;
+}
+return entry;
+}
 const poly = (c, pts) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); };
 function paintWheel(c, x, y, w, h) {
 c.save(); c.translate(x, y);
@@ -5621,10 +6819,7 @@ const rainLightOn = (!prefersReducedMotion && (weather === 'rain' || weather ===
 ctx.save(); ctx.rotate(car.heading);
 if (hasPhoto) {
 if (!car.exploded && !car.eliminated && modelId !== 'f1' && (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert')) {
-const beam = ctx.createLinearGradient(20, 0, 62, 0);
-beam.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
-beam.addColorStop(1, 'rgba(254, 249, 195, 0)');
-ctx.fillStyle = beam;
+ctx.fillStyle = getCarLightGradients(ctx, true, false).headlightBeam;
 for (const hy of [-7, 7]) {
 ctx.beginPath(); ctx.moveTo(20, hy - 2); ctx.lineTo(62, hy - 10); ctx.lineTo(62, hy + 10); ctx.lineTo(20, hy + 2); ctx.closePath(); ctx.fill();
 }
@@ -5633,9 +6828,7 @@ ctx.drawImage(carImg, -24, -13.5, 48, 27);
 if (rainLightOn && !car.exploded) {
 ctx.fillStyle = '#ff1e1e'; ctx.beginPath(); ctx.arc(-21.5, 0, 1.7, 0, TAU); ctx.fill();
 if (weather === 'rain' || weather === 'foggy') {
-const rg = ctx.createRadialGradient(-21.5, 0, 1, -21.5, 0, 11);
-rg.addColorStop(0, 'rgba(255,30,30,0.82)'); rg.addColorStop(1, 'rgba(255,30,30,0)');
-ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
+ctx.fillStyle = getCarLightGradients(ctx, false, true).rearRainGlow; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
 }
 }
 } else {
@@ -6073,9 +7266,7 @@ resizeMinimapCanvas();
 renderMinimap();
 syncSteeringZoneTop();
 if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
-const origin = positionFloatingWheel(steeringOriginX, steeringOriginY);
-steeringOriginX = origin.x;
-steeringOriginY = origin.y;
+positionFloatingWheel(steeringOriginX, steeringOriginY);
 } else {
 steeringWheel.style.left = '';
 steeringWheel.style.right = '';
@@ -6343,7 +7534,15 @@ if (camShakeOut.x !== 0 || camShakeOut.y !== 0) ctx.translate(camShakeOut.x, cam
 if (hasSpectate) { ctx.translate(cw / 2, ch / 2); ctx.scale(spectateZoom, spectateZoom); ctx.translate(-spectateX, -spectateY); }
 else if (focusCar) { ctx.translate(cw / 2, anchorY); ctx.scale(zoom, zoom); ctx.translate(-camCenterX, -camCenterY); }
 else { const fs = Math.min(cw / WORLD_W, ch / WORLD_H); ctx.scale(fs, fs); }
-if (!bakedWorldCanvas || bakedWorldKey !== `${activeWeather}|${activeBiome}|${WORLD_W}`) bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+const expectedBakeKey = `${activeWeather}|${activeBiome}|${WORLD_W}`;
+if (!bakedWorldCanvas || bakedWorldKey !== expectedBakeKey) {
+if (typeof ensureTrackCurvature === 'function') ensureTrackCurvature(trackData);
+if (typeof hasPendingBiomeAssets === 'function' && hasPendingBiomeAssets(activeBiome)) {
+if (typeof scheduleDeferredTrackBake === 'function') scheduleDeferredTrackBake(trackData, activeWeather, activeBiome);
+} else {
+bakeRealistic3DTrack(trackData, activeWeather, activeBiome);
+}
+}
 const hasCam = hasSpectate || Boolean(focusCar);
 const camZ = hasSpectate ? spectateZoom : zoom;
 const cullX = hasSpectate ? spectateX : camCenterX;
@@ -6356,6 +7555,7 @@ if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race
 for (const car of renderCars.values()) paintSkidMark(car);
 }
 if (bakedWorldCanvas) {
+if (bakedWorldKey === expectedBakeKey) {
 if (camC) {
 const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
 if (blitRect.sw > 0 && blitRect.sh > 0) {
@@ -6364,6 +7564,11 @@ ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.
 } else {
 ctx.drawImage(bakedWorldCanvas, 0, 0);
 }
+} else if (typeof drawVectorTrack === 'function') {
+drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
+}
+} else if (typeof drawVectorTrack === 'function') {
+drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
 }
 renderSkidMarks(ctx, camC, hw, hh);
 ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
@@ -6515,11 +7720,13 @@ resultsList.appendChild(row);
 const initPrefs = boot.getInitialPrefs ? boot.getInitialPrefs() : null;
 if (initPrefs) {
 if (initPrefs.myCarModel && CAR_MODEL_BY_ID[initPrefs.myCarModel]) myCarModel = initPrefs.myCarModel;
+if (typeof initPrefs.hasExplicitCarModel === 'boolean') hasExplicitCarModel = initPrefs.hasExplicitCarModel;
 if (initPrefs.soundPreset && SOUND_PRESETS[initPrefs.soundPreset]) soundPreset = initPrefs.soundPreset;
-if (typeof initPrefs.soundOn === "boolean") soundOn = initPrefs.soundOn;
+if (typeof initPrefs.soundOn === 'boolean') soundOn = initPrefs.soundOn;
 }
 applySoundPref(false);
 applySoundPreset();
+syncDocumentTitle();
 syncClientLoops();
 return {
 joinFromBootstrap() {
@@ -6535,22 +7742,42 @@ cloudMyTracks = [];
 cloudPublicTracks = [];
 cloudTracksLoadedAt = 0;
 cloudTracksLoadedAuthKey = null;
+if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
 },
 activateLobbyTab,
 onDrawBannerToggled() {
-if (screens.draw && screens.draw.classList.contains("active")) {
-if (typeof resizeDrawCanvas === "function") resizeDrawCanvas();
-if (typeof renderDrawCanvas === "function") renderDrawCanvas();
+if (screens.draw && screens.draw.classList.contains('active')) {
+if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
+if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
 }
 },
+buildTracksOAuthReturnDraft() {
+const nameEl = typeof favTrackNameEl !== 'undefined' ? favTrackNameEl : $('favTrackName');
+const pubEl = typeof favTrackPublicEl !== 'undefined' ? favTrackPublicEl : $('favTrackPublic');
+const name = nameEl && typeof nameEl.value === 'string' ? nameEl.value.trim().slice(0, 30) : '';
+const isPublic = Boolean(pubEl && pubEl.checked);
+let track = null;
+if (typeof trackData !== 'undefined' && trackData && Array.isArray(trackData.center) && trackData.center.length >= 6) {
+const pts = trackData.center.map((p) => ({
+x: Math.round(Number(p.x) * 10) / 10,
+y: Math.round(Number(p.y) * 10) / 10
+}));
+const biome = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.biome) ? lobbyState.biome : 'europe';
+const mapSize = (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.mapSize) ? lobbyState.mapSize : 'standard';
+track = { points: pts, biome, mapSize };
+}
+return { tab: 'tracks', name, isPublic, track };
+},
+tryApplyOAuthReturnInLobby,
 getPrefs() {
-return { myCarModel, soundPreset, soundOn };
+return { myCarModel, hasExplicitCarModel, soundPreset, soundOn };
 },
 syncPrefsFromBootstrap(p) {
 if (!p) return;
 if (p.myCarModel && CAR_MODEL_BY_ID[p.myCarModel]) myCarModel = p.myCarModel;
+if (typeof p.hasExplicitCarModel === 'boolean') hasExplicitCarModel = p.hasExplicitCarModel;
 if (p.soundPreset && SOUND_PRESETS[p.soundPreset]) soundPreset = p.soundPreset;
-if (typeof p.soundOn === "boolean") soundOn = p.soundOn;
+if (typeof p.soundOn === 'boolean') soundOn = p.soundOn;
 applySoundPref(false);
 applySoundPreset();
 }
