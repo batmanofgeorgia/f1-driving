@@ -38,10 +38,23 @@ module.exports = defineConfig({
   use: {
     browserName: 'chromium',
     headless: true,
-    viewport: { width: 1280, height: 800 },
     launchOptions: {
       ...(executablePath ? { executablePath } : {}),
       args: ['--no-sandbox', '--disable-dev-shm-usage'],
     },
   },
+  projects: [
+    {
+      name: 'desktop',
+      use: {
+        viewport: { width: 1280, height: 800 },
+      },
+    },
+    {
+      name: 'mobile-portrait',
+      use: {
+        viewport: { width: 320, height: 568 },
+      },
+    },
+  ],
 });

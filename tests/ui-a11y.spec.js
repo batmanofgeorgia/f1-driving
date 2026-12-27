@@ -11,7 +11,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const BASELINE_PATH = path.join(__dirname, 'a11y-baseline.json');
 const REPORT_DIR = path.join(ROOT_DIR, 'test-results');
 const REPORT_PATH = path.join(REPORT_DIR, 'a11y-report.json');
-const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const UPDATE_BASELINE = process.env.UPDATE_A11Y_BASELINE === '1';
 
 function loadBaseline() {
@@ -278,6 +278,253 @@ async function runContrastAudit(page, stateName, rootSelector) {
   );
 }
 
+async function runBorderContrastAudit(page, stateName, targets) {
+  return page.evaluate(
+    ({ state, specs }) => {
+      function parseRgba(str) {
+        if (!str || str === 'transparent' || str === 'none') return null;
+        const hex = str.match(/^#([0-9a-f]{6})$/i);
+        if (hex) {
+          const n = parseInt(hex[1], 16);
+          return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+        }
+        const m = str.match(/rgba?\(\s*([\d.]+)\s*[, ]\s*([\d.]+)\s*[, ]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+        if (!m) return null;
+        return {
+          r: Math.max(0, Math.min(255, Number(m[1]))),
+          g: Math.max(0, Math.min(255, Number(m[2]))),
+          b: Math.max(0, Math.min(255, Number(m[3]))),
+          a: m[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[4]))),
+        };
+      }
+
+      function extractGradientColors(bgImage) {
+        if (!bgImage || !bgImage.includes('gradient(')) return [];
+        const matches = bgImage.match(/rgba?\([^)]+\)/gi) || [];
+        return matches.map(parseRgba).filter(Boolean);
+      }
+
+      function composite(fg, bg) {
+        const a = fg.a + bg.a * (1 - fg.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        return {
+          r: (fg.r * fg.a + bg.r * bg.a * (1 - fg.a)) / a,
+          g: (fg.g * fg.a + bg.g * bg.a * (1 - fg.a)) / a,
+          b: (fg.b * fg.a + bg.b * bg.a * (1 - fg.a)) / a,
+          a,
+        };
+      }
+
+      function luminance({ r, g, b }) {
+        const toLin = (c) => {
+          const s = c / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+      }
+
+      function contrastRatio(c1, c2) {
+        const l1 = luminance(c1);
+        const l2 = luminance(c2);
+        const lighter = Math.max(l1, l2);
+        const darker = Math.min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
+      }
+
+      function fmtColor(c) {
+        return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`;
+      }
+
+      function isVisible(el) {
+        if (!el || el.nodeType !== 1) return false;
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+          const cs = getComputedStyle(cur);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) {
+            return false;
+          }
+          cur = cur.parentElement;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      }
+
+      function resolveAncestorSurfaces(el) {
+        const chain = [];
+        let cur = el.parentElement;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let surfaces = [{ r: 11, g: 15, b: 25, a: 1 }]; // #0b0f19 page backdrop
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const bg = parseRgba(cs.backgroundColor);
+          const grads = extractGradientColors(cs.backgroundImage);
+          if (grads.length > 0) {
+            const next = [];
+            for (const base of surfaces) {
+              const withBg = bg && bg.a > 0 ? composite(bg, base) : base;
+              for (const stop of grads) {
+                next.push(composite(stop, withBg));
+              }
+            }
+            surfaces = next;
+          } else if (bg && bg.a > 0) {
+            surfaces = surfaces.map((base) => composite(bg, base));
+          }
+        }
+        return surfaces;
+      }
+
+      const checked = [];
+      const failures = [];
+
+      for (const spec of specs) {
+        const {
+          selector,
+          mode = 'border',
+          minRatio = 3.0,
+          extraSurfaces = [],
+        } = spec;
+
+        const el = document.querySelector(selector);
+        if (!el || !isVisible(el)) {
+          const missing = {
+            key: `border-contrast::${state}::${selector}`,
+            state,
+            selector,
+            mode,
+            ratio: 0,
+            required: minRatio,
+            color: 'none',
+            adjacentSurface: 'element-not-visible',
+            surfaceRatios: [],
+            pass: false,
+          };
+          checked.push(missing);
+          failures.push(missing);
+          continue;
+        }
+
+        const cs = getComputedStyle(el);
+        const opacity = parseFloat(cs.opacity || '1');
+        let boundaryRaw = null;
+        if (mode === 'border') {
+          const width = parseFloat(cs.borderTopWidth) || 0;
+          if (cs.borderTopStyle !== 'none' && width >= 1) {
+            boundaryRaw = parseRgba(cs.borderTopColor);
+          }
+        } else {
+          boundaryRaw = parseRgba(cs.backgroundColor);
+        }
+
+        if (!boundaryRaw) {
+          const missingColor = {
+            key: `border-contrast::${state}::${selector}`,
+            state,
+            selector,
+            mode,
+            ratio: 0,
+            required: minRatio,
+            color: 'none',
+            adjacentSurface: 'no-visible-border',
+            surfaceRatios: [],
+            pass: false,
+          };
+          checked.push(missingColor);
+          failures.push(missingColor);
+          continue;
+        }
+
+        const ancestorSurfaces = resolveAncestorSurfaces(el);
+        const candidateSurfaces = ancestorSurfaces.map((c, idx) => ({
+          label: `ancestor[${idx}]`,
+          color: c,
+        }));
+
+        if (mode === 'border') {
+          const selfBg = parseRgba(cs.backgroundColor);
+          if (selfBg && selfBg.a > 0) {
+            for (const anc of ancestorSurfaces) {
+              candidateSurfaces.push({
+                label: 'inner-fill',
+                color: composite(selfBg, anc),
+              });
+            }
+          }
+        }
+
+        for (const extra of extraSurfaces) {
+          if (extra.color) {
+            const parsed = parseRgba(extra.color);
+            if (parsed) candidateSurfaces.push({ label: extra.label || extra.color, color: parsed });
+          } else if (extra.selector) {
+            const refEl = document.querySelector(extra.selector);
+            if (refEl) {
+              const refBg = parseRgba(getComputedStyle(refEl).backgroundColor);
+              if (refBg && refBg.a > 0) {
+                candidateSurfaces.push({ label: extra.label || extra.selector, color: refBg });
+                if (mode === 'border') {
+                  const selfBg = parseRgba(cs.backgroundColor);
+                  if (selfBg && selfBg.a > 0) {
+                    candidateSurfaces.push({
+                      label: `inner-fill-over-${extra.label || extra.selector}`,
+                      color: composite(selfBg, refBg),
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        let worstRatio = Infinity;
+        let worstSurface = candidateSurfaces[0];
+        let worstBoundary = boundaryRaw;
+        const surfaceRatios = [];
+
+        for (const surf of candidateSurfaces) {
+          const effBoundary = composite({ ...boundaryRaw, a: boundaryRaw.a * opacity }, surf.color);
+          const ratio = contrastRatio(effBoundary, surf.color);
+          const rounded = Math.round(ratio * 100) / 100;
+          surfaceRatios.push({
+            label: surf.label,
+            surface: fmtColor(surf.color),
+            boundary: fmtColor(effBoundary),
+            ratio: rounded,
+          });
+          if (ratio < worstRatio) {
+            worstRatio = ratio;
+            worstSurface = surf;
+            worstBoundary = effBoundary;
+          }
+        }
+
+        const roundedWorst = Math.round(worstRatio * 100) / 100;
+        const pass = worstRatio >= minRatio;
+        const entry = {
+          key: `border-contrast::${state}::${selector}`,
+          state,
+          selector,
+          mode,
+          ratio: roundedWorst,
+          required: minRatio,
+          color: fmtColor(worstBoundary),
+          adjacentSurface: `${worstSurface.label} (${fmtColor(worstSurface.color)})`,
+          surfaceRatios,
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
+      }
+
+      return { checked, failures };
+    },
+    { state: stateName, specs: targets }
+  );
+}
+
 async function checkFocusVisible(page, stateName, selector) {
   const locator = page.locator(selector);
   await expect(locator).toBeVisible();
@@ -429,7 +676,7 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     }
   });
 
-  test('audits all 7 UI states for WCAG 2.1 AA, keyboard/focus behavior, and color contrast', async ({ page }) => {
+  test('audits all 7 UI states for WCAG 2.2 AA, keyboard/focus behavior, and color contrast', async ({ page }) => {
     const allFindings = { axe: [], keyboard: [], contrast: [] };
 
     async function auditState(stateName, rootSelector, keyboardChecks) {
@@ -538,8 +785,9 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     // 5. lobby_tracks
     await page.click('#tabBtnTracks');
     await expect(page.locator('#tabTracks.active')).toBeVisible();
+    await expect(page.locator('#favTrackName')).toBeHidden();
     await auditState('lobby_tracks', '#lobbyScreen.active', [
-      () => checkFocusVisible(page, 'lobby_tracks', '#favTrackName'),
+      () => checkFocusVisible(page, 'lobby_tracks', '#tracksGoogleLoginBtn'),
     ]);
 
     // 6. track_editor
@@ -742,18 +990,50 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await expect(soundToggleBtn).toHaveAttribute('aria-pressed', 'true');
 
         // 4. Space and Enter on #autoGasBtn cycle through all 3 control modes (manual -> auto_gas -> one_thumb -> manual)
+        //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
+        await page.evaluate(() => {
+          window.__srAnnouncements = [];
+          const el = document.getElementById('srActionAnnouncer');
+          if (el) {
+            window.__srObserver = new MutationObserver(() => {
+              const t = (el.textContent || '').trim();
+              if (t) window.__srAnnouncements.push(t);
+            });
+            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
+          }
+        });
         await autoGasBtn.focus();
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Manuální/);
+
         await page.keyboard.press('Space');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'auto_gas');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'auto_gas');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Auto-plyn/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).not.toHaveClass(/pressed/);
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Auto-plyn')))).toBe(true);
+
         await page.keyboard.press('Enter');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'true');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'one_thumb');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'one_thumb');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).toBeHidden();
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jedním palcem') && /blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn/i.test(t)))).toBe(true);
+
         await page.keyboard.press('Space');
-        await expect(autoGasBtn).toHaveAttribute('aria-pressed', 'false');
+        await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+        await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
         await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+        await expect(autoGasBtn).toHaveAttribute('aria-label', /Manuální/);
+        await expect(autoGasBtn).toBeFocused();
+        await expect(gasPedal).toBeVisible();
+        await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Manuální')))).toBe(true);
 
         // 5. Space and Enter on focused #gasPedal activate throttle regardless of wasdShortcutsEnabled
         await gasPedal.focus();
@@ -809,4 +1089,2328 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       }
     });
   }
+
+  test('Race menu disclosure ARIA, forward Tab order, toggle focus retention, and Escape focus restore', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MenuFocusTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect(page.locator('#raceMenuBtn')).toBeVisible();
+
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const handLayoutBtn = page.locator('#handLayoutBtn');
+      const hapticsToggleBtn = page.locator('#hapticsToggleBtn');
+
+      // Disclosure trigger must not declare aria-haspopup for a role="group" popover
+      await expect(raceMenuBtn).not.toHaveAttribute('aria-haspopup', /.*/);
+      await expect(raceMenuBtn).toHaveAttribute('aria-controls', 'raceMenuPopover');
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuPopover).toBeHidden();
+
+      // Enter on #raceMenuBtn opens popover and focuses first button (#soundToggleBtn),
+      // and forward Tab visits all five popover buttons before #gasPedal
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+
+      const expectedTabOrder = [
+        'autoGasBtn',
+        'hapticsToggleBtn',
+        'handLayoutBtn',
+        'hudExitBtn',
+        'gasPedal',
+      ];
+      for (const expectedId of expectedTabOrder) {
+        await page.keyboard.press('Tab');
+        const activeId = await page.evaluate(() => document.activeElement?.id || null);
+        expect(activeId).toBe(expectedId);
+      }
+
+      // Space and Enter on #handLayoutBtn preserve focus on the button
+      await handLayoutBtn.focus();
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'left');
+      await page.keyboard.press('Space');
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'right');
+      await expect(handLayoutBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(handLayoutBtn).toHaveAttribute('data-state', 'left');
+      await expect(handLayoutBtn).toBeFocused();
+
+      // Space and Enter on #hapticsToggleBtn preserve focus on the button
+      await hapticsToggleBtn.focus();
+      const initialHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Space');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', initialHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+      const secondHapticsMode = await hapticsToggleBtn.getAttribute('data-haptics-mode');
+      await page.keyboard.press('Enter');
+      await expect(hapticsToggleBtn).not.toHaveAttribute('data-haptics-mode', secondHapticsMode);
+      await expect(hapticsToggleBtn).toBeFocused();
+
+      // Escape closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+      await expect(raceMenuBtn).toBeFocused();
+
+      // Pointer clicks on #handLayoutBtn and #hapticsToggleBtn still blur the control
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await handLayoutBtn.click();
+      await expect(handLayoutBtn).not.toBeFocused();
+      await hapticsToggleBtn.click();
+      await expect(hapticsToggleBtn).not.toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('race popover cycle buttons expose accurate ARIA, polite announcements, and distinct forced-colors styles', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.emulateMedia({ forcedColors: 'active' });
+      await enterRace(page, server.baseUrl, true);
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+      await page.evaluate(() => {
+        window.__srAnnouncements = [];
+        const el = document.getElementById('srActionAnnouncer');
+        if (el) {
+          window.__srObserver = new MutationObserver(() => {
+            const t = (el.textContent || '').trim();
+            if (t) window.__srAnnouncements.push(t);
+          });
+          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
+        }
+      });
+
+      const soundBtn = page.locator('#soundToggleBtn');
+      const autoGasBtn = page.locator('#autoGasBtn');
+      const hapticsBtn = page.locator('#hapticsToggleBtn');
+      const handBtn = page.locator('#handLayoutBtn');
+
+      const readStyleSig = (locator) => locator.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return {
+          bg: cs.backgroundColor,
+          color: cs.color,
+          borderStyle: cs.borderTopStyle,
+          borderWidth: cs.borderTopWidth,
+          borderColor: cs.borderTopColor,
+          outlineStyle: cs.outlineStyle,
+          outlineWidth: cs.outlineWidth,
+        };
+      });
+
+      // 1. #soundToggleBtn retains binary aria-pressed with fixed accessible name "Zvuk" and distinct forced-colors styles
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+      const soundOnStyle = await readStyleSig(soundBtn);
+      await soundBtn.click();
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
+      const soundOffStyle = await readStyleSig(soundBtn);
+      expect(JSON.stringify(soundOnStyle)).not.toBe(JSON.stringify(soundOffStyle));
+      await soundBtn.click();
+      await expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 2. #autoGasBtn omits aria-pressed, cycles 3 modes with distinct forced-colors styles & polite announcements
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'manual');
+      const gasManualStyle = await readStyleSig(autoGasBtn);
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'auto_gas');
+      await expect(autoGasBtn).toHaveAttribute('aria-label', /Auto-plyn/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Auto-plyn')))).toBe(true);
+      const gasAutoStyle = await readStyleSig(autoGasBtn);
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
+      await expect(autoGasBtn).toHaveAttribute('data-state', 'one_thumb');
+      await expect(autoGasBtn).toHaveAttribute('aria-label', /Jedním palcem/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn/i.test(t)))).toBe(true);
+      const gasOneThumbStyle = await readStyleSig(autoGasBtn);
+
+      expect(gasAutoStyle.borderStyle).toBe('solid');
+      expect(gasOneThumbStyle.borderStyle).toBe('dashed');
+      expect(new Set([
+        JSON.stringify(gasManualStyle),
+        JSON.stringify(gasAutoStyle),
+        JSON.stringify(gasOneThumbStyle),
+      ]).size).toBe(3);
+
+      // 3. #hapticsToggleBtn omits aria-pressed, cycles 3 modes (full -> light -> off) with distinct forced-colors styles
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'full');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'full');
+      const hapticsFullStyle = await readStyleSig(hapticsBtn);
+
+      await hapticsBtn.click();
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
+      await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      const hapticsLightStyle = await readStyleSig(hapticsBtn);
+
+      await hapticsBtn.click();
+      await expect(hapticsBtn).not.toHaveAttribute('aria-pressed');
+      await expect(hapticsBtn).toHaveAttribute('data-state', 'off');
+      await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'off');
+      await expect(hapticsBtn).toHaveAttribute('aria-label', /Vypnuto/);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Vypnuto')))).toBe(true);
+      const hapticsOffStyle = await readStyleSig(hapticsBtn);
+
+      expect(hapticsFullStyle.borderStyle).toBe('solid');
+      expect(hapticsLightStyle.borderStyle).toBe('dashed');
+      expect(new Set([
+        JSON.stringify(hapticsFullStyle),
+        JSON.stringify(hapticsLightStyle),
+        JSON.stringify(hapticsOffStyle),
+      ]).size).toBe(3);
+
+      // 4. #handLayoutBtn omits aria-pressed, toggles left -> right with distinct forced-colors styles
+      await expect(handBtn).not.toHaveAttribute('aria-pressed');
+      await expect(handBtn).toHaveAttribute('data-state', 'left');
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vlevo/);
+      const handLeftStyle = await readStyleSig(handBtn);
+
+      await handBtn.click();
+      await expect(handBtn).not.toHaveAttribute('aria-pressed');
+      await expect(handBtn).toHaveAttribute('data-state', 'right');
+      await expect(handBtn).toHaveAttribute('aria-label', /Volant vpravo/);
+      const handRightStyle = await readStyleSig(handBtn);
+
+      expect(JSON.stringify(handLeftStyle)).not.toBe(JSON.stringify(handRightStyle));
+
+      // 5. :focus-visible outline remains visible in forced-colors mode
+      await page.keyboard.press('Tab');
+      await autoGasBtn.focus();
+      await page.evaluate(() => {
+        const el = document.getElementById('autoGasBtn');
+        el.focus({ focusVisible: true });
+      });
+      const focusStyle = await readStyleSig(autoGasBtn);
+      expect(focusStyle.outlineStyle).toBe('solid');
+      expect(parseFloat(focusStyle.outlineWidth)).toBeGreaterThanOrEqual(3);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('dedicated #srActionAnnouncer isolates user control confirmations from HUD updates and queues same-frame actions', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await enterRace(page, server.baseUrl, true);
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+      // 1. Verify #srActionAnnouncer DOM attributes alongside #srStatusAnnouncer
+      const liveRegionMeta = await page.evaluate(() => {
+        const status = document.getElementById('srStatusAnnouncer');
+        const action = document.getElementById('srActionAnnouncer');
+        return {
+          hasStatus: Boolean(status),
+          hasAction: Boolean(action),
+          actionClass: action ? action.className : '',
+          actionRole: action ? action.getAttribute('role') : null,
+          actionLive: action ? action.getAttribute('aria-live') : null,
+          actionAtomic: action ? action.getAttribute('aria-atomic') : null,
+          followsStatus: Boolean(status && action && status.nextElementSibling === action),
+        };
+      });
+      expect(liveRegionMeta).toEqual({
+        hasStatus: true,
+        hasAction: true,
+        actionClass: 'sr-only',
+        actionRole: 'status',
+        actionLive: 'polite',
+        actionAtomic: 'true',
+        followsStatus: true,
+      });
+
+      // Attach observers to both polite live regions
+      await page.evaluate(() => {
+        window.__statusMutations = [];
+        window.__actionMutations = [];
+        const statusEl = document.getElementById('srStatusAnnouncer');
+        const actionEl = document.getElementById('srActionAnnouncer');
+        if (statusEl && statusEl.textContent) window.__statusMutations.push(statusEl.textContent);
+        window.__statusObs = new MutationObserver(() => {
+          window.__statusMutations.push(statusEl.textContent || '');
+        });
+        window.__actionObs = new MutationObserver(() => {
+          window.__actionMutations.push(actionEl.textContent || '');
+        });
+        window.__statusObs.observe(statusEl, { childList: true, characterData: true, subtree: true });
+        window.__actionObs.observe(actionEl, { childList: true, characterData: true, subtree: true });
+      });
+
+      // 2. Same-frame rapid #autoGasBtn + #soundToggleBtn clicks during active countdown
+      //    commit both control confirmations in order to #srActionAnnouncer while HUD updates stay on #srStatusAnnouncer
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+        document.getElementById('autoGasBtn').click();
+        document.getElementById('soundToggleBtn').click();
+      });
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.filter(Boolean));
+      }).toEqual(['Plyn: Auto-plyn', 'Zvuk: VYP']);
+
+      // Confirm live countdown/HUD updates arrived on #srStatusAnnouncer and never leaked into #srActionAnnouncer
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__statusMutations.some((t) => /Startovní světla|START!/.test(t)));
+      }).toBe(true);
+      const leakedIntoStatus = await page.evaluate(() =>
+        window.__statusMutations.some((t) => t.includes('Auto-plyn') || t.includes('Zvuk: VYP'))
+      );
+      expect(leakedIntoStatus).toBe(false);
+
+      // 3. Repeating identical control confirmation twice in a row triggers a fresh clear+rewrite DOM mutation each time
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+        const fullBtn = document.querySelector('.haptics-mode-btn[data-haptics-mode="full"]');
+        fullBtn.click();
+        fullBtn.click();
+      });
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.slice());
+      }).toEqual(['Vibrace: Plné', '', 'Vibrace: Plné']);
+
+      // 4. Shared confirm dialog cancel (#hudExitBtn -> #confirmActionModal -> Escape) announces to #srActionAnnouncer reliably across repeated cycles
+      await page.evaluate(() => {
+        window.__actionMutations.length = 0;
+      });
+      const hudExitBtn = page.locator('#hudExitBtn');
+      const confirmModal = page.locator('#confirmActionModal');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      await hudExitBtn.click();
+      await expect(confirmModal).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(confirmModal).toBeHidden();
+      await page.waitForTimeout(120);
+      if (!(await hudExitBtn.isVisible())) {
+        await raceMenuBtn.click();
+        await expect(hudExitBtn).toBeVisible();
+      }
+      await hudExitBtn.click();
+      await expect(confirmModal).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(confirmModal).toBeHidden();
+      await expect.poll(async () => {
+        return page.evaluate(() => window.__actionMutations.filter(Boolean).length);
+      }).toBeGreaterThanOrEqual(2);
+      const repeatLog = await page.evaluate(() => window.__actionMutations.filter(Boolean));
+      expect(repeatLog[0]).toBe('Odchod ze závodu zrušen.');
+      expect(repeatLog[1]).toBe('Odchod ze závodu zrušen.');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('Lobby scroll separation, target-size clearance & landscape fallback', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('separates scrollable lobby content from static bottom dock with zero overlap and zero focus occlusion', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ScrollHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      for (const vp of [
+        { width: 320, height: 568 },
+        { width: 375, height: 667 },
+      ]) {
+        await page.setViewportSize(vp);
+
+        // Verify .lobby-bottom-dock is static and strictly below #lobbyScrollBody
+        const layout = await page.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          return {
+            dockPosition: getComputedStyle(dock).position,
+            scrollOverflowY: getComputedStyle(scrollBody).overflowY,
+            scrollBottom: scrollRect.bottom,
+            dockTop: dockRect.top,
+          };
+        });
+        expect(layout.dockPosition).toBe('static');
+        expect(layout.scrollOverflowY).toBe('auto');
+        expect(layout.scrollBottom).toBeLessThanOrEqual(layout.dockTop + 1);
+
+        // Check all 3 lobby tabs scroll to their last interactive control above .lobby-bottom-dock without focus occlusion
+        const tabs = [
+          { btn: '#tabBtnRace', pane: '#tabRace' },
+          { btn: '#tabBtnSettings', pane: '#tabSettings' },
+          { btn: '#tabBtnTracks', pane: '#tabTracks' },
+        ];
+        for (const t of tabs) {
+          await page.click(t.btn);
+          await expect(page.locator(`${t.pane}.active`)).toBeVisible();
+
+          const focusClearance = await page.evaluate((paneSel) => {
+            const pane = document.querySelector(paneSel);
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const controls = Array.from(
+              pane.querySelectorAll('button, input, summary, a[href]')
+            ).filter((el) => {
+              const closedDetails = el.closest('details:not([open])');
+              if (closedDetails && !el.closest('summary')) return false;
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && !el.disabled;
+            });
+            const last = controls[controls.length - 1];
+            last.scrollIntoView({ block: 'nearest' });
+            last.focus({ preventScroll: false });
+            const lastRect = last.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+            const scrollRect = scrollBody.getBoundingClientRect();
+            return {
+              controlCount: controls.length,
+              lastBottom: lastRect.bottom,
+              lastTop: lastRect.top,
+              dockTop: dockRect.top,
+              scrollTopEdge: scrollRect.top,
+              scrollBottomEdge: scrollRect.bottom,
+            };
+          }, t.pane);
+
+          expect(focusClearance.controlCount).toBeGreaterThan(0);
+          expect(focusClearance.lastBottom).toBeLessThanOrEqual(focusClearance.dockTop + 1);
+          expect(focusClearance.lastTop).toBeGreaterThanOrEqual(focusClearance.scrollTopEdge - 1);
+        }
+
+        // Specifically verify map-size buttons in lobby_settings have zero overlap with .lobby-bottom-dock and pass axe target-size
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        for (const size of ['standard', 'large']) {
+          const sel = `button[data-map-size="${size}"]`;
+          const btn = page.locator(sel);
+          await btn.scrollIntoViewIfNeeded();
+          const metrics = await page.evaluate((selector) => {
+            const el = document.querySelector(selector);
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const r = el.getBoundingClientRect();
+            const d = dock.getBoundingClientRect();
+            return {
+              width: r.width,
+              height: r.height,
+              bottom: r.bottom,
+              dockTop: d.top,
+            };
+          }, sel);
+          expect(metrics.width).toBeGreaterThanOrEqual(44);
+          expect(metrics.height).toBeGreaterThanOrEqual(44);
+          expect(metrics.bottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        }
+
+        const axeResults = await new AxeBuilder({ page }).withTags(['wcag22aa']).analyze();
+        const targetSizeViolations = axeResults.violations.filter((v) => v.id === 'target-size');
+        expect(targetSizeViolations).toEqual([]);
+      }
+
+      // Verify short landscape viewport (max-height: 500px) keeps viewport-bounded card with internal scroll and pinned right-hand side rail
+      await page.setViewportSize({ width: 667, height: 375 });
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      const landscape = await page.evaluate(() => {
+        const lobby = document.getElementById('lobbyScreen');
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        const scrollRect = scrollBody.getBoundingClientRect();
+        const dockRect = dock.getBoundingClientRect();
+        return {
+          lobbyOverflowY: getComputedStyle(lobby).overflowY,
+          scrollBodyOverflowY: getComputedStyle(scrollBody).overflowY,
+          scrollBodyCanScroll: scrollBody.scrollHeight > scrollBody.clientHeight,
+          dockTop: dockRect.top,
+          dockBottom: dockRect.bottom,
+          dockLeft: dockRect.left,
+          scrollRight: scrollRect.right,
+          viewportHeight: window.innerHeight,
+          hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(landscape.lobbyOverflowY).toBe('hidden');
+      expect(landscape.scrollBodyOverflowY).toBe('auto');
+      expect(landscape.scrollBodyCanScroll).toBe(true);
+      expect(landscape.dockTop).toBeGreaterThanOrEqual(0);
+      expect(landscape.dockBottom).toBeLessThanOrEqual(landscape.viewportHeight + 1);
+      expect(landscape.dockLeft).toBeGreaterThanOrEqual(landscape.scrollRight - 1);
+      expect(landscape.hasHorizontalOverflow).toBe(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('landscape host side rail and pinned top guest status banner stay above fold across mobile viewports', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'RailHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Host landscape checks at 844x390 and 640x360
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        const hostMetrics = await hostPage.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const tabs = document.getElementById('hostTabsBar');
+          const controls = document.getElementById('hostLobbyControls');
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const tabsRect = tabs.getBoundingClientRect();
+          const controlsRect = controls.getBoundingClientRect();
+          const buttons = ['#tabBtnRace', '#tabBtnSettings', '#openDrawBtn', '#startRaceBtn'].map((sel) => {
+            const el = document.querySelector(sel);
+            const r = el.getBoundingClientRect();
+            return {
+              sel,
+              width: r.width,
+              height: r.height,
+              top: r.top,
+              bottom: r.bottom,
+              right: r.right,
+              clipped: el.scrollWidth > el.clientWidth + 1,
+            };
+          });
+          return {
+            visibleAboveFold: dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+            scrollDistanceToSeeDock: Math.max(0, Math.round(dockRect.bottom - window.innerHeight)),
+            noOverlap: dockRect.left >= scrollRect.right - 1,
+            tabsAboveControls: tabsRect.bottom <= controlsRect.top + 1,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            buttons,
+          };
+        });
+        expect(hostMetrics.visibleAboveFold).toBe(true);
+        expect(hostMetrics.scrollDistanceToSeeDock).toBe(0);
+        expect(hostMetrics.noOverlap).toBe(true);
+        expect(hostMetrics.tabsAboveControls).toBe(true);
+        expect(hostMetrics.hasHorizontalOverflow).toBe(false);
+        for (const btn of hostMetrics.buttons) {
+          expect(btn.height, `${btn.sel} height at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
+          expect(btn.bottom, `${btn.sel} above fold at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportHeight + 1);
+          expect(btn.right, `${btn.sel} within viewport at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportWidth + 1);
+          expect(btn.clipped, `${btn.sel} label not clipped at ${vp.width}x${vp.height}`).toBe(false);
+        }
+      }
+
+      // Guest joins and host opens track editor
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'BannerGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+
+      await hostPage.click('#openDrawBtn');
+      await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
+
+      for (const vp of [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 640, height: 360 },
+        { width: 844, height: 390 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const notice = document.getElementById('guestLobbyNotice');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const hostTabs = document.getElementById('hostTabsBar');
+          const hostControls = document.getElementById('hostLobbyControls');
+          const card = document.querySelector('#lobbyScreen > .card');
+          const noticeRect = notice.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          return {
+            visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
+            aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
+            hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none',
+            inviteDockVisible: !inviteDock.hidden && dockRect.height > 0 && dockRect.bottom <= window.innerHeight + 1,
+            dockBelowScrollBody: scrollRect.bottom <= dockRect.top + 1,
+            scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hostControlsHidden, `guest host controls hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.inviteDockVisible, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockBelowScrollBody, `guest invite dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Scrolling #lobbyScrollBody to the bottom on 360x640 keeps #guestLobbyNotice pinned at the top
+      await guestPage.setViewportSize({ width: 360, height: 640 });
+      const pinnedAfterScroll = await guestPage.evaluate(() => {
+        const notice = document.getElementById('guestLobbyNotice');
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const beforeTop = notice.getBoundingClientRect().top;
+        scrollBody.scrollTop = scrollBody.scrollHeight;
+        const afterRect = notice.getBoundingClientRect();
+        return {
+          didScroll: scrollBody.scrollTop > 0,
+          topDelta: Math.abs(afterRect.top - beforeTop),
+          stillVisible: afterRect.top >= 0 && afterRect.bottom <= window.innerHeight + 1,
+        };
+      });
+      expect(pinnedAfterScroll.didScroll).toBe(true);
+      expect(pinnedAfterScroll.topDelta).toBeLessThanOrEqual(1);
+      expect(pinnedAfterScroll.stillVisible).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
+      await server.close();
+    }
+  });
+
+  test('anchors #inviteBtn and #qrBtn in the lower-55% portrait thumb zone across default host, solo host, and guest lobbies', async ({ page, browser }) => {
+    const server = await startFreshServer();
+    let guestContext = null;
+    try {
+      const portraitViewports = [
+        { width: 390, height: 844 },
+        { width: 360, height: 740 },
+        { width: 360, height: 640 },
+      ];
+
+      async function assertInviteThumbReach(targetPage, vp) {
+        await targetPage.setViewportSize(vp);
+        const metrics = await targetPage.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const inviteBtn = document.getElementById('inviteBtn');
+          const qrBtn = document.getElementById('qrBtn');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const ir = inviteBtn.getBoundingClientRect();
+          const qr = qrBtn.getBoundingClientRect();
+          const sr = scrollBody.getBoundingClientRect();
+          const dr = dock.getBoundingClientRect();
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            inviteInDock: Boolean(dock.contains(inviteBtn) && dock.contains(qrBtn)),
+            invite: { width: ir.width, height: ir.height, cy: ir.top + ir.height / 2, bottom: ir.bottom },
+            qr: { width: qr.width, height: qr.height, cy: qr.top + qr.height / 2, bottom: qr.bottom },
+            scrollBottom: sr.bottom,
+            dockTop: dr.top,
+            dockHeight: dr.height,
+          };
+        });
+        expect(metrics.inviteDockHidden).toBe(false);
+        expect(metrics.inviteInDock).toBe(true);
+        for (const btn of [metrics.invite, metrics.qr]) {
+          expect(btn.width).toBeGreaterThanOrEqual(44);
+          expect(btn.height).toBeGreaterThanOrEqual(44);
+          expect(btn.cy).toBeGreaterThanOrEqual(0.45 * vp.height);
+          expect(btn.bottom).toBeLessThanOrEqual(vp.height + 1);
+        }
+        expect(metrics.scrollBottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        return metrics;
+      }
+
+      // 1. Default host lobby
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ThumbHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+        // Settings tab hides #lobbyInviteDock and keeps compact dock height
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        const settingsDock = await page.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            dockHeight: dock.getBoundingClientRect().height,
+          };
+        });
+        expect(settingsDock.inviteDockHidden).toBe(true);
+        expect(settingsDock.dockHeight).toBeLessThanOrEqual(135);
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+      }
+
+      // 2. Solo host lobby (0 bots)
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('button.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#playerCountLabel')).toHaveText('1');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+      }
+
+      // 3. Guest lobby
+      guestContext = await browser.newContext({ viewport: portraitViewports[0] });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'ThumbGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+      await expect(guestPage.locator('#hostTabsBar')).toBeHidden();
+      await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
+
+      for (const vp of portraitViewports) {
+        const guestMetrics = await assertInviteThumbReach(guestPage, vp);
+        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(80);
+      }
+    } finally {
+      if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+});
+
+test.describe('Vector lobby preview & deferred race asset loading', () => {
+  test('lobby entry & biome switching fetch 0 biome assets and staggered race load triggers at most 1 post-load rebake', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    const biomeRequests = [];
+    let staggeredAssetIndex = 0;
+
+    // Count full-world offscreen canvas bakes (1600x900 or 2400x1350) by observing CanvasRenderingContext2D.fillRect on offscreen canvases
+    await page.addInitScript(() => {
+      window.__perfCounters = { fullWorldCanvasCreations: 0, fullWorldBakes: 0 };
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag, opts) {
+        const el = origCreate(tag, opts);
+        if (String(tag).toLowerCase() === 'canvas') {
+          const origGetCtx = el.getContext.bind(el);
+          el.getContext = function (type, ctxOpts) {
+            const ctx = origGetCtx(type, ctxOpts);
+            if (type === '2d' && ctx && !ctx.__bakeHooked) {
+              ctx.__bakeHooked = true;
+              const origFillRect = ctx.fillRect.bind(ctx);
+              ctx.fillRect = function (x, y, w, h) {
+                if (!el.isConnected && ((el.width === 1600 && el.height === 900) || (el.width === 2400 && el.height === 1350))) {
+                  if (x === 0 && y === 0 && w === el.width && h === el.height && !el.__countedThisFrame) {
+                    el.__countedThisFrame = true;
+                    window.__perfCounters.fullWorldBakes++;
+                    queueMicrotask(() => { el.__countedThisFrame = false; });
+                  }
+                }
+                return origFillRect(x, y, w, h);
+              };
+            }
+            return ctx;
+          };
+        }
+        return el;
+      };
+    });
+
+    await page.route('**/assets/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/assets/textures/') || url.includes('/assets/props/')) {
+        biomeRequests.push(url);
+        const delayMs = 100 * (++staggeredAssetIndex);
+        await new Promise((r) => setTimeout(r, delayMs));
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'PerfTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(150);
+
+      // 1. Lobby entry: 0 biome texture/prop requests & 0 full-world bakes
+      expect(biomeRequests).toEqual([]);
+      const afterLobby = await page.evaluate(() => ({
+        bakes: window.__perfCounters.fullWorldBakes,
+        lazyCount: document.querySelectorAll('#carModelGrid img[loading="lazy"]').length,
+        eagerCount: document.querySelectorAll('#carModelGrid img[loading="eager"]').length,
+        previewAria: document.getElementById('lobbyTrackCanvas').getAttribute('aria-label') || ''
+      }));
+      expect(afterLobby.bakes).toBe(0);
+      expect(afterLobby.lazyCount).toBe(8);
+      expect(afterLobby.eagerCount).toBe(0);
+      expect(afterLobby.previewAria).toContain('připravena');
+
+      // 2. Switch biomes in lobby (Europe -> Desert -> Monaco): 0 biome requests & 0 full-world bakes
+      await page.click('#tabBtnSettings');
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.waitForTimeout(80);
+      await page.click('.biome-btn[data-biome="monaco"]');
+      await page.waitForTimeout(80);
+      expect(biomeRequests).toEqual([]);
+      const afterSwitchBakes = await page.evaluate(() => window.__perfCounters.fullWorldBakes);
+      expect(afterSwitchBakes).toBe(0);
+
+      // 3. Open draw screen: 0 biome requests & 0 full-world bakes
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(80);
+      expect(biomeRequests).toEqual([]);
+      expect(await page.evaluate(() => window.__perfCounters.fullWorldBakes)).toBe(0);
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      // 4. Start race under 100 ms staggered Monaco asset responses (7 assets => ~700 ms total)
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(1100);
+
+      expect(biomeRequests.length).toBe(7);
+      const afterRaceBakes = await page.evaluate(() => window.__perfCounters.fullWorldBakes);
+      // Initial fallback bake (1) + at most 1 post-load settled batch rebake => <= 2 total
+      expect(afterRaceBakes).toBeGreaterThanOrEqual(1);
+      expect(afterRaceBakes).toBeLessThanOrEqual(2);
+    } finally {
+      await closeServer();
+    }
+  });
+
+  test('normal race entry performs exactly 1 full-world bake with batched curb strokes and zero world-canvas radial gradients', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    await page.addInitScript(() => {
+      window.__bakeMetrics = {
+        bakes: [],
+        worldRadialGradients: 0,
+        floodlightSpriteGradients: 0
+      };
+      const origCreate = document.createElement.bind(document);
+      document.createElement = function (tag, opts) {
+        const el = origCreate(tag, opts);
+        if (String(tag).toLowerCase() === 'canvas') {
+          const origGetCtx = el.getContext.bind(el);
+          el.getContext = function (type, ctxOpts) {
+            const ctx = origGetCtx(type, ctxOpts);
+            if (type === '2d' && ctx && !ctx.__metricsHooked) {
+              ctx.__metricsHooked = true;
+              let activeBake = null;
+              const isWorld = () => !el.isConnected && ((el.width === 1600 && el.height === 900) || (el.width === 2400 && el.height === 1350));
+              const origFillRect = ctx.fillRect.bind(ctx);
+              ctx.fillRect = function (x, y, w, h) {
+                if (isWorld() && x === 0 && y === 0 && w === el.width && h === el.height && !activeBake) {
+                  activeBake = { strokes: 0, fills: 0, radialGradients: 0 };
+                  queueMicrotask(() => {
+                    if (activeBake) {
+                      window.__bakeMetrics.bakes.push(activeBake);
+                      activeBake = null;
+                    }
+                  });
+                }
+                return origFillRect(x, y, w, h);
+              };
+              const origStroke = ctx.stroke.bind(ctx);
+              ctx.stroke = function (...args) {
+                if (activeBake) activeBake.strokes++;
+                return origStroke(...args);
+              };
+              const origFill = ctx.fill.bind(ctx);
+              ctx.fill = function (...args) {
+                if (activeBake) activeBake.fills++;
+                return origFill(...args);
+              };
+              const origCRG = ctx.createRadialGradient.bind(ctx);
+              ctx.createRadialGradient = function (...args) {
+                if (activeBake) {
+                  activeBake.radialGradients++;
+                  window.__bakeMetrics.worldRadialGradients++;
+                } else if (!el.isConnected && el.width === 164 && el.height === 164) {
+                  window.__bakeMetrics.floodlightSpriteGradients++;
+                }
+                return origCRG(...args);
+              };
+            }
+            return ctx;
+          };
+        }
+        return el;
+      };
+    });
+
+    try {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'BatchTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.click('#tabBtnSettings');
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.waitForTimeout(80);
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+      await page.waitForTimeout(1000);
+
+      const metrics = await page.evaluate(() => window.__bakeMetrics);
+      expect(metrics.bakes.length).toBe(1);
+      expect(metrics.bakes[0].strokes).toBeLessThan(25);
+      expect(metrics.bakes[0].radialGradients).toBe(0);
+      expect(metrics.worldRadialGradients).toBe(0);
+      expect(metrics.floodlightSpriteGradients).toBeLessThanOrEqual(1);
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
+test.describe('Focus-safe hide and disable handoff across all 5 control families', () => {
+  async function startMockedServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function readActiveElement(page) {
+    return page.evaluate(() => {
+      const el = document.activeElement;
+      return {
+        tagName: el ? el.tagName : null,
+        id: el ? el.id : null,
+        className: el && typeof el.className === 'string' ? el.className : '',
+        dataBots: el && el.dataset ? el.dataset.bots || null : null,
+        ariaPressed: el ? el.getAttribute('aria-pressed') : null,
+        dataTrackId: el && el.dataset ? el.dataset.trackId || null : null,
+      };
+    });
+  }
+
+  test('Join #logoutBtn and Lobby #addOneBotBtn preserve logical focus on keyboard activation', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.addInitScript(() => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'FocusDriver' },
+            prefs: {},
+          }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+      await expect(page.locator('#authStatusRow')).toBeVisible();
+      await expect(page.locator('#logoutBtn')).toBeVisible();
+
+      // 1. #logoutBtn activated with Enter transfers focus to #googleLoginBtn (never BODY)
+      await page.locator('#logoutBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#authStatusRow')).toBeHidden();
+      await expect(page.locator('#googleLoginBtn')).toBeVisible();
+      const afterLogout = await readActiveElement(page);
+      expect(afterLogout.tagName).not.toBe('BODY');
+      expect(afterLogout.id).toBe('googleLoginBtn');
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'FocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Switch to Settings tab and set 0 bots so #soloSettingsBanner and #addOneBotBtn are visible
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#soloSettingsBanner')).toBeVisible();
+      await expect(page.locator('#addOneBotBtn')).toBeVisible();
+
+      // 2. #addOneBotBtn activated with Space hides #soloSettingsBanner and focuses active .bot-count-btn
+      await page.locator('#addOneBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloSettingsBanner')).toBeHidden();
+      const afterAddBot = await readActiveElement(page);
+      expect(afterAddBot.tagName).not.toBe('BODY');
+      expect(afterAddBot.className).toContain('bot-count-btn');
+      expect(afterAddBot.dataBots).toBe('1');
+      expect(afterAddBot.ariaPressed).toBe('true');
+
+      // Non-stealing check: resetting bots to 0 and adding a bot while focus is on #tabBtnSettings must not steal focus
+      await page.click('.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#soloSettingsBanner')).toBeVisible();
+      await page.locator('#tabBtnSettings').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloSettingsBanner')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnSettings');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      const samplePoints = [
+        { x: 400, y: 250 }, { x: 800, y: 200 }, { x: 1200, y: 260 },
+        { x: 1300, y: 500 }, { x: 1100, y: 720 }, { x: 650, y: 740 },
+        { x: 350, y: 560 },
+      ];
+      let resolveFailFetch;
+      let resolveOkFetch;
+      let failFetchCount = 0;
+      let okFetchCount = 0;
+
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks: [],
+            publicTracks: [
+              { id: 'track-err', name: 'Broken Circuit', map_size: 'standard', biome: 'europe', length: 2100, owner_name: 'Tester', is_public: true },
+              { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', length: 2400, owner_name: 'Tester', is_public: true },
+            ],
+          }),
+        });
+      });
+
+      await page.route('**/api/tracks/track-err', async (route) => {
+        failFetchCount++;
+        await new Promise((r) => { resolveFailFetch = r; });
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Server error loading track' }),
+        });
+      });
+
+      await page.route('**/api/tracks/track-ok', async (route) => {
+        okFetchCount++;
+        await new Promise((r) => { resolveOkFetch = r; });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', points: samplePoints },
+          }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'CloudHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
+      const errBtn = page.locator('#publicTracksList button[data-action="load"][data-track-id="track-err"]');
+      const okBtn = page.locator('#publicTracksList button[data-action="load"][data-track-id="track-ok"]');
+      await expect(errBtn).toBeVisible();
+      await expect(okBtn).toBeVisible();
+
+      // 3a. Error path: Enter on errBtn keeps focus during fetch with aria-disabled & aria-busy, blocks duplicate fetch, and keeps focus on error
+      await errBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(errBtn).toHaveAttribute('aria-disabled', 'true');
+      await expect(errBtn).toHaveAttribute('aria-busy', 'true');
+      expect(await errBtn.evaluate((el) => el.disabled)).toBe(false);
+      const duringErrFetch = await readActiveElement(page);
+      expect(duringErrFetch.tagName).not.toBe('BODY');
+      expect(duringErrFetch.dataTrackId).toBe('track-err');
+
+      // Pressing Enter again while busy must not trigger a second request
+      await page.keyboard.press('Enter');
+      expect(failFetchCount).toBe(1);
+
+      resolveFailFetch();
+      await expect(errBtn).not.toHaveAttribute('aria-disabled', 'true');
+      await expect(errBtn).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      const afterErrFetch = await readActiveElement(page);
+      expect(afterErrFetch.tagName).not.toBe('BODY');
+      expect(afterErrFetch.dataTrackId).toBe('track-err');
+
+      // 3b. Success path: Space on okBtn keeps focus during fetch and moves focus to #tabBtnRace when #tabTracks closes
+      await okBtn.focus();
+      await page.keyboard.press('Space');
+      await expect(okBtn).toHaveAttribute('aria-disabled', 'true');
+      await expect(okBtn).toHaveAttribute('aria-busy', 'true');
+      const duringOkFetch = await readActiveElement(page);
+      expect(duringOkFetch.tagName).not.toBe('BODY');
+      expect(duringOkFetch.dataTrackId).toBe('track-ok');
+      expect(okFetchCount).toBe(1);
+
+      resolveOkFetch();
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      const afterOkFetch = await readActiveElement(page);
+      expect(afterOkFetch.tagName).not.toBe('BODY');
+      expect(afterOkFetch.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track Editor zoom and action buttons hand off focus cleanly when reaching disabled states', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'EditorHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      const zoomInBtn = page.locator('#zoomInBtn');
+      const zoomOutBtn = page.locator('#zoomOutBtn');
+      const resetZoomBtn = page.locator('#resetZoomBtn');
+      const drawZoomResetChip = page.locator('#drawZoomResetChip');
+      const clearTrackBtn = page.locator('#clearTrackBtn');
+      const undoTrackBtn = page.locator('#undoTrackBtn');
+
+      // 4. #zoomInBtn pressed with Enter until max zoom disables it -> moves focus to enabled sibling (#zoomOutBtn)
+      await zoomInBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await zoomInBtn.isDisabled()) break;
+        await page.keyboard.press('Enter');
+      }
+      await expect(zoomInBtn).toBeDisabled();
+      const afterMaxZoom = await readActiveElement(page);
+      expect(afterMaxZoom.tagName).not.toBe('BODY');
+      expect(['zoomOutBtn', 'drawPanModeBtn', 'drawCanvas']).toContain(afterMaxZoom.id);
+      expect(afterMaxZoom.id).toBe('zoomOutBtn');
+
+      // 5. #resetZoomBtn activated with Space at max zoom -> moves focus to #zoomInBtn
+      await resetZoomBtn.focus();
+      await page.keyboard.press('Space');
+      await expect(resetZoomBtn).toBeDisabled();
+      const afterResetZoom = await readActiveElement(page);
+      expect(afterResetZoom.tagName).not.toBe('BODY');
+      expect(afterResetZoom.id).toBe('zoomInBtn');
+
+      // 6. #zoomOutBtn activated with Enter at 1.5x -> reaches 1.0x min zoom, disables, moves focus to #zoomInBtn
+      await zoomInBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(zoomOutBtn).toBeEnabled();
+      await zoomOutBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(zoomOutBtn).toBeDisabled();
+      const afterMinZoom = await readActiveElement(page);
+      expect(afterMinZoom.tagName).not.toBe('BODY');
+      expect(afterMinZoom.id).toBe('zoomInBtn');
+
+      // Consolidated guard check: #drawZoomResetChip activated with Enter -> moves focus to #zoomInBtn
+      await zoomInBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(drawZoomResetChip).toBeVisible();
+      await drawZoomResetChip.focus();
+      await page.keyboard.press('Enter');
+      await expect(drawZoomResetChip).toBeHidden();
+      const afterChipReset = await readActiveElement(page);
+      expect(afterChipReset.tagName).not.toBe('BODY');
+      expect(afterChipReset.id).toBe('zoomInBtn');
+
+      // 7. #clearTrackBtn activated with Enter -> confirms via #confirmActionModal -> disables and moves focus to #undoTrackBtn
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await expect(clearTrackBtn).toBeEnabled();
+      await clearTrackBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await expect(page.locator('#confirmCancelBtn')).toBeFocused();
+      await page.locator('#confirmAcceptBtn').click();
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
+      await expect(clearTrackBtn).toBeDisabled();
+      await expect(undoTrackBtn).toBeEnabled();
+      const afterClear = await readActiveElement(page);
+      expect(afterClear.tagName).not.toBe('BODY');
+      expect(afterClear.id).toBe('undoTrackBtn');
+
+      // 8a. #undoTrackBtn pressed with Space until disabled (with points still on canvas) -> moves focus to #clearTrackBtn or #drawCanvas
+      await undoTrackBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await undoTrackBtn.isDisabled()) break;
+        await page.keyboard.press('Space');
+      }
+      await expect(undoTrackBtn).toBeDisabled();
+      const afterUndo = await readActiveElement(page);
+      expect(afterUndo.tagName).not.toBe('BODY');
+      expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndo.id);
+
+      // 8b. When both #undoTrackBtn and #clearTrackBtn become disabled simultaneously -> focus moves to #drawCanvas
+      if (await clearTrackBtn.isEnabled()) {
+        await clearTrackBtn.focus();
+        await page.keyboard.press('Enter');
+        await expect(page.locator('#confirmActionModal')).toBeVisible();
+        await page.locator('#confirmAcceptBtn').click();
+        await expect(page.locator('#confirmActionModal')).toBeHidden();
+        await expect(clearTrackBtn).toBeDisabled();
+      }
+      // Undo back to empty canvas if undo is enabled, or draw 1 point via keyboard and undo it
+      await page.locator('#drawCanvas').focus();
+      await page.keyboard.press('Space');
+      await expect(undoTrackBtn).toBeEnabled();
+      await undoTrackBtn.focus();
+      for (let i = 0; i < 10; i++) {
+        if (await undoTrackBtn.isDisabled()) break;
+        await page.keyboard.press('Enter');
+      }
+      await expect(undoTrackBtn).toBeDisabled();
+      const afterUndoToEmpty = await readActiveElement(page);
+      expect(afterUndoToEmpty.tagName).not.toBe('BODY');
+      expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndoToEmpty.id);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('enforces >= 3.0:1 SC 1.4.11 border & divider contrast in Lobby, Track Editor, and Spectator HUD', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'BorderAuditHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 1. Lobby: expand #personalPrefsDetails (.settings-details + .settings-details-body)
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      const prefsSummary = page.locator('#personalPrefsDetails > summary');
+      await prefsSummary.scrollIntoViewIfNeeded();
+      await prefsSummary.click();
+      await expect(page.locator('#personalPrefsDetails')).toHaveAttribute('open', '');
+      await expect(page.locator('#personalPrefsDetails .settings-details-body')).toBeVisible();
+
+      const lobbyBorders = await runBorderContrastAudit(page, 'lobby_settings', [
+        {
+          selector: '#personalPrefsDetails.settings-details',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'card-top', color: '#1e293b' },
+            { label: 'card-bottom', color: '#0f172a' },
+            { label: 'details-inner', color: '#0c1220' },
+          ],
+        },
+        {
+          selector: '#personalPrefsDetails .settings-details-body',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'details-inner', color: '#0c1220' },
+          ],
+        },
+      ]);
+      expect(lobbyBorders.failures, `Lobby SC 1.4.11 border contrast failures: ${JSON.stringify(lobbyBorders.failures)}`).toEqual([]);
+      expect(lobbyBorders.checked[0].ratio).toBeGreaterThanOrEqual(4.28);
+      expect(lobbyBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
+
+      const summaryFocus = await checkFocusVisible(page, 'lobby_settings', '#personalPrefsDetails > .settings-details-summary');
+      expect(summaryFocus.pass, `Expected :focus-visible on .settings-details-summary: ${JSON.stringify(summaryFocus.details)}`).toBe(true);
+
+      // 2. Track Editor: zoom in to reveal #drawZoomResetChip
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeVisible();
+
+      const editorBorders = await runBorderContrastAudit(page, 'track_editor', [
+        {
+          selector: '#drawZoomResetChip',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'draw-canvas-grass', selector: '#drawCanvas' },
+            { label: 'dark-surface', color: '#0f172a' },
+          ],
+        },
+      ]);
+      expect(editorBorders.failures, `Track Editor SC 1.4.11 border contrast failures: ${JSON.stringify(editorBorders.failures)}`).toEqual([]);
+      expect(editorBorders.checked[0].ratio).toBeGreaterThanOrEqual(4.94);
+
+      const chipFocus = await checkFocusVisible(page, 'track_editor', '#drawZoomResetChip');
+      expect(chipFocus.pass, `Expected :focus-visible on #drawZoomResetChip: ${JSON.stringify(chipFocus.details)}`).toBe(true);
+
+      // Return to lobby and start race
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill + .spectator-sep
+      await page.evaluate(() => {
+        const raceScreen = document.getElementById('raceScreen');
+        const pill = document.getElementById('spectatorPill');
+        const label = document.getElementById('spectatorLabel');
+        if (raceScreen) raceScreen.classList.add('spectator-mode');
+        if (label) label.textContent = 'Sleduješ: P1 · Jezdec 1';
+        if (pill) pill.hidden = false;
+      });
+      await expect(page.locator('#spectatorPill')).toBeVisible();
+      await expect(page.locator('#spectatorPill .spectator-sep')).toBeVisible();
+
+      const spectatorBorders = await runBorderContrastAudit(page, 'spectator_hud', [
+        {
+          selector: '#spectatorPill',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'slate-backdrop', color: '#1e293b' },
+            { label: 'pill-inner', color: '#090d16' },
+          ],
+        },
+        {
+          selector: '#spectatorPill .spectator-sep',
+          mode: 'background',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'pill-inner', color: '#090d16' },
+          ],
+        },
+      ]);
+      expect(spectatorBorders.failures, `Spectator HUD SC 1.4.11 border contrast failures: ${JSON.stringify(spectatorBorders.failures)}`).toEqual([]);
+      expect(spectatorBorders.checked[0].ratio).toBeGreaterThanOrEqual(5.71);
+      expect(spectatorBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
+
+      const spectatorFocus = await checkFocusVisible(page, 'spectator_hud', '#spectatorOverviewBtn');
+      expect(spectatorFocus.pass, `Expected :focus-visible on #spectatorOverviewBtn: ${JSON.stringify(spectatorFocus.details)}`).toBe(true);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('View title sync, Lobby heading, and Settings h3 hierarchy', () => {
+  test('syncs unique Czech document.title across Join, Lobby tabs, Guest Lobby, Draw, Race, and Finish, and nests Settings subsections under h3', async ({ browser }) => {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+
+    const hostCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const guestCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const hostPage = await hostCtx.newPage();
+    const guestPage = await guestCtx.newPage();
+
+    try {
+      // 1. Initial Join screen
+      await hostPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(hostPage.locator('#joinScreen.active')).toBeVisible();
+      const joinTitle = await hostPage.title();
+      expect(joinTitle).toBe('Připojení - F1 Driving');
+      const joinH1 = (await hostPage.locator('#joinScreen h1').textContent() || '').trim();
+      expect(joinH1).toBe('F1 Driving');
+
+      // 2. Host joins Lobby
+      await hostPage.fill('#playerNameInput', 'TitleHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+
+      const lobbyRaceTitle = await hostPage.title();
+      expect(lobbyRaceTitle).toBe('Lobby: Závod - F1 Driving');
+
+      const lobbyHeadingInfo = await hostPage.evaluate(() => {
+        const titleEl = document.getElementById('lobbyTitle');
+        const exitBtn = document.getElementById('lobbyExitBtn');
+        const range = document.createRange();
+        range.selectNodeContents(titleEl);
+        const lineRects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+        const textRect = range.getBoundingClientRect();
+        const exitRect = exitBtn.getBoundingClientRect();
+        return {
+          text: (titleEl.textContent || '').trim(),
+          isFocused: document.activeElement === titleEl,
+          lineCount: lineRects.length,
+          overlapsExitBtn: textRect.right > exitRect.left - 1,
+        };
+      });
+      expect(lobbyHeadingInfo.text).toBe('Závodní lobby');
+      expect(lobbyHeadingInfo.text).not.toBe(joinH1);
+      expect(lobbyHeadingInfo.isFocused).toBe(true);
+      expect(lobbyHeadingInfo.lineCount).toBe(1);
+      expect(lobbyHeadingInfo.overlapsExitBtn).toBe(false);
+
+      // 3. Host Lobby: Settings tab & h2 -> h3 heading hierarchy
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      const lobbySettingsTitle = await hostPage.title();
+      expect(lobbySettingsTitle).toBe('Lobby: Nastavení - F1 Driving');
+
+      const settingsPanels = await hostPage.evaluate(() => {
+        return Array.from(document.querySelectorAll('#tabSettings section.settings-panel')).map((panel) => {
+          const panelH2s = Array.from(panel.querySelectorAll('h2.settings-panel-title')).map((el) => el.id);
+          const siblingH2Sections = panel.querySelectorAll('h2.section-title').length;
+          const h3Sections = Array.from(panel.querySelectorAll('h3.section-title')).map((el) => ({
+            id: el.id,
+            hasLinkedGroup: Boolean(panel.querySelector(`[role="group"][aria-labelledby="${el.id}"]`)),
+          }));
+          return { panelH2s, siblingH2Sections, h3Sections };
+        });
+      });
+      expect(settingsPanels).toHaveLength(2);
+      for (const panel of settingsPanels) {
+        expect(panel.panelH2s).toHaveLength(1);
+        expect(panel.siblingH2Sections).toBe(0);
+        expect(panel.h3Sections).toHaveLength(4);
+        for (const sub of panel.h3Sections) {
+          expect(sub.id).toBeTruthy();
+          expect(sub.hasLinkedGroup).toBe(true);
+        }
+      }
+
+      // 4. Host Lobby: Tracks tab
+      await hostPage.click('#tabBtnTracks');
+      await expect(hostPage.locator('#tabTracks.active')).toBeVisible();
+      const lobbyTracksTitle = await hostPage.title();
+      expect(lobbyTracksTitle).toBe('Lobby: Tratě - F1 Driving');
+
+      // 5. Guest joins Lobby (no host tabs)
+      await guestPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(guestPage.locator('#joinScreen.active')).toBeVisible();
+      expect(await guestPage.title()).toBe('Připojení - F1 Driving');
+      await guestPage.fill('#playerNameInput', 'TitleGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      const guestLobbyTitle = await guestPage.title();
+      expect(guestLobbyTitle).toBe('Lobby - F1 Driving');
+      expect((await guestPage.locator('#lobbyTitle').textContent() || '').trim()).toBe('Závodní lobby');
+
+      // 6. Track Editor (Draw screen)
+      await hostPage.click('#openDrawBtn');
+      await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
+      const drawTitle = await hostPage.title();
+      expect(drawTitle).toBe('Editor tratě - F1 Driving');
+
+      // Background lobby update while host is in Draw must not overwrite Draw title
+      await guestPage.click('.car-card[data-car-model="ferrari"]');
+      await hostPage.waitForTimeout(100);
+      expect(await hostPage.title()).toBe('Editor tratě - F1 Driving');
+
+      // Return to Lobby and start Race
+      await hostPage.click('#cancelDrawBtn');
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible();
+      expect(await hostPage.title()).toBe('Lobby: Tratě - F1 Driving');
+
+      await hostPage.click('#startRaceBtn');
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#raceScreen.active')).toBeVisible();
+      const raceTitle = await hostPage.title();
+      expect(raceTitle).toBe('Závod - F1 Driving');
+      expect(await guestPage.title()).toBe('Závod - F1 Driving');
+
+      // 7. Race Finish via server engine (stops countdown/race ticks cleanly)
+      app.engine.finishRace();
+      await expect(hostPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(hostPage.locator('#finishTitle')).toContainText('Výsledky závodu');
+      const raceFinishTitle = await hostPage.title();
+      expect(raceFinishTitle).toBe('Výsledky závodu - F1 Driving');
+      expect(await guestPage.title()).toBe('Výsledky závodu - F1 Driving');
+
+      // 8. Qualification Finish (also exercises updateLobbyUI -> activateLobbyTab('race') on guest)
+      const qualPayload = JSON.stringify({
+        type: 'qualFinish',
+        pauseMs: 4000,
+        results: [
+          { position: 1, name: 'TitleHost', color: '#e11d2e', carModel: 'f1', totalTime: 12.34 },
+          { position: 2, name: 'TitleGuest', color: '#2563eb', carModel: 'ferrari', totalTime: 13.45 },
+        ],
+      });
+      for (const client of app.wss.clients) {
+        if (client.readyState === 1) client.send(qualPayload);
+      }
+      await expect(hostPage.locator('#finishTitle')).toContainText('Kvalifikace');
+      const qualFinishTitle = await hostPage.title();
+      expect(qualFinishTitle).toBe('Kvalifikace, startovní rošt - F1 Driving');
+      expect(await guestPage.title()).toBe('Kvalifikace, startovní rošt - F1 Driving');
+
+      // All 9 view titles are distinct
+      const allTitles = [
+        joinTitle,
+        guestLobbyTitle,
+        lobbyRaceTitle,
+        lobbySettingsTitle,
+        lobbyTracksTitle,
+        drawTitle,
+        raceTitle,
+        qualFinishTitle,
+        raceFinishTitle,
+      ];
+      expect(new Set(allTitles).size).toBe(allTitles.length);
+    } finally {
+      await hostCtx.close();
+      await guestCtx.close();
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    }
+  });
+});
+
+test.describe('Cloud track inline delete confirmation and status announcements', () => {
+  test('publish, hide, load, delete arm/cancel/confirm, focus restoration, and silent re-render cleanup', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    const samplePoints = [
+      { x: 300, y: 260 },
+      { x: 900, y: 260 },
+      { x: 1100, y: 520 },
+      { x: 600, y: 700 },
+      { x: 260, y: 520 },
+    ];
+    let myTracks = [
+      { id: 'track-1', name: 'Monza Cloud', map_size: 'standard', biome: 'europe', length: 2450, is_public: false, owner_name: 'Tester' },
+      { id: 'track-2', name: 'Suzuka Cloud', map_size: 'large', biome: 'desert', length: 3120, is_public: true, owner_name: 'Tester' },
+    ];
+    const apiCalls = { patch: [], delete: [], getTrack: [] };
+    let failNextDelete = false;
+
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-cloud-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-1', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: myTracks.filter((t) => t.is_public),
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'GET') {
+          apiCalls.getTrack.push(id);
+          const found = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: found ? 200 : 404,
+            contentType: 'application/json',
+            body: JSON.stringify(found ? { track: { ...found, points: samplePoints } } : { error: 'Trať nenalezena.' }),
+          });
+          return;
+        }
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          apiCalls.patch.push({ id, body });
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          apiCalls.delete.push(id);
+          if (failNextDelete) {
+            failNextDelete = false;
+            await route.fulfill({
+              status: 500,
+              contentType: 'application/json',
+              body: JSON.stringify({ error: 'Smazání selhalo.' }),
+            });
+            return;
+          }
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 1. Publish private track -> polite status announcement & focus preserved
+      const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
+      await pubBtn1.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      expect(apiCalls.patch).toHaveLength(1);
+      await expect(pubBtn1).toHaveText('Skrýt');
+      await expect(pubBtn1).toBeFocused();
+
+      // 2. Hide public track -> polite status announcement
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
+      expect(apiCalls.patch).toHaveLength(2);
+      await expect(pubBtn1).toHaveText('Zveřejnit');
+
+      // 3. Load track -> switches to Race tab & announces loaded status
+      const loadBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="load"]');
+      await loadBtn1.click();
+      await expect(page.locator('#tabRace.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ načtena.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
+      expect(apiCalls.getTrack).toEqual(['track-1']);
+
+      // Return to Tracks tab for delete flows
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+
+      // 4. First Enter on Smazat arms confirmation without sending DELETE
+      const delBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="delete"]');
+      await delBtn1.focus();
+      await page.keyboard.press('Enter');
+      expect(apiCalls.delete).toEqual([]);
+      await expect(delBtn1).toHaveText('Potvrdit?');
+      await expect(delBtn1).toHaveClass(/btn-confirm-danger/);
+      await expect(delBtn1).toHaveAttribute('aria-label', 'Potvrdit smazání tratě Monza Cloud');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
+
+      // 5. Escape cancels armed confirmation without sending DELETE
+      await page.keyboard.press('Escape');
+      expect(apiCalls.delete).toEqual([]);
+      await expect(delBtn1).toHaveText('Smazat');
+      await expect(delBtn1).not.toHaveClass(/btn-confirm-danger/);
+      await expect(delBtn1).toHaveAttribute('aria-label', 'Smazat trať Monza Cloud');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
+
+      // 6. Second Enter confirms delete, announces deletion, and restores focus to remaining row's delete button
+      await page.keyboard.press('Enter');
+      await expect(delBtn1).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ smazána.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
+      expect(apiCalls.delete).toEqual(['track-1']);
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+
+      const delBtn2 = page.locator('#myTracksList button[data-track-id="track-2"][data-action="delete"]');
+      await expect(delBtn2).toBeFocused();
+
+      // 7. Re-rendering while armed cleans up listeners silently without stale cancel announcement
+      await page.keyboard.press('Enter');
+      await expect(delBtn2).toHaveText('Potvrdit?');
+      await page.locator('#myTracksList button[data-track-id="track-2"][data-action="toggle-public"]').click();
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(80);
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+
+      // 8. Delete error shows #lobbyError, re-enables button, and does not show success #lobbyInfo
+      failNextDelete = true;
+      const delBtn2After = page.locator('#myTracksList button[data-track-id="track-2"][data-action="delete"]');
+      await delBtn2After.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn2After).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toContainText('Server má momentálně potíže');
+      await expect(delBtn2After).toBeEnabled();
+      await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
+test.describe('Track editor start line, flow chevrons, and reverse direction', () => {
+  test('390x844 freehand loop >40 pts renders checkered start line & chevrons, reverses direction keeping start fixed, undoes cleanly, and clears activePresetKey', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    await page.addInitScript(() => {
+      window.__drawCanvasStats = { checkerWhiteFills: 0, checkerDarkFills: 0, launchArrowFills: 0, whiteChevronStrokes: 0 };
+      window.__sentWsMessages = [];
+      const OrigWS = window.WebSocket;
+      window.WebSocket = function (...args) {
+        const ws = new OrigWS(...args);
+        const origSend = ws.send.bind(ws);
+        ws.send = function (data) {
+          try { window.__sentWsMessages.push(JSON.parse(data)); } catch {}
+          return origSend(data);
+        };
+        return ws;
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      Object.assign(window.WebSocket, { CONNECTING: OrigWS.CONNECTING, OPEN: OrigWS.OPEN, CLOSING: OrigWS.CLOSING, CLOSED: OrigWS.CLOSED });
+
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, opts) {
+        const ctx = origGetContext.call(this, type, opts);
+        if (type === '2d' && this.id === 'drawCanvas' && ctx && !ctx.__directionHooked) {
+          ctx.__directionHooked = true;
+          const origFillRect = ctx.fillRect.bind(ctx);
+          ctx.fillRect = function (x, y, w, h) {
+            // Reset per-frame counters on background turf clear
+            if (x === 0 && y === 0 && String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+              window.__drawCanvasStats = { checkerWhiteFills: 0, checkerDarkFills: 0, launchArrowFills: 0, whiteChevronStrokes: 0 };
+            }
+            return origFillRect(x, y, w, h);
+          };
+          const origFill = ctx.fill.bind(ctx);
+          ctx.fill = function (...args) {
+            const style = String(ctx.fillStyle).toLowerCase();
+            if (style === '#f8fafc') window.__drawCanvasStats.checkerWhiteFills++;
+            else if (style === '#0f172a') window.__drawCanvasStats.checkerDarkFills++;
+            else if (style === '#22c55e') window.__drawCanvasStats.launchArrowFills++;
+            return origFill(...args);
+          };
+          const origStroke = ctx.stroke.bind(ctx);
+          ctx.stroke = function (...args) {
+            const style = String(ctx.strokeStyle).toLowerCase();
+            if (style === '#f8fafc') window.__drawCanvasStats.whiteChevronStrokes++;
+            return origStroke(...args);
+          };
+        }
+        return ctx;
+      };
+    });
+
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DrawTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      // Clearing the preloaded track disables #reverseTrackBtn
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await page.click('#confirmAcceptBtn');
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
+      await expect(page.locator('#reverseTrackBtn')).toBeDisabled();
+
+      // Verify 5-button toolbar fits cleanly at 390px with >= 44px touch targets
+      const toolbarLayout = await page.evaluate(() => {
+        const bar = document.querySelector('.draw-zoom-bar');
+        const barRect = bar.getBoundingClientRect();
+        const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
+          const r = b.getBoundingClientRect();
+          return { id: b.id, width: r.width, height: r.height, right: r.right };
+        });
+        return { viewportW: window.innerWidth, barRight: barRect.right, scrollOverflow: bar.scrollWidth > bar.clientWidth + 1, btns };
+      });
+      expect(toolbarLayout.scrollOverflow).toBe(false);
+      expect(toolbarLayout.barRight).toBeLessThanOrEqual(toolbarLayout.viewportW + 1);
+      for (const b of toolbarLayout.btns) {
+        expect(b.width, `${b.id} width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(b.height, `${b.id} height >= 44px`).toBeGreaterThanOrEqual(43.5);
+      }
+
+      // Draw a freehand oval loop on #drawCanvas with >40 sampled points
+      const box = await page.locator('#drawCanvas').boundingBox();
+      expect(box).toBeTruthy();
+      const cx = box.x + box.width * 0.5;
+      const cy = box.y + box.height * 0.5;
+      const rx = box.width * 0.36;
+      const ry = box.height * 0.34;
+      const steps = 64;
+      await page.mouse.move(cx + rx, cy);
+      await page.mouse.down();
+      for (let i = 1; i <= steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        await page.mouse.move(cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry);
+      }
+      await page.mouse.up();
+
+      // Confirm loop validated as Trať OK and reverse button is enabled
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/, { timeout: 5000 });
+      await expect(page.locator('#drawStatusText')).toContainText('Trať OK');
+      await expect(page.locator('#reverseTrackBtn')).toBeEnabled();
+
+      // Verify >40 points were sampled and checkered start line + launch arrow + chevrons rendered
+      const beforeDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(beforeDraft && Array.isArray(beforeDraft.points)).toBe(true);
+      expect(beforeDraft.points.length).toBeGreaterThan(40);
+
+      const renderStats = await page.evaluate(() => window.__drawCanvasStats);
+      expect(renderStats.checkerWhiteFills).toBe(12);
+      expect(renderStats.checkerDarkFills).toBe(12);
+      expect(renderStats.launchArrowFills).toBeGreaterThanOrEqual(1);
+      expect(renderStats.whiteChevronStrokes).toBeGreaterThanOrEqual(4);
+
+      // Click Otočit směr: rawDrawPoints[0] stays fixed, rawDrawPoints.slice(1) reverses
+      await page.click('#reverseTrackBtn');
+      const reversedDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(reversedDraft.points.length).toBe(beforeDraft.points.length);
+      expect(reversedDraft.points[0]).toEqual(beforeDraft.points[0]);
+      expect(reversedDraft.points.slice(1)).toEqual([...beforeDraft.points.slice(1)].reverse());
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+
+      // Click Zpět: restores prior direction
+      await page.click('#undoTrackBtn');
+      const undoneDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(undoneDraft.points).toEqual(beforeDraft.points);
+
+      // Load Monza preset, then reverse -> clears activePresetKey and saves reversed custom points
+      const monzaBtn = page.locator('.preset-track-btn[data-preset="monza"]');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'true');
+      const monzaBefore = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+
+      await page.click('#reverseTrackBtn');
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'false');
+      const monzaReversed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(monzaReversed.points[0]).toEqual(monzaBefore.points[0]);
+      expect(monzaReversed.points.slice(1)).toEqual([...monzaBefore.points.slice(1)].reverse());
+
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      const sentMsgs = await page.evaluate(() => window.__sentWsMessages);
+      const drawSaveMsg = [...sentMsgs].reverse().find((m) => m && (m.type === 'draw' || m.type === 'presetTrack'));
+      expect(drawSaveMsg && drawSaveMsg.type).toBe('draw');
+      expect(Array.isArray(drawSaveMsg.raw) && drawSaveMsg.raw.length).toBe(monzaReversed.points.length);
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
+test.describe('Spectator mode focus transfer & arrow-key guards', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function setupSpectatorRace(page, baseUrl) {
+    await page.addInitScript(() => {
+      const OrigWS = window.WebSocket;
+      const bridge = {
+        myId: null,
+        players: [],
+        freezeIncomingState: false,
+        listeners: [],
+        inject(msg) {
+          const ev = new MessageEvent('message', { data: JSON.stringify(msg) });
+          for (const fn of this.listeners.slice()) fn(ev);
+        },
+      };
+      window.__wsTestBridge = bridge;
+      window.WebSocket = function (...args) {
+        const ws = new OrigWS(...args);
+        const origAdd = ws.addEventListener.bind(ws);
+        ws.addEventListener = function (type, listener, options) {
+          if (type === 'message' && typeof listener === 'function') {
+            const wrapped = function (ev) {
+              try {
+                const parsed = JSON.parse(ev.data);
+                if (parsed.type === 'welcome') bridge.myId = parsed.id;
+                if (parsed.type === 'raceMeta' && Array.isArray(parsed.players)) {
+                  bridge.players = parsed.players;
+                }
+                if (bridge.freezeIncomingState && parsed.type === 'state') {
+                  return;
+                }
+              } catch {}
+              return listener.call(this, ev);
+            };
+            bridge.listeners.push(listener);
+            return origAdd(type, wrapped, options);
+          }
+          return origAdd(type, listener, options);
+        };
+        return ws;
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      window.WebSocket.CONNECTING = OrigWS.CONNECTING;
+      window.WebSocket.OPEN = OrigWS.OPEN;
+      window.WebSocket.CLOSING = OrigWS.CLOSING;
+      window.WebSocket.CLOSED = OrigWS.CLOSED;
+    });
+
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    await page.fill('#playerNameInput', 'SpecTester');
+    await page.click('#joinBtn');
+    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+    // Add 2 bots so we have 2 active spectator targets
+    await page.click('#tabBtnSettings');
+    await expect(page.locator('#tabSettings.active')).toBeVisible();
+    await page.click('.bot-count-btn[data-bots="2"]');
+    await page.click('#tabBtnRace');
+    await expect(page.locator('#tabRace.active')).toBeVisible();
+    if (await page.locator('#startRaceBtn').isDisabled()) {
+      await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+    }
+    await expect(page.locator('#startRaceBtn')).toBeEnabled();
+    await page.click('#startRaceBtn');
+    await expect(page.locator('#raceScreen.active')).toBeVisible();
+    await expect(page.locator('#gasPedal')).toBeVisible();
+
+    await expect.poll(() => page.evaluate(() => {
+      const b = window.__wsTestBridge;
+      return b && b.myId !== null && b.players.length >= 3;
+    })).toBe(true);
+
+    // Freeze live server state ticks so synthetic transitions are 100% deterministic
+    const ids = await page.evaluate(() => {
+      window.__wsTestBridge.freezeIncomingState = true;
+      const myId = window.__wsTestBridge.myId;
+      const botIds = window.__wsTestBridge.players.filter((p) => p.id !== myId).map((p) => p.id);
+      return { myId, bot1: botIds[0], bot2: botIds[1] };
+    });
+
+    const sendState = async (phase, cars) => {
+      await page.evaluate(({ p, c }) => {
+        window.__wsTestBridge.inject({
+          type: 'state',
+          phase: p,
+          cd: p === 'countdown' ? 3 : 0,
+          isQualifying: false,
+          lapsTarget: 3,
+          delta: false,
+          cars: c,
+        });
+      }, { p: phase, c: cars });
+    };
+
+    const carTuple = (id, flags, rank) => [id, 400 + rank * 20, 300, 0, 0, 1, 10, flags, flags ? 0 : 180, rank, 0];
+    return { ids, sendState, carTuple };
+  }
+
+  test('transfers focus cleanly across all spectator transitions without dropping to document.body', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const { ids, sendState, carTuple } = await setupSpectatorRace(page, server.baseUrl);
+      const FLAG_EXPLODED = 4;
+
+      const gasPedal = page.locator('#gasPedal');
+      const spectatorPill = page.locator('#spectatorPill');
+      const prevBtn = page.locator('#spectatorPrevBtn');
+      const nextBtn = page.locator('#spectatorNextBtn');
+      const overviewBtn = page.locator('#spectatorOverviewBtn');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+
+      // Ensure active race phase with local player still driving
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(gasPedal).toBeVisible();
+      await expect(spectatorPill).toBeHidden();
+
+      // 1. Focus #gasPedal, then enter spectator mode with 2 active bots -> focus transfers to #spectatorPrevBtn
+      await gasPedal.focus();
+      await expect(gasPedal).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(gasPedal).toBeHidden();
+      await expect(prevBtn).toBeEnabled();
+      await expect(prevBtn).toBeFocused();
+
+      // 2. Active cars drop from 2 to 1 while #spectatorPrevBtn is focused -> focus moves to #spectatorOverviewBtn
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(prevBtn).toBeDisabled();
+      await expect(nextBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 3. Enter on #spectatorNextBtn from 1-bot overview mode -> returns to follow mode, disables nav buttons, moves focus to #spectatorOverviewBtn
+      await page.keyboard.press('Enter');
+      await expect(overviewBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(nextBtn).toBeEnabled();
+      await nextBtn.focus();
+      await expect(nextBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(overviewBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(nextBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 4. Countdown reset while #spectatorOverviewBtn is focused (manual mode) -> moves focus to #gasPedal
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await expect(gasPedal).toBeVisible();
+      await expect(gasPedal).toBeFocused();
+
+      // 5. Enter spectator mode with only 1 active bot while #gasPedal is focused -> skips disabled prev/next and focuses #spectatorOverviewBtn
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(prevBtn).toBeDisabled();
+      await expect(overviewBtn).toBeFocused();
+
+      // 6. Switch to one_thumb mode while driving (#autoGasBtn is hidden in spectator mode),
+      //    re-enter spectator mode with #spectatorOverviewBtn focused, then countdown reset -> falls back to #raceMenuBtn
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#autoGasBtn')).toBeVisible();
+      await page.click('#autoGasBtn'); // auto_gas
+      await page.click('#autoGasBtn'); // one_thumb
+      await expect(page.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'one_thumb');
+      await page.keyboard.press('Escape');
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, FLAG_EXPLODED, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(page.locator('#autoGasBtn')).toBeHidden();
+      await overviewBtn.focus();
+      await expect(overviewBtn).toBeFocused();
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await expect(gasPedal).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 7. Menu open during background spectator entry does not steal focus from #raceMenuPopover
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('guards global spectator ArrowLeft/ArrowRight when race menu or interactive controls are active', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const { ids, sendState, carTuple } = await setupSpectatorRace(page, server.baseUrl);
+      const FLAG_EXPLODED = 4;
+
+      const spectatorPill = page.locator('#spectatorPill');
+      const spectatorLabel = page.locator('#spectatorLabel');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const soundToggleBtn = page.locator('#soundToggleBtn');
+      const raceScreen = page.locator('#raceScreen');
+
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      const initialLabel = await spectatorLabel.textContent();
+
+      const dispatchArrow = (targetSel, key) => page.evaluate(({ sel, k }) => {
+        const el = document.querySelector(sel);
+        el.focus();
+        const ev = new KeyboardEvent('keydown', { key: k, code: k, cancelable: true, bubbles: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      }, { sel: targetSel, k: key });
+
+      // 1. Blocked while #raceMenuBtn is focused (menu closed)
+      expect(await dispatchArrow('#raceMenuBtn', 'ArrowRight')).toBe(false);
+      expect(await dispatchArrow('#raceMenuBtn', 'ArrowLeft')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // 2. Blocked while #raceMenuPopover is open and #soundToggleBtn is focused
+      await raceMenuBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuPopover).toBeVisible();
+      await expect(soundToggleBtn).toBeFocused();
+      expect(await dispatchArrow('#soundToggleBtn', 'ArrowRight')).toBe(false);
+      expect(await dispatchArrow('#soundToggleBtn', 'ArrowLeft')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // Even if focus moves to #raceScreen while menu is still open, raceMenuOpen blocks global arrows
+      expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // Escape still closes #raceMenuPopover and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(raceMenuPopover).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 3. Working when #raceScreen is focused and #raceMenuPopover is closed
+      expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(true);
+      await expect(spectatorLabel).not.toHaveText(initialLabel);
+      const afterRightLabel = await spectatorLabel.textContent();
+      expect(await dispatchArrow('#raceScreen', 'ArrowLeft')).toBe(true);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+      expect(afterRightLabel).not.toBe(initialLabel);
+      await expect(raceScreen).toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
 });
