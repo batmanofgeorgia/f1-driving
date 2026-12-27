@@ -1439,7 +1439,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         expect(targetSizeViolations).toEqual([]);
       }
 
-      // Verify short landscape viewport (max-height: 500px) restores full-card scrolling with static dock in document flow
+      // Verify short landscape viewport (max-height: 500px) keeps viewport-bounded card with internal scroll and pinned right-hand side rail
       await page.setViewportSize({ width: 667, height: 375 });
       await page.click('#tabBtnSettings');
       await expect(page.locator('#tabSettings.active')).toBeVisible();
@@ -1447,18 +1447,268 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         const lobby = document.getElementById('lobbyScreen');
         const scrollBody = document.getElementById('lobbyScrollBody');
         const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        const scrollRect = scrollBody.getBoundingClientRect();
+        const dockRect = dock.getBoundingClientRect();
         return {
           lobbyOverflowY: getComputedStyle(lobby).overflowY,
           scrollBodyOverflowY: getComputedStyle(scrollBody).overflowY,
-          dockPosition: getComputedStyle(dock).position,
-          lobbyCanScroll: lobby.scrollHeight > lobby.clientHeight,
+          scrollBodyCanScroll: scrollBody.scrollHeight > scrollBody.clientHeight,
+          dockTop: dockRect.top,
+          dockBottom: dockRect.bottom,
+          dockLeft: dockRect.left,
+          scrollRight: scrollRect.right,
+          viewportHeight: window.innerHeight,
+          hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
-      expect(landscape.lobbyOverflowY).toBe('auto');
-      expect(landscape.scrollBodyOverflowY).toBe('visible');
-      expect(landscape.dockPosition).toBe('static');
-      expect(landscape.lobbyCanScroll).toBe(true);
+      expect(landscape.lobbyOverflowY).toBe('hidden');
+      expect(landscape.scrollBodyOverflowY).toBe('auto');
+      expect(landscape.scrollBodyCanScroll).toBe(true);
+      expect(landscape.dockTop).toBeGreaterThanOrEqual(0);
+      expect(landscape.dockBottom).toBeLessThanOrEqual(landscape.viewportHeight + 1);
+      expect(landscape.dockLeft).toBeGreaterThanOrEqual(landscape.scrollRight - 1);
+      expect(landscape.hasHorizontalOverflow).toBe(false);
     } finally {
+      await server.close();
+    }
+  });
+
+  test('landscape host side rail and pinned top guest status banner stay above fold across mobile viewports', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 360, height: 640 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'RailHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Host landscape checks at 844x390 and 640x360
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        const hostMetrics = await hostPage.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const tabs = document.getElementById('hostTabsBar');
+          const controls = document.getElementById('hostLobbyControls');
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const tabsRect = tabs.getBoundingClientRect();
+          const controlsRect = controls.getBoundingClientRect();
+          const buttons = ['#tabBtnRace', '#tabBtnSettings', '#openDrawBtn', '#startRaceBtn'].map((sel) => {
+            const el = document.querySelector(sel);
+            const r = el.getBoundingClientRect();
+            return {
+              sel,
+              width: r.width,
+              height: r.height,
+              top: r.top,
+              bottom: r.bottom,
+              right: r.right,
+              clipped: el.scrollWidth > el.clientWidth + 1,
+            };
+          });
+          return {
+            visibleAboveFold: dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+            scrollDistanceToSeeDock: Math.max(0, Math.round(dockRect.bottom - window.innerHeight)),
+            noOverlap: dockRect.left >= scrollRect.right - 1,
+            tabsAboveControls: tabsRect.bottom <= controlsRect.top + 1,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            buttons,
+          };
+        });
+        expect(hostMetrics.visibleAboveFold).toBe(true);
+        expect(hostMetrics.scrollDistanceToSeeDock).toBe(0);
+        expect(hostMetrics.noOverlap).toBe(true);
+        expect(hostMetrics.tabsAboveControls).toBe(true);
+        expect(hostMetrics.hasHorizontalOverflow).toBe(false);
+        for (const btn of hostMetrics.buttons) {
+          expect(btn.height, `${btn.sel} height at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
+          expect(btn.bottom, `${btn.sel} above fold at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportHeight + 1);
+          expect(btn.right, `${btn.sel} within viewport at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(hostMetrics.viewportWidth + 1);
+          expect(btn.clipped, `${btn.sel} label not clipped at ${vp.width}x${vp.height}`).toBe(false);
+        }
+      }
+
+      // Guest joins and host opens track editor
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'BannerGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+
+      await hostPage.click('#openDrawBtn');
+      await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
+
+      for (const vp of [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 640, height: 360 },
+        { width: 844, height: 390 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const notice = document.getElementById('guestLobbyNotice');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const hostTabs = document.getElementById('hostTabsBar');
+          const hostControls = document.getElementById('hostLobbyControls');
+          const card = document.querySelector('#lobbyScreen > .card');
+          const noticeRect = notice.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          const cardRect = card.getBoundingClientRect();
+          return {
+            visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
+            aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
+            hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none',
+            inviteDockVisible: !inviteDock.hidden && dockRect.height > 0 && dockRect.bottom <= window.innerHeight + 1,
+            dockBelowScrollBody: scrollRect.bottom <= dockRect.top + 1,
+            scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hostControlsHidden, `guest host controls hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.inviteDockVisible, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockBelowScrollBody, `guest invite dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Scrolling #lobbyScrollBody to the bottom on 360x640 keeps #guestLobbyNotice pinned at the top
+      await guestPage.setViewportSize({ width: 360, height: 640 });
+      const pinnedAfterScroll = await guestPage.evaluate(() => {
+        const notice = document.getElementById('guestLobbyNotice');
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const beforeTop = notice.getBoundingClientRect().top;
+        scrollBody.scrollTop = scrollBody.scrollHeight;
+        const afterRect = notice.getBoundingClientRect();
+        return {
+          didScroll: scrollBody.scrollTop > 0,
+          topDelta: Math.abs(afterRect.top - beforeTop),
+          stillVisible: afterRect.top >= 0 && afterRect.bottom <= window.innerHeight + 1,
+        };
+      });
+      expect(pinnedAfterScroll.didScroll).toBe(true);
+      expect(pinnedAfterScroll.topDelta).toBeLessThanOrEqual(1);
+      expect(pinnedAfterScroll.stillVisible).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
+      await server.close();
+    }
+  });
+
+  test('anchors #inviteBtn and #qrBtn in the lower-55% portrait thumb zone across default host, solo host, and guest lobbies', async ({ page, browser }) => {
+    const server = await startFreshServer();
+    let guestContext = null;
+    try {
+      const portraitViewports = [
+        { width: 390, height: 844 },
+        { width: 360, height: 740 },
+        { width: 360, height: 640 },
+      ];
+
+      async function assertInviteThumbReach(targetPage, vp) {
+        await targetPage.setViewportSize(vp);
+        const metrics = await targetPage.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const inviteBtn = document.getElementById('inviteBtn');
+          const qrBtn = document.getElementById('qrBtn');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const ir = inviteBtn.getBoundingClientRect();
+          const qr = qrBtn.getBoundingClientRect();
+          const sr = scrollBody.getBoundingClientRect();
+          const dr = dock.getBoundingClientRect();
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            inviteInDock: Boolean(dock.contains(inviteBtn) && dock.contains(qrBtn)),
+            invite: { width: ir.width, height: ir.height, cy: ir.top + ir.height / 2, bottom: ir.bottom },
+            qr: { width: qr.width, height: qr.height, cy: qr.top + qr.height / 2, bottom: qr.bottom },
+            scrollBottom: sr.bottom,
+            dockTop: dr.top,
+            dockHeight: dr.height,
+          };
+        });
+        expect(metrics.inviteDockHidden).toBe(false);
+        expect(metrics.inviteInDock).toBe(true);
+        for (const btn of [metrics.invite, metrics.qr]) {
+          expect(btn.width).toBeGreaterThanOrEqual(44);
+          expect(btn.height).toBeGreaterThanOrEqual(44);
+          expect(btn.cy).toBeGreaterThanOrEqual(0.45 * vp.height);
+          expect(btn.bottom).toBeLessThanOrEqual(vp.height + 1);
+        }
+        expect(metrics.scrollBottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        return metrics;
+      }
+
+      // 1. Default host lobby
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ThumbHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+        // Settings tab hides #lobbyInviteDock and keeps compact dock height
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        const settingsDock = await page.evaluate(() => {
+          const inviteDock = document.getElementById('lobbyInviteDock');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          return {
+            inviteDockHidden: inviteDock.hidden,
+            dockHeight: dock.getBoundingClientRect().height,
+          };
+        });
+        expect(settingsDock.inviteDockHidden).toBe(true);
+        expect(settingsDock.dockHeight).toBeLessThanOrEqual(135);
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+      }
+
+      // 2. Solo host lobby (0 bots)
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('button.bot-count-btn[data-bots="0"]');
+      await expect(page.locator('#playerCountLabel')).toHaveText('1');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+
+      for (const vp of portraitViewports) {
+        await assertInviteThumbReach(page, vp);
+      }
+
+      // 3. Guest lobby
+      guestContext = await browser.newContext({ viewport: portraitViewports[0] });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'ThumbGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+      await expect(guestPage.locator('#hostTabsBar')).toBeHidden();
+      await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
+
+      for (const vp of portraitViewports) {
+        const guestMetrics = await assertInviteThumbReach(guestPage, vp);
+        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(80);
+      }
+    } finally {
+      if (guestContext) await guestContext.close();
       await server.close();
     }
   });
@@ -1938,6 +2188,172 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(page.locator('#lobbyError')).toHaveText('Smazání selhalo.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
+test.describe('Track editor start line, flow chevrons, and reverse direction', () => {
+  test('390x844 freehand loop >40 pts renders checkered start line & chevrons, reverses direction keeping start fixed, undoes cleanly, and clears activePresetKey', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    await page.addInitScript(() => {
+      window.__drawCanvasStats = { checkerWhiteFills: 0, checkerDarkFills: 0, launchArrowFills: 0, whiteChevronStrokes: 0 };
+      window.__sentWsMessages = [];
+      const OrigWS = window.WebSocket;
+      window.WebSocket = function (...args) {
+        const ws = new OrigWS(...args);
+        const origSend = ws.send.bind(ws);
+        ws.send = function (data) {
+          try { window.__sentWsMessages.push(JSON.parse(data)); } catch {}
+          return origSend(data);
+        };
+        return ws;
+      };
+      window.WebSocket.prototype = OrigWS.prototype;
+      Object.assign(window.WebSocket, { CONNECTING: OrigWS.CONNECTING, OPEN: OrigWS.OPEN, CLOSING: OrigWS.CLOSING, CLOSED: OrigWS.CLOSED });
+
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, opts) {
+        const ctx = origGetContext.call(this, type, opts);
+        if (type === '2d' && this.id === 'drawCanvas' && ctx && !ctx.__directionHooked) {
+          ctx.__directionHooked = true;
+          const origFillRect = ctx.fillRect.bind(ctx);
+          ctx.fillRect = function (x, y, w, h) {
+            // Reset per-frame counters on background turf clear
+            if (x === 0 && y === 0 && String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+              window.__drawCanvasStats = { checkerWhiteFills: 0, checkerDarkFills: 0, launchArrowFills: 0, whiteChevronStrokes: 0 };
+            }
+            return origFillRect(x, y, w, h);
+          };
+          const origFill = ctx.fill.bind(ctx);
+          ctx.fill = function (...args) {
+            const style = String(ctx.fillStyle).toLowerCase();
+            if (style === '#f8fafc') window.__drawCanvasStats.checkerWhiteFills++;
+            else if (style === '#0f172a') window.__drawCanvasStats.checkerDarkFills++;
+            else if (style === '#22c55e') window.__drawCanvasStats.launchArrowFills++;
+            return origFill(...args);
+          };
+          const origStroke = ctx.stroke.bind(ctx);
+          ctx.stroke = function (...args) {
+            const style = String(ctx.strokeStyle).toLowerCase();
+            if (style === '#f8fafc') window.__drawCanvasStats.whiteChevronStrokes++;
+            return origStroke(...args);
+          };
+        }
+        return ctx;
+      };
+    });
+
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DrawTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      // Clearing the preloaded track disables #reverseTrackBtn
+      await page.click('#clearTrackBtn');
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#reverseTrackBtn')).toBeDisabled();
+
+      // Verify 5-button toolbar fits cleanly at 390px with >= 44px touch targets
+      const toolbarLayout = await page.evaluate(() => {
+        const bar = document.querySelector('.draw-zoom-bar');
+        const barRect = bar.getBoundingClientRect();
+        const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
+          const r = b.getBoundingClientRect();
+          return { id: b.id, width: r.width, height: r.height, right: r.right };
+        });
+        return { viewportW: window.innerWidth, barRight: barRect.right, scrollOverflow: bar.scrollWidth > bar.clientWidth + 1, btns };
+      });
+      expect(toolbarLayout.scrollOverflow).toBe(false);
+      expect(toolbarLayout.barRight).toBeLessThanOrEqual(toolbarLayout.viewportW + 1);
+      for (const b of toolbarLayout.btns) {
+        expect(b.width, `${b.id} width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(b.height, `${b.id} height >= 44px`).toBeGreaterThanOrEqual(43.5);
+      }
+
+      // Draw a freehand oval loop on #drawCanvas with >40 sampled points
+      const box = await page.locator('#drawCanvas').boundingBox();
+      expect(box).toBeTruthy();
+      const cx = box.x + box.width * 0.5;
+      const cy = box.y + box.height * 0.5;
+      const rx = box.width * 0.36;
+      const ry = box.height * 0.34;
+      const steps = 64;
+      await page.mouse.move(cx + rx, cy);
+      await page.mouse.down();
+      for (let i = 1; i <= steps; i++) {
+        const ang = (i / steps) * Math.PI * 2;
+        await page.mouse.move(cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry);
+      }
+      await page.mouse.up();
+
+      // Confirm loop validated as Trať OK and reverse button is enabled
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/, { timeout: 5000 });
+      await expect(page.locator('#drawStatusText')).toContainText('Trať OK');
+      await expect(page.locator('#reverseTrackBtn')).toBeEnabled();
+
+      // Verify >40 points were sampled and checkered start line + launch arrow + chevrons rendered
+      const beforeDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(beforeDraft && Array.isArray(beforeDraft.points)).toBe(true);
+      expect(beforeDraft.points.length).toBeGreaterThan(40);
+
+      const renderStats = await page.evaluate(() => window.__drawCanvasStats);
+      expect(renderStats.checkerWhiteFills).toBe(12);
+      expect(renderStats.checkerDarkFills).toBe(12);
+      expect(renderStats.launchArrowFills).toBeGreaterThanOrEqual(1);
+      expect(renderStats.whiteChevronStrokes).toBeGreaterThanOrEqual(4);
+
+      // Click Otočit směr: rawDrawPoints[0] stays fixed, rawDrawPoints.slice(1) reverses
+      await page.click('#reverseTrackBtn');
+      const reversedDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(reversedDraft.points.length).toBe(beforeDraft.points.length);
+      expect(reversedDraft.points[0]).toEqual(beforeDraft.points[0]);
+      expect(reversedDraft.points.slice(1)).toEqual([...beforeDraft.points.slice(1)].reverse());
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+
+      // Click Zpět: restores prior direction
+      await page.click('#undoTrackBtn');
+      const undoneDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(undoneDraft.points).toEqual(beforeDraft.points);
+
+      // Load Monza preset, then reverse -> clears activePresetKey and saves reversed custom points
+      const monzaBtn = page.locator('.preset-track-btn[data-preset="monza"]');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'true');
+      const monzaBefore = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+
+      await page.click('#reverseTrackBtn');
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'false');
+      const monzaReversed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(monzaReversed.points[0]).toEqual(monzaBefore.points[0]);
+      expect(monzaReversed.points.slice(1)).toEqual([...monzaBefore.points.slice(1)].reverse());
+
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      const sentMsgs = await page.evaluate(() => window.__sentWsMessages);
+      const drawSaveMsg = [...sentMsgs].reverse().find((m) => m && (m.type === 'draw' || m.type === 'presetTrack'));
+      expect(drawSaveMsg && drawSaveMsg.type).toBe('draw');
+      expect(Array.isArray(drawSaveMsg.raw) && drawSaveMsg.raw.length).toBe(monzaReversed.points.length);
     } finally {
       await closeServer();
     }
