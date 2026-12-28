@@ -270,6 +270,61 @@ async function runContrastAudit(page, stateName, rootSelector) {
         };
         checked.push(entry);
         if (!pass) failures.push(entry);
+
+        if (el.tagName === 'INPUT') {
+          const placeholderText = (el.placeholder || '').replace(/\s+/g, ' ').trim();
+          if (placeholderText) {
+            const placeholderCs = getComputedStyle(el, '::placeholder');
+            const placeholderFgRaw = parseRgba(placeholderCs.color);
+            if (placeholderFgRaw) {
+              const elOpacity = parseFloat(cs.opacity);
+              const phOpacity = parseFloat(placeholderCs.opacity);
+              const effectiveOpacity =
+                (Number.isFinite(elOpacity) ? elOpacity : 1) *
+                (Number.isFinite(phOpacity) ? phOpacity : 1);
+              let worstPlaceholderRatio = Infinity;
+              let worstPlaceholderBg = bgCandidates[0];
+              let worstPlaceholderFg = placeholderFgRaw;
+
+              for (const bg of bgCandidates) {
+                const effPlaceholderFg = composite(
+                  { ...placeholderFgRaw, a: placeholderFgRaw.a * effectiveOpacity },
+                  bg
+                );
+                const ratio = contrastRatio(effPlaceholderFg, bg);
+                if (ratio < worstPlaceholderRatio) {
+                  worstPlaceholderRatio = ratio;
+                  worstPlaceholderBg = bg;
+                  worstPlaceholderFg = effPlaceholderFg;
+                }
+              }
+
+              const placeholderFontSize = parseFloat(placeholderCs.fontSize) || fontSize;
+              const placeholderFontWeight = parseInt(placeholderCs.fontWeight, 10) || fontWeight;
+              const placeholderIsLargeText =
+                placeholderFontSize >= 24 || (placeholderFontSize >= 18.66 && placeholderFontWeight >= 700);
+              const placeholderRequired = placeholderIsLargeText ? 3.0 : 4.5;
+              const roundedPlaceholderRatio = Math.round(worstPlaceholderRatio * 100) / 100;
+              const placeholderPass = worstPlaceholderRatio >= placeholderRequired;
+
+              const placeholderEntry = {
+                key: `contrast::${state}::${selector}::placeholder`,
+                state,
+                selector: `${selector}::placeholder`,
+                text: placeholderText.slice(0, 60),
+                ratio: roundedPlaceholderRatio,
+                required: placeholderRequired,
+                fg: fmtColor(worstPlaceholderFg),
+                bg: fmtColor(worstPlaceholderBg),
+                fontSize: placeholderFontSize,
+                fontWeight: placeholderFontWeight,
+                pass: placeholderPass,
+              };
+              checked.push(placeholderEntry);
+              if (!placeholderPass) failures.push(placeholderEntry);
+            }
+          }
+        }
       }
 
       return { checked, failures };
@@ -2833,7 +2888,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ zveřejněna.');
       expect(apiCalls.patch).toHaveLength(1);
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
@@ -2841,7 +2896,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       // 2. Hide public track -> polite status announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
       expect(apiCalls.patch).toHaveLength(2);
       await expect(pubBtn1).toHaveText('Zveřejnit');
 
@@ -2850,7 +2905,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await loadBtn1.click();
       await expect(page.locator('#tabRace.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ načtena.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ načtena.');
       expect(apiCalls.getTrack).toEqual(['track-1']);
 
       // Return to Tracks tab for delete flows
@@ -2865,7 +2920,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn1).toHaveText('Potvrdit?');
       await expect(delBtn1).toHaveClass(/btn-confirm-danger/);
       await expect(delBtn1).toHaveAttribute('aria-label', 'Potvrdit smazání tratě Monza Cloud');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Potvrď smazání tratě „Monza Cloud“ dalším stiskem, nebo zruš klávesou Escape.');
 
       // 5. Escape cancels armed confirmation without sending DELETE
       await page.keyboard.press('Escape');
@@ -2873,14 +2928,14 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn1).toHaveText('Smazat');
       await expect(delBtn1).not.toHaveClass(/btn-confirm-danger/);
       await expect(delBtn1).toHaveAttribute('aria-label', 'Smazat trať Monza Cloud');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Smazání tratě „Monza Cloud“ zrušeno.');
 
       // 6. Second Enter confirms delete, announces deletion, and restores focus to remaining row's delete button
       await page.keyboard.press('Enter');
       await expect(delBtn1).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ smazána.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ smazána.');
       expect(apiCalls.delete).toEqual(['track-1']);
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
 
@@ -2892,10 +2947,10 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(delBtn2).toHaveText('Potvrdit?');
       await page.locator('#myTracksList button[data-track-id="track-2"][data-action="toggle-public"]').click();
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Suzuka Cloud“ skryta.');
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
       await page.keyboard.press('Escape');
       await page.waitForTimeout(80);
-      await expect(page.locator('#srStatusAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Suzuka Cloud“ skryta.');
 
       // 8. Delete error shows #lobbyError, re-enables button, and does not show success #lobbyInfo
       failNextDelete = true;
@@ -2904,7 +2959,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
-      await expect(page.locator('#lobbyError')).toHaveText('Smazání selhalo.');
+      await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
     } finally {
