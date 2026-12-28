@@ -3166,7 +3166,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   const vm = require('vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Two persistent empty live regions directly inside <main> outside all .screen sections
+  // 1. Three persistent empty live regions directly inside <main> outside all .screen sections
   const mainOpenMatch = INDEX_HTML.match(/<main>([\s\S]*?)<section\s+id="joinScreen"/);
   assert.ok(mainOpenMatch, '<main> must open before #joinScreen');
   const topMainMarkup = mainOpenMatch[1];
@@ -3177,6 +3177,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(
     topMainMarkup.includes('<div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
+  );
+  assert.ok(
+    topMainMarkup.includes('<div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#srActionAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
   // 2. None of the 19 visual-only display:none/hidden banners/HUD/finish/lobby notice containers carry duplicate live-region roles
@@ -15059,6 +15063,17 @@ test('PROP-32 [a11y]: Dedicated #srActionAnnouncer polite live region isolates u
   assert.equal(actionText, 'Plyn: Auto-plyn');
   assert.deepEqual(statusWrites, ['Startovní světla 1 z 5']);
   assert.deepEqual(actionWrites, ['Plyn: Auto-plyn']);
+  drainTimers();
+
+  // 4b. Reverse order: user control confirmation followed in the same frame by keyed HUD countdown update
+  statusWrites.length = 0;
+  actionWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Vibrace: Jemné', 'polite', { repeat: true }), true);
+  assert.equal(sandbox.announceStatus('START!', 'polite', { key: 'countdownBanner' }), true);
+  assert.equal(statusText, 'START!');
+  assert.equal(actionText, 'Vibrace: Jemné');
+  assert.deepEqual(statusWrites, ['START!']);
+  assert.deepEqual(actionWrites, ['Vibrace: Jemné']);
   drainTimers();
 
   // 5. Two rapid user actions in the same frame commit in FIFO order on #srActionAnnouncer

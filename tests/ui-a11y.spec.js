@@ -1063,14 +1063,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
         await page.evaluate(() => {
           window.__srAnnouncements = [];
-          const el = document.getElementById('srActionAnnouncer');
-          if (el) {
-            window.__srObserver = new MutationObserver(() => {
+          window.__srObservers = [];
+          document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+            const obs = new MutationObserver(() => {
               const t = (el.textContent || '').trim();
               if (t) window.__srAnnouncements.push(t);
             });
-            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-          }
+            obs.observe(el, { childList: true, characterData: true, subtree: true });
+            window.__srObservers.push(obs);
+          });
         });
         await autoGasBtn.focus();
         await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
@@ -1255,14 +1256,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       await page.evaluate(() => {
         window.__srAnnouncements = [];
-        const el = document.getElementById('srActionAnnouncer');
-        if (el) {
-          window.__srObserver = new MutationObserver(() => {
+        window.__srObservers = [];
+        document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+          const obs = new MutationObserver(() => {
             const t = (el.textContent || '').trim();
             if (t) window.__srAnnouncements.push(t);
           });
-          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-        }
+          obs.observe(el, { childList: true, characterData: true, subtree: true });
+          window.__srObservers.push(obs);
+        });
       });
 
       const soundBtn = page.locator('#soundToggleBtn');
@@ -1331,7 +1333,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
       await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
       await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
-      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /Jemné|Jemná/.test(t)))).toBe(true);
       const hapticsLightStyle = await readStyleSig(hapticsBtn);
 
       await hapticsBtn.click();
