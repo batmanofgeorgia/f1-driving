@@ -2122,7 +2122,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       }
       await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
 
-      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      const expectedDockOrder = ['tabBtnRace', 'openDrawBtn', 'startRaceBtn'];
       for (const vp of [
         { width: 667, height: 375 },
         { width: 844, height: 390 },
@@ -2155,9 +2155,8 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
             `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
           ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
         }
-        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
-        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
-        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+        expect(tabTrace[1].top, `#openDrawBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[2].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[1].top);
       }
 
       // Host opens track editor
@@ -2182,14 +2181,13 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           const card = document.querySelector('#lobbyScreen > .card');
           const noticeRect = notice.getBoundingClientRect();
           const scrollRect = scrollBody.getBoundingClientRect();
-          const dockRect = dock.getBoundingClientRect();
           const cardRect = card.getBoundingClientRect();
+          const inviteRect = inviteDock.getBoundingClientRect();
           return {
             visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
             aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
-            hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none',
-            inviteDockVisible: !inviteDock.hidden && dockRect.height > 0 && dockRect.bottom <= window.innerHeight + 1,
-            dockBelowScrollBody: scrollRect.bottom <= dockRect.top + 1,
+            hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none' && getComputedStyle(dock).display === 'none',
+            inviteDockInTabRace: !inviteDock.hidden && Boolean(scrollBody.contains(inviteDock)) && inviteRect.height > 0,
             scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
             hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           };
@@ -2197,8 +2195,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hostControlsHidden, `guest host controls hidden at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.inviteDockVisible, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.dockBelowScrollBody, `guest invite dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.inviteDockInTabRace, `guest invite dock visible inside #tabRace at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
       }
@@ -2227,58 +2224,76 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
     }
   });
 
-  test('anchors #inviteBtn and #qrBtn in the lower-55% portrait thumb zone across default host, solo host, and guest lobbies', async ({ page, browser }) => {
+  test('compacts portrait lobby chrome, promotes #soloAddBotBtn above the fold, and keeps #lobbyInviteDock inline in #tabRace', async ({ page, browser }) => {
     const server = await startFreshServer();
     let guestContext = null;
     try {
       const portraitViewports = [
-        { width: 390, height: 844 },
-        { width: 360, height: 740 },
         { width: 360, height: 640 },
+        { width: 390, height: 844 },
       ];
 
-      async function assertInviteThumbReach(targetPage, vp) {
+      async function assertInlineInviteAndTargets(targetPage, vp, isHostRole) {
         await targetPage.setViewportSize(vp);
-        const metrics = await targetPage.evaluate(() => {
+        const metrics = await targetPage.evaluate((hostRole) => {
           const inviteDock = document.getElementById('lobbyInviteDock');
+          const tabRace = document.getElementById('tabRace');
           const inviteBtn = document.getElementById('inviteBtn');
           const qrBtn = document.getElementById('qrBtn');
           const scrollBody = document.getElementById('lobbyScrollBody');
           const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const title = document.getElementById('lobbyTitle');
+          const exitBtn = document.getElementById('lobbyExitBtn');
+          const pills = document.getElementById('summaryPills');
           const ir = inviteBtn.getBoundingClientRect();
           const qr = qrBtn.getBoundingClientRect();
           const sr = scrollBody.getBoundingClientRect();
           const dr = dock.getBoundingClientRect();
+          const tr = title.getBoundingClientRect();
+          const er = exitBtn.getBoundingClientRect();
+          const pillRows = new Set(Array.from(pills.querySelectorAll('.pill')).map((p) => Math.round(p.getBoundingClientRect().top))).size;
           return {
             inviteDockHidden: inviteDock.hidden,
-            inviteInDock: Boolean(dock.contains(inviteBtn) && dock.contains(qrBtn)),
-            invite: { width: ir.width, height: ir.height, cy: ir.top + ir.height / 2, bottom: ir.bottom },
-            qr: { width: qr.width, height: qr.height, cy: qr.top + qr.height / 2, bottom: qr.bottom },
+            inviteInTabRace: Boolean(tabRace.contains(inviteDock) && !dock.contains(inviteDock)),
+            invite: { width: ir.width, height: ir.height },
+            qr: { width: qr.width, height: qr.height },
+            exitBtn: { width: er.width, height: er.height },
+            titleSingleLine: tr.height <= 46,
+            pillRows,
             scrollBottom: sr.bottom,
             dockTop: dr.top,
             dockHeight: dr.height,
+            dockDisplay: getComputedStyle(dock).display,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            hostRole,
           };
-        });
+        }, isHostRole);
         expect(metrics.inviteDockHidden).toBe(false);
-        expect(metrics.inviteInDock).toBe(true);
-        for (const btn of [metrics.invite, metrics.qr]) {
+        expect(metrics.inviteInTabRace).toBe(true);
+        expect(metrics.titleSingleLine).toBe(true);
+        expect(metrics.pillRows).toBe(1);
+        expect(metrics.hasHorizontalOverflow).toBe(false);
+        for (const btn of [metrics.invite, metrics.qr, metrics.exitBtn]) {
           expect(btn.width).toBeGreaterThanOrEqual(44);
           expect(btn.height).toBeGreaterThanOrEqual(44);
-          expect(btn.cy).toBeGreaterThanOrEqual(0.45 * vp.height);
-          expect(btn.bottom).toBeLessThanOrEqual(vp.height + 1);
         }
-        expect(metrics.scrollBottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        if (isHostRole) {
+          expect(metrics.dockHeight).toBeLessThanOrEqual(120);
+          expect(metrics.scrollBottom).toBeLessThanOrEqual(metrics.dockTop + 1);
+        } else {
+          expect(metrics.dockDisplay).toBe('none');
+        }
         return metrics;
       }
 
-      // 1. Default host lobby
+      // 1. Default host lobby (5 players: host + 4 bots)
       await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
-      await page.fill('#playerNameInput', 'ThumbHost');
+      await page.fill('#playerNameInput', 'CompactHost');
       await page.click('#joinBtn');
       await expect(page.locator('#lobbyScreen.active')).toBeVisible();
 
       for (const vp of portraitViewports) {
-        await assertInviteThumbReach(page, vp);
+        await assertInlineInviteAndTargets(page, vp, true);
         // Settings tab hides #lobbyInviteDock and keeps compact dock height
         await page.click('#tabBtnSettings');
         await expect(page.locator('#tabSettings.active')).toBeVisible();
@@ -2291,12 +2306,12 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           };
         });
         expect(settingsDock.inviteDockHidden).toBe(true);
-        expect(settingsDock.dockHeight).toBeLessThanOrEqual(135);
+        expect(settingsDock.dockHeight).toBeLessThanOrEqual(120);
         await page.click('#tabBtnRace');
         await expect(page.locator('#tabRace.active')).toBeVisible();
       }
 
-      // 2. Solo host lobby (0 bots)
+      // 2. Solo host lobby (0 bots) at 360x640: #soloAddBotBtn completely above .lobby-bottom-dock at scroll 0
       await page.click('#tabBtnSettings');
       await expect(page.locator('#tabSettings.active')).toBeVisible();
       await page.click('button.bot-count-btn[data-bots="0"]');
@@ -2304,15 +2319,52 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await page.click('#tabBtnRace');
       await expect(page.locator('#tabRace.active')).toBeVisible();
 
-      for (const vp of portraitViewports) {
-        await assertInviteThumbReach(page, vp);
-      }
+      await page.setViewportSize({ width: 360, height: 640 });
+      const soloCompact = await page.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        scrollBody.scrollTop = 0;
+        const soloBtn = document.getElementById('soloAddBotBtn');
+        const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        const carGrid = document.getElementById('carModelGrid');
+        const sr = soloBtn.getBoundingClientRect();
+        const dr = dock.getBoundingClientRect();
+        const cr = carGrid.getBoundingClientRect();
+        return {
+          soloBottom: sr.bottom,
+          soloHeight: sr.height,
+          soloWidth: sr.width,
+          dockTop: dr.top,
+          dockHeight: dr.height,
+          carGridBottom: cr.bottom,
+        };
+      });
+      expect(soloCompact.soloWidth).toBeGreaterThanOrEqual(44);
+      expect(soloCompact.soloHeight).toBeGreaterThanOrEqual(44);
+      expect(soloCompact.soloBottom).toBeLessThanOrEqual(soloCompact.dockTop);
+      expect(soloCompact.carGridBottom).toBeLessThanOrEqual(soloCompact.dockTop);
+      expect(soloCompact.dockHeight).toBeLessThanOrEqual(120);
 
-      // 3. Guest lobby
+      // 3. Landscape 844x390 preserves two-column side-rail layout
+      await page.setViewportSize({ width: 844, height: 390 });
+      const landscapeSolo = await page.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+        const soloBtn = document.getElementById('soloAddBotBtn');
+        return {
+          dockRightOfScroll: dock.getBoundingClientRect().left >= scrollBody.getBoundingClientRect().right - 1,
+          soloVisible: soloBtn.getBoundingClientRect().height >= 44,
+          hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(landscapeSolo.dockRightOfScroll).toBe(true);
+      expect(landscapeSolo.soloVisible).toBe(true);
+      expect(landscapeSolo.hasHorizontalOverflow).toBe(false);
+
+      // 4. Guest lobby
       guestContext = await browser.newContext({ viewport: portraitViewports[0] });
       const guestPage = await guestContext.newPage();
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
-      await guestPage.fill('#playerNameInput', 'ThumbGuest');
+      await guestPage.fill('#playerNameInput', 'CompactGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
@@ -2321,8 +2373,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
 
       for (const vp of portraitViewports) {
-        const guestMetrics = await assertInviteThumbReach(guestPage, vp);
-        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(80);
+        await assertInlineInviteAndTargets(guestPage, vp, false);
       }
     } finally {
       if (guestContext) await guestContext.close();
@@ -2441,19 +2492,19 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           const card = document.querySelector('#lobbyScreen > .card');
           const scrollBody = document.getElementById('lobbyScrollBody');
           const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const inviteDock = document.getElementById('lobbyInviteDock');
           const cardRect = card.getBoundingClientRect();
           const scrollRect = scrollBody.getBoundingClientRect();
-          const dockRect = dock.getBoundingClientRect();
           return {
-            dockBelowScroll: scrollRect.bottom <= dockRect.top + 1,
+            dockHidden: getComputedStyle(dock).display === 'none',
+            inviteInsideScroll: Boolean(scrollBody.contains(inviteDock)) && !inviteDock.hidden && getComputedStyle(inviteDock).display !== 'none',
             scrollFullWidth: scrollRect.width >= cardRect.width - 40,
-            dockFullWidth: dockRect.width >= cardRect.width - 2,
             hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
-        expect(guestMetrics.dockBelowScroll, `guest dock below scroll at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockHidden, `guest empty bottom dock hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.inviteInsideScroll, `guest invite controls visible in scroll body at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.scrollFullWidth, `guest scroll full width at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.dockFullWidth, `guest dock full width at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
       }
 
