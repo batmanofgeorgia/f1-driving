@@ -131,8 +131,55 @@ const PRESET_CIRCUITS = {
   ]
 };
 const DEFAULT_PRESET_KEY = 'monza';
+const PRESET_LABELS = Object.freeze({
+  monza: 'Monza',
+  monaco: 'Monako',
+  silverstone: 'Silverstone',
+  redbull: 'Red Bull Ring'
+});
 function isValidPresetKey(key) {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(PRESET_CIRCUITS, key);
+}
+function buildTrackPreviewPath(points, targetCount = 28) {
+  if (!Array.isArray(points) || points.length < 3) return '';
+  const valid = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const x = Array.isArray(p) ? Number(p[0]) : Number(p && p.x);
+    const y = Array.isArray(p) ? Number(p[1]) : Number(p && p.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) valid.push({ x, y });
+  }
+  if (valid.length < 3) return '';
+  const count = Math.max(24, Math.min(36, Math.floor(Number(targetCount) || 28)));
+  const sampled = [];
+  const n = valid.length;
+  const sampleLen = Math.min(n, count);
+  for (let i = 0; i < sampleLen; i++) {
+    sampled.push(valid[Math.floor((i * n) / sampleLen)]);
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < sampled.length; i++) {
+    const p = sampled[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const span = Math.max(spanX, spanY, 1);
+  const pad = 8;
+  const inner = 64 - pad * 2;
+  const scale = inner / span;
+  const ox = pad + (inner - spanX * scale) * 0.5;
+  const oy = pad + (inner - spanY * scale) * 0.5;
+  let d = '';
+  for (let i = 0; i < sampled.length; i++) {
+    const sx = Math.round(ox + (sampled[i].x - minX) * scale);
+    const sy = Math.round(oy + (sampled[i].y - minY) * scale);
+    d += (i === 0 ? 'M' : 'L') + sx + ' ' + sy;
+  }
+  return d + 'Z';
 }
 function buildPresetTrackPoints(key, worldW = 1600, worldH = 900) {
   const ctrl = isValidPresetKey(key) ? PRESET_CIRCUITS[key] : PRESET_CIRCUITS[DEFAULT_PRESET_KEY];
@@ -1053,6 +1100,42 @@ function createGameEngine(options) {
     return activeTrackSource && activeTrackSource.type === 'preset' ? activeTrackSource.key : null;
   }
 
+  function sanitizeTrackMeta(rawMeta, fallbackOwnerName = null) {
+    const meta = rawMeta && typeof rawMeta === 'object' ? rawMeta : {};
+    const trackId = typeof meta.id === 'string' && meta.id.trim()
+      ? meta.id.trim().slice(0, 64)
+      : null;
+    const name = typeof meta.name === 'string' && meta.name.trim()
+      ? Array.from(meta.name.trim()).slice(0, 30).join('')
+      : null;
+    const ownerRaw = typeof meta.ownerName === 'string' && meta.ownerName.trim()
+      ? meta.ownerName.trim()
+      : (typeof fallbackOwnerName === 'string' && fallbackOwnerName.trim() ? fallbackOwnerName.trim() : '');
+    const ownerName = ownerRaw ? Array.from(ownerRaw).slice(0, 20).join('') : null;
+    return { trackId, name, ownerName };
+  }
+
+  function getActiveTrackMeta() {
+    if (!trackData || !activeTrackSource) return null;
+    if (activeTrackSource.type === 'preset') {
+      return {
+        id: null,
+        name: PRESET_LABELS[activeTrackSource.key] || activeTrackSource.key,
+        ownerName: 'F1 Okruh',
+        presetKey: activeTrackSource.key
+      };
+    }
+    if (activeTrackSource.type === 'custom') {
+      return {
+        id: activeTrackSource.trackId || null,
+        name: activeTrackSource.name || 'Vlastní trať',
+        ownerName: activeTrackSource.ownerName || null,
+        presetKey: null
+      };
+    }
+    return null;
+  }
+
   function ensureSpatial() {
     if (trackData && !trackData._spatial) buildTrackSpatialIndex(trackData, worldW, worldH);
     return trackData ? trackData._spatial : null;
@@ -1294,7 +1377,7 @@ function createGameEngine(options) {
         disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
       })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), hostEditingTrack, phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), activeTrack: getActiveTrackMeta(), hostEditingTrack, phase: gamePhase
     });
   }
 
@@ -1955,7 +2038,7 @@ function createGameEngine(options) {
     return { ok: true, hostPlayer };
   }
 
-  function loadCloudTrack({ sessionToken, points, mapSize: targetMapSize, biome: targetBiome } = {}) {
+  function loadCloudTrack({ sessionToken, points, mapSize: targetMapSize, biome: targetBiome, trackMeta } = {}) {
     const access = canLoadCloudTrack(sessionToken);
     if (!access.ok) return access;
     const hostPlayer = access.hostPlayer;
@@ -1994,7 +2077,14 @@ function createGameEngine(options) {
     worldW = nextWorldW;
     worldH = nextWorldH;
     trackData = validated.track;
-    activeTrackSource = { type: 'custom', normalized };
+    const meta = sanitizeTrackMeta(trackMeta, hostPlayer ? hostPlayer.name : null);
+    activeTrackSource = {
+      type: 'custom',
+      normalized,
+      trackId: meta.trackId,
+      name: meta.name || 'Vlastní trať',
+      ownerName: meta.ownerName
+    };
     hostEditingTrack = false;
 
     broadcastLobby();
@@ -2391,7 +2481,14 @@ function createGameEngine(options) {
             }
           }
           trackData = v.track;
-          activeTrackSource = { type: 'custom', normalized };
+          const meta = sanitizeTrackMeta(msg.trackMeta, joinedPlayer ? joinedPlayer.name : null);
+          activeTrackSource = {
+            type: 'custom',
+            normalized,
+            trackId: meta.trackId,
+            name: meta.name || 'Vlastní trať',
+            ownerName: meta.ownerName
+          };
         } catch (err) {
           restorePrevDrawState();
           console.error('Failed to validate or index drawn track:', err);
@@ -2402,6 +2499,17 @@ function createGameEngine(options) {
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
+      } else if (msg.type === 'trackMeta') {
+        if (trackData && activeTrackSource && activeTrackSource.type === 'custom') {
+          const meta = sanitizeTrackMeta(msg.trackMeta, activeTrackSource.ownerName || (joinedPlayer ? joinedPlayer.name : null));
+          activeTrackSource = {
+            ...activeTrackSource,
+            trackId: meta.trackId !== null ? meta.trackId : activeTrackSource.trackId,
+            name: meta.name || activeTrackSource.name || 'Vlastní trať',
+            ownerName: meta.ownerName !== null ? meta.ownerName : activeTrackSource.ownerName
+          };
+          broadcastLobby();
+        }
       } else if (msg.type === 'start') {
         syncBots();
         if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
@@ -2463,7 +2571,7 @@ function createGameEngine(options) {
     getPhase: () => gamePhase,
     getState: () => ({
       worldW, worldH, players, spectators, maxSpectators, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), activeTrack: getActiveTrackMeta(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
       if (isValidMapSize(patch.mapSize)) { mapSize = patch.mapSize; worldW = MAP_SIZES[mapSize].w; worldH = MAP_SIZES[mapSize].h; }
@@ -3577,6 +3685,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
         const track = Array.isArray(rows) ? rows[0] : rows;
         if (!track || track.is_public !== true) return null;
+        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
         const entry = createPublicTrackDetailCacheEntry(track);
         setCachedPublicTrackDetail(cacheKey, entry, version);
         return entry;
@@ -3589,6 +3698,47 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     publicTrackDetailInflight.set(cacheKey, promise);
     return promise;
   }
+  const trackPreviewCache = new Map();
+  const TRACK_PREVIEW_CACHE_MAX = 256;
+  function getCachedTrackPreview(id) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (!key) return '';
+    const val = trackPreviewCache.get(key);
+    if (!val) return '';
+    trackPreviewCache.delete(key);
+    trackPreviewCache.set(key, val);
+    return val;
+  }
+  function setCachedTrackPreview(id, pathOrPoints) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (!key) return '';
+    const previewPath = typeof pathOrPoints === 'string'
+      ? pathOrPoints
+      : buildTrackPreviewPath(pathOrPoints);
+    if (!previewPath) return '';
+    trackPreviewCache.delete(key);
+    trackPreviewCache.set(key, previewPath);
+    while (trackPreviewCache.size > TRACK_PREVIEW_CACHE_MAX) {
+      const oldest = trackPreviewCache.keys().next().value;
+      trackPreviewCache.delete(oldest);
+    }
+    return previewPath;
+  }
+  function deleteCachedTrackPreview(id) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (key) trackPreviewCache.delete(key);
+  }
+  function attachTrackPreview(track) {
+    if (!track || typeof track !== 'object') return track;
+    if (typeof track.preview_path === 'string' && track.preview_path) return track;
+    const cached = getCachedTrackPreview(track.id);
+    return cached ? { ...track, preview_path: cached } : track;
+  }
+  function attachTrackPreviews(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(attachTrackPreview);
+  }
+
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -3719,7 +3869,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (urlPath === '/api/tracks' && method === 'GET') {
         const tracksSendOpts = { cacheControl: 'private, no-cache', etag: true };
         if (!token) {
-          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
           return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const jwtSub = decodeJwtSub(token);
@@ -3728,18 +3878,18 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             getPublicTracksCached(TRACK_META_SELECT),
             sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
           ]);
-          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
+          return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
         }
         const user = await sb.verifyUser(token);
         if (!user) {
-          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
           return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const [publicTracks, myTracks] = await Promise.all([
           getPublicTracksCached(TRACK_META_SELECT),
           sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
         ]);
-        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
+        return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
@@ -3768,8 +3918,53 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             is_public: Boolean(body.is_public)
           }
         });
+        const createdTrack = Array.isArray(inserted) ? inserted[0] : inserted;
+        if (createdTrack && createdTrack.id) {
+          setCachedTrackPreview(createdTrack.id, validated.track.center);
+        }
         invalidatePublicTracksCache();
-        return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
+        return sendJson(req, res, 201, { track: attachTrackPreview(createdTrack) });
+      }
+
+      const trackPreviewMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})\/preview$/i);
+      if (trackPreviewMatch && method === 'GET') {
+        const id = trackPreviewMatch[1];
+        const cacheKey = id.toLowerCase();
+        const cachedDetail = getCachedPublicTrackDetail(cacheKey);
+        if (cachedDetail) {
+          const cachedPrev = getCachedTrackPreview(id);
+          if (cachedPrev) {
+            return sendJson(req, res, 200, { id, preview_path: cachedPrev }, { cacheControl: 'public, max-age=300', etag: true });
+          }
+        }
+        let track = null;
+        if (!token) {
+          const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+          if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+          const parsed = JSON.parse(entry.raw.toString('utf8'));
+          track = parsed && parsed.track;
+        } else {
+          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+          if (!user) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            const parsed = JSON.parse(entry.raw.toString('utf8'));
+            track = parsed && parsed.track;
+          } else {
+            const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+            const rows = await sb.rest(`tracks?${filter}&select=id,owner_id,is_public,points&limit=1`, { token });
+            track = Array.isArray(rows) ? rows[0] : rows;
+            if (!track || (!track.is_public && track.owner_id !== user.id)) {
+              return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            }
+          }
+        }
+        const previewPath = setCachedTrackPreview(id, track && track.points);
+        if (!previewPath) return sendJson(req, res, 404, { error: 'Náhled tratě není dostupný.' });
+        return sendJson(req, res, 200, { id, preview_path: previewPath }, {
+          cacheControl: track && track.is_public ? 'public, max-age=300' : 'private, no-store',
+          etag: true
+        });
       }
 
       async function fetchAccessibleTrackDetail(id, cacheKey) {
@@ -3823,11 +4018,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
         }
         const track = resolved.track;
+        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
         const loaded = engine.loadCloudTrack({
           sessionToken,
           points: track.points,
           mapSize: track.map_size,
-          biome: track.biome
+          biome: track.biome,
+          trackMeta: {
+            id: track.id,
+            name: track.name,
+            ownerName: track.owner_name
+          }
         });
         if (!loaded.ok) {
           return sendJson(req, res, loaded.status, { error: loaded.error });
@@ -3853,6 +4054,9 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (!resolved) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
+          if (resolved.track && Array.isArray(resolved.track.points)) {
+            setCachedTrackPreview(resolved.track.id, resolved.track.points);
+          }
           if (resolved.entry) {
             return sendCachedPublicTrackDetail(req, res, resolved.entry);
           }
@@ -3861,22 +4065,40 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'PATCH') {
-          const body = await readJsonBody(req, 8 * 1024);
+          const body = await readJsonBody(req, 256 * 1024);
           const patch = {};
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
+          if (body.biome !== undefined) {
+            if (!VALID_BIOMES.includes(body.biome)) return sendJson(req, res, 400, { error: 'Neplatný biom tratě.' });
+            patch.biome = body.biome;
+          }
+          if (body.map_size !== undefined) {
+            if (!isValidMapSize(body.map_size)) return sendJson(req, res, 400, { error: 'Neplatná velikost mapy.' });
+            patch.map_size = body.map_size;
+          }
+          if (body.points !== undefined) {
+            const ms = patch.map_size || 'standard';
+            const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
+            if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
+            patch.points = validated.track.center;
+            patch.length = validated.track.length;
+          }
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
           const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
+          const updatedTrack = Array.isArray(updated) ? updated[0] : updated;
+          if (updatedTrack && patch.points) setCachedTrackPreview(id, patch.points);
           invalidatePublicTracksCache();
           invalidatePublicTrackDetailCache(id);
-          return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
+          return sendJson(req, res, 200, { track: updatedTrack ? attachTrackPreview(updatedTrack) : undefined });
         }
         if (method === 'DELETE') {
           await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
+          deleteCachedTrackPreview(id);
           invalidatePublicTracksCache();
           invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { ok: true });
@@ -4080,7 +4302,7 @@ module.exports = {
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   pickCarModelColor,
-  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
+  PRESET_CIRCUITS, PRESET_LABELS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, buildTrackPreviewPath, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp,
