@@ -5110,6 +5110,11 @@
       }
       if (raceQuickMenu) {
         raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+        raceQuickMenu.addEventListener('focusout', (e) => {
+          if (!raceMenuOpen) return;
+          if (!(e.relatedTarget instanceof Node) || raceQuickMenu.contains(e.relatedTarget)) return;
+          closeRaceMenu(false);
+        });
       }
       if (raceMenuBtn) {
         raceMenuBtn.addEventListener('click', (e) => {
