@@ -7050,7 +7050,8 @@ test.describe('Off-track and wrong-way arrow live HUD exclusion on mobile viewpo
       await expect(page.locator('#raceScreen.active')).toBeVisible();
       await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(8);
 
-      const indexSource = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const sessionJsPath = path.join(ROOT_DIR, 'client', 'js', 'session.js');
+      const indexSource = fs.readFileSync(fs.existsSync(sessionJsPath) ? sessionJsPath : path.join(ROOT_DIR, 'index.html'), 'utf8');
       const extractFn = (name) => {
         const m = indexSource.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
         if (!m) throw new Error(`Missing ${name} in index.html`);
@@ -7267,7 +7268,11 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canLeft).toBe(true);
       expect(endCues.canRight).toBe(false);
 
-      // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Resize guest to compact 390x568 so tabbed #tabGuestSetup overflows #lobbyScrollBody vertically,
+      // then reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      await guestPage.setViewportSize({ width: 390, height: 568 });
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,16 +7283,16 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.evaluate(() => {
+        document.querySelector('#carModelGrid .car-card[data-car-model="bugatti"]').click();
+      });
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom, and have host change settings -> guest scrollTop unchanged
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;

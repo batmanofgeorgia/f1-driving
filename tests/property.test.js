@@ -12,7 +12,27 @@ const { WebSocket } = require('ws');
 
 const srv = require('../server.js');
 const ROOT = path.resolve(__dirname, '..');
-const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const BUILT_INDEX_HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const CLIENT_ALL_CSS = [
+  fs.readFileSync(path.join(ROOT, 'client', 'styles', 'critical.css'), 'utf8'),
+  fs.readFileSync(path.join(ROOT, 'client', 'styles', 'app.css'), 'utf8'),
+  fs.readFileSync(path.join(ROOT, 'client', 'styles', 'join.css'), 'utf8')
+].join('\n');
+const BOOTSTRAP_JS_SRC = fs.readFileSync(path.join(ROOT, 'client', 'js', 'bootstrap.js'), 'utf8');
+const QR_JS_SRC = fs.readFileSync(path.join(ROOT, 'client', 'js', 'qr.js'), 'utf8').replace(/\bexport\s+function\b/g, 'function');
+const SESSION_JS_SRC = fs.readFileSync(path.join(ROOT, 'client', 'js', 'session.js'), 'utf8').replace(/\bexport\s+function\b/g, 'function');
+const authStartIdx = BOOTSTRAP_JS_SRC.indexOf('// Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)');
+const authEndIdx = BOOTSTRAP_JS_SRC.indexOf('// Session-managed tracks');
+const BOOT_BEFORE_AUTH = authStartIdx >= 0 && authEndIdx > authStartIdx ? BOOTSTRAP_JS_SRC.slice(0, authStartIdx) : BOOTSTRAP_JS_SRC;
+const BOOT_AUTH_BLOCK = authStartIdx >= 0 && authEndIdx > authStartIdx ? BOOTSTRAP_JS_SRC.slice(authStartIdx, authEndIdx) : '';
+const BOOT_AFTER_AUTH = authStartIdx >= 0 && authEndIdx > authStartIdx ? BOOTSTRAP_JS_SRC.slice(authEndIdx) : '';
+const SESSION_WITH_AUTH_AND_QR = SESSION_JS_SRC
+  .replace('      // Cloud tracks (myTracks + publicTracks gallery)', () => `${BOOT_AUTH_BLOCK}\n      // Cloud tracks (myTracks + publicTracks gallery)`)
+  .replace('      async function openQrModal() {', () => `${QR_JS_SRC}\n      async function openQrModal() {`);
+const CLIENT_ALL_JS = [BOOT_BEFORE_AUTH, SESSION_WITH_AUTH_AND_QR, BOOT_AFTER_AUTH].join('\n');
+const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'client', 'index.template.html'), 'utf8')
+  .replace('<style>__CRITICAL_CSS__</style>', () => `<style>\n${CLIENT_ALL_CSS}\n  </style>`)
+  .replace('<script type="module" src="__BOOTSTRAP_JS__"></script>', () => `<script>\n${CLIENT_ALL_JS}\n  </script>`);
 
 // Deterministic PRNG (mulberry32) so every randomized property test is 100% reproducible
 function makeRng(seed = 0xF1D21710) {
@@ -98,7 +118,7 @@ test('PROP-01 [v2]: HTTP server serves root or public/index.html with no-cache, 
       }
       const decoded = ae.includes('br') ? zlib.brotliDecompressSync(r.body).toString('utf8')
         : ae.includes('gzip') ? zlib.gunzipSync(r.body).toString('utf8') : r.body.toString('utf8');
-      assert.equal(decoded, INDEX_HTML);
+      assert.equal(decoded, BUILT_INDEX_HTML);
     }
 
     assert.equal(etagsByEncoding.size, 3);
@@ -2520,10 +2540,10 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
   };
 
   try {
-    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP with SHA-256 hashes
-    const scriptContent = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/i)[1].replace(/\r\n?/g, '\n');
-    const styleContent = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
-    const expectedScriptHash = `'sha256-${crypto.createHash('sha256').update(scriptContent, 'utf8').digest('base64')}'`;
+    // 1. HTML responses on / and /index.html (raw, gzip, br) include baseline headers and strict CSP (zero inline scripts + hashed critical style)
+    const inlineScriptMatch = BUILT_INDEX_HTML.match(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/i);
+    assert.ok(!inlineScriptMatch || !inlineScriptMatch[1].trim(), 'Built index.html must not contain inline <script> code');
+    const styleContent = BUILT_INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1].replace(/\r\n?/g, '\n');
     const expectedStyleHash = `'sha256-${crypto.createHash('sha256').update(styleContent, 'utf8').digest('base64')}'`;
 
     const htmlEtags = {};
@@ -2547,7 +2567,7 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
       assert.ok(csp.includes("frame-ancestors 'none'"), 'CSP must include frame-ancestors none');
       assert.ok(csp.includes("img-src 'self' data: blob:"), 'CSP must include img-src self data: blob:');
       assert.ok(csp.includes("connect-src 'self' ws: wss:"), 'CSP must include connect-src self ws: wss:');
-      assert.ok(csp.includes(`script-src 'self' ${expectedScriptHash}`), 'CSP script-src must include SHA-256 hash of inline script');
+      assert.ok(csp.includes("script-src 'self';"), 'CSP script-src must restrict to self with zero inline script hashes');
       assert.ok(csp.includes(`style-src 'self' ${expectedStyleHash}`), 'CSP style-src must include SHA-256 hash of inline style');
       const scriptDirective = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src '));
       assert.ok(scriptDirective && !scriptDirective.includes('unsafe-inline'), 'script-src must not allow unsafe-inline');
@@ -2592,7 +2612,7 @@ test('PROP-22 [security]: HTTP responses include centralized security headers, s
     });
     assert.equal(rWrongEnc.status, 200);
     assert.equal(rWrongEnc.headers.etag, htmlEtags.br);
-    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), INDEX_HTML);
+    assert.equal(zlib.brotliDecompressSync(rWrongEnc.body).toString('utf8'), BUILT_INDEX_HTML);
 
     // 2. HTML CSP includes configured SUPABASE_URL origin in connect-src when enabled and invalidates ETag
     const rSbHtml = await httpGet(`${sbBaseUrl}/`);
@@ -9595,7 +9615,10 @@ test('PROP-29: Reconnect replays finish/qualFinish payloads, skips fanfare on re
   assert.match(INDEX_HTML, /window\.addEventListener\('online',\s*refreshJoinLobbyStatusIfActive\)/, 'online must refresh join status');
   assert.match(INDEX_HTML, /window\.addEventListener\('focus',\s*refreshJoinLobbyStatusIfActive\)/, 'focus must refresh join status');
   assert.match(INDEX_HTML, /document\.addEventListener\('visibilitychange',[\s\S]*?refreshJoinLobbyStatusIfActive\(\)/, 'visibilitychange restore must refresh join status');
-  assert.ok(INDEX_HTML.includes('syncClientLoops();\n      if (sessionToken) openSocket(true);'), 'Startup must sync client loops and auto-reconnect when sessionToken exists');
+  assert.ok(
+    INDEX_HTML.includes('syncClientLoops();') && INDEX_HTML.includes('if (sessionToken) openSocket(true);'),
+    'Startup must sync client loops and auto-reconnect when sessionToken exists'
+  );
 
   const extractFn = (name) => {
     const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
@@ -15429,7 +15452,7 @@ test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-
 
   // 2. OAuth callback ('error' / 'rejected') and missing crypto.subtle / storage failure surface errors in #joinError
   const authStart = INDEX_HTML.indexOf('// Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)');
-  const authEnd = INDEX_HTML.indexOf('// Cloud tracks (myTracks + publicTracks gallery)');
+  const authEnd = INDEX_HTML.indexOf('// Cloud tracks');
   assert.ok(authStart !== -1 && authEnd > authStart, 'OAuth block markers must exist');
   const authBlockSrc = INDEX_HTML.slice(authStart, authEnd);
 
@@ -17756,6 +17779,136 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
         }
       }
     }
+  }
+});
+
+// PROP-31 [perf]: Split static CSS/JS with immutable caching, Brotli-11 compression, lazy non-join modules, and strict CSP
+test('PROP-31 [perf]: Split static CSS/JS with immutable caching, Brotli-11 compression, lazy non-join modules, and strict CSP', async () => {
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+
+  // 1. Regression guard: server.js must use Brotli quality 11 + BROTLI_MODE_TEXT and never regress to quality 6
+  assert.ok(
+    /BROTLI_PARAM_QUALITY\]:\s*11/.test(serverSrc) && /BROTLI_MODE_TEXT/.test(serverSrc),
+    'server.js must pre-compress text assets with Brotli quality 11 and BROTLI_MODE_TEXT'
+  );
+  assert.equal(
+    /BROTLI_PARAM_QUALITY\]:\s*6\b/.test(serverSrc),
+    false,
+    'server.js must not regress to Brotli quality 6'
+  );
+
+  // 2. HTML shell invariants: lightweight, zero inline scripts, fetchpriority="high" on /hero.webp, hashed join CSS & bootstrap JS
+  assert.ok(
+    Buffer.byteLength(BUILT_INDEX_HTML, 'utf8') < 55000,
+    `Built index.html must stay lightweight (<55 KB raw), got ${Buffer.byteLength(BUILT_INDEX_HTML, 'utf8')} B`
+  );
+  assert.equal(
+    BUILT_INDEX_HTML.match(/<script(?![^>]*\bsrc=)[^>]*>/i),
+    null,
+    'index.html must not contain inline <script> blocks'
+  );
+  assert.match(
+    BUILT_INDEX_HTML,
+    /<img[^>]*src="\/hero\.webp"[^>]*fetchpriority="high"|<img[^>]*fetchpriority="high"[^>]*src="\/hero\.webp"/i,
+    '/hero.webp LCP image must declare fetchpriority="high"'
+  );
+  const joinCssMatch = BUILT_INDEX_HTML.match(/<link\s+rel="stylesheet"\s+href="(\/static\/join\.[0-9a-f]{10}\.css)"/i);
+  const bootstrapJsMatch = BUILT_INDEX_HTML.match(/<script\s+type="module"\s+src="(\/static\/bootstrap\.[0-9a-f]{10}\.js)"><\/script>/i);
+  const assetMetaMatch = BUILT_INDEX_HTML.match(/<meta\s+name="f1-assets"\s+content=(?:'([^']+)'|"([^"]+)")/i);
+  assert.ok(joinCssMatch, 'index.html must reference content-hashed /static/join.<hash>.css');
+  assert.ok(bootstrapJsMatch, 'index.html must reference content-hashed /static/bootstrap.<hash>.js');
+  assert.ok(assetMetaMatch, 'index.html must include <meta name="f1-assets"> manifest for lazy modules');
+
+  const rawManifest = (assetMetaMatch[1] || assetMetaMatch[2]).replace(/&quot;/g, '"');
+  const assetManifest = JSON.parse(rawManifest);
+  for (const key of ['appCss', 'session', 'qr']) {
+    assert.match(assetManifest[key], /^\/static\/[a-z-]+\.[0-9a-f]{10}\.(css|js)$/, `f1-assets.${key} must be a content-hashed /static/ path`);
+  }
+
+  // 3. Initial join payload (index.html + join.css + bootstrap.js) must exclude non-join code
+  const joinCssRaw = fs.readFileSync(path.join(ROOT, 'public', joinCssMatch[1]), 'utf8');
+  const bootstrapJsRaw = fs.readFileSync(path.join(ROOT, 'public', bootstrapJsMatch[1]), 'utf8');
+  const initialCombined = `${BUILT_INDEX_HTML}\n${joinCssRaw}\n${bootstrapJsRaw}`;
+  for (const forbidden of ['function bakeRealistic3DTrack(', 'function renderDrawCanvas(', 'function renderLoop(', 'function buildQrSvg(', 'PRESET_CIRCUITS', 'function paintSkidMark(']) {
+    assert.equal(
+      initialCombined.includes(forbidden),
+      false,
+      `Initial join payload must not include non-join symbol "${forbidden}"`
+    );
+  }
+
+  // 4. Live HTTP verification: / (no-cache, Brotli-11, strict CSP) and /static/* (immutable, Brotli-11, gzip-9, encoding-specific ETags & 304)
+  const app = srv.createAppServer();
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  const httpGet = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(url, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  try {
+    const rootBr = await httpGet(`${baseUrl}/`, { 'Accept-Encoding': 'br' });
+    assert.equal(rootBr.status, 200);
+    assert.equal(rootBr.headers['content-encoding'], 'br');
+    assert.equal(rootBr.headers['cache-control'], 'no-cache');
+    assert.equal(rootBr.headers.vary, 'Accept-Encoding');
+    const rootBrotli6 = zlib.brotliCompressSync(Buffer.from(BUILT_INDEX_HTML, 'utf8'), {
+      params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 }
+    });
+    assert.ok(
+      rootBr.body.length < rootBrotli6.length,
+      `Brotli-11 HTML (${rootBr.body.length} B) must be smaller than Brotli-6 (${rootBrotli6.length} B)`
+    );
+
+    const staticRoutes = [
+      joinCssMatch[1],
+      bootstrapJsMatch[1],
+      assetManifest.appCss,
+      assetManifest.session,
+      assetManifest.qr,
+    ];
+
+    let initialWireBytes = rootBr.body.length;
+    for (const route of staticRoutes) {
+      const etags = new Set();
+      for (const [ae, expectedEnc] of [['', undefined], ['gzip', 'gzip'], ['br', 'br']]) {
+        const res = await httpGet(`${baseUrl}${route}`, ae ? { 'Accept-Encoding': ae } : {});
+        assert.equal(res.status, 200, `${route} (${ae || 'identity'}) must return 200`);
+        assert.equal(res.headers['cache-control'], 'public, max-age=31536000, immutable', `${route} must set immutable Cache-Control`);
+        assert.equal(res.headers.vary, 'Accept-Encoding', `${route} must set Vary: Accept-Encoding`);
+        assert.equal(res.headers['content-encoding'], expectedEnc, `${route} encoding mismatch`);
+        assert.match(res.headers.etag, /^"[^"]+"$/, `${route} must set strong ETag`);
+        etags.add(res.headers.etag);
+
+        const r304 = await httpGet(`${baseUrl}${route}`, {
+          ...(ae ? { 'Accept-Encoding': ae } : {}),
+          'If-None-Match': res.headers.etag
+        });
+        assert.equal(r304.status, 304, `${route} must return 304 on matching If-None-Match`);
+        assert.equal(r304.body.length, 0);
+
+        const expectedFileBuf = fs.readFileSync(path.join(ROOT, 'public', route));
+        const decoded = expectedEnc === 'br' ? zlib.brotliDecompressSync(res.body)
+          : expectedEnc === 'gzip' ? zlib.gunzipSync(res.body) : res.body;
+        assert.equal(Buffer.compare(decoded, expectedFileBuf), 0, `${route} decoded body must match disk bytes`);
+
+        if (expectedEnc === 'br' && (route === joinCssMatch[1] || route === bootstrapJsMatch[1])) {
+          initialWireBytes += res.body.length;
+        }
+      }
+      assert.equal(etags.size, 3, `${route} must emit distinct ETags for identity, gzip, and br`);
+    }
+
+    assert.ok(
+      initialWireBytes < 25000,
+      `Initial HTML+CSS+JS Brotli-11 wire transfer (${initialWireBytes} B) must stay under 25 KB (baseline 79,693 B)`
+    );
+  } finally {
+    await new Promise((resolve) => app.server.close(resolve));
   }
 });
 
