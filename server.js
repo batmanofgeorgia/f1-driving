@@ -50,6 +50,7 @@ const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
 const WS_MAX_CONNECTIONS_PER_IP = 12;
 const WS_UNJOINED_TIMEOUT_MS = 10000;
+const MAX_SPECTATORS = 12;
 const MAX_TRACK_RAW_POINTS = 5000;
 const WS_RATE_UNJOINED_BURST = 10;
 const WS_RATE_UNJOINED_PER_SEC = 5;
@@ -888,9 +889,12 @@ function createGameEngine(options) {
   const stateBackpressureBytes = options && Number.isFinite(options.wsStateBackpressureBytes) && options.wsStateBackpressureBytes >= 0
     ? options.wsStateBackpressureBytes
     : WS_STATE_BACKPRESSURE_BYTES;
+  const maxSpectators = options && Number.isFinite(options.maxSpectators) && options.maxSpectators >= 0
+    ? Math.floor(options.maxSpectators)
+    : MAX_SPECTATORS;
   const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
-  let players = [], openWsList = [];
+  let players = [], spectators = [], openWsList = [];
   let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   const QUAL_PAUSE_MS = 6000;
   let qualifyingEnabled = false, isQualifyingRace = false, qualifyingOrder = null, qualTimer = null, qualPauseEndAt = 0;
@@ -914,6 +918,9 @@ function createGameEngine(options) {
     for (let i = 0; i < players.length; i++) {
       if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
     }
+    for (let i = 0; i < spectators.length; i++) {
+      if (spectators[i] && spectators[i].ws) spectators[i].ws.needsFullState = false;
+    }
   }
 
   function setGamePhase(nextPhase) {
@@ -927,10 +934,148 @@ function createGameEngine(options) {
   const rankScratch = new Array(8), activeScratch = new Array(8);
   let rankLen = 0;
 
+  function pruneClosedSpectators() {
+    if (spectators.length === 0) return;
+    spectators = spectators.filter(s => s && s.ws && s.ws.readyState === WebSocket.OPEN);
+  }
+
+  function getQueuedSpectators() {
+    const queued = [];
+    for (let i = 0; i < spectators.length; i++) {
+      const s = spectators[i];
+      if (s && s.queued && s.ws && s.ws.readyState === WebSocket.OPEN) queued.push(s);
+    }
+    return queued;
+  }
+
+  function rebalanceSpectatorQueue() {
+    pruneClosedSpectators();
+    const humanCount = players.filter(p => !p.isBot).length;
+    let queuedCount = 0;
+    for (let i = 0; i < spectators.length; i++) {
+      if (spectators[i].queued) queuedCount++;
+    }
+    const changed = new Set();
+    for (let i = 0; i < spectators.length && (humanCount + queuedCount) < 8; i++) {
+      if (!spectators[i].queued) {
+        spectators[i].queued = true;
+        queuedCount++;
+        changed.add(spectators[i]);
+      }
+    }
+    let pos = 0;
+    for (let i = 0; i < spectators.length; i++) {
+      const s = spectators[i];
+      const nextPos = s.queued ? ++pos : null;
+      if (changed.has(s) || s.lastSentQueuePosition !== nextPos) {
+        s.lastSentQueuePosition = nextPos;
+        sendTo(s.ws, {
+          type: 'spectatorStatus',
+          queued: s.queued,
+          queuePosition: nextPos,
+          roomFull: !s.queued,
+          phase: gamePhase,
+          spectatorCount: spectators.length,
+          queuedCount
+        });
+      }
+    }
+  }
+
+  function removeSpectator(targetSpec) {
+    if (!targetSpec) return;
+    const prevLen = spectators.length;
+    spectators = spectators.filter(s => s.id !== targetSpec.id);
+    if (spectators.length !== prevLen) {
+      rebalanceSpectatorQueue();
+      refreshOpenWs();
+    }
+  }
+
+  function promoteQueuedSpectators() {
+    pruneClosedSpectators();
+    if (spectators.length === 0) return 0;
+    const ordered = spectators.filter(s => s.queued).concat(spectators.filter(s => !s.queued));
+    const remainingSpectators = [];
+    let promotedCount = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      const spec = ordered[i];
+      const humanPlayers = players.filter(p => !p.isBot);
+      if (humanPlayers.length >= 8) {
+        spec.queued = false;
+        spec.lastSentQueuePosition = null;
+        remainingSpectators.push(spec);
+        continue;
+      }
+      const usedModels = new Set(humanPlayers.map(p => p.carModel));
+      const usedHumanColors = new Set(humanPlayers.map(p => p.color));
+      const requestedModel = typeof spec.carModel === 'string' && VALID_CAR_MODELS.includes(spec.carModel) ? spec.carModel : null;
+      const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
+      const color = pickCarModelColor(carModel, humanPlayers.length, usedHumanColors);
+      const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
+      const shouldBeHost = !hasConnectedHost;
+      if (shouldBeHost) {
+        hostEditingTrack = false;
+        for (const p of players) p.isHost = false;
+      }
+      const newPlayer = {
+        id: nextPlayerId++,
+        name: spec.name,
+        color,
+        carModel,
+        isHost: shouldBeHost,
+        isBot: false,
+        ws: spec.ws,
+        car: null,
+        inputHeading: 0,
+        inputGas: false,
+        sessionToken: spec.sessionToken,
+        reconnectTimer: null,
+        disconnectedAt: null
+      };
+      players.push(newPlayer);
+      if (typeof spec.onPromoted === 'function') spec.onPromoted(newPlayer);
+      sendTo(newPlayer.ws, {
+        type: 'welcome',
+        id: newPlayer.id,
+        isHost: newPlayer.isHost,
+        color: newPlayer.color,
+        carModel: newPlayer.carModel,
+        name: newPlayer.name,
+        sessionToken: newPlayer.sessionToken,
+        promoted: true
+      });
+      if (trackData) sendRaw(newPlayer.ws, getTrackMsgJson(trackData));
+      promotedCount++;
+    }
+    spectators = remainingSpectators;
+    const totalHumans = players.filter(p => !p.isBot).length;
+    if (totalHumans + botCountTarget > 8) {
+      botCountTarget = Math.max(0, 8 - totalHumans);
+    }
+    for (let i = 0; i < spectators.length; i++) {
+      sendTo(spectators[i].ws, {
+        type: 'spectatorStatus',
+        queued: false,
+        queuePosition: null,
+        roomFull: true,
+        phase: gamePhase,
+        spectatorCount: spectators.length,
+        queuedCount: 0
+      });
+    }
+    refreshOpenWs();
+    return promotedCount;
+  }
+
   function refreshOpenWs() {
     openWsList.length = 0;
     for (let i = 0; i < players.length; i++) {
       const ws = players[i].ws;
+      if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
+    }
+    for (let i = 0; i < spectators.length; i++) {
+      const ws = spectators[i].ws;
       if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
     }
   }
@@ -1354,7 +1499,14 @@ function createGameEngine(options) {
       qualTimer = null;
       qualPauseEndAt = 0;
       if (gamePhase !== 'qualPause') return;
-      if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
+      if (!trackData || players.length < 1) {
+        setGamePhase('lobby');
+        lastQualResults = [];
+        promoteQueuedSpectators();
+        syncBots();
+        broadcastLobby();
+        return;
+      }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
@@ -1832,8 +1984,15 @@ function createGameEngine(options) {
     players = players.filter(p => p.id !== targetPlayer.id);
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
-      clearQualTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
+      clearQualTimer(); clearAllReconnectTimers(); players = [];
       setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
+      const promotedCount = promoteQueuedSpectators();
+      if (promotedCount > 0) {
+        syncBots();
+        broadcastLobby();
+      } else {
+        refreshOpenWs();
+      }
       return;
     }
     if (wasHost) {
@@ -1849,6 +2008,7 @@ function createGameEngine(options) {
       }
     }
     refreshOpenWs();
+    rebalanceSpectatorQueue();
     if (gamePhase === 'race' || gamePhase === 'countdown') {
       forceFullStateBroadcast = true;
       updateCarRankings();
@@ -1936,6 +2096,7 @@ function createGameEngine(options) {
 
   function handleConnection(ws) {
     let joinedPlayer = null;
+    let joinedSpectator = null;
     const unjoinedLimiter = createTokenBucket(WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC);
     const joinedLimiter = createTokenBucket(WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC);
     const drawLimiter = createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
@@ -1957,7 +2118,7 @@ function createGameEngine(options) {
           unjoinedTimers.delete(unjoinedTimer);
           unjoinedTimer = null;
         }
-        if (!joinedPlayer && ws.readyState === WebSocket.OPEN) {
+        if (!joinedPlayer && !joinedSpectator && ws.readyState === WebSocket.OPEN) {
           ws.close(1008, 'Join timeout');
         }
       }, unjoinedTimeoutMs);
@@ -1973,7 +2134,7 @@ function createGameEngine(options) {
     }
 
     ws.on('message', (rawMsg) => {
-      if (!joinedPlayer) {
+      if (!joinedPlayer && !joinedSpectator) {
         if (!unjoinedLimiter.take()) {
           unjoinedViolations++;
           if (unjoinedViolations >= 3 && typeof ws.close === 'function') {
@@ -1994,7 +2155,7 @@ function createGameEngine(options) {
       if (!msg || typeof msg.type !== 'string') return;
 
       if (msg.type === 'reconnect' && typeof msg.sessionToken === 'string') {
-        if (joinedPlayer) return;
+        if (joinedPlayer || joinedSpectator) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
           sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připoj se znovu.' });
@@ -2037,13 +2198,69 @@ function createGameEngine(options) {
       }
 
       if (msg.type === 'join') {
-        if (joinedPlayer) return;
-        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkej na další hru.' }); return; }
-        const humanPlayers = players.filter(p => !p.isBot);
-        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
+        if (joinedPlayer || joinedSpectator) return;
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
+        if (gamePhase !== 'lobby') {
+          pruneClosedSpectators();
+          if (spectators.length >= maxSpectators) {
+            sendTo(ws, { type: 'error', message: 'Místnost i sledování jsou momentálně plné. Zkus to za chvíli.' });
+            return;
+          }
+          const humanPlayers = players.filter(p => !p.isBot);
+          const queuedSpectators = getQueuedSpectators();
+          const canQueue = (humanPlayers.length + queuedSpectators.length) < 8;
+          const queuePosition = canQueue ? (queuedSpectators.length + 1) : null;
+          const sessionToken = crypto.randomBytes(16).toString('hex');
+          joinedSpectator = {
+            id: nextPlayerId++,
+            name: cleanName,
+            carModel: requestedModel,
+            ws,
+            sessionToken,
+            queued: canQueue,
+            lastSentQueuePosition: queuePosition,
+            joinedAt: Date.now(),
+            onPromoted: (player) => {
+              joinedSpectator = null;
+              joinedPlayer = player;
+            }
+          };
+          clearUnjoinedTimer();
+          spectators.push(joinedSpectator);
+          refreshOpenWs();
+          sendTo(ws, {
+            type: 'spectatorWelcome',
+            id: joinedSpectator.id,
+            name: joinedSpectator.name,
+            queued: joinedSpectator.queued,
+            queuePosition,
+            roomFull: !joinedSpectator.queued,
+            phase: gamePhase,
+            sessionToken,
+            spectatorCount: spectators.length,
+            queuedCount: getQueuedSpectators().length,
+            maxPlayers: 8
+          });
+          if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
+          sendTo(ws, buildRaceMetaPayload());
+          if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(buildFullStateJson());
+              ws.needsFullState = false;
+            }
+          }
+          if (gamePhase === 'finish') {
+            sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, spectating: true });
+          } else if (gamePhase === 'qualPause') {
+            const remainingMs = qualPauseEndAt > 0 ? Math.max(0, qualPauseEndAt - Date.now()) : QUAL_PAUSE_MS;
+            sendTo(ws, { type: 'qualFinish', results: lastQualResults, pauseMs: remainingMs, spectating: true });
+          }
+          return;
+        }
+        const humanPlayers = players.filter(p => !p.isBot);
+        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const usedModels = new Set(humanPlayers.map(p => p.carModel));
         const usedHumanColors = new Set(humanPlayers.map(p => p.color));
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
@@ -2070,6 +2287,20 @@ function createGameEngine(options) {
         });
         if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
         broadcastLobby();
+        return;
+      }
+
+      if (joinedSpectator) {
+        if (msg.type === 'leave') {
+          const departingSpec = joinedSpectator;
+          joinedSpectator = null;
+          departingSpec.ws = null;
+          removeSpectator(departingSpec);
+          clearUnjoinedTimer();
+          if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            ws.close(1000, 'Left');
+          }
+        }
         return;
       }
 
@@ -2109,7 +2340,7 @@ function createGameEngine(options) {
         return;
       }
       if (msg.type === 'toLobby') {
-        clearQualTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
+        clearQualTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; promoteQueuedSpectators(); syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -2293,6 +2524,15 @@ function createGameEngine(options) {
 
     ws.on('close', () => {
       clearUnjoinedTimer();
+      if (joinedSpectator) {
+        const departingSpec = joinedSpectator;
+        joinedSpectator = null;
+        if (departingSpec.ws === ws) {
+          departingSpec.ws = null;
+          removeSpectator(departingSpec);
+        }
+        return;
+      }
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
@@ -2330,7 +2570,7 @@ function createGameEngine(options) {
     clearAllReconnectTimers, clearAllUnjoinedTimers, canLoadCloudTrack, loadCloudTrack,
     getPhase: () => gamePhase,
     getState: () => ({
-      worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
+      worldW, worldH, players, spectators, maxSpectators, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
       qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), activeTrack: getActiveTrackMeta(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults
     }),
     setConfig: (patch) => {
@@ -3554,13 +3794,18 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     if (urlPath === '/api/lobby-status' && method === 'GET') {
       const st = engine.getState();
       const players = Array.isArray(st.players) ? st.players : [];
+      const spectators = Array.isArray(st.spectators) ? st.spectators : [];
       const humanCount = players.filter(p => !p.isBot).length;
       const totalPlayers = players.length;
       const maxPlayers = 8;
+      const maxSpectators = Number.isFinite(st.maxSpectators) ? st.maxSpectators : MAX_SPECTATORS;
+      const spectatorCount = spectators.length;
+      const queuedCount = spectators.filter(s => s && s.queued).length;
       const phase = st.gamePhase;
       const hasTrack = Boolean(st.trackData);
       const canJoin = phase === 'lobby' && humanCount < maxPlayers;
-      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}`;
+      const canSpectate = phase !== 'lobby' && spectatorCount < maxSpectators;
+      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}:${spectatorCount}:${queuedCount}:${canSpectate ? 1 : 0}`;
       const etag = `"ls-${crypto.createHash('sha256').update(statusKey).digest('hex').slice(0, 16)}"`;
       if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
         res.writeHead(304, withSecurityHeaders(req, {
@@ -3576,7 +3821,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         totalPlayers,
         maxPlayers,
         hasTrack,
-        canJoin
+        canJoin,
+        spectatorCount,
+        queuedCount,
+        canSpectate
       });
       res.writeHead(200, withSecurityHeaders(req, {
         'Content-Type': 'application/json; charset=utf-8',

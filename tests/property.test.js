@@ -7118,8 +7118,8 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     const etag0 = res0.headers.get('etag');
     assert.ok(etag0 && etag0.startsWith('"') && etag0.endsWith('"'), '/api/lobby-status must return a strong ETag');
     const body0 = await res0.json();
-    assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'totalPlayers']);
-    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true });
+    assert.deepEqual(Object.keys(body0).sort(), ['canJoin', 'canSpectate', 'hasTrack', 'humanCount', 'maxPlayers', 'phase', 'queuedCount', 'spectatorCount', 'totalPlayers']);
+    assert.deepEqual(body0, { phase: 'lobby', humanCount: 0, totalPlayers: 0, maxPlayers: 8, hasTrack: true, canJoin: true, spectatorCount: 0, queuedCount: 0, canSpectate: false });
 
     const res0NotMod = await fetch(`http://127.0.0.1:${port}/api/lobby-status`, {
       headers: { 'If-None-Match': etag0 }
@@ -7155,7 +7155,7 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     assert.ok(etag1 && etag1 !== etag0, 'Lobby state change must produce a new ETag');
     const raw1 = await res1.text();
     assert.ok(!raw1.includes('SecretDriverAlpha') && !raw1.includes('SecretDriverBeta'), '/api/lobby-status must not leak player names');
-    assert.deepEqual(JSON.parse(raw1), { phase: 'lobby', humanCount: 2, totalPlayers: 4, maxPlayers: 8, hasTrack: true, canJoin: true });
+    assert.deepEqual(JSON.parse(raw1), { phase: 'lobby', humanCount: 2, totalPlayers: 4, maxPlayers: 8, hasTrack: true, canJoin: true, spectatorCount: 0, queuedCount: 0, canSpectate: false });
 
     const res1NotMod = await fetch(`http://127.0.0.1:${port}/api/lobby-status`, {
       headers: { 'If-None-Match': etag1 }
@@ -7174,6 +7174,9 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     const body2 = await res2.json();
     assert.equal(body2.phase, 'countdown');
     assert.equal(body2.canJoin, false);
+    assert.equal(body2.canSpectate, true);
+    assert.equal(body2.spectatorCount, 0);
+    assert.equal(body2.queuedCount, 0);
     assert.equal(body2.humanCount, 2);
     assert.equal(body2.totalPlayers, 4);
     assert.equal(body2.hasTrack, true);
@@ -7190,7 +7193,7 @@ test('PROP-28: Share-first invites, scrollable QR modal, and live lobby status e
     }
     const res3 = await fetch(`http://127.0.0.1:${port}/api/lobby-status`);
     assert.equal(res3.status, 200);
-    assert.deepEqual(await res3.json(), { phase: 'lobby', humanCount: 8, totalPlayers: 8, maxPlayers: 8, hasTrack: true, canJoin: false });
+    assert.deepEqual(await res3.json(), { phase: 'lobby', humanCount: 8, totalPlayers: 8, maxPlayers: 8, hasTrack: true, canJoin: false, spectatorCount: 0, queuedCount: 0, canSpectate: false });
   } finally {
     for (const ws of openSockets) {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) ws.terminate();
@@ -20588,4 +20591,172 @@ test('PROP-34 [perf]: .hud-speed-fill uses scaleX compositor transition, updateH
   sb.updateHUD(false);
   assert.equal(counts.pos, 2, 'After resetHudAnnouncements, updateHUD must write fresh HUD state');
   assert.equal(counts.speedTransform, 3);
+});
+
+// PROP-34: Live spectator drop-in with next-race auto-queue, backpressure, FIFO promotion, host transfer, 8-player cap & client late_join mode
+test('PROP-34 [late-spectator]: Mid-race join admits read-only spectator with FIFO queue, streams state with backpressure, promotes on lobby return/host leave, enforces 8-human & spectator caps', async () => {
+  const vm = require('node:vm');
+  const rng = makeRng(3401);
+
+  // 1. Mid-race join during countdown, race, qualPause, and finish + isolation + backpressure + FIFO promotion on toLobby
+  const eng = srv.createGameEngine({ wsStateBackpressureBytes: 128, maxSpectators: 12 });
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  const hostWs = makeMockSocket(eng);
+  hostWs.clientSend({ type: 'join', name: 'HostRacer' });
+  eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', botCountTarget: 2 });
+  eng.syncBots();
+  hostWs.clientSend({ type: 'start' });
+  assert.equal(eng.getPhase(), 'countdown');
+  assert.equal(eng.getState().players.length, 3);
+
+  // Guest 1 joins during countdown
+  const spec1 = makeMockSocket(eng);
+  spec1.clientSend({ type: 'join', name: 'LateFriend1' });
+  const s1Welcome = spec1.inbox.find(m => m.type === 'spectatorWelcome');
+  assert.ok(s1Welcome, 'Mid-race join during countdown must send spectatorWelcome');
+  assert.equal(s1Welcome.queued, true);
+  assert.equal(s1Welcome.queuePosition, 1);
+  assert.equal(s1Welcome.phase, 'countdown');
+  assert.ok(typeof s1Welcome.sessionToken === 'string' && s1Welcome.sessionToken.length >= 16);
+  assert.ok(spec1.inbox.some(m => m.type === 'track'), 'Late spectator must receive current track');
+  assert.ok(spec1.inbox.some(m => m.type === 'raceMeta'), 'Late spectator must receive raceMeta');
+  assert.ok(spec1.inbox.some(m => m.type === 'state' && m.phase === 'countdown' && Array.isArray(m.cars) && m.cars.length === 3), 'Late spectator must receive full state snapshot');
+  assert.equal(spec1.inbox.some(m => m.type === 'error'), false, 'Late spectator must not receive rejection error');
+
+  // Spectators must remain isolated from players[]
+  assert.equal(eng.getState().players.length, 3, 'Spectator must not enter players[]');
+  assert.equal(eng.getState().spectators.length, 1);
+
+  // Advance to race phase; spectator 2 joins during race
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const spec2 = makeMockSocket(eng);
+  spec2.clientSend({ type: 'join', name: 'LateFriend2' });
+  const s2Welcome = spec2.inbox.find(m => m.type === 'spectatorWelcome');
+  assert.ok(s2Welcome && s2Welcome.queued === true && s2Welcome.queuePosition === 2);
+
+  // Spectator cannot send input or host commands
+  const beforeHostCmds = hostWs.inbox.length;
+  spec1.clientSend({ type: 'input', heading: 1.2, gas: true });
+  spec1.clientSend({ type: 'toLobby' });
+  spec1.clientSend({ type: 'bots', count: 0 });
+  spec1.clientSend({ type: 'start' });
+  assert.equal(eng.getPhase(), 'race', 'Spectator commands must not alter race phase');
+  assert.equal(eng.getState().botCountTarget, 2, 'Spectator must not alter bot count');
+  assert.equal(hostWs.inbox.length, beforeHostCmds);
+
+  // Live broadcastState streams to open spectators and respects stateBackpressureBytes
+  eng.stepPhysics();
+  eng.broadcastState(); // initial race phase transition snapshot
+  const s1BeforeTick = spec1.inbox.length;
+  const s2BeforeTick = spec2.inbox.length;
+  spec2.bufferedAmount = 9999; // exceed 128 byte threshold
+  eng.stepPhysics();
+  eng.broadcastState();
+  assert.ok(spec1.inbox.slice(s1BeforeTick).some(m => m.type === 'state' && m.phase === 'race'), 'Open spectator must receive live race state');
+  assert.equal(spec2.inbox.slice(s2BeforeTick).filter(m => m.type === 'state').length, 0, 'Backpressured spectator must skip ephemeral tick');
+  spec2.bufferedAmount = 0;
+  eng.stepPhysics();
+  eng.broadcastState();
+  const s2Recovery = spec2.inbox.slice(s2BeforeTick).find(m => m.type === 'state' && m.phase === 'race');
+  assert.ok(s2Recovery && !s2Recovery.delta, 'Recovered spectator must receive full state snapshot');
+
+  // Host returns to lobby -> spec1 and spec2 promoted in FIFO order
+  const s1BeforePromo = spec1.inbox.length;
+  const s2BeforePromo = spec2.inbox.length;
+  hostWs.clientSend({ type: 'toLobby' });
+  assert.equal(eng.getPhase(), 'lobby');
+  assert.equal(eng.getState().spectators.length, 0);
+  const humansAfterPromo = eng.getState().players.filter(p => !p.isBot);
+  assert.deepEqual(humansAfterPromo.map(p => p.name), ['HostRacer', 'LateFriend1', 'LateFriend2'], 'Queued spectators must be promoted in FIFO order');
+  assert.equal(humansAfterPromo[0].isHost, true);
+  assert.equal(humansAfterPromo[1].isHost, false);
+  assert.equal(humansAfterPromo[2].isHost, false);
+  assert.ok(spec1.inbox.slice(s1BeforePromo).some(m => m.type === 'welcome' && m.name === 'LateFriend1'));
+  assert.ok(spec2.inbox.slice(s2BeforePromo).some(m => m.type === 'welcome' && m.name === 'LateFriend2'));
+  assert.ok(spec1.inbox.slice(s1BeforePromo).some(m => m.type === 'lobby' && m.phase === 'lobby'));
+
+  // 2. Last-human disconnect promotes first queued spectator as host in new lobby phase
+  const eng2 = srv.createGameEngine();
+  const track2 = eng2.buildAndValidateTrack(makeParametricTrack(rng)).track;
+  const soloHost = makeMockSocket(eng2);
+  soloHost.clientSend({ type: 'join', name: 'LeavingHost' });
+  eng2.setConfig({ trackData: track2, gameMode: 'time', botCountTarget: 1 });
+  eng2.syncBots();
+  soloHost.clientSend({ type: 'start' });
+  eng2.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  const waiting1 = makeMockSocket(eng2);
+  waiting1.clientSend({ type: 'join', name: 'NextHost' });
+  const waiting2 = makeMockSocket(eng2);
+  waiting2.clientSend({ type: 'join', name: 'NextGuest' });
+  assert.equal(eng2.getState().spectators.length, 2);
+
+  // Solo host explicitly leaves -> removeDisconnectedPlayer transitions to lobby & promotes waiting1 as host
+  soloHost.clientSend({ type: 'leave' });
+  assert.equal(eng2.getPhase(), 'lobby');
+  const promotedHumans = eng2.getState().players.filter(p => !p.isBot);
+  assert.deepEqual(promotedHumans.map(p => p.name), ['NextHost', 'NextGuest']);
+  assert.equal(promotedHumans[0].isHost, true, 'First queued spectator must become host when last human leaves');
+  assert.equal(promotedHumans[1].isHost, false);
+  assert.ok(waiting1.inbox.some(m => m.type === 'welcome' && m.isHost === true));
+  assert.ok(waiting2.inbox.some(m => m.type === 'welcome' && m.isHost === false));
+
+  // 3. 8-player cap & spectator cap enforcement
+  const eng3 = srv.createGameEngine({ maxSpectators: 3 });
+  const track3 = eng3.buildAndValidateTrack(makeParametricTrack(rng)).track;
+  const racers = [];
+  for (let i = 1; i <= 7; i++) {
+    const r = makeMockSocket(eng3);
+    r.clientSend({ type: 'join', name: `Racer${i}` });
+    racers.push(r);
+  }
+  eng3.setConfig({ trackData: track3, gameMode: 'time', botCountTarget: 0 });
+  racers[0].clientSend({ type: 'start' });
+  eng3.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  // 8th human (queued), 9th (unqueued watch-only), 10th (unqueued watch-only), 11th (rejected by maxSpectators=3)
+  const sp8 = makeMockSocket(eng3);
+  sp8.clientSend({ type: 'join', name: 'Seat8Queued' });
+  assert.equal(sp8.inbox.find(m => m.type === 'spectatorWelcome').queued, true);
+
+  const sp9 = makeMockSocket(eng3);
+  sp9.clientSend({ type: 'join', name: 'Seat9WatchOnly' });
+  const sp9Welcome = sp9.inbox.find(m => m.type === 'spectatorWelcome');
+  assert.equal(sp9Welcome.queued, false, '9th arrival must be unqueued watch-only');
+  assert.equal(sp9Welcome.roomFull, true);
+
+  const sp10 = makeMockSocket(eng3);
+  sp10.clientSend({ type: 'join', name: 'Seat10WatchOnly' });
+  assert.equal(sp10.inbox.find(m => m.type === 'spectatorWelcome').queued, false);
+
+  const sp11 = makeMockSocket(eng3);
+  sp11.clientSend({ type: 'join', name: 'Seat11OverCap' });
+  assert.ok(sp11.inbox.some(m => m.type === 'error'), 'Spectators beyond maxSpectators must receive clear full error');
+
+  // Return to lobby -> only 8 humans seated, 9th/10th never exceed 8-player cap
+  racers[0].clientSend({ type: 'toLobby' });
+  assert.equal(eng3.getState().players.filter(p => !p.isBot).length, 8, 'Promoted human count must never exceed 8');
+  assert.ok(eng3.getState().players.some(p => p.name === 'Seat8Queued'));
+  assert.equal(eng3.getState().players.some(p => p.name === 'Seat9WatchOnly'), false);
+  assert.ok(sp9.inbox.some(m => m.type === 'spectatorStatus' && m.phase === 'lobby' && m.roomFull === true));
+
+  // 4. Client VM check: formatLobbyStatus & getLocalSpectatorReason('late_join')
+  const statusMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?function formatLobbyStatus\(status\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusMatch, 'formatLobbyStatus must exist');
+  const statusSb = {};
+  vm.runInNewContext(`${statusMatch[0]}; this.formatLobbyStatus = formatLobbyStatus;`, statusSb);
+  const raceQueuedFmt = statusSb.formatLobbyStatus({ phase: 'race', humanCount: 2, totalPlayers: 4, maxPlayers: 8, canJoin: false, canSpectate: true, spectatorCount: 1, queuedCount: 1 });
+  assert.equal(raceQueuedFmt.joinBtnText, 'Sledovat a zařadit se');
+  assert.ok(raceQueuedFmt.text.includes('Sledovat živě'));
+  const raceFullFmt = statusSb.formatLobbyStatus({ phase: 'race', humanCount: 8, totalPlayers: 8, maxPlayers: 8, canJoin: false, canSpectate: true, spectatorCount: 1, queuedCount: 0 });
+  assert.equal(raceFullFmt.joinBtnText, 'Sledovat závod');
+  assert.ok(raceFullFmt.text.includes('Pouze sledování'));
+
+  const reasonMatch = INDEX_HTML.match(/function getLocalSpectatorReason\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(reasonMatch, 'getLocalSpectatorReason must exist');
+  const specSb = { myId: null, lateSpectator: { active: true, queued: true, queuePosition: 1, roomFull: false } };
+  vm.runInNewContext(`${reasonMatch[0]}; this.getLocalSpectatorReason = getLocalSpectatorReason;`, specSb);
+  assert.equal(specSb.getLocalSpectatorReason({ phase: 'countdown', cars: [{ id: 1 }] }, null), 'late_join');
+  assert.equal(specSb.getLocalSpectatorReason({ phase: 'race', cars: [{ id: 1 }] }, null), 'late_join');
 });
