@@ -1251,28 +1251,34 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         await enterRace(page, server.baseUrl, wasdEnabled);
 
         const hudExitBtn = page.locator('#hudExitBtn');
+        const confirmModal = page.locator('#confirmActionModal');
+        const confirmCancelBtn = page.locator('#confirmCancelBtn');
         const soundToggleBtn = page.locator('#soundToggleBtn');
         const autoGasBtn = page.locator('#autoGasBtn');
         const gasPedal = page.locator('#gasPedal');
 
-        // 1. Space on #hudExitBtn arms confirmation instead of activating #gasPedal
+        // 1. Space on #hudExitBtn opens confirmation dialog instead of activating #gasPedal
         await hudExitBtn.focus();
         await page.keyboard.press('Space');
-        await expect(hudExitBtn).toHaveText('Potvrdit?');
-        await expect(hudExitBtn).toHaveClass(/confirming/);
+        await expect(confirmModal).toBeVisible();
+        await expect(confirmCancelBtn).toBeFocused();
         await expect(gasPedal).not.toHaveClass(/pressed/);
         await page.keyboard.press('Escape');
+        await expect(confirmModal).toBeHidden();
         if (await hudExitBtn.isHidden()) {
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
         }
         await expect(hudExitBtn).toHaveText('Zpět do lobby');
 
-        // 2. Enter on #hudExitBtn also arms confirmation cleanly
+        // 2. Enter on #hudExitBtn also opens confirmation dialog cleanly
         await hudExitBtn.focus();
         await page.keyboard.press('Enter');
-        await expect(hudExitBtn).toHaveText('Potvrdit?');
+        await expect(confirmModal).toBeVisible();
+        await expect(confirmCancelBtn).toBeFocused();
+        await expect(gasPedal).not.toHaveClass(/pressed/);
         await page.keyboard.press('Escape');
+        await expect(confirmModal).toBeHidden();
         if (await hudExitBtn.isHidden()) {
           await page.click('#raceMenuBtn');
           await expect(hudExitBtn).toBeVisible();
@@ -1766,27 +1772,32 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         return page.evaluate(() => window.__actionMutations.slice());
       }).toEqual(['Vibrace: Plné', '', 'Vibrace: Plné']);
 
-      // 4. Inline confirm arm/cancel (#hudExitBtn) announces to #srActionAnnouncer reliably across repeated cycles
+      // 4. Shared confirm dialog cancel (#hudExitBtn -> #confirmActionModal -> Escape) announces to #srActionAnnouncer reliably across repeated cycles
       await page.evaluate(() => {
         window.__actionMutations.length = 0;
       });
       const hudExitBtn = page.locator('#hudExitBtn');
+      const confirmModal = page.locator('#confirmActionModal');
       const raceMenuBtn = page.locator('#raceMenuBtn');
       await hudExitBtn.click();
+      await expect(confirmModal).toBeVisible();
       await page.keyboard.press('Escape');
+      await expect(confirmModal).toBeHidden();
       await page.waitForTimeout(120);
       if (!(await hudExitBtn.isVisible())) {
         await raceMenuBtn.click();
         await expect(hudExitBtn).toBeVisible();
       }
       await hudExitBtn.click();
+      await expect(confirmModal).toBeVisible();
       await page.keyboard.press('Escape');
+      await expect(confirmModal).toBeHidden();
       await expect.poll(async () => {
         return page.evaluate(() => window.__actionMutations.filter(Boolean).length);
-      }).toBeGreaterThanOrEqual(4);
+      }).toBeGreaterThanOrEqual(2);
       const repeatLog = await page.evaluate(() => window.__actionMutations.filter(Boolean));
-      expect(repeatLog[0]).toBe(repeatLog[2]);
-      expect(repeatLog[1]).toBe(repeatLog[3]);
+      expect(repeatLog[0]).toBe('Odchod ze závodu zrušen.');
+      expect(repeatLog[1]).toBe('Odchod ze závodu zrušen.');
     } finally {
       await server.close();
     }
@@ -3184,7 +3195,9 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       await expect(page.locator('#drawScreen.active')).toBeVisible();
       if (await page.locator('#clearTrackBtn').isEnabled()) {
         await page.click('#clearTrackBtn');
-        await page.click('#clearTrackBtn');
+        await expect(page.locator('#confirmActionModal')).toBeVisible();
+        await page.click('#confirmAcceptBtn');
+        await expect(page.locator('#confirmActionModal')).toBeHidden();
       }
       await page.evaluate(() => {
         const btn = document.getElementById('saveTrackBtn');
@@ -3644,13 +3657,15 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       expect(afterChipReset.tagName).not.toBe('BODY');
       expect(afterChipReset.id).toBe('zoomInBtn');
 
-      // 7. #clearTrackBtn activated with Enter twice (inline confirm) -> disables and moves focus to #undoTrackBtn
+      // 7. #clearTrackBtn activated with Enter -> confirms via #confirmActionModal -> disables and moves focus to #undoTrackBtn
       await page.click('.preset-track-btn[data-preset="monza"]');
       await expect(clearTrackBtn).toBeEnabled();
       await clearTrackBtn.focus();
       await page.keyboard.press('Enter');
-      await expect(clearTrackBtn).toHaveText('Potvrdit?');
-      await page.keyboard.press('Enter');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await expect(page.locator('#confirmCancelBtn')).toBeFocused();
+      await page.locator('#confirmAcceptBtn').click();
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
       await expect(clearTrackBtn).toBeDisabled();
       await expect(undoTrackBtn).toBeEnabled();
       const afterClear = await readActiveElement(page);
@@ -3672,7 +3687,9 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       if (await clearTrackBtn.isEnabled()) {
         await clearTrackBtn.focus();
         await page.keyboard.press('Enter');
-        await page.keyboard.press('Enter');
+        await expect(page.locator('#confirmActionModal')).toBeVisible();
+        await page.locator('#confirmAcceptBtn').click();
+        await expect(page.locator('#confirmActionModal')).toBeHidden();
         await expect(clearTrackBtn).toBeDisabled();
       }
       // Undo back to empty canvas if undo is enabled, or draw 1 point via keyboard and undo it
@@ -4467,7 +4484,9 @@ test.describe('Track editor start line, flow chevrons, and reverse direction', (
 
       // Clearing the preloaded track disables #reverseTrackBtn
       await page.click('#clearTrackBtn');
-      await page.click('#clearTrackBtn');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await page.click('#confirmAcceptBtn');
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
       await expect(page.locator('#reverseTrackBtn')).toBeDisabled();
 
       // Verify 5-button toolbar fits cleanly at 390px with >= 44px touch targets
@@ -5210,7 +5229,9 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       const clearBtn = page.locator('#clearTrackBtn');
       if (await clearBtn.isEnabled()) {
         await clearBtn.click();
-        await clearBtn.click();
+        await expect(page.locator('#confirmActionModal')).toBeVisible();
+        await page.click('#confirmAcceptBtn');
+        await expect(page.locator('#confirmActionModal')).toBeHidden();
       }
       const pointsBtn = page.locator('#drawPointsModeBtn');
       const pointsBox = await pointsBtn.boundingBox();
@@ -5429,7 +5450,9 @@ test.describe('Track editor open-stroke continuation and pinch-pause state machi
       // Clear any preloaded track so we start in empty state
       if (await page.locator('#clearTrackBtn').isEnabled()) {
         await page.click('#clearTrackBtn');
-        await page.click('#clearTrackBtn');
+        await expect(page.locator('#confirmActionModal')).toBeVisible();
+        await page.click('#confirmAcceptBtn');
+        await expect(page.locator('#confirmActionModal')).toBeHidden();
       }
       await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'empty');
 
@@ -5571,8 +5594,9 @@ test.describe('Track editor open-stroke continuation and pinch-pause state machi
 
       // 7. Tap Vymazat + confirm -> clears rawDrawPoints and returns to empty state
       await page.click('#clearTrackBtn');
-      await expect(page.locator('#clearTrackBtn')).toHaveText('Potvrdit?');
-      await page.click('#clearTrackBtn');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await page.click('#confirmAcceptBtn');
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
       await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'empty');
       await expect(page.locator('#clearTrackBtn')).toBeDisabled();
       const draftCleared = await page.evaluate(() => sessionStorage.getItem('f1_draw_draft'));
@@ -6954,10 +6978,11 @@ test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () =
       expect(wheelStats.afterRaf.matchMediaCalls).toBe(0);
       expect(Number(wheelStats.zoom)).toBeLessThan(Number(pinchStats.datasetAtEnd.zoom));
 
-      // 5. Clear (two-tap), Undo, Preset load & Save produce consistent points and control states
+      // 5. Clear (confirm modal), Undo, Preset load & Save produce consistent points and control states
       await page.click('#clearTrackBtn');
-      await expect(page.locator('#clearTrackBtn')).toHaveText('Potvrdit?');
-      await page.click('#clearTrackBtn');
+      await expect(page.locator('#confirmActionModal')).toBeVisible();
+      await page.click('#confirmAcceptBtn');
+      await expect(page.locator('#confirmActionModal')).toBeHidden();
       await expect(page.locator('#saveTrackBtn')).toBeDisabled();
       await expect(page.locator('#clearTrackBtn')).toBeDisabled();
 
