@@ -3106,6 +3106,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Moje Monza'],
+      ['Přejmenovat', 'Přejmenovat trať Moje Monza'],
       ['Skrýt', 'Skrýt trať Moje Monza'],
       ['Smazat', 'Smazat trať Moje Monza']
     ]
@@ -3116,6 +3117,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Přejmenovat', 'Přejmenovat trať Spa & <Monako>'],
       ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
       ['Smazat', 'Smazat trať Spa & <Monako>']
     ]
@@ -3127,6 +3129,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Zveřejnit', 'Zveřejnit trať'],
       ['Smazat', 'Smazat trať']
     ]
@@ -3137,13 +3140,14 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Skrýt', 'Skrýt trať'],
       ['Smazat', 'Smazat trať']
     ]
   );
 
   // Focus restoration continues to work with li.track-row items
-  row2Btns[1].focus();
+  row2Btns[2].focus();
   sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
   assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
   assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
@@ -6509,7 +6513,7 @@ test('PROP-27 [security]: Non-object JSON bodies return 400 and API responses sa
       assert.equal(okData.ok, true);
     }
 
-    const oversizedBody = JSON.stringify({ name: 'A'.repeat(9 * 1024) });
+    const oversizedBody = JSON.stringify({ name: 'A'.repeat(260 * 1024) });
     const tooLargeRes = await fetch(`${baseUrl}/api/tracks/${TRACK_ID}`, {
       method: 'PATCH',
       headers: authHeaders,
@@ -17023,8 +17027,8 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   // 5. Cross-map-size loadBtn calls POST /api/tracks/:id/load with sessionToken and sends zero WS messages
   assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
   const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
-  const loadBtn = row1Btns[0];
-  const delBtn = row1Btns[2];
+  const loadBtn = row1Btns.find((b) => b.dataset.action === 'load');
+  const delBtn = row1Btns.find((b) => b.dataset.action === 'delete');
   loadBtn.dispatch('click');
   await new Promise((r) => setImmediate(r));
   assert.equal(sentMsgs.length, 0, 'Cloud track load must not upload points or send biome/mapSize over WS');
@@ -17365,13 +17369,13 @@ test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/40
   assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new Error('HTTP 503'))), false);
   assert.equal(errSb.formatApiErrorMessage(new Error('Trať neobsahuje platnou geometrii.')), 'Trať neobsahuje platnou geometrii.');
 
-  // 2. All 5 cloud-track handlers route errors through formatApiErrorMessage
+  // 2. All 6 cloud-track handlers route errors through formatApiErrorMessage
   const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/);
   assert.ok(cloudBlockMatch, 'Cloud tracks block must exist in index.html');
   assert.equal(
     (cloudBlockMatch[0].match(/formatApiErrorMessage\(/g) || []).length,
-    5,
-    'All 5 cloud-track handlers (fetchCloudTracks, loadBtn, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
+    6,
+    'All 6 cloud-track handlers (fetchCloudTracks, loadBtn, renameForm, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
   );
 
   // 3. Server API responses on 503 (cloud disabled) and 404 (unknown route) use plain Czech without 'Supabase' or 'API endpoint'
@@ -19804,4 +19808,626 @@ test('PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointe
   assert.equal(setAttrCalls, initialAttrs, 'Repeated unchanged updateZoomPillUI calls must perform 0 setAttribute calls');
   assert.equal(matchMediaCalls, 0, 'Repeated updateZoomPillUI calls must perform 0 matchMedia calls');
   assert.equal(matchesCalls, 0, 'Repeated 1x updateZoomPillUI calls must perform 0 selector matches calls');
+});
+
+// PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery
+test('PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery', async () => {
+  const vm = require('node:vm');
+
+  const authAndCloudMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/
+  );
+  assert.ok(authAndCloudMatch, 'Auth + Cloud tracks block must exist in index.html');
+
+  function makeEl(tag = 'div', className = '', text = '') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className,
+      textContent: text,
+      value: '',
+      checked: false,
+      hidden: false,
+      disabled: false,
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        _set: new Set(String(className).split(/\s+/).filter(Boolean)),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, ev = {}) {
+        const list = listeners.get(type) || [];
+        let last;
+        for (const fn of list) last = await fn(ev);
+        return last;
+      },
+      querySelectorAll() { return []; },
+      contains() { return false; },
+      closest() { return null; },
+      focus() {}
+    };
+    return el;
+  }
+
+  function createAuthTracksHarness({
+    initialUrl = 'http://127.0.0.1/',
+    localInit = {},
+    sessionInit = {},
+    appConfigInit = { authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' },
+    authTokenInit = null,
+    authUserInit = null,
+    fetchImpl
+  }) {
+    const lsMap = new Map(Object.entries(localInit));
+    const ssMap = new Map(Object.entries(sessionInit));
+    const windowListeners = new Map();
+    const bannerCalls = [];
+    let currentUrl = new URL(initialUrl);
+
+    const elements = {
+      googleLoginBtn: makeEl('button'),
+      tracksGoogleLoginBtn: makeEl('button'),
+      logoutBtn: makeEl('button'),
+      authStatusRow: makeEl('div'),
+      authStatusText: makeEl('span'),
+      tabBtnTracks: makeEl('button'),
+      tabTracks: makeEl('div'),
+      cloudTracksSection: makeEl('div'),
+      cloudTracksOfflineNote: makeEl('div'),
+      tracksSignInCard: makeEl('section'),
+      cloudTrackSaveBlock: makeEl('div'),
+      myTracksBlock: makeEl('div'),
+      playerNameInput: makeEl('input'),
+      favTrackName: makeEl('input'),
+      favTrackPublic: makeEl('input'),
+      joinError: makeEl('div'),
+      lobbyError: makeEl('div')
+    };
+    elements.playerNameInput.value = 'HostDriver';
+    elements.favTrackName.value = 'Monza Draft';
+    elements.favTrackPublic.checked = true;
+    const myTracksListEl = makeEl('ul');
+    const publicTracksListEl = makeEl('ul');
+    const saveFavBtn = makeEl('button');
+
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: (k) => { lsMap.delete(k); }
+      },
+      sessionStorage: {
+        getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+        setItem: (k, v) => { ssMap.set(String(k), String(v)); },
+        removeItem: (k) => { ssMap.delete(k); }
+      },
+      window: {
+        location: {
+          get origin() { return currentUrl.origin; },
+          get pathname() { return currentUrl.pathname; },
+          get search() { return currentUrl.search; },
+          get hash() { return currentUrl.hash; },
+          get href() { return currentUrl.href; },
+          set href(v) { currentUrl = new URL(v, 'http://127.0.0.1/'); }
+        },
+        history: { replaceState(_s, _t, u) { currentUrl = new URL(u, 'http://127.0.0.1/'); } },
+        crypto: globalThis.crypto,
+        addEventListener(type, fn) {
+          if (!windowListeners.has(type)) windowListeners.set(type, []);
+          windowListeners.get(type).push(fn);
+        },
+        dispatchEvent(ev) {
+          const list = windowListeners.get(ev.type) || [];
+          for (const fn of list) fn(ev);
+        }
+      },
+      document: { activeElement: null },
+      navigator: { onLine: true },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elements[id] || makeEl('div'),
+      mkEl: (tag, cls, txt) => makeEl(tag, cls, txt),
+      appConfig: { ...appConfigInit },
+      authToken: authTokenInit,
+      authUser: authUserInit,
+      isHost: true,
+      lobbyState: { biome: 'europe', mapSize: 'standard' },
+      trackData: {
+        center: [
+          { x: 10, y: 20 }, { x: 30, y: 40 }, { x: 50, y: 60 },
+          { x: 70, y: 80 }, { x: 90, y: 100 }, { x: 110, y: 120 }
+        ]
+      },
+      playerNameInput: elements.playerNameInput,
+      favTrackNameEl: elements.favTrackName,
+      favTrackPublicEl: elements.favTrackPublic,
+      joinError: elements.joinError,
+      lobbyError: elements.lobbyError,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, gt3: { id: 'gt3' } },
+      SOUND_PRESETS: { f1: {}, v8: {} },
+      MAP_NAMES: { standard: 'Standard' },
+      BIOME_NAMES: { europe: 'Evropa' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      applySoundPreset() {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
+      showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
+      showLobbyInfo() {},
+      announceStatus() {},
+      isElementFocusable: () => false,
+      sendMsg() {},
+      activateLobbyTab() {},
+      fetch: fetchImpl
+    };
+
+    vm.runInNewContext(
+      `${authAndCloudMatch[0]}
+      this.__api = {
+        handleOAuthCallback,
+        refreshAuthSession,
+        handleExpiredAuthSession,
+        apiFetch,
+        initConfigAndAuth,
+        updateAuthUI,
+        fetchCloudTracks,
+        renderTrackList,
+        startGoogleOAuthLogin,
+        getState: () => ({
+          authToken,
+          authRefreshToken,
+          authExpiresAt,
+          authUser,
+          cloudMyTracks,
+          cloudPublicTracks
+        })
+      };`,
+      sandbox
+    );
+
+    return {
+      api: sandbox.__api,
+      sandbox,
+      lsMap,
+      ssMap,
+      elements,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      bannerCalls,
+      getCurrentUrl: () => currentUrl.href
+    };
+  }
+
+  // 1. PKCE callback persists access_token, refresh_token, and expiry metadata
+  const hPkce = createAuthTracksHarness({
+    initialUrl: 'http://127.0.0.1/?code=pkce-code-1&state=st-1',
+    sessionInit: {
+      f1DrivingOAuthStateV11: 'st-1',
+      f1DrivingOAuthPkceVerifierV11: 'ver-1'
+    },
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://sb.test/auth/v1/token?grant_type=pkce');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'acc-1',
+          refresh_token: 'ref-1',
+          expires_in: 3600
+        })
+      };
+    }
+  });
+  const pkceStatus = await hPkce.api.handleOAuthCallback();
+  assert.equal(pkceStatus, 'exchanged');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthTokenV11'), 'acc-1');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-1');
+  assert.ok(Number(hPkce.lsMap.get('f1DrivingAuthExpiresAtV11')) > Date.now(), 'Expiry metadata must be persisted in localStorage');
+
+  // 2. Single-flight refreshAuthSession deduplicates concurrent 401s and retries mutations once to succeed
+  let refreshCalls = 0;
+  let resolveRefresh;
+  const trackCalls = [];
+  const hRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-acc',
+      f1DrivingAuthRefreshTokenV11: 'ref-old'
+    },
+    authTokenInit: 'expired-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: (url, opts = {}) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        refreshCalls++;
+        assert.equal(opts.headers.apikey, 'anon-key-123');
+        assert.deepEqual(JSON.parse(opts.body), { refresh_token: 'ref-old' });
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      trackCalls.push({ url, auth: opts.headers && opts.headers.Authorization });
+      if (opts.headers && opts.headers.Authorization === 'Bearer expired-acc') {
+        return Promise.resolve({ ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) });
+      }
+      if (opts.headers && opts.headers.Authorization === 'Bearer rotated-acc') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, url }) });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  const reqA = hRefresh.api.apiFetch('/api/tracks', { method: 'POST', body: '{}' });
+  const reqB = hRefresh.api.apiFetch('/api/tracks/t1', { method: 'PATCH', body: '{}' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(refreshCalls, 1, 'Concurrent 401s must share one single-flight refresh request');
+  resolveRefresh({
+    ok: true,
+    status: 200,
+    json: async () => ({ access_token: 'rotated-acc', refresh_token: 'ref-new', expires_in: 3600 })
+  });
+  const [resA, resB] = await Promise.all([reqA, reqB]);
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  assert.equal(refreshCalls, 1, 'No second refresh request should be sent for concurrent 401s');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'rotated-acc');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-new');
+  assert.equal(trackCalls.length, 4, 'Each of the 2 requests should be sent once with expired token and retried once with rotated token');
+
+  // 3. Cross-tab sync: pre-refresh localStorage re-read adopts another tab's rotated token + storage event logout
+  let crossTabRefreshCalls = 0;
+  const hCrossTab = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'tab2-rotated-acc',
+      f1DrivingAuthRefreshTokenV11: 'tab2-rotated-ref'
+    },
+    authTokenInit: 'tab1-stale-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => {
+      crossTabRefreshCalls++;
+      return { ok: false, status: 400, json: async () => ({}) };
+    }
+  });
+  const adopted = await hCrossTab.api.refreshAuthSession('tab1-stale-acc');
+  assert.equal(adopted, true, 'Must adopt rotated token written by another tab');
+  assert.equal(crossTabRefreshCalls, 0, 'Must not send duplicate refresh request when localStorage already has rotated token');
+  assert.equal(hCrossTab.api.getState().authToken, 'tab2-rotated-acc');
+  // Simulate logout from another tab via storage event
+  hCrossTab.lsMap.delete('f1DrivingAuthTokenV11');
+  hCrossTab.lsMap.delete('f1DrivingAuthRefreshTokenV11');
+  hCrossTab.sandbox.window.dispatchEvent({ type: 'storage', key: 'f1DrivingAuthTokenV11' });
+  assert.equal(hCrossTab.api.getState().authToken, null);
+  assert.equal(hCrossTab.api.getState().authUser, null);
+  assert.equal(hCrossTab.elements.tracksSignInCard.hidden, false);
+
+  // 4. initConfigAndAuth preserves tokens on status 0 (network error) and HTTP 503, refreshes on 401
+  for (const mode of ['offline', '503']) {
+    const hTransient = createAuthTracksHarness({
+      localInit: {
+        f1DrivingAuthTokenV11: 'valid-acc',
+        f1DrivingAuthRefreshTokenV11: 'valid-ref'
+      },
+      fetchImpl: async (url) => {
+        if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+        if (url === '/api/profile') {
+          if (mode === 'offline') throw new TypeError('Failed to fetch');
+          return { ok: false, status: 503, json: async () => ({ error: 'Service Unavailable' }) };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+    });
+    await hTransient.api.initConfigAndAuth();
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthTokenV11'), 'valid-acc', `Access token must remain stored on ${mode} startup error`);
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'valid-ref', `Refresh token must remain stored on ${mode} startup error`);
+  }
+
+  // 4b. initConfigAndAuth refreshes on 401 and loads profile with rotated token
+  let startupProfileAttempts = 0;
+  const hStartupRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-startup-acc',
+      f1DrivingAuthRefreshTokenV11: 'startup-ref-1'
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fresh-startup-acc', refresh_token: 'startup-ref-2', expires_in: 3600 }) };
+      }
+      if (url === '/api/profile') {
+        startupProfileAttempts++;
+        if (opts.headers && opts.headers.Authorization === 'Bearer expired-startup-acc') {
+          return { ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) };
+        }
+        if (opts.headers && opts.headers.Authorization === 'Bearer fresh-startup-acc') {
+          return { ok: true, status: 200, json: async () => ({ id: 'u7', display_name: 'RefreshedHost', car_model: 'gt3', sound_preset: 'v8' }) };
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  await hStartupRefresh.api.initConfigAndAuth();
+  assert.equal(startupProfileAttempts, 2);
+  assert.equal(hStartupRefresh.api.getState().authUser.display_name, 'RefreshedHost');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'fresh-startup-acc');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'startup-ref-2');
+
+  // 5. Unrecoverable 401 on POST /api/tracks, PATCH /api/tracks/:id, DELETE /api/tracks/:id, and GET /api/tracks
+  //    clears authUser + tokens, reveals #tracksSignInCard, hides #cloudTrackSaveBlock, and shows #lobbyError with re-sign-in action
+  const hLobby401 = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'dead-acc',
+      f1DrivingAuthRefreshTokenV11: 'revoked-ref'
+    },
+    authTokenInit: 'dead-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async (url) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) };
+      }
+      return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+    }
+  });
+  hLobby401.api.updateAuthUI();
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, true);
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, false);
+
+  await hLobby401.saveFavBtn.trigger('click');
+  assert.equal(hLobby401.api.getState().authUser, null, 'authUser must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.api.getState().authToken, null, 'authToken must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthTokenV11'), false, 'access token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, 'refresh token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, false, '#tracksSignInCard must be revealed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, true, '#cloudTrackSaveBlock must be hidden on unrecoverable 401');
+  assert.equal(hLobby401.elements.myTracksBlock.hidden, true, '#myTracksBlock must be hidden on unrecoverable 401');
+
+  const lastBanner = hLobby401.bannerCalls.filter((c) => c.msg).pop();
+  assert.ok(lastBanner, '#lobbyError banner must be shown on unrecoverable 401');
+  assert.equal(lastBanner.el, hLobby401.elements.lobbyError);
+  assert.equal(lastBanner.opts && lastBanner.opts.actionLabel, 'Přihlásit se přes Google');
+  assert.equal(typeof (lastBanner.opts && lastBanner.opts.onAction), 'function');
+
+  // Clicking the inline re-sign-in action saves the track draft and starts PKCE OAuth
+  await lastBanner.opts.onAction();
+  const savedDraft = JSON.parse(hLobby401.ssMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Monza Draft');
+  assert.equal(savedDraft.isPublic, true);
+  assert.ok(savedDraft.track && savedDraft.track.points.length === 6);
+  assert.match(hLobby401.getCurrentUrl(), /^https:\/\/sb\.test\/auth\/v1\/authorize\?/);
+
+  // Also verify PATCH, DELETE, and GET /api/tracks surface the inline re-sign-in action on 401
+  for (const actionKind of ['toggle-public', 'delete', 'fetch']) {
+    const hMut = createAuthTracksHarness({
+      localInit: { f1DrivingAuthTokenV11: 'dead-acc', f1DrivingAuthRefreshTokenV11: 'revoked-ref' },
+      authTokenInit: 'dead-acc',
+      authUserInit: { id: 'u1', display_name: 'HostDriver' },
+      fetchImpl: async (url) => {
+        if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+          return { ok: false, status: 401, json: async () => ({ error: 'invalid_grant' }) };
+        }
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+      }
+    });
+    if (actionKind === 'fetch') {
+      await hMut.api.fetchCloudTracks();
+    } else {
+      hMut.api.renderTrackList(hMut.myTracksListEl, [{ id: 'tr-1', name: 'Test Track', map_size: 'standard', biome: 'europe', length: 1200, is_public: false }], true);
+      const row = hMut.myTracksListEl.children[0];
+      const findActionBtn = (node) => {
+        for (const c of (node && node.children) || []) {
+          if (c.dataset && c.dataset.action === actionKind) return c;
+          const nested = findActionBtn(c);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      const btn = findActionBtn(row);
+      assert.ok(btn, `Expected ${actionKind} button in owner track row`);
+      await btn.trigger('click');
+    }
+    assert.equal(hMut.api.getState().authUser, null, `${actionKind}: authUser must be cleared on 401`);
+    assert.equal(hMut.elements.tracksSignInCard.hidden, false, `${actionKind}: #tracksSignInCard must appear on 401`);
+    assert.equal(hMut.elements.cloudTrackSaveBlock.hidden, true, `${actionKind}: #cloudTrackSaveBlock must hide on 401`);
+    const b = hMut.bannerCalls.filter((c) => c.msg).pop();
+    assert.equal(b && b.opts && b.opts.actionLabel, 'Přihlásit se přes Google', `${actionKind}: #lobbyError must include re-sign-in action`);
+  }
+
+  // 6. Clicking #logoutBtn removes both access and refresh tokens (and expiry metadata) from localStorage
+  const hLogout = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'acc-logout',
+      f1DrivingAuthRefreshTokenV11: 'ref-logout',
+      f1DrivingAuthExpiresAtV11: String(Date.now() + 3600_000)
+    },
+    authTokenInit: 'acc-logout',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) })
+  });
+  await hLogout.elements.logoutBtn.trigger('click');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthTokenV11'), false, '#logoutBtn must clear access token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, '#logoutBtn must clear refresh token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthExpiresAtV11'), false, '#logoutBtn must clear expiry metadata');
+  assert.equal(hLogout.api.getState().authToken, null);
+  assert.equal(hLogout.api.getState().authRefreshToken, null);
+  assert.equal(hLogout.api.getState().authUser, null);
+});
+
+// PROP-37 [track-library]: Compact SVG preview paths, PATCH geometry overwrite, on-demand preview endpoint, and activeTrack metadata sync
+test('PROP-37 [track-library]: buildTrackPreviewPath, PATCH geometry overwrite, /preview endpoint, and activeTrack lobby metadata', async () => {
+  // 1. buildTrackPreviewPath downsamples 360 points into compact 28-point 64x64 SVG path
+  const monzaPts = srv.buildPresetTrackPoints('monza', 1600, 900);
+  const built = srv.buildAndValidateTrackForWorld(monzaPts, 1600, 900);
+  assert.equal(built.ok, true);
+  const previewPath = srv.buildTrackPreviewPath(built.track.center);
+  assert.ok(previewPath.startsWith('M') && previewPath.endsWith('Z'), 'Preview path must be a closed SVG path');
+  const coordMatches = previewPath.match(/[ML]\d+ \d+/g) || [];
+  assert.ok(coordMatches.length >= 24 && coordMatches.length <= 36, `Preview path must have 24..36 points, got ${coordMatches.length}`);
+  assert.ok(Buffer.byteLength(previewPath, 'utf8') < 250, 'Preview path must stay compact (<250 B)');
+  for (const token of coordMatches) {
+    const [, sx, sy] = token.match(/[ML](\d+) (\d+)/);
+    assert.ok(Number(sx) >= 8 && Number(sx) <= 56, `Preview X out of padded bounds: ${sx}`);
+    assert.ok(Number(sy) >= 8 && Number(sy) <= 56, `Preview Y out of padded bounds: ${sy}`);
+  }
+
+  // 2. Engine broadcasts activeTrack metadata for presets, custom draws, cloud loads, and trackMeta updates
+  const eng = srv.createGameEngine();
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Hostik' });
+  const initialLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(initialLobby.activeTrack, { id: null, name: 'Monza', ownerName: 'F1 Okruh', presetKey: 'monza' });
+
+  host.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  const monacoLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(monacoLobby.activeTrack, { id: null, name: 'Monako', ownerName: 'F1 Okruh', presetKey: 'monaco' });
+
+  const trackUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  host.clientSend({
+    type: 'draw',
+    raw: monzaPts,
+    mapSize: 'standard',
+    trackMeta: { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik' }
+  });
+  const cloudLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(cloudLobby.activeTrack, { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik', presetKey: null });
+
+  host.clientSend({
+    type: 'trackMeta',
+    trackMeta: { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik' }
+  });
+  const renamedLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(renamedLobby.activeTrack, { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik', presetKey: null });
+  host.clientSend({ type: 'leave' });
+
+  // 3. HTTP API: PATCH /api/tracks/:id geometry overwrite + GET /api/tracks/:id/preview
+  const http = require('http');
+  const USER_A = '11111111-1111-4111-8111-111111111111';
+  const TRACK_1 = '22222222-2222-4222-8222-222222222222';
+  const TRACK_PRIV_B = '33333333-3333-4333-8333-333333333333';
+  const store = new Map([
+    [TRACK_1, { id: TRACK_1, owner_id: USER_A, owner_name: 'Hostik', name: 'Old Track', map_size: 'standard', biome: 'europe', length: 2400, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }],
+    [TRACK_PRIV_B, { id: TRACK_PRIV_B, owner_id: '99999999-9999-4999-8999-999999999999', owner_name: 'Other', name: 'Secret', map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }]
+  ]);
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: USER_A, email: 'a@test.local', user_metadata: { full_name: 'Hostik' } }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '');
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.method === 'PATCH') {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = store.get(idParam);
+          if (!existing || existing.owner_id !== USER_A) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('[]');
+            return;
+          }
+          const next = { ...existing, ...patch };
+          store.set(idParam, next);
+          const { points: _pts, ...meta } = next;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([meta]));
+          return;
+        }
+        if (req.method === 'GET' && idParam) {
+          const row = store.get(idParam);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(row ? [row] : []));
+          return;
+        }
+        const rows = Array.from(store.values())
+          .filter((r) => r.owner_id === USER_A || r.is_public)
+          .map(({ points: _p, ...m }) => m);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(rows));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, { publicTracksCacheTtlMs: 0 });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // Invalid biome rejected with 400
+    const badBiomeRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ biome: 'mars' })
+    });
+    assert.equal(badBiomeRes.status, 400);
+
+    // Invalid points rejected with 400
+    const badPtsRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map_size: 'standard', points: [{ x: 10, y: 10 }] })
+    });
+    assert.equal(badPtsRes.status, 400);
+
+    // Valid geometry + biome + map_size overwrite succeeds and returns preview_path without points
+    const largeSilverstone = srv.buildPresetTrackPoints('silverstone', 2400, 1350);
+    const patchRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Updated Silverstone',
+        map_size: 'large',
+        biome: 'desert',
+        is_public: true,
+        points: largeSilverstone
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.track.name, 'Updated Silverstone');
+    assert.equal(patched.track.map_size, 'large');
+    assert.equal(patched.track.biome, 'desert');
+    assert.equal('points' in patched.track, false);
+    assert.ok(typeof patched.track.preview_path === 'string' && patched.track.preview_path.startsWith('M'));
+
+    // GET /api/tracks/:id/preview returns cached preview for owner/public and 404 for another user's private track
+    const prevRes = await fetch(`${base}/api/tracks/${TRACK_1}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(prevRes.status, 200);
+    const prevJson = await prevRes.json();
+    assert.equal(prevJson.id, TRACK_1);
+    assert.ok(prevJson.preview_path.startsWith('M') && prevJson.preview_path.endsWith('Z'));
+
+    const privPrevRes = await fetch(`${base}/api/tracks/${TRACK_PRIV_B}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(privPrevRes.status, 404);
+  } finally {
+    await app.close();
+    await new Promise((r) => mockSb.close(r));
+  }
 });
