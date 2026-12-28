@@ -14811,23 +14811,51 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
     return m[0];
   };
 
-  // 1. Markup & CSS for #audioUnlockPill inside .hud-alerts
+  // 1. Markup & CSS for #audioUnlockPill mounted directly inside #raceScreen (outside .hud-alerts)
   const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
   assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
   assert.ok(
-    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(hudAlertsMatch[1]),
-    '#audioUnlockPill must be an accessible button inside .hud-alerts with speaker SVG and "Klepni pro zvuk" label'
+    !/id="audioUnlockPill"/.test(hudAlertsMatch[1]),
+    '#audioUnlockPill must not be mounted inside top-left .hud-alerts'
+  );
+  const raceScreenMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
+  assert.ok(raceScreenMatch, '#raceScreen section must exist');
+  assert.ok(
+    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(raceScreenMatch[0]),
+    '#audioUnlockPill must be an accessible button inside #raceScreen with speaker SVG and "Klepni pro zvuk" label'
   );
   const pillRuleMatch = styleBlock.match(/\.hud-chip\.audio-unlock-pill\s*\{[^}]*\}/);
   assert.ok(pillRuleMatch, '.hud-chip.audio-unlock-pill CSS rule must exist');
+  assert.ok(/position:\s*fixed/.test(pillRuleMatch[0]), '.audio-unlock-pill must use position: fixed');
+  assert.ok(/z-index:\s*35/.test(pillRuleMatch[0]), '.audio-unlock-pill must layer at z-index: 35');
   assert.ok(/pointer-events:\s*auto/.test(pillRuleMatch[0]), '.audio-unlock-pill must have pointer-events: auto');
   assert.ok(/min-height:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target height');
+  assert.ok(/min-width:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target width');
   assert.ok(/white-space:\s*nowrap/.test(pillRuleMatch[0]), '.audio-unlock-pill must keep single-line text with white-space: nowrap');
+  assert.ok(/left:\s*50%/.test(pillRuleMatch[0]) && /transform:\s*translateX\(-50%\)/.test(pillRuleMatch[0]), '.audio-unlock-pill must center horizontally above #raceMenuBtn by default');
+  assert.ok(/bottom:\s*calc\(60px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(pillRuleMatch[0]), '.audio-unlock-pill must sit above #raceMenuBtn in landscape/desktop');
+  assert.ok(/#raceScreen\.race-menu-open\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*display:\s*none/.test(styleBlock), '#audioUnlockPill must hide when #raceScreen.race-menu-open is active');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*bottom:\s*calc\(/.test(styleBlock), '#audioUnlockPill must raise above #spectatorPill in spectator-mode');
+  const portraitMediaBlocks = Array.from(
+    styleBlock.matchAll(/@media\s*\(max-width:\s*600px\)\s*and\s*\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g),
+    (m) => m[0]
+  ).join('\n');
+  assert.ok(portraitMediaBlocks.length > 0, 'Portrait @media (max-width: 600px) and (orientation: portrait) block must exist');
+  assert.ok(
+    /\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*var\(--gas-right\)[^}]*bottom:\s*calc\(var\(--gas-bottom\)\s*\+\s*var\(--gas-h\)\s*\+\s*10px\)/.test(portraitMediaBlocks),
+    'Portrait layout must dock .audio-unlock-pill above #gasPedal using --gas-right and --gas-bottom + --gas-h + 10px'
+  );
+  assert.ok(
+    /body\[data-hand="right"\]\s+\.hud-chip\.audio-unlock-pill[\s\S]*?#raceScreen\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\)/.test(portraitMediaBlocks),
+    'Portrait layout must mirror .audio-unlock-pill to left: var(--gas-left) for right-handed / controls-swapped mode'
+  );
   assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
   const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
   const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedColorsBlock && forcedColorsBlock[0].includes('.hud-chip.audio-unlock-pill'), 'forced-colors must style .audio-unlock-pill');
+  const syncSteeringFn = extractFn('syncSteeringZoneTop');
+  assert.ok(!/audioUnlockPill/.test(syncSteeringFn), 'syncSteeringZoneTop() must not offset --steering-zone-top by #audioUnlockPill');
 
   // 2. Global first-gesture bootstrap works when audioCtx is null (armAudioGestureResume, onAudioResumeGesture, handleAudioLifecycle(false))
   const windowListeners = new Map();
