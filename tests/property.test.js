@@ -4519,12 +4519,12 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
   }
   assert.equal(captured.length, 60);
   const avgRaceBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0) / captured.length;
-  assert.ok(avgRaceBytes <= 400, `8-car active race avg frame ${avgRaceBytes.toFixed(1)} B must be <= 400 B`);
+  assert.ok(avgRaceBytes <= 435, `8-car active race avg frame ${avgRaceBytes.toFixed(1)} B must be <= 435 B`);
   const sampleRace = JSON.parse(captured[10]);
   assert.equal(sampleRace.delta, undefined, 'Active frame with all 8 cars should not set delta');
   assert.equal(sampleRace.cars.length, 8);
   assert.ok(Array.isArray(sampleRace.cars[0]), 'Car entry must be a tuple array');
-  assert.equal(sampleRace.cars[0].length, 10, 'Non-explosion mode tuple must have 10 elements');
+  assert.equal(sampleRace.cars[0].length, 11, 'Non-explosion mode tuple must have 11 elements (including liveGap)');
 
   // Single-shot terminal transmission: mark car 2 finished and car 3 exploded
   const c2 = players[1].car;
@@ -4558,8 +4558,8 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
   captured.length = 0;
   eng.broadcastState();
   const expFrame = JSON.parse(captured[0]);
-  assert.equal(expFrame.cars[0].length, 11, 'Explosion mode tuple must include offSecondsLap');
-  assert.equal(expFrame.cars[0][10], 2.35, 'offSecondsLap must round to 2 decimals');
+  assert.equal(expFrame.cars[0].length, 12, 'Explosion mode tuple must include liveGap and offSecondsLap');
+  assert.equal(expFrame.cars[0][11], 2.35, 'offSecondsLap must round to 2 decimals');
   assert.equal(expFrame.cars[0][7], 8 | 16, 'off (bit 3) and slip (bit 4) must be encoded in bitmask');
 
   // 2. Live WebSocket E2E: mid-race reconnect receives full non-delta snapshot even when frozen cars are deduplicated
@@ -4629,8 +4629,8 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
     raceMeta: {
       mode: 'explosion', weather: 'sunny', biome: 'europe', isQualifying: true, lapsTarget: 1,
       players: new Map([
-        [1, { id: 1, name: 'Alice', color: '#e11d2e', carModel: 'f1' }],
-        [2, { id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti' }]
+        [1, { id: 1, name: 'Alice', color: '#e11d2e', carModel: 'f1', isBot: false }],
+        [2, { id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti', isBot: true }]
       ])
     },
     lobbyState: { weather: 'sunny', biome: 'europe' },
@@ -4673,8 +4673,8 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
     phase: 'countdown',
     cd: 3.2,
     cars: [
-      [1, 123.45, 678.9, -1.2345, 0.25, 1, 0, 0, 0, 1, 0],
-      [2, 223.45, 578.9, 0.5432, -0.5, 1, 0, 8 | 16, 142, 2, 1.75]
+      [1, 123.45, 678.9, -1.2345, 0.25, 1, 0, 0, 0, 1, 0, 0],
+      [2, 223.45, 578.9, 0.5432, -0.5, 1, 0, 8 | 16, 142, 2, 0.6, 1.75]
     ]
   });
   assert.equal(sandbox.serverState.countdownT, 3.2);
@@ -4682,11 +4682,11 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
   assert.equal(sandbox.serverState.lapsTarget, 1);
   assert.equal(sandbox.serverState.cars.length, 2);
   assert.deepEqual({ ...sandbox.serverState.cars[1] }, {
-    id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti',
+    id: 2, name: 'Bob', color: '#2563eb', carModel: 'bugatti', isBot: true,
     x: 223.45, y: 578.9, heading: 0.5432, steer: -0.5,
     lap: 1, lapTime: 0,
     finished: false, eliminated: false, exploded: false, off: true, slip: true, wrongWay: false,
-    speedKmh: 142, rank: 2, offSecondsLap: 1.75
+    speedKmh: 142, rank: 2, liveGap: 0.6, offSecondsLap: 1.75
   });
 
   // Header-only countdown tick retains both stationary cars
@@ -4699,8 +4699,8 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
     type: 'state',
     phase: 'race',
     cars: [
-      [1, 300.5, 400.25, 0.1, 0.05, 2, 12.34, 16, 188, 1, 0.2],
-      [2, 250.0, 500.0, 0.5, 0, 1, 9.87, 4, 0, 2, 3.45]
+      [1, 300.5, 400.25, 0.1, 0.05, 2, 12.34, 16, 188, 1, 0, 0.2],
+      [2, 250.0, 500.0, 0.5, 0, 1, 9.87, 4, 0, 2, 1.4, 3.45]
     ]
   });
   sandbox.processStateMsg({
@@ -4708,7 +4708,7 @@ test('PROP-26 [perf]: Compact 8-car state tuples, bitmask flags, countdown/froze
     phase: 'race',
     delta: true,
     cars: [
-      [1, 320.75, 410.5, 0.12, 0.02, 2, 12.67, 1, 0, 1, 0.2]
+      [1, 320.75, 410.5, 0.12, 0.02, 2, 12.67, 1, 0, 1, 0, 0.2]
     ]
   });
   assert.equal(sandbox.serverState.cars.length, 2, 'Delta merge must preserve omitted frozen car');
@@ -9140,35 +9140,44 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
     name: `Driver${i + 1}`,
     color: `#11223${i}`,
     lap: 1,
+    liveGap: i === 0 ? 0 : Math.round(i * 0.6 * 10) / 10,
+    isBot: i > 0,
     finished: false,
     eliminated: false,
     exploded: false
   }));
 
-  // 1. Initial 8-car render allocates exactly 32 elements (8 * 4: li + dot + lb-name + lb-status)
+  // 1. Initial 8-car render allocates exactly 64 elements (8 * 8: li + lb-rank + lb-dot + lb-name + lb-code + lb-full + lb-ai + lb-status)
   sandbox.serverState = { cars: makeCars(8) };
   sandbox.updateLeaderboard();
-  assert.equal(stats.createdElements, 32, 'Initial 8-car build must allocate exactly 32 elements');
+  assert.equal(stats.createdElements, 64, 'Initial 8-car build must allocate exactly 64 elements');
   assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
   assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
   assert.equal(lbListInitial.childNodes.length, 8);
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '900');
   assert.equal(lbListInitial.childNodes[1].style.fontWeight, '');
-  assert.equal(lbListInitial.childNodes[0].childNodes[0].getAttribute('aria-hidden'), 'true');
-  assert.equal(lbListInitial.childNodes[0].childNodes[1].className, 'lb-name');
-  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver1 (ty)');
-  assert.equal(lbListInitial.childNodes[0].childNodes[2].className, 'lb-status');
-  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].className, 'lb-rank');
+  assert.equal(lbListInitial.childNodes[0].childNodes[0].textContent, '1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[1].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].className, 'lb-name');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[0].textContent, 'DR1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[1].textContent, 'Driver1 (ty)');
+  assert.equal(lbListInitial.childNodes[0].childNodes[3].className, 'lb-ai');
+  assert.equal(lbListInitial.childNodes[0].childNodes[3].hidden, true);
+  assert.equal(lbListInitial.childNodes[1].childNodes[3].hidden, false);
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].className, 'lb-status');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].textContent, 'VED');
+  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+0.6s');
 
   // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
   const snapBefore = { ...stats };
   for (let t = 0; t < 20; t++) sandbox.updateLeaderboard();
   assert.deepEqual(stats, snapBefore, 'Unchanged standings must perform zero allocations and zero DOM mutations');
 
-  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place (nameText only, statusText unchanged) and clears old fontWeight
+  // 3. Rank swap between myId (id=1) and id=2 updates only the 2 swapped slots in place and clears old fontWeight
   const swapped = makeCars(8);
-  swapped[0].rank = 2; // Driver1 (myId) drops to P2
-  swapped[1].rank = 1; // Driver2 rises to P1
+  swapped[0].rank = 2; swapped[0].liveGap = 0.6; // Driver1 (myId) drops to P2
+  swapped[1].rank = 1; swapped[1].liveGap = 0;   // Driver2 rises to P1
   sandbox.serverState = { cars: swapped };
   const beforeSwap = { ...stats };
   sandbox.updateLeaderboard();
@@ -9176,19 +9185,19 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.appendChildCalls, beforeSwap.appendChildCalls, 'Rank swap must not append rows');
   assert.equal(stats.removeCalls, beforeSwap.removeCalls, 'Rank swap must not remove rows');
   assert.equal(stats.replaceChildrenCalls, beforeSwap.replaceChildrenCalls, 'Rank swap must not call replaceChildren');
-  assert.equal(stats.textWrites - beforeSwap.textWrites, 2, 'Rank swap with same status must update nameEl on only 2 rows');
+  assert.equal(stats.textWrites - beforeSwap.textWrites, 4, 'Rank swap with same status must update codeEl and fullEl on only 2 rows');
   assert.equal(stats.colorWrites - beforeSwap.colorWrites, 2, 'Rank swap must update dot color on only 2 rows');
   assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
   assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
-  assert.equal(lbListInitial.childNodes[0].childNodes[1].textContent, '1. Driver2');
-  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K1');
-  assert.equal(lbListInitial.childNodes[1].childNodes[1].textContent, '2. Driver1 (ty)');
-  assert.equal(lbListInitial.childNodes[1].childNodes[2].textContent, 'K1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[1].textContent, 'Driver2');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].textContent, 'VED');
+  assert.equal(lbListInitial.childNodes[1].childNodes[2].childNodes[1].textContent, 'Driver1 (ty)');
+  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+0.6s');
 
-  // 3b. Status-only transitions (K2, DOJEL, VYŘAZEN, VYBOUCHL) update only statusEl without rewriting nameEl
+  // 3b. Status-only transitions (+1K, DOJEL, VYŘAZEN, VYBOUCHL) update only statusEl without rewriting nameEl
   const statusChanged = swapped.map(c => ({ ...c }));
-  statusChanged[1].lap = 2;
+  statusChanged[0].liveGap = -1;
   statusChanged[2].finished = true;
   statusChanged[3].eliminated = true;
   statusChanged[4].exploded = true;
@@ -9196,10 +9205,10 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   const beforeStatus = { ...stats };
   sandbox.updateLeaderboard();
   assert.equal(stats.textWrites - beforeStatus.textWrites, 4, 'Status-only change on 4 cars must write only their 4 statusEl nodes');
-  assert.equal(lbListInitial.childNodes[0].childNodes[2].textContent, 'K2');
-  assert.equal(lbListInitial.childNodes[2].childNodes[2].textContent, 'DOJEL');
-  assert.equal(lbListInitial.childNodes[3].childNodes[2].textContent, 'VYŘAZEN');
-  assert.equal(lbListInitial.childNodes[4].childNodes[2].textContent, 'VYBOUCHL');
+  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+1K');
+  assert.equal(lbListInitial.childNodes[2].childNodes[4].textContent, 'DOJEL');
+  assert.equal(lbListInitial.childNodes[3].childNodes[4].textContent, 'VYŘAZEN');
+  assert.equal(lbListInitial.childNodes[4].childNodes[4].textContent, 'VYBOUCHL');
 
   // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
   sandbox.serverState = { cars: makeCars(5) };
@@ -9221,8 +9230,8 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.createdElements, allocBeforeReconnect);
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
   assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
-  assert.equal(lbListInitial.childNodes[2].childNodes[1].textContent, '3. Driver3 (ty)');
-  assert.equal(lbListInitial.childNodes[2].childNodes[2].textContent, 'K1');
+  assert.equal(lbListInitial.childNodes[2].childNodes[2].childNodes[1].textContent, 'Driver3 (ty)');
+  assert.equal(lbListInitial.childNodes[2].childNodes[4].textContent, '+1.2s');
 
   // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
   sandbox.resetLeaderboard();
@@ -17146,7 +17155,7 @@ test('PROP-33 [qualifying]: Phase-aware qualPause button/guest gating, two-tap c
 
   const qualCdState = host.inbox.find((m) => m.type === 'state' && m.phase === 'countdown');
   assert.ok(qualCdState && qualCdState.cars.length === 2);
-  assert.equal(qualCdState.cars[0].length, 10, 'Explosion qualifying countdown tuple must omit offSecondsLap');
+  assert.equal(qualCdState.cars[0].length, 11, 'Explosion qualifying countdown tuple must omit offSecondsLap (11 elems with liveGap)');
 
   // Advance into qualifying race ticks and set offSecondsLap > 0
   eng.setConfig({ gamePhase: 'race', countdownT: 0 });
@@ -17157,8 +17166,8 @@ test('PROP-33 [qualifying]: Phase-aware qualPause button/guest gating, two-tap c
   eng.broadcastState(); // subsequent race tick state
   const qualRaceStates = host.inbox.filter((m) => m.type === 'state' && m.phase === 'race');
   assert.equal(qualRaceStates.length, 2);
-  assert.equal(qualRaceStates[0].cars[0].length, 10, 'Explosion qualifying full race state tuple must omit offSecondsLap');
-  assert.equal(qualRaceStates[1].cars[0].length, 10, 'Explosion qualifying subsequent race tick tuple must omit offSecondsLap');
+  assert.equal(qualRaceStates[0].cars[0].length, 11, 'Explosion qualifying full race state tuple must omit offSecondsLap');
+  assert.equal(qualRaceStates[1].cars[0].length, 11, 'Explosion qualifying subsequent race tick tuple must omit offSecondsLap');
 
   // Verify Explosion main race (non-qualifying) includes offSecondsLap in both countdown/full and race tick broadcasts
   const engMain = srv.createGameEngine({ enableTimers: false });
@@ -17173,7 +17182,7 @@ test('PROP-33 [qualifying]: Phase-aware qualPause button/guest gating, two-tap c
   h2.inbox.length = 0;
   h2.clientSend({ type: 'start' });
   const mainCdState = h2.inbox.find((m) => m.type === 'state' && m.phase === 'countdown');
-  assert.equal(mainCdState.cars[0].length, 11, 'Explosion main race countdown tuple must include offSecondsLap');
+  assert.equal(mainCdState.cars[0].length, 12, 'Explosion main race countdown tuple must include liveGap and offSecondsLap');
   engMain.setConfig({ gamePhase: 'race', countdownT: 0 });
   engMain.getState().players[0].car.offSecondsLap = 1.45;
   h2.inbox.length = 0;
@@ -17181,10 +17190,10 @@ test('PROP-33 [qualifying]: Phase-aware qualPause button/guest gating, two-tap c
   engMain.broadcastState(); // subsequent race tick state
   const mainRaceStates = h2.inbox.filter((m) => m.type === 'state' && m.phase === 'race');
   assert.equal(mainRaceStates.length, 2);
-  assert.equal(mainRaceStates[0].cars[0].length, 11, 'Explosion main race full state tuple must include offSecondsLap');
-  assert.equal(mainRaceStates[0].cars[0][10], 1.45);
-  assert.equal(mainRaceStates[1].cars[0].length, 11, 'Explosion main race tick tuple must include offSecondsLap');
-  assert.equal(mainRaceStates[1].cars[0][10], 1.45);
+  assert.equal(mainRaceStates[0].cars[0].length, 12, 'Explosion main race full state tuple must include liveGap and offSecondsLap');
+  assert.equal(mainRaceStates[0].cars[0][11], 1.45);
+  assert.equal(mainRaceStates[1].cars[0].length, 12, 'Explosion main race tick tuple must include liveGap and offSecondsLap');
+  assert.equal(mainRaceStates[1].cars[0][11], 1.45);
 
   // 2. Client static checks for Explosion qualifying HUD gating & finish screen wiring
   assert.match(
@@ -17597,6 +17606,99 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
       }
     }
   }
+});
+
+// PROP-37: F1 3-letter timing tower codes, clean bot names (no [BOT] prefix), live gap telemetry, and deterministic disambiguation
+test('PROP-37 [timing-tower]: Clean bot names, liveGap intervals/laps-down, deterministic 3-letter codes, and backward-safe tuple decode', () => {
+  const vm = require('vm');
+
+  // 1. BOT_DRIVER_NAMES and syncBots never emit literal "[BOT]" prefix
+  for (const name of srv.BOT_DRIVER_NAMES) {
+    assert.ok(!/\[BOT\]/i.test(name), `BOT_DRIVER_NAMES entry "${name}" must not contain "[BOT]"`);
+  }
+  const eng = srv.createGameEngine({ enableTimers: false });
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Verstappen' });
+  host.clientSend({ type: 'bots', count: 7 });
+  const lobbyMsg = host.inbox.filter(m => m.type === 'lobby').pop();
+  assert.ok(lobbyMsg && lobbyMsg.players.length === 8);
+  const botPlayers = lobbyMsg.players.filter(p => p.isBot);
+  assert.equal(botPlayers.length, 7);
+  for (const bp of botPlayers) {
+    assert.ok(!/\[BOT\]/i.test(bp.name), `Bot player "${bp.name}" must not contain "[BOT]"`);
+  }
+
+  // 2. Live gap telemetry: leader=0, trailing active car > 0, lapped car negative integer (-1, -2)
+  const rng = makeRng(3701);
+  host.clientSend({ type: 'track', points: makeParametricTrack(rng) });
+  host.clientSend({ type: 'start' });
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+  const st = eng.getState();
+  const c0 = st.players[0].car;
+  const c1 = st.players[1].car;
+  const c2 = st.players[2].car;
+  c0.lap = 2; c0.lapDistance = 200; c0.speed = 320;
+  c1.lap = 2; c1.lapDistance = 150; c1.speed = 310;
+  c2.lap = 1; c2.lapDistance = 120; c2.speed = 290;
+  eng.updateCarRankings();
+  assert.equal(c0.rank, 1);
+  assert.equal(c0.liveGap, 0, 'Leader liveGap must be 0');
+  assert.ok(c1.liveGap > 0 && c1.liveGap < 10, `Trailing active car liveGap (${c1.liveGap}) must be positive seconds`);
+  assert.equal(c2.liveGap, -1, 'Car more than 1 full lap behind leader must report -1 lap down');
+
+  // 3. Backward-safe decodeCarTuple with 10, 11, and 12 element tuples
+  const decodeFnMatch = INDEX_HTML.match(/function decodeCarTuple\(entry\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(decodeFnMatch, 'decodeCarTuple not found');
+  const decSb = {
+    raceMeta: {
+      players: new Map([
+        [1, { id: 1, name: 'Tester', color: '#ef4444', carModel: 'f1', isBot: false }],
+        [2, { id: 2, name: 'Verstappen', color: '#3b82f6', carModel: 'hyper', isBot: true }]
+      ])
+    }
+  };
+  vm.runInNewContext(`${decodeFnMatch[0]}; this.decodeCarTuple = decodeCarTuple;`, decSb);
+  const legacy10 = decSb.decodeCarTuple([2, 10, 20, 0, 0, 1, 5, 0, 180, 2]);
+  assert.equal(legacy10.isBot, true);
+  assert.equal(legacy10.liveGap, 0);
+  assert.equal(legacy10.offSecondsLap, 0);
+  const normal11 = decSb.decodeCarTuple([2, 10, 20, 0, 0, 1, 5, 0, 180, 2, 1.4]);
+  assert.equal(normal11.liveGap, 1.4);
+  assert.equal(normal11.offSecondsLap, 0);
+  const exp12 = decSb.decodeCarTuple([1, 10, 20, 0, 0, 1, 5, 8, 120, 1, 0, 2.5]);
+  assert.equal(exp12.isBot, false);
+  assert.equal(exp12.liveGap, 0);
+  assert.equal(exp12.offSecondsLap, 2.5);
+
+  // 4. Deterministic 3-letter code disambiguation & gap formatting
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(lbBlockMatch, 'Leaderboard block not found');
+  const lbSb = {};
+  vm.runInNewContext(`${lbBlockMatch[0]}; this.buildDriverCodeMap = buildDriverCodeMap; this.formatLiveGap = formatLiveGap;`, lbSb);
+
+  const sampleCars = [
+    { id: 10, name: 'Hráč', isBot: false },
+    { id: 2, name: 'Hráč', isBot: false },
+    { id: 3, name: 'Verstappen', isBot: true },
+    { id: 4, name: 'Hamilton', isBot: true },
+    { id: 5, name: 'Černý', isBot: false }
+  ];
+  const codesA = lbSb.buildDriverCodeMap(sampleCars);
+  const codesB = lbSb.buildDriverCodeMap(sampleCars.slice().reverse());
+  assert.equal(codesA.get(2), 'HR1', 'Lower player ID must deterministically receive HR1');
+  assert.equal(codesA.get(10), 'HR2', 'Higher player ID must deterministically receive HR2');
+  assert.equal(codesA.get(2), codesB.get(2), 'Code assignment must be invariant to input/rank order');
+  assert.equal(codesA.get(10), codesB.get(10), 'Code assignment must be invariant to input/rank order');
+  assert.equal(codesA.get(3), 'VER');
+  assert.equal(codesA.get(4), 'HAM');
+  assert.equal(codesA.get(5), 'CER');
+  assert.equal(lbSb.formatLiveGap({ liveGap: 0 }, true), 'VED');
+  assert.equal(lbSb.formatLiveGap({ liveGap: 0.6 }, false), '+0.6s');
+  assert.equal(lbSb.formatLiveGap({ liveGap: 12.3 }, false), '+12.3s');
+  assert.equal(lbSb.formatLiveGap({ liveGap: -1 }, false), '+1K');
+  assert.equal(lbSb.formatLiveGap({ liveGap: -2 }, false), '+2K');
 });
 
 // PROP-37 [spectator-camera-dock]: Full-circuit overview camera bounds, single-row spectator pill, visible portrait SLEDUJEŠ tag, and deduplicated alerts
@@ -18241,7 +18343,7 @@ test('PROP-34 [collisions]: Odd/even-tick non-fatal collisions emit col tuples i
     assert.equal(captured.length, 1);
     const initialFrame = JSON.parse(captured[0]);
     assert.equal(initialFrame.col, undefined, 'Non-collision race frame must omit col');
-    assert.equal(initialFrame.cars[0].length, 10, 'Standard mode car tuple must remain 10 elements');
+    assert.equal(initialFrame.cars[0].length, 11, 'Standard mode car tuple must remain 11 elements (including liveGap)');
 
     // Force an odd-tick overlap between car 1 and car 2; cars separate before even tick
     const c1 = players[0].car, c2 = players[1].car, c3 = players[2].car, c4 = players[3].car;
@@ -18318,7 +18420,7 @@ test('PROP-34 [collisions]: Odd/even-tick non-fatal collisions emit col tuples i
     captured.length = 0;
     eng.broadcastState();
     const nonFatalExp = JSON.parse(captured[0]);
-    assert.equal(nonFatalExp.cars[0].length, 11, 'Explosion mode tuple must remain 11 elements');
+    assert.equal(nonFatalExp.cars[0].length, 12, 'Explosion mode tuple must remain 12 elements (including liveGap)');
     assert.ok(Array.isArray(nonFatalExp.col) && nonFatalExp.col.length === 1, 'Non-fatal Explosion mode bump must emit col');
 
     // Different offSecondsLap with expired cooldown -> fatal explosion must NOT emit non-fatal col
@@ -18374,7 +18476,7 @@ test('PROP-34 [collisions]: Odd/even-tick non-fatal collisions emit col tuples i
     }
     assert.equal(captured.length, 120);
     const avgBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0) / captured.length;
-    assert.ok(avgBytes <= 400, `8-car race avg frame with col events (${avgBytes.toFixed(1)} B) must remain <= 400 B`);
+    assert.ok(avgBytes <= 435, `8-car race avg frame with col events (${avgBytes.toFixed(1)} B) must remain <= 435 B`);
   }
 
   // 5. Client handleServerMessage & resetRaceFeelState extracted from index.html
