@@ -771,19 +771,63 @@ async function checkFocusVisible(page, stateName, selector) {
     }
     const cs = getComputedStyle(target);
     const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+    const outlineOffset = parseFloat(cs.outlineOffset) || 0;
     const hasOutline = cs.outlineStyle !== 'none' && outlineWidth >= 1;
     const hasBoxShadow = Boolean(cs.boxShadow && cs.boxShadow !== 'none');
     const matchesFocusVisible = typeof target.matches === 'function' ? target.matches(':focus-visible') : false;
+
+    const ringExpand = hasOutline ? Math.max(0, outlineWidth + outlineOffset) : 0;
+    const targetRect = target.getBoundingClientRect();
+    const ringRect = {
+      top: targetRect.top - ringExpand,
+      right: targetRect.right + ringExpand,
+      bottom: targetRect.bottom + ringExpand,
+      left: targetRect.left - ringExpand,
+    };
+
+    const clippedByAncestors = [];
+    if (ringExpand > 0) {
+      let anc = target.parentElement;
+      while (anc && anc !== document.documentElement) {
+        const acs = getComputedStyle(anc);
+        const clipsX = acs.overflowX === 'hidden' || acs.overflowX === 'clip';
+        const clipsY = acs.overflowY === 'hidden' || acs.overflowY === 'clip';
+        if (clipsX || clipsY) {
+          const ar = anc.getBoundingClientRect();
+          const clipTop = ar.top + (parseFloat(acs.borderTopWidth) || 0);
+          const clipRight = ar.right - (parseFloat(acs.borderRightWidth) || 0);
+          const clipBottom = ar.bottom - (parseFloat(acs.borderBottomWidth) || 0);
+          const clipLeft = ar.left + (parseFloat(acs.borderLeftWidth) || 0);
+          const sides = [];
+          if (clipsY && ringRect.top < clipTop - 0.5) sides.push('top');
+          if (clipsX && ringRect.right > clipRight + 0.5) sides.push('right');
+          if (clipsY && ringRect.bottom > clipBottom + 0.5) sides.push('bottom');
+          if (clipsX && ringRect.left < clipLeft - 0.5) sides.push('left');
+          if (sides.length > 0) {
+            clippedByAncestors.push({
+              ancestor: `${anc.tagName.toLowerCase()}${anc.id ? '#' + anc.id : ''}${anc.className && typeof anc.className === 'string' ? '.' + anc.className.trim().split(/\s+/).join('.') : ''}`,
+              overflowX: acs.overflowX,
+              overflowY: acs.overflowY,
+              sides,
+            });
+          }
+        }
+        anc = anc.parentElement;
+      }
+    }
+
     return {
       found: true,
       reachedViaTab: active === target,
       matchesFocusVisible,
       outlineStyle: cs.outlineStyle,
       outlineWidth,
+      outlineOffset,
       outlineColor: cs.outlineColor,
       hasOutline,
       hasBoxShadow,
-      pass: matchesFocusVisible && (hasOutline || hasBoxShadow),
+      clippedByAncestors,
+      pass: matchesFocusVisible && (hasOutline || hasBoxShadow) && clippedByAncestors.length === 0,
     };
   }, selector);
 
@@ -995,6 +1039,7 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     await expect(page.locator('#tabSettings.active')).toBeVisible();
     await auditState('lobby_settings', '#lobbyScreen.active', [
       () => checkFocusVisible(page, 'lobby_settings', '.bot-count-btn[data-bots="0"]'),
+      () => checkFocusVisible(page, 'lobby_settings', '#personalPrefsDetails > .settings-details-summary'),
     ]);
 
     // 5. lobby_tracks
@@ -5062,6 +5107,158 @@ test.describe('WCAG 2.2 SC 2.4.7 Settings disclosure focus ring clipping regress
       await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
 
       await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', `Guest Lobby (${testInfo.project.name})`);
+    } finally {
+      if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+});
+
+test.describe('Disclosure focus-visible ring is unclipped across collapsed, expanded, and forced-colors states', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function assertDisclosureFocusUnclipped(page, detailsSelector, stateLabel) {
+    const summarySelector = `${detailsSelector} > .settings-details-summary`;
+    const summary = page.locator(summarySelector);
+    await expect(summary).toBeVisible();
+    await summary.scrollIntoViewIfNeeded();
+
+    const focusResult = await checkFocusVisible(page, stateLabel, summarySelector);
+    expect(
+      focusResult.pass,
+      `Expected unclipped :focus-visible on ${summarySelector} (${stateLabel}): ${JSON.stringify(focusResult.details)}`
+    ).toBe(true);
+    expect(focusResult.details.hasOutline).toBe(true);
+    expect(focusResult.details.outlineWidth).toBeGreaterThanOrEqual(3);
+    expect(focusResult.details.outlineOffset).toBeGreaterThanOrEqual(2);
+    expect(focusResult.details.clippedByAncestors).toEqual([]);
+
+    // Also verify no scroll-container ancestor clips the outward focus ring horizontally or vertically,
+    // and that .settings-details itself does not clip overflow and applies matching inner corner radii.
+    const geometry = await page.evaluate((detSel) => {
+      const details = document.querySelector(detSel);
+      const summaryEl = details.querySelector(':scope > .settings-details-summary');
+      const bodyEl = details.querySelector(':scope > .settings-details-body');
+      const detStyle = getComputedStyle(details);
+      const sumStyle = getComputedStyle(summaryEl);
+      const bodyStyle = bodyEl ? getComputedStyle(bodyEl) : null;
+      const scrollBody = details.closest('.lobby-scroll-body');
+      const scrollOverflowX = scrollBody ? scrollBody.scrollWidth - scrollBody.clientWidth : 0;
+
+      const outlineExpand = (parseFloat(sumStyle.outlineWidth) || 0) + (parseFloat(sumStyle.outlineOffset) || 0);
+      const sr = summaryEl.getBoundingClientRect();
+      const scrollClip = [];
+      if (scrollBody) {
+        const sbr = scrollBody.getBoundingClientRect();
+        if (sr.left - outlineExpand < sbr.left - 0.5) scrollClip.push('left');
+        if (sr.right + outlineExpand > sbr.right + 0.5) scrollClip.push('right');
+      }
+
+      return {
+        isOpen: details.hasAttribute('open'),
+        detailsOverflowX: detStyle.overflowX,
+        detailsOverflowY: detStyle.overflowY,
+        summaryBorderRadius: sumStyle.borderRadius,
+        bodyBorderRadius: bodyStyle ? bodyStyle.borderRadius : null,
+        scrollOverflowX,
+        scrollClip,
+      };
+    }, detailsSelector);
+
+    expect(geometry.detailsOverflowX).toBe('visible');
+    expect(geometry.detailsOverflowY).toBe('visible');
+    expect(geometry.scrollOverflowX).toBeLessThanOrEqual(1);
+    expect(geometry.scrollClip).toEqual([]);
+    if (geometry.isOpen) {
+      expect(geometry.summaryBorderRadius).toBe('13px 13px 0px 0px');
+      expect(geometry.bodyBorderRadius).toBe('0px 0px 13px 13px');
+    } else {
+      expect(geometry.summaryBorderRadius).toBe('13px');
+    }
+  }
+
+  test('host #personalPrefsDetails and guest #guestPersonalPrefsDetails keep focus rings unclipped in default and forced-colors themes', async ({ page, browser }) => {
+    const server = await startFreshServer();
+    let guestContext;
+    try {
+      // Host joins and opens Settings tab
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'FocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+
+      // Host: collapsed & expanded in default theme
+      await expect(page.locator('#personalPrefsDetails')).not.toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', 'host_default_collapsed');
+
+      await page.locator('#personalPrefsDetails > .settings-details-summary').click();
+      await expect(page.locator('#personalPrefsDetails')).toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', 'host_default_expanded');
+
+      // Host: expanded & collapsed in forced-colors mode
+      await page.emulateMedia({ forcedColors: 'active' });
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', 'host_forced_colors_expanded');
+
+      await page.locator('#personalPrefsDetails > .settings-details-summary').click();
+      await expect(page.locator('#personalPrefsDetails')).not.toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', 'host_forced_colors_collapsed');
+
+      // Guest joins the same lobby
+      guestContext = await browser.newContext({ viewport: page.viewportSize() });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'FocusGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+
+      // Guest: collapsed & expanded in default theme
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).not.toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', 'guest_default_collapsed');
+
+      await guestPage.locator('#guestPersonalPrefsDetails > .settings-details-summary').click();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', 'guest_default_expanded');
+
+      // Guest: expanded & collapsed in forced-colors mode
+      await guestPage.emulateMedia({ forcedColors: 'active' });
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', 'guest_forced_colors_expanded');
+
+      await guestPage.locator('#guestPersonalPrefsDetails > .settings-details-summary').click();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).not.toHaveAttribute('open', '');
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', 'guest_forced_colors_collapsed');
     } finally {
       if (guestContext) await guestContext.close();
       await server.close();
