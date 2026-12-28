@@ -268,6 +268,12 @@
     .draw-pan-pad { position: absolute; right: 10px; bottom: 10px; z-index: 10; display: grid; grid-template-columns: repeat(3, var(--touch-min)); grid-template-rows: repeat(3, var(--touch-min)); gap: 4px; pointer-events: none; }
     body[data-hand="right"] .draw-pan-pad { right: auto; left: 10px; }
     .draw-pan-pad[hidden] { display: none; }
+    .draw-close-loop-btn { position: absolute; right: 10px; bottom: 10px; z-index: 11; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 14px; border-radius: 999px; background: rgba(6, 95, 70, 0.96); border: 1.5px solid #34d399; color: #ffffff; font-size: 12.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
+    .draw-close-loop-btn:hover:not(:disabled) { background: rgba(4, 120, 87, 0.98); border-color: #6ee7b7; }
+    .draw-close-loop-btn:active:not(:disabled) { transform: scale(0.97); }
+    .draw-close-loop-btn[hidden] { display: none; }
+    .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { right: auto; left: 10px; }
+    body[data-hand="right"] .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { left: auto; right: 10px; }
     .draw-pan-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border-radius: 12px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; }
     .draw-pan-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.96); border-color: #cbd5e1; }
     .draw-pan-btn:disabled { opacity: 0.5; cursor: default; }
@@ -1244,6 +1250,7 @@
               <button id="panRightBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vpravo" disabled>→</button>
               <button id="panDownBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu dolů" disabled>↓</button>
             </div>
+            <button id="closeLoopBtn" type="button" class="draw-close-loop-btn" aria-label="Uzavřít rozkreslenou smyčku tratě" hidden disabled>Uzavřít smyčku</button>
             <canvas id="drawCanvas" width="1600" height="900" tabindex="0" role="application" aria-label="Plátno editoru tratě — kreslení smyčky klávesnicí nebo myší" aria-describedby="drawKeyboardHint"></canvas>
           </div>
           <div id="drawKeyboardBar" class="draw-kbd-bar">
@@ -1778,7 +1785,8 @@
           }));
           sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
             mapSize: lobbyState.mapSize || 'standard',
-            points: capped
+            points: capped,
+            strokeState: (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') ? 'open' : 'closed'
           }));
         } catch {}
       }
@@ -1795,7 +1803,11 @@
             const p = parsed.points[i];
             if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push({ x: p.x, y: p.y });
           }
-          return pts.length > 0 ? pts : null;
+          if (pts.length === 0) return null;
+          return {
+            points: pts,
+            strokeState: parsed.strokeState === 'open' ? 'open' : 'closed'
+          };
         } catch { return null; }
       }
       function clearDrawDraft() {
@@ -1805,7 +1817,8 @@
         if (rawDrawPoints.length === 0) {
           const draft = loadDrawDraft();
           if (draft) {
-            rawDrawPoints = draft;
+            rawDrawPoints = draft.points;
+            drawStrokeState = draft.strokeState === 'open' ? 'open' : 'closed';
           } else if (
             !drawBackdropSuppressed &&
             lobbyState.hasTrack &&
@@ -1822,7 +1835,10 @@
                 hydrated.push({ x: p.x, y: p.y });
               }
             }
-            if (hydrated.length > 0) rawDrawPoints = hydrated;
+            if (hydrated.length > 0) {
+              rawDrawPoints = hydrated;
+              drawStrokeState = 'closed';
+            }
           }
         }
       }
@@ -1845,8 +1861,8 @@
       let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
       const TRACK_BAKE_FALLBACK_MS = 500;
       const FLOODLIGHT_GLOW_RADIUS = 82;
-      let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
-      let drawPointerId = null, pendingDraw = null;
+      let rawDrawPoints = [], drawStrokeState = 'empty', isDrawingTrack = false, drawBackdropSuppressed = false;
+      let drawPointerId = null, pendingDraw = null, drawSegmentStartCount = 0;
       const drawActivePointers = new Map();
       let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
       let drawInteractionMode = 'draw';
@@ -1860,6 +1876,10 @@
       let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
+      let drawFrameRaf = 0;
+      let drawNeedsValidationSync = false;
+      let drawNeedsZoomUiSync = false;
+      let drawNeedsRender = false;
       let drawCanvasRect = null;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
@@ -1942,6 +1962,20 @@
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
         } else if (typeof reducedMotionQuery.addListener === 'function') {
           reducedMotionQuery.addListener(onReducedMotionChange);
+        }
+      }
+
+      const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+      let isCoarsePointerDevice = Boolean(coarsePointerQuery && coarsePointerQuery.matches);
+      if (coarsePointerQuery) {
+        const onCoarsePointerChange = (e) => {
+          isCoarsePointerDevice = Boolean(e.matches);
+          if (screens.draw && screens.draw.classList.contains('active') && typeof updateZoomPillUI === 'function') updateZoomPillUI();
+        };
+        if (typeof coarsePointerQuery.addEventListener === 'function') {
+          coarsePointerQuery.addEventListener('change', onCoarsePointerChange);
+        } else if (typeof coarsePointerQuery.addListener === 'function') {
+          coarsePointerQuery.addListener(onCoarsePointerChange);
         }
       }
 
@@ -2625,6 +2659,7 @@
 
         function stop() {
           const wasActive = activeUntil > 0;
+          lastTriggerAt = -Infinity;
           activeUntil = 0;
           activePriority = 0;
           if (wasActive && isSupported()) {
@@ -2721,30 +2756,28 @@
           const soundEnabled = Boolean(getSoundOn());
           const skipLightFallbackVisual = !hasNativeVibrate && mode === 'light' && (eventKind === 'kerb' || eventKind === 'slipstream');
           const shouldEmitVisual = (!hasNativeVibrate || reducedMotion || !soundEnabled) && !skipLightFallbackVisual;
-          let vibrated = false;
-          let motorBlocked = false;
+          const audioCapable = eventKind === 'kerb' || eventKind === 'slipstream' || (eventKind === 'finish' && !(options && options.reconnected));
+          const shouldEmitAudio = Boolean(getAudioActive() && onAudio && audioCapable);
 
-          if (motorAllowed) {
-            const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
-            const isMotorBusy = now < activeUntil;
-            if ((inGlobalWindow || isMotorBusy) && spec.priority <= activePriority) {
-              motorBlocked = true;
-            } else {
-              const pat = scalePattern(spec.pattern, mode);
-              try {
-                nav.vibrate(pat);
-                vibrated = true;
-                lastTriggerAt = now;
-                activePriority = spec.priority;
-                activeUntil = now + patternDuration(pat);
-              } catch {
-                vibrated = false;
-              }
-            }
+          if (!motorAllowed && !shouldEmitVisual && !shouldEmitAudio) {
+            return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
-          if (motorBlocked && !shouldEmitVisual) {
+          const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
+          const isActiveWindow = now < activeUntil;
+          if ((inGlobalWindow || isActiveWindow) && spec.priority <= activePriority) {
             return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          const pat = scalePattern(spec.pattern, mode);
+          let vibrated = false;
+          if (motorAllowed) {
+            try {
+              nav.vibrate(pat);
+              vibrated = true;
+            } catch {
+              vibrated = false;
+            }
           }
 
           let visual = false;
@@ -2754,7 +2787,7 @@
           }
 
           let audio = false;
-          if (getAudioActive() && onAudio) {
+          if (shouldEmitAudio) {
             audio = Boolean(onAudio(eventKind, options, mode));
           }
 
@@ -2762,6 +2795,15 @@
             return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
+          const patDuration = patternDuration(pat);
+          const visualScale = mode === 'light' ? LIGHT_SCALE : 1;
+          const scaledVisualDuration = Math.round((reducedMotion ? Math.max(spec.durationMs, 360) : spec.durationMs) * visualScale);
+          const activeHoldMs = vibrated
+            ? patDuration
+            : (visual ? Math.min(scaledVisualDuration, patDuration) : GLOBAL_MIN_SPACING_MS);
+          lastTriggerAt = now;
+          activePriority = spec.priority;
+          activeUntil = now + activeHoldMs;
           lastEventAt[eventKind] = now;
 
           return { fired: true, event: eventKind, vibrated, visual, audio, reducedMotion };
@@ -5874,7 +5916,8 @@
               if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
             } else {
               restoreDrawDraftIfNeeded();
-              renderDrawCanvas();
+              if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
+              else renderDrawCanvas();
             }
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
@@ -5927,7 +5970,7 @@
             if (!msg.hasTrack) {
               if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
-              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
+              rawDrawPoints = []; drawStrokeState = 'empty'; drawSegmentStartCount = 0; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
@@ -5996,11 +6039,13 @@
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
             else pendingTrackSave = false;
             rawDrawPoints = [];
+            drawStrokeState = 'empty';
+            drawSegmentStartCount = 0;
             if (typeof setActivePreset === 'function') setActivePreset(null);
             clearDrawDraft();
             if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
           } else if (screens.draw.classList.contains('active')) {
-            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack) {
+            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack || drawStrokeState === 'open') {
               renderDrawCanvas();
             } else {
               showScreen('lobby', openDrawBtn);
@@ -6504,6 +6549,8 @@
       const clearTrackBtn = $('clearTrackBtn');
       const cancelDrawBtn = $('cancelDrawBtn');
       const saveTrackBtn = $('saveTrackBtn');
+      const closeLoopBtn = $('closeLoopBtn');
+      const drawCanvasWrap = drawCanvas ? drawCanvas.closest('.draw-canvas-wrap') : null;
       const zoomOutBtn = $('zoomOutBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const drawZoomResetChip = $('drawZoomResetChip');
@@ -6542,7 +6589,10 @@
       }
 
       function setActivePreset(presetKey) {
-        activePresetKey = presetKey || null;
+        const nextKey = presetKey || null;
+        if (setActivePreset._initialized && activePresetKey === nextKey) return;
+        setActivePreset._initialized = true;
+        activePresetKey = nextKey;
         for (const btn of presetTrackBtns) {
           setPressedState(btn, Boolean(activePresetKey && btn.dataset.preset === activePresetKey));
         }
@@ -6581,12 +6631,23 @@
         return Array.isArray(pts) ? pts.map(p => ({ x: p.x, y: p.y })) : [];
       }
 
-      function pushDrawUndo(pointsSnapshot) {
-        const snap = cloneDrawPoints(pointsSnapshot);
+      function pushDrawUndo(pointsSnapshot, strokeStateSnapshot = drawStrokeState) {
+        const snapPoints = cloneDrawPoints(pointsSnapshot);
+        const snapState = snapPoints.length === 0 ? 'empty' : (strokeStateSnapshot === 'open' ? 'open' : 'closed');
         const top = drawUndoStack.length > 0 ? drawUndoStack[drawUndoStack.length - 1] : null;
-        if (top && top.length === 0 && snap.length === 0) return;
-        drawUndoStack.push(snap);
+        if (top && top.points.length === 0 && snapPoints.length === 0) return;
+        drawUndoStack.push({ points: snapPoints, strokeState: snapState });
         if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
+      }
+
+      function popDrawUndoEntry() {
+        const entry = drawUndoStack.pop();
+        if (!entry) return null;
+        if (Array.isArray(entry)) {
+          return { points: entry, strokeState: entry.length === 0 ? 'empty' : 'closed' };
+        }
+        const pts = Array.isArray(entry.points) ? entry.points : [];
+        return { points: pts, strokeState: pts.length === 0 ? 'empty' : (entry.strokeState === 'open' ? 'open' : 'closed') };
       }
 
       function cancelClearConfirm(announce = false) {
@@ -6631,6 +6692,8 @@
         if (drawInteractionMode === 'draw') {
           clearSinglePanState();
         } else {
+          isDrawingTrack = false;
+          drawStrokePausedByPinch = false;
           pendingDraw = null;
           drawPointerId = null;
         }
@@ -6643,72 +6706,154 @@
       }
 
       function updateZoomPillUI() {
+        const cache = updateZoomPillUI._cache || (updateZoomPillUI._cache = {});
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         const disableResetZoom = !zoomed;
         const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
         const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
-        if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
-        if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
-        if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
-        const zoomToolbarFallbacks = [
-          disableZoomIn ? null : zoomInBtn,
-          disableZoomOut ? null : zoomOutBtn,
-          drawPanModeBtn,
-          drawCanvas
-        ].filter(Boolean);
+        const isCoarsePointer = typeof isCoarsePointerDevice !== 'undefined'
+          ? isCoarsePointerDevice
+          : Boolean(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        let hasKeyboardFocus = false;
+        if (canPan && isCoarsePointer) {
+          try {
+            hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
+              || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
+          } catch {
+            hasKeyboardFocus = false;
+          }
+        }
+        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
+        const chipHidden = !zoomed;
+        const panPadHidden = !showPanPad;
+
+        if (resetZoomBtn && !disableResetZoom && cache.disableResetZoom !== false) {
+          resetZoomBtn.disabled = false;
+          cache.disableResetZoom = false;
+        }
+        if (zoomOutBtn && !disableZoomOut && cache.disableZoomOut !== false) {
+          zoomOutBtn.disabled = false;
+          cache.disableZoomOut = false;
+        }
+        if (zoomInBtn && !disableZoomIn && cache.disableZoomIn !== false) {
+          zoomInBtn.disabled = false;
+          cache.disableZoomIn = false;
+        }
+
+        const needResetDisable = Boolean(resetZoomBtn) && disableResetZoom && cache.disableResetZoom !== true;
+        const needChipHide = Boolean(drawZoomResetChip) && chipHidden && cache.chipHidden !== true;
+        const needZoomOutDisable = Boolean(zoomOutBtn) && disableZoomOut && cache.disableZoomOut !== true;
+        const needZoomInDisable = Boolean(zoomInBtn) && disableZoomIn && cache.disableZoomIn !== true;
+        const needPanPadHide = Boolean(drawPanPad) && panPadHidden && cache.panPadHidden !== true;
+        const zoomToolbarFallbacks = (needResetDisable || needChipHide || needZoomOutDisable || needZoomInDisable || needPanPadHide)
+          ? [
+              disableZoomIn ? null : zoomInBtn,
+              disableZoomOut ? null : zoomOutBtn,
+              drawPanModeBtn,
+              drawCanvas
+            ].filter(Boolean)
+          : null;
+
+        const labelChanged = cache.label !== label;
         if (resetZoomBtn) {
-          resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`);
-          applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
+          if (labelChanged) resetZoomBtn.textContent = label;
+          const resetAriaLabel = zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`;
+          if (cache.resetAriaLabel !== resetAriaLabel) {
+            resetZoomBtn.setAttribute('aria-label', resetAriaLabel);
+            cache.resetAriaLabel = resetAriaLabel;
+          }
+          if (needResetDisable) {
+            applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = true; }, zoomToolbarFallbacks);
+            cache.disableResetZoom = true;
+          }
         }
         if (drawZoomResetChip) {
-          if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
-          drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-          applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
+          if (drawZoomResetLabel && labelChanged) drawZoomResetLabel.textContent = label;
+          const chipAriaLabel = `${label} — obnovit přiblížení na 1×`;
+          if (cache.chipAriaLabel !== chipAriaLabel) {
+            drawZoomResetChip.setAttribute('aria-label', chipAriaLabel);
+            cache.chipAriaLabel = chipAriaLabel;
+          }
+          if (cache.chipHidden !== chipHidden) {
+            if (!chipHidden) {
+              drawZoomResetChip.hidden = false;
+            } else {
+              applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = true; }, zoomToolbarFallbacks);
+            }
+            cache.chipHidden = chipHidden;
+          }
         }
-        if (zoomOutBtn) {
-          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+        if (labelChanged) cache.label = label;
+        if (needZoomOutDisable) {
+          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomOut = true;
         }
-        if (zoomInBtn) {
-          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+        if (needZoomInDisable) {
+          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomIn = true;
         }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
-          drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
-          drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
-          drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
-        }
-        const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-        let hasKeyboardFocus = false;
-        try {
-          hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
-            || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
-        } catch {
-          hasKeyboardFocus = false;
-        }
-        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
-        if (drawPanPad) {
-          applyFocusSafeState(
-            drawPanPad,
-            () => {
-              drawPanPad.hidden = !showPanPad;
-              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-                if (btn) btn.disabled = !showPanPad;
-              }
-            },
-            zoomToolbarFallbacks
-          );
-        } else {
-          for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-            if (btn) btn.disabled = !showPanPad;
+          if (cache.isPan !== isPan) {
+            drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+            drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+            drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+            cache.isPan = isPan;
           }
         }
+        if (cache.panPadHidden !== panPadHidden) {
+          if (drawPanPad) {
+            if (!panPadHidden) {
+              drawPanPad.hidden = false;
+              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                if (btn) btn.disabled = false;
+              }
+            } else {
+              applyFocusSafeState(
+                drawPanPad,
+                () => {
+                  drawPanPad.hidden = true;
+                  for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                    if (btn) btn.disabled = true;
+                  }
+                },
+                zoomToolbarFallbacks
+              );
+            }
+          } else {
+            for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+              if (btn) btn.disabled = panPadHidden;
+            }
+          }
+          cache.panPadHidden = panPadHidden;
+        }
+        if (typeof drawCanvasWrap !== 'undefined' && drawCanvasWrap && cache.hasPanPad !== showPanPad) {
+          drawCanvasWrap.classList.toggle('has-pan-pad', showPanPad);
+          cache.hasPanPad = showPanPad;
+        }
         if (drawCanvas) {
-          drawCanvas.dataset.zoom = drawZoom.toFixed(2);
-          drawCanvas.dataset.panX = drawPanX.toFixed(1);
-          drawCanvas.dataset.panY = drawPanY.toFixed(1);
+          const datasetZoom = drawZoom.toFixed(2);
+          const datasetPanX = drawPanX.toFixed(1);
+          const datasetPanY = drawPanY.toFixed(1);
+          const strokeStateVal = (typeof drawStrokeState !== 'undefined') ? drawStrokeState : undefined;
+          if (cache.datasetZoom !== datasetZoom) {
+            drawCanvas.dataset.zoom = datasetZoom;
+            cache.datasetZoom = datasetZoom;
+          }
+          if (cache.datasetPanX !== datasetPanX) {
+            drawCanvas.dataset.panX = datasetPanX;
+            cache.datasetPanX = datasetPanX;
+          }
+          if (cache.datasetPanY !== datasetPanY) {
+            drawCanvas.dataset.panY = datasetPanY;
+            cache.datasetPanY = datasetPanY;
+          }
+          if (strokeStateVal !== undefined && cache.strokeState !== strokeStateVal) {
+            drawCanvas.dataset.strokeState = strokeStateVal;
+            cache.strokeState = strokeStateVal;
+          }
         }
       }
 
@@ -6763,8 +6908,18 @@
         drawPinchStart = null;
         drawStrokePausedByPinch = false;
         drawActivePointers.clear();
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
         if (drawCanvas) drawCanvas.classList.remove('is-panning');
         if (typeof syncClientLoops === 'function') syncClientLoops();
+      }
+
+      if (screens.draw) {
+        screens.draw.addEventListener('scroll', () => {
+          drawCanvasRect = null;
+        }, { passive: true });
       }
 
       function resizeDrawCanvas() {
@@ -6783,8 +6938,8 @@
         updateZoomPillUI();
       }
 
-      function getCanvasWorldCoords(canvas, clientX, clientY) {
-        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
+      function getCanvasWorldCoords(canvas, clientX, clientY, refreshRect = false) {
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(refreshRect);
         const cx = clientX - rect.left;
         const cy = clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -6885,7 +7040,7 @@
         openStrokeCache.ptr = 0;
       }
 
-      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke) {
+      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke, isActivelyDrawing = isOpenStroke) {
         if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
           resetOpenStrokeCache();
           return { ok: false, empty: true, drawing: false, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
@@ -7078,7 +7233,9 @@
 
           const totalLen = arcAt[M - 1];
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
-          let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
+          let reason = isActivelyDrawing
+            ? (nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`)
+            : `Otevřená trať · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
           else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
           return {
@@ -7218,75 +7375,203 @@
       }
 
       function syncDrawControls() {
+        const cache = syncDrawControls._cache || (syncDrawControls._cache = {});
         const disableUndo = drawUndoStack.length === 0;
         const disableClear = rawDrawPoints.length === 0;
-        const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
+        const disableReverse = isDrawingTrack || drawStrokeState !== 'closed' || rawDrawPoints.length < 6;
+        const showCloseLoop = drawStrokeState === 'open' && rawDrawPoints.length >= 6;
         const cancelDrawBtn = $('cancelDrawBtn');
-        if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
-        if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
-        if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
-        if (undoTrackBtn) {
-          applyFocusSafeState(
-            undoTrackBtn,
-            () => { undoTrackBtn.disabled = disableUndo; },
-            disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (undoTrackBtn && !disableUndo && cache.disableUndo !== false) {
+          undoTrackBtn.disabled = false;
+          cache.disableUndo = false;
         }
-        if (clearTrackBtn) {
-          applyFocusSafeState(
-            clearTrackBtn,
-            () => { clearTrackBtn.disabled = disableClear; },
-            disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (clearTrackBtn && !disableClear && cache.disableClear !== false) {
+          clearTrackBtn.disabled = false;
+          cache.disableClear = false;
         }
-        if (reverseTrackBtn) {
-          applyFocusSafeState(
-            reverseTrackBtn,
-            () => { reverseTrackBtn.disabled = disableReverse; },
-            [undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (reverseTrackBtn && !disableReverse && cache.disableReverse !== false) {
+          reverseTrackBtn.disabled = false;
+          cache.disableReverse = false;
+        }
+        if (closeLoopBtn && showCloseLoop && cache.showCloseLoop !== true) {
+          closeLoopBtn.hidden = false;
+          closeLoopBtn.disabled = false;
+          cache.showCloseLoop = true;
+        }
+        const needUndoDisable = Boolean(undoTrackBtn) && disableUndo && cache.disableUndo !== true;
+        const needClearDisable = Boolean(clearTrackBtn) && disableClear && cache.disableClear !== true;
+        const needReverseDisable = Boolean(reverseTrackBtn) && disableReverse && cache.disableReverse !== true;
+        const needCloseLoopHide = Boolean(closeLoopBtn) && !showCloseLoop && cache.showCloseLoop !== false;
+        if (needUndoDisable || needClearDisable || needReverseDisable || needCloseLoopHide) {
+          const cancelBtn = cancelDrawBtn;
+          if (needUndoDisable) {
+            applyFocusSafeState(
+              undoTrackBtn,
+              () => { undoTrackBtn.disabled = true; },
+              disableClear ? [drawCanvas, cancelBtn] : [clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableUndo = true;
+          }
+          if (needClearDisable) {
+            applyFocusSafeState(
+              clearTrackBtn,
+              () => { clearTrackBtn.disabled = true; },
+              disableUndo ? [drawCanvas, cancelBtn] : [undoTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableClear = true;
+          }
+          if (needReverseDisable) {
+            applyFocusSafeState(
+              reverseTrackBtn,
+              () => { reverseTrackBtn.disabled = true; },
+              [undoTrackBtn, clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableReverse = true;
+          }
+          if (needCloseLoopHide) {
+            applyFocusSafeState(
+              closeLoopBtn,
+              () => {
+                closeLoopBtn.hidden = true;
+                closeLoopBtn.disabled = true;
+              },
+              [saveTrackBtn, undoTrackBtn, clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.showCloseLoop = false;
+          }
         }
         if (saveTrackBtn) {
-          saveTrackBtn.disabled = !drawValidation.ok || isButtonBusy(saveTrackBtn);
-          saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          const saveDisabled = !drawValidation.ok || isButtonBusy(saveTrackBtn);
+          if (cache.saveDisabled !== saveDisabled) {
+            saveTrackBtn.disabled = saveDisabled;
+            cache.saveDisabled = saveDisabled;
+          }
+          const saveTitle = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          if (cache.saveTitle !== saveTitle) {
+            saveTrackBtn.title = saveTitle;
+            cache.saveTitle = saveTitle;
+          }
         }
         if (drawStatusPill && drawStatusText) {
-          drawStatusText.textContent = drawValidation.reason;
-          drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
-          if (drawValidation.ok) drawStatusPill.classList.add('is-valid');
-          else if (drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) drawStatusPill.classList.add('is-neutral');
-          else drawStatusPill.classList.add('is-invalid');
+          const statusText = drawValidation.reason;
+          if (cache.statusText !== statusText) {
+            drawStatusText.textContent = statusText;
+            cache.statusText = statusText;
+          }
+          const statusClass = drawValidation.ok
+            ? 'is-valid'
+            : ((drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) ? 'is-neutral' : 'is-invalid');
+          if (cache.statusClass !== statusClass) {
+            drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+            drawStatusPill.classList.add(statusClass);
+            cache.statusClass = statusClass;
+          }
         }
         updateZoomPillUI();
       }
 
+      function cancelScheduledDrawFrame() {
+        if (drawFrameRaf) {
+          cancelAnimationFrame(drawFrameRaf);
+          drawFrameRaf = 0;
+        }
+      }
+
+      function flushDrawFrame() {
+        const needsValidation = drawNeedsValidationSync;
+        const needsZoomUi = drawNeedsZoomUiSync;
+        const needsRender = drawNeedsRender;
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
+        if (needsValidation) {
+          const hasStrokeState = typeof drawStrokeState !== 'undefined';
+          if (hasStrokeState) {
+            if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+            else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+          }
+          const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+          drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
+          syncDrawControls();
+        } else if (needsZoomUi) {
+          updateZoomPillUI();
+        }
+        if (needsRender && screens.draw && screens.draw.classList.contains('active')) {
+          renderDrawCanvas();
+        }
+      }
+
+      function scheduleDrawFrame(options = {}) {
+        if (options.validate) drawNeedsValidationSync = true;
+        if (options.zoomUi) drawNeedsZoomUiSync = true;
+        if (options.render !== false) drawNeedsRender = true;
+        if (drawPulseRaf) return;
+        if (drawFrameRaf) return;
+        drawFrameRaf = requestAnimationFrame(() => {
+          drawFrameRaf = 0;
+          flushDrawFrame();
+        });
+      }
+
       function refreshDrawValidationAndUI() {
-        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+        cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
+        const hasStrokeState = typeof drawStrokeState !== 'undefined';
+        if (hasStrokeState) {
+          if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+          else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+        }
+        const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
         syncDrawControls();
         renderDrawCanvas();
       }
 
       function startDrawPulseLoop() {
+        const hasOpenStroke = (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || Boolean(typeof isDrawingTrack !== 'undefined' && isDrawingTrack);
         if (
           drawPulseRaf ||
           prefersReducedMotion ||
           document.hidden ||
           !screens.draw ||
           !screens.draw.classList.contains('active') ||
-          !isDrawingTrack ||
+          !hasOpenStroke ||
           rawDrawPoints.length === 0
         ) return;
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
         const tick = () => {
+          const stillOpen = (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || Boolean(typeof isDrawingTrack !== 'undefined' && isDrawingTrack);
           if (
             !screens.draw ||
             !screens.draw.classList.contains('active') ||
-            !isDrawingTrack ||
+            !stillOpen ||
             rawDrawPoints.length === 0 ||
             document.hidden ||
             prefersReducedMotion
           ) {
             drawPulseRaf = 0;
             return;
+          }
+          if (typeof drawNeedsValidationSync !== 'undefined' && drawNeedsValidationSync) {
+            drawNeedsValidationSync = false;
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            const hasStrokeState = typeof drawStrokeState !== 'undefined';
+            if (hasStrokeState) {
+              if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+              else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+            }
+            const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+            drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
+            syncDrawControls();
+          } else if (typeof drawNeedsZoomUiSync !== 'undefined' && drawNeedsZoomUiSync) {
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            updateZoomPillUI();
+          } else if (typeof drawNeedsRender !== 'undefined') {
+            drawNeedsRender = false;
           }
           renderDrawCanvas();
           drawPulseRaf = requestAnimationFrame(tick);
@@ -7304,8 +7589,10 @@
       presetTrackBtns.forEach(btn => {
         btn.addEventListener('click', () => {
           cancelClearConfirm();
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          drawStrokeState = 'closed';
+          drawSegmentStartCount = 0;
           drawBackdropSuppressed = false;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(btn.dataset.preset);
@@ -7401,9 +7688,18 @@
             updateDrawKeyboardStatus('Posuň kurzor pro další bod');
             return;
           }
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
           rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
+          if (drawStrokeState === 'empty') drawStrokeState = 'open';
+          if (drawStrokeState === 'open' && rawDrawPoints.length >= 6) {
+            const first = rawDrawPoints[0];
+            const tail = rawDrawPoints[rawDrawPoints.length - 1];
+            if (Math.hypot(tail.x - first.x, tail.y - first.y) <= DRAW_SNAP_RADIUS) {
+              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+              drawStrokeState = 'closed';
+            }
+          }
           saveDrawDraft();
           refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
@@ -7416,9 +7712,10 @@
           cancelClearConfirm();
           setActivePreset(null);
           showBannerError(drawError, '');
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
           rawDrawPoints.pop();
+          if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
           saveDrawDraft();
           refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
@@ -7476,10 +7773,22 @@
         }
       });
 
+      function pauseOpenDrawStroke() {
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        drawStrokeState = rawDrawPoints.length > 0 ? 'open' : 'empty';
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
+        if (typeof syncClientLoops === 'function') syncClientLoops();
+        if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+      }
+
       function finalizeDrawStroke() {
         isDrawingTrack = false;
         drawStrokePausedByPinch = false;
         drawPointerId = null;
+        drawStrokeState = rawDrawPoints.length > 0 ? 'closed' : 'empty';
         if (rawDrawPoints.length >= 6) {
           const first = rawDrawPoints[0];
           const last = rawDrawPoints[rawDrawPoints.length - 1];
@@ -7520,10 +7829,22 @@
           if (pendingDraw) {
             pendingDraw = null;
             drawPointerId = null;
-          } else if (isDrawingTrack && rawDrawPoints.length < 4) {
-            // Cancel accidental 1-3pt stroke start and restore previous track
-            if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
-            else rawDrawPoints = [];
+          } else if (isDrawingTrack && (rawDrawPoints.length - drawSegmentStartCount) < 4) {
+            // Cancel accidental 1-3pt stroke start and restore previous track/segment
+            if (drawSegmentStartCount > 0 && rawDrawPoints.length >= drawSegmentStartCount) {
+              rawDrawPoints.length = drawSegmentStartCount;
+              if (drawUndoStack.length > 0) drawUndoStack.pop();
+              drawStrokeState = 'open';
+            } else {
+              const prev = popDrawUndoEntry();
+              if (prev) {
+                rawDrawPoints = prev.points;
+                drawStrokeState = prev.strokeState;
+              } else {
+                rawDrawPoints = [];
+                drawStrokeState = 'empty';
+              }
+            }
             isDrawingTrack = false;
             drawStrokePausedByPinch = false;
             drawPointerId = null;
@@ -7532,6 +7853,7 @@
           } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
             // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
             drawStrokePausedByPinch = true;
+            drawStrokeState = 'open';
             drawPointerId = null;
           }
           beginPinchZoom();
@@ -7541,11 +7863,12 @@
         if (drawActivePointers.size > 2 || isPinchingDraw) return;
 
         if (drawStrokePausedByPinch) {
-          finalizeDrawStroke();
+          drawStrokePausedByPinch = false;
         }
 
         if (drawInteractionMode === 'pan') {
           cancelClearConfirm();
+          getDrawViewportMetrics(true);
           isSinglePanningDraw = true;
           drawPanPointerId = e.pointerId;
           drawPanStart = {
@@ -7565,7 +7888,7 @@
           pointerId: e.pointerId,
           startClientX: e.clientX,
           startClientY: e.clientY,
-          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY),
+          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY, true),
           thresholdPx: rawDrawPoints.length > 0 ? 14 : 6
         };
       });
@@ -7579,7 +7902,7 @@
           e.preventDefault();
           const pts = Array.from(drawActivePointers.values());
           const a = pts[0], b = pts[1];
-          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(true);
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(false);
           const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
           const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
           const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
@@ -7588,8 +7911,7 @@
           drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
           drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7598,8 +7920,7 @@
           drawPanX = drawPanStart.startPanX + (e.clientX - drawPanStart.startClientX);
           drawPanY = drawPanStart.startPanY + (e.clientY - drawPanStart.startClientY);
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7610,18 +7931,33 @@
           const moved = Math.hypot(e.clientX - pendingDraw.startClientX, e.clientY - pendingDraw.startClientY);
           if (moved < pendingDraw.thresholdPx) return;
           e.preventDefault();
-          pushDrawUndo(rawDrawPoints);
           const curPt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
-          rawDrawPoints = [pendingDraw.startWorldPt];
-          if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
-            rawDrawPoints.push(curPt);
+          if (drawStrokeState === 'open' && rawDrawPoints.length > 0) {
+            pushDrawUndo(rawDrawPoints, 'open');
+            drawSegmentStartCount = rawDrawPoints.length;
+            let last = rawDrawPoints[rawDrawPoints.length - 1];
+            if (rawDrawPoints.length < DRAW_MAX_RAW_POINTS && (pendingDraw.startWorldPt.x - last.x) ** 2 + (pendingDraw.startWorldPt.y - last.y) ** 2 >= 64) {
+              rawDrawPoints.push(pendingDraw.startWorldPt);
+              last = pendingDraw.startWorldPt;
+            }
+            if (rawDrawPoints.length < DRAW_MAX_RAW_POINTS && (curPt.x - last.x) ** 2 + (curPt.y - last.y) ** 2 >= 64) {
+              rawDrawPoints.push(curPt);
+            }
+          } else {
+            pushDrawUndo(rawDrawPoints, drawStrokeState);
+            drawSegmentStartCount = 0;
+            rawDrawPoints = [pendingDraw.startWorldPt];
+            if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
+              rawDrawPoints.push(curPt);
+            }
           }
+          drawStrokeState = 'open';
           pendingDraw = null;
           isDrawingTrack = true;
           setActivePreset(null);
           showBannerError(drawError, '');
-          refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
+          scheduleDrawFrame({ validate: true, render: true });
           updateDrawKeyboardStatus();
           return;
         }
@@ -7632,7 +7968,7 @@
         const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
         if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
           rawDrawPoints.push(pt);
-          refreshDrawValidationAndUI();
+          scheduleDrawFrame({ validate: true, render: true });
         }
       });
       const handleDrawPointerEnd = (e) => {
@@ -7645,20 +7981,27 @@
             drawPinchStart = null;
           }
           if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
-            finalizeDrawStroke();
+            pauseOpenDrawStroke();
+          } else if (!isPinchingDraw && (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync)) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
           }
           return;
         }
 
         if (drawStrokePausedByPinch) {
           if (drawActivePointers.size === 0) {
-            finalizeDrawStroke();
+            pauseOpenDrawStroke();
           }
           return;
         }
 
         if (isSinglePanningDraw && e.pointerId === drawPanPointerId) {
           clearSinglePanState();
+          if (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
+          }
           return;
         }
 
@@ -7671,7 +8014,16 @@
         }
 
         if (isDrawingTrack) {
-          finalizeDrawStroke();
+          const canSnapClose = rawDrawPoints.length >= 6 &&
+            Math.hypot(
+              rawDrawPoints[rawDrawPoints.length - 1].x - rawDrawPoints[0].x,
+              rawDrawPoints[rawDrawPoints.length - 1].y - rawDrawPoints[0].y
+            ) <= DRAW_SNAP_RADIUS;
+          if (canSnapClose) {
+            finalizeDrawStroke();
+          } else {
+            pauseOpenDrawStroke();
+          }
         }
       };
       drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
@@ -7679,7 +8031,7 @@
 
       drawCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(true);
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(false);
         const cx = e.clientX - rect.left;
         const cy = e.clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -7695,15 +8047,17 @@
           clearSinglePanState();
           if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
         }
-        updateZoomPillUI();
-        renderDrawCanvas();
+        scheduleDrawFrame({ zoomUi: true, render: true });
       }, { passive: false });
 
       if (undoTrackBtn) {
         undoTrackBtn.addEventListener('click', () => {
           if (drawUndoStack.length === 0) return;
           cancelClearConfirm();
-          rawDrawPoints = drawUndoStack.pop();
+          const prev = popDrawUndoEntry();
+          rawDrawPoints = prev ? prev.points : [];
+          drawStrokeState = prev ? prev.strokeState : 'empty';
+          drawSegmentStartCount = 0;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
           saveDrawDraft();
@@ -7714,12 +8068,23 @@
         });
       }
 
+      if (closeLoopBtn) {
+        closeLoopBtn.addEventListener('click', () => {
+          if (drawStrokeState !== 'open' || rawDrawPoints.length < 6) return;
+          cancelClearConfirm();
+          pushDrawUndo(rawDrawPoints, 'open');
+          finalizeDrawStroke();
+          announceStatus('Smyčka tratě uzavřena', 'polite', { key: 'drawCloseLoop', repeat: true });
+        });
+      }
+
       if (reverseTrackBtn) {
         reverseTrackBtn.addEventListener('click', () => {
-          if (isDrawingTrack || rawDrawPoints.length < 6) return;
+          if (isDrawingTrack || drawStrokeState !== 'closed' || rawDrawPoints.length < 6) return;
           cancelClearConfirm();
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, 'closed');
           rawDrawPoints = [rawDrawPoints[0], ...rawDrawPoints.slice(1).reverse()];
+          drawStrokeState = 'closed';
           setActivePreset(null);
           saveDrawDraft();
           showBannerError(drawError, '');
@@ -7741,8 +8106,10 @@
         getCancelAnnouncement: () => 'Vymazání tratě zrušeno.',
         canArm: () => rawDrawPoints.length > 0,
         onConfirm: () => {
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           rawDrawPoints = [];
+          drawStrokeState = 'empty';
+          drawSegmentStartCount = 0;
           drawBackdropSuppressed = true;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
@@ -7766,8 +8133,12 @@
         if (typeof isHost !== 'undefined' && !isHost) {
           return showBannerError(drawError, 'Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.');
         }
-        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
-        syncDrawControls();
+        if (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open' && rawDrawPoints.length >= 6 && typeof finalizeDrawStroke === 'function') {
+          finalizeDrawStroke();
+        } else {
+          drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
+          syncDrawControls();
+        }
         if (!drawValidation.ok) {
           return showBannerError(drawError, drawValidation.reason || 'Nejprve nakresli platnou trať nebo vyber některý z F1 okruhů.');
         }
@@ -7833,6 +8204,8 @@
         }
 
         if (rawDrawPoints.length > 0) {
+          const isOpenStroke = typeof drawStrokeState !== 'undefined' ? drawStrokeState === 'open' : Boolean(isDrawingTrack);
+          const isClosedLoop = (typeof drawStrokeState !== 'undefined' ? drawStrokeState === 'closed' : !isDrawingTrack) && rawDrawPoints.length > 3;
           if (rawDrawPoints.length > 1) {
             ctx.save();
             ctx.lineCap = 'round';
@@ -7842,11 +8215,11 @@
             ctx.beginPath();
             ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
             for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
-            if (!isDrawingTrack && rawDrawPoints.length > 3) ctx.closePath();
+            if (isClosedLoop) ctx.closePath();
             ctx.stroke();
 
             // Centerline (amber-red if short completed track, golden yellow otherwise)
-            const shortOnly = !isDrawingTrack && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
+            const shortOnly = isClosedLoop && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
             ctx.strokeStyle = shortOnly ? '#f87171' : '#eab308';
             ctx.lineWidth = Math.max(4, 3.2 / scale);
             ctx.setLineDash([16, 12]);
@@ -7854,7 +8227,7 @@
             ctx.setLineDash([]);
 
             // Highlight crossing / overlapping segments in vivid red
-            if (!isDrawingTrack && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
+            if (isClosedLoop && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
               const pts = drawValidation.smoothCenter;
               const bad = drawValidation.badSmoothSegs;
               const N = pts.length;
@@ -7875,7 +8248,7 @@
                 ctx.lineWidth = Math.max(8, 6 / scale);
                 ctx.stroke();
               }
-            } else if (isDrawingTrack && drawValidation.badRawSegs) {
+            } else if (isOpenStroke && drawValidation.badRawSegs) {
               const bad = drawValidation.badRawSegs;
               ctx.beginPath();
               let hasBad = false;
@@ -7899,7 +8272,6 @@
           }
 
           // Directional flow chevrons along loop or active stroke
-          const isClosedLoop = !isDrawingTrack && rawDrawPoints.length > 3;
           const flowPts = (isClosedLoop && drawValidation && Array.isArray(drawValidation.smoothCenter) && drawValidation.smoothCenter.length >= 2)
             ? drawValidation.smoothCenter
             : rawDrawPoints;
@@ -8036,8 +8408,8 @@
             ctx.fill();
             ctx.restore();
           } else {
-            if (isDrawingTrack) {
-              const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            if (isOpenStroke) {
               const snapReady = Boolean(drawValidation.nearStart);
               ctx.save();
               ctx.beginPath();
@@ -8073,7 +8445,8 @@
             ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            for (let i = 1; i < rawDrawPoints.length; i++) {
+            const wpLimit = isOpenStroke ? rawDrawPoints.length - 1 : rawDrawPoints.length;
+            for (let i = 1; i < wpLimit; i++) {
               const wp = rawDrawPoints[i];
               ctx.fillStyle = '#1e293b';
               ctx.strokeStyle = '#f8fafc';
@@ -8084,6 +8457,79 @@
               ctx.stroke();
               ctx.fillStyle = '#f8fafc';
               ctx.fillText(String(i), wp.x, wp.y + 0.5);
+            }
+            ctx.restore();
+          }
+
+          // Glowing cyan continuation handle at tail point while stroke is open
+          if (isOpenStroke && rawDrawPoints.length >= 2) {
+            const pTail = rawDrawPoints[rawDrawPoints.length - 1];
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            const invScale = 1 / Math.max(0.25, scale);
+            ctx.save();
+            // Outer cyan pulse halo
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(22, (16 + pulse * 5) * invScale), 0, TAU);
+            ctx.fillStyle = `rgba(34, 211, 238, ${0.18 + pulse * 0.16})`;
+            ctx.fill();
+            // Crisp cyan ring
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(14, 10 * invScale), 0, TAU);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = Math.max(3.5, 2.6 * invScale);
+            ctx.stroke();
+            // Inner bright cyan core
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(6.5, 4.8 * invScale), 0, TAU);
+            ctx.fillStyle = '#cffafe';
+            ctx.fill();
+
+            // Inline label "Pokračuj odtud" when paused between gestures
+            if (!isDrawingTrack) {
+              const label = 'Pokračuj odtud';
+              const fontPx = 11.5 * invScale;
+              const padX = 9 * invScale;
+              const pillH = 22 * invScale;
+              const offsetY = 26 * invScale;
+              ctx.font = `700 ${fontPx}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+              const textW = ctx.measureText(label).width;
+              const pillW = textW + padX * 2;
+              const margin = 8 * invScale;
+              const visMinX = WORLD_W * 0.5 + (-viewW * 0.5 - drawPanX) / scale;
+              const visMaxX = WORLD_W * 0.5 + (viewW * 0.5 - drawPanX) / scale;
+              const visMinY = WORLD_H * 0.5 + (-viewH * 0.5 - drawPanY) / scale;
+              const minLabelX = Math.max(ROAD_HALF, visMinX) + pillW * 0.5 + margin;
+              const maxLabelX = Math.min(WORLD_W - ROAD_HALF, visMaxX) - pillW * 0.5 - margin;
+              const placeBelow = pTail.y - offsetY - pillH < Math.max(ROAD_HALF, visMinY + margin);
+              const cxLabel = minLabelX <= maxLabelX
+                ? Math.max(minLabelX, Math.min(maxLabelX, pTail.x))
+                : (visMinX + visMaxX) * 0.5;
+              const cyLabel = placeBelow ? (pTail.y + offsetY + pillH * 0.5) : (pTail.y - offsetY - pillH * 0.5);
+              const rx = cxLabel - pillW * 0.5;
+              const ry = cyLabel - pillH * 0.5;
+              const rad = pillH * 0.5;
+
+              ctx.beginPath();
+              ctx.moveTo(rx + rad, ry);
+              ctx.lineTo(rx + pillW - rad, ry);
+              ctx.arcTo(rx + pillW, ry, rx + pillW, ry + rad, rad);
+              ctx.arcTo(rx + pillW, ry + pillH, rx + pillW - rad, ry + pillH, rad);
+              ctx.lineTo(rx + rad, ry + pillH);
+              ctx.arcTo(rx, ry + pillH, rx, ry + rad, rad);
+              ctx.arcTo(rx, ry, rx + rad, ry, rad);
+              ctx.closePath();
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+              ctx.lineWidth = Math.max(1.5, 1.4 * invScale);
+              ctx.stroke();
+
+              ctx.fillStyle = '#e0f2fe';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(label, cxLabel, cyLabel + 0.5 * invScale);
             }
             ctx.restore();
           }
@@ -9685,7 +10131,7 @@
         const drawActive = Boolean(
           screens.draw &&
           screens.draw.classList.contains('active') &&
-          typeof isDrawingTrack !== 'undefined' && isDrawingTrack &&
+          ((typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || (typeof isDrawingTrack !== 'undefined' && isDrawingTrack)) &&
           typeof rawDrawPoints !== 'undefined' && rawDrawPoints.length > 0 &&
           !document.hidden &&
           !(typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion)
@@ -10735,18 +11181,56 @@
         return minimapMetrics;
       }
 
-      function getMinimapStateKey() {
-        const myMapCar = renderCars.get(myId);
+      function getMinimapViewState() {
+        const myMapCar = renderCars.get(myId) || null;
         const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const myFinished = Boolean(myMapCar && myMapCar.finished);
+        const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+        const spectatorActive = Boolean(hasSpectatorState && spectatorState.active);
+        const isSpectating = Boolean(myDead || myFinished || spectatorActive);
         const weather = raceMeta.weather || lobbyState.weather || 'sunny';
-        const fogMinimap = weather === 'foggy' && !myDead;
+        const fogMinimap = weather === 'foggy' && !isSpectating;
+        const spectatorMode = isSpectating
+          ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+          : 'none';
+
+        let highlightCar = null;
+        if (isSpectating) {
+          if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+            const candidate = renderCars.get(spectatorState.targetId);
+            if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) {
+              highlightCar = candidate;
+            }
+          }
+        } else if (myMapCar) {
+          highlightCar = myMapCar;
+        }
+
+        return {
+          myMapCar,
+          myDead,
+          myFinished,
+          isSpectating,
+          spectatorMode,
+          fogMinimap,
+          highlightCar,
+          highlightId: highlightCar ? highlightCar.id : null
+        };
+      }
+
+      function getMinimapStateKey() {
+        const view = getMinimapViewState();
+        const myStatus = !view.myMapCar ? 0 : (view.myDead ? 3 : (view.myFinished ? 2 : 1));
         let deadMask = 0;
+        let finishedMask = 0;
         let idx = 0;
         for (const car of renderCars.values()) {
           if (car.eliminated || car.exploded) deadMask |= (1 << idx);
+          if (car.finished) finishedMask |= (1 << idx);
           idx++;
         }
-        return `${fogMinimap ? 1 : 0}|${myMapCar ? (myDead ? 2 : 1) : 0}|${renderCars.size}|${deadMask}`;
+        const hlKey = view.highlightId !== null && view.highlightId !== undefined ? String(view.highlightId) : '';
+        return `${view.fogMinimap ? 1 : 0}|${myStatus}|${view.isSpectating ? 1 : 0}|${view.spectatorMode}|${hlKey}|${renderCars.size}|${deadMask}|${finishedMask}`;
       }
 
       function renderMinimap() {
@@ -10807,19 +11291,56 @@
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
-        const myMapCar = renderCars.get(myId);
-        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const view = (typeof getMinimapViewState === 'function') ? getMinimapViewState() : (() => {
+          const myMapCar = renderCars.get(myId) || null;
+          const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+          const myFinished = Boolean(myMapCar && myMapCar.finished);
+          const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+          const isSpectating = Boolean(myDead || myFinished || (hasSpectatorState && spectatorState.active));
+          const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !isSpectating;
+          const spectatorMode = isSpectating
+            ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+            : 'none';
+          let highlightCar = null;
+          if (isSpectating) {
+            if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+              const candidate = renderCars.get(spectatorState.targetId);
+              if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) highlightCar = candidate;
+            }
+          } else if (myMapCar) {
+            highlightCar = myMapCar;
+          }
+          return { fogMinimap, highlightCar };
+        })();
+        const { fogMinimap, highlightCar } = view;
         if (!fogMinimap) {
+          const prevAlpha = typeof ctx.globalAlpha === 'number' ? ctx.globalAlpha : 1;
+          let drewInactive = false;
           for (const car of renderCars.values()) {
-            if (car.id === myId) continue;
+            if (!car || (!car.eliminated && !car.exploded && !car.finished)) continue;
+            if (!drewInactive) {
+              ctx.save();
+              ctx.globalAlpha = 0.42;
+              drewInactive = true;
+            }
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 22, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 6; ctx.stroke();
+          }
+          if (drewInactive) {
+            ctx.restore();
+            ctx.globalAlpha = prevAlpha;
+          }
+          for (const car of renderCars.values()) {
+            if (!car || car.eliminated || car.exploded || car.finished) continue;
+            if (highlightCar && car.id === highlightCar.id) continue;
             ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
           }
         }
-        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
-          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+        if (highlightCar) {
+          ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 58, 0, TAU);
           ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
-          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.fillStyle = highlightCar.color; ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 48, 0, TAU); ctx.fill();
           ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();

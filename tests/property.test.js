@@ -5363,9 +5363,13 @@ test('PROP-26b: renderMinimap draws start line, invalidates cache, highlights my
   harness.setState({ renderCars: elimCars, myId: 'p1', raceMeta: { weather: 'foggy' } });
   assert.doesNotThrow(() => harness.renderMinimap(), 'Eliminated myMapCar must not throw');
   const elimFills = mainCtx.ops.filter((o) => o.op === 'fill');
-  assert.equal(elimFills.length, 1, 'Eliminated player in spectator mode sees rival on minimap');
-  assert.equal(elimFills[0].fillStyle, '#3b82f6');
-  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay');
+  const elimArcs = mainCtx.ops.filter((o) => o.op === 'arc');
+  assert.equal(elimFills.length, 2, 'Eliminated player in spectator mode sees dimmed retired car behind active rival on minimap');
+  assert.equal(elimFills[0].fillStyle, '#e11d2e', 'Retired car must render in lower layer before active racers');
+  assert.equal(elimArcs[0].r, 22, 'Retired car must render with smaller muted marker radius');
+  assert.equal(elimFills[1].fillStyle, '#3b82f6', 'Active rival must render on top of retired cars');
+  assert.equal(elimArcs[1].r, 34, 'Active rival must render with standard active radius');
+  assert.ok(!mainCtx.ops.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Eliminated player must skip player overlay when no follow target is set');
 });
 
 // PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on active race, socket state, and visibility
@@ -5747,10 +5751,13 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.equal(drawRenderCalls, 1, 'renderDrawCanvas must execute');
   assert.equal(drawRectCalls, 1, 'renderDrawCanvas and clampDrawPan must use cached rect without calling getBoundingClientRect');
 
-  // Pointer coordinate mapping refreshes rect on demand
+  // Pointer coordinate mapping reuses cached rect by default and refreshes on demand
   const worldPt = drawSandbox.getCanvasWorldCoords(mockDrawCanvas, 440, 270);
-  assert.equal(drawRectCalls, 2, 'getCanvasWorldCoords must refresh rect via getBoundingClientRect');
+  assert.equal(drawRectCalls, 1, 'getCanvasWorldCoords must reuse cached rect by default');
   assert.ok(Math.abs(worldPt.x - 1100) < 1 && Math.abs(worldPt.y - 700) < 1, 'getCanvasWorldCoords must map canvas center to world center');
+  const refreshedWorldPt = drawSandbox.getCanvasWorldCoords(mockDrawCanvas, 440, 270, true);
+  assert.equal(drawRectCalls, 2, 'getCanvasWorldCoords(canvas, x, y, true) must refresh rect via getBoundingClientRect');
+  assert.ok(Math.abs(refreshedWorldPt.x - 1100) < 1 && Math.abs(refreshedWorldPt.y - 700) < 1, 'refreshed getCanvasWorldCoords must map canvas center to world center');
 });
 
 // PROP-27: Guarded freehand drawing, undo, clear confirmation, pinch-zoom, snap ring & live validation parity
@@ -8358,16 +8365,19 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   const goRes = sandbox.triggerTactileFeedback('startLight', { kind: 'go', now: 2300 });
   assert.equal(goRes.fired, true, 'startLight go step must not be blocked by light-step cooldown');
   assert.ok(sandbox.countdownBanner.classList.contains('tactile-go'), 'startLight go must apply tactile-go to #countdownBanner');
-  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2400 });
+  sandbox.triggerTactileFeedback('lap', { cue: 'record', now: 2450 });
   assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'record lap must apply tactile-lap-record to #steeringWheel');
-  sandbox.triggerTactileFeedback('finish', { now: 2500 });
+  sandbox.triggerTactileFeedback('finish', { now: 2600 });
   assert.ok(sandbox.screens.finish.classList.contains('tactile-finish'), 'finish must apply tactile-finish to #finishScreen');
 
   // 3b. Per-event cooldown throttling
-  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 2200 });
+  sandbox.resetTactileFeedbackState();
+  const initialKerb = sandbox.triggerTactileFeedback('kerb', { now: 3000 });
+  assert.equal(initialKerb.fired, true, 'Initial kerb must fire');
+  const dupKerb = sandbox.triggerTactileFeedback('kerb', { now: 3200 });
   assert.equal(dupKerb.fired, false, 'Rapid kerb within cooldown must be throttled');
   assert.equal(dupKerb.reason, 'throttled');
-  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 2400 });
+  const afterCooldownKerb = sandbox.triggerTactileFeedback('kerb', { now: 3300 });
   assert.equal(afterCooldownKerb.fired, true, 'Kerb after cooldown window must fire');
 
   // 3c. Canvas rim overlay: cached offscreen gradient normally, static strokeRect under prefersReducedMotion
@@ -8431,7 +8441,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   tones.length = 0;
   noises.length = 0;
   sandbox.audioCtx = { state: 'suspended' };
-  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 10000 });
+  const suspendedKerb = sandbox.triggerTactileFeedback('kerb', { now: 11000 });
   assert.equal(suspendedKerb.audio, false, 'Suspended audioCtx must not emit micro-audio');
   assert.equal(tones.length + noises.length, 0);
 
@@ -8515,6 +8525,179 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.equal(lightKerb.audio, true, 'iOS light mode still emits scaled kerb micro-audio when audio is active');
   assert.ok(Math.abs(noises[0].vol - fullKerbNoiseVol * 0.55) < 1e-6, 'iOS light mode must scale kerb noise gain by 0.55');
   assert.ok(Math.abs(tones[0].vol - fullKerbToneVol * 0.55) < 1e-6, 'iOS light mode must scale kerb tone gain by 0.55');
+
+  // 3g. Channel-agnostic spacing (120 ms), priority preemption, filtered handling, and stop/reset across all 4 mobile profiles
+  // Profile 1: iOS Safari full mode (no navigator.vibrate, audio active)
+  tones.length = 0;
+  noises.length = 0;
+  sandbox.resetTactileFeedbackState();
+  const hIosFull = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  const iosLapRec = hIosFull.dispatch('lapRecord', { now: 40000 });
+  assert.equal(iosLapRec.fired, true);
+  assert.equal(iosLapRec.visual, true);
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'));
+  assert.equal(sandbox.tactileRimState.rimKey, 'lapRecord');
+
+  const iosBlockedSlip = hIosFull.dispatch('slipstream', { now: 40060 });
+  assert.equal(iosBlockedSlip.fired, false, 'iOS Safari must block lower-priority slipstream within 120 ms of lapRecord');
+  assert.equal(iosBlockedSlip.reason, 'throttled');
+  assert.equal(iosBlockedSlip.vibrated, false);
+  assert.equal(iosBlockedSlip.visual, false);
+  assert.equal(iosBlockedSlip.audio, false);
+  assert.ok(sandbox.steeringWheel.classList.contains('tactile-lap-record'), 'Blocked slipstream must preserve tactile-lap-record on #steeringWheel');
+  assert.equal(sandbox.tactileRimState.rimKey, 'lapRecord', 'Blocked slipstream must preserve lapRecord rim state');
+  assert.equal(tones.length + noises.length, 0, 'Blocked slipstream must suppress 520 Hz micro-audio tone');
+
+  // Higher-priority explosion preempts kerb immediately on iOS Safari and uses bounded hold window (340 ms, not 560 ms)
+  const iosKerb = hIosFull.dispatch('kerb', { now: 41000 });
+  assert.equal(iosKerb.fired, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'kerb');
+  const iosExpPreempt = hIosFull.dispatch('explosion', { now: 41040 });
+  assert.equal(iosExpPreempt.fired, true, 'Explosion (100) must preempt kerb (20) immediately on iOS Safari');
+  assert.equal(sandbox.tactileRimState.rimKey, 'explosion');
+  const iosBlockedDuringExp = hIosFull.dispatch('offTrack', { now: 41300 });
+  assert.equal(iosBlockedDuringExp.fired, false, 'offTrack must stay blocked during explosion hold window (340 ms)');
+  assert.equal(iosBlockedDuringExp.reason, 'throttled');
+  const iosAfterExpHold = hIosFull.dispatch('offTrack', { now: 41400 });
+  assert.equal(iosAfterExpHold.fired, true, 'offTrack must fire after explosion 340 ms hold window without waiting for 560 ms visual fade-out');
+
+  // stop() resets lastTriggerAt, activeUntil, and activePriority so subsequent lower-priority cue can fire immediately
+  hIosFull.dispatch('collision', { now: 43000 });
+  hIosFull.stop();
+  const iosAfterStop = hIosFull.dispatch('offTrack', { now: 43030 });
+  assert.equal(iosAfterStop.fired, true, 'stop() must clear activePriority/lastTriggerAt/activeUntil');
+  hIosFull.reset();
+  const iosAfterReset = hIosFull.dispatch('offTrack', { now: 43060 });
+  assert.equal(iosAfterReset.fired, true, 'reset() must clear arbiter state and per-event cooldowns');
+
+  // Profile 2: Muted Android (navigator.vibrate present, soundOn=false)
+  const mutedVib = [];
+  tones.length = 0;
+  noises.length = 0;
+  const hMutedAndroid = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { mutedVib.push(p); return true; } },
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => false,
+    isAudioActive: () => false,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  const mutedCol = hMutedAndroid.dispatch('collision', { now: 50000 });
+  assert.equal(mutedCol.fired, true);
+  assert.equal(mutedCol.vibrated, true);
+  assert.equal(mutedCol.visual, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+  assert.equal(mutedVib.length, 1);
+
+  const mutedBlockedOff = hMutedAndroid.dispatch('offTrack', { now: 50050 });
+  assert.equal(mutedBlockedOff.fired, false, 'Muted Android must block offTrack within 120 ms of collision across all channels');
+  assert.equal(mutedBlockedOff.reason, 'throttled');
+  assert.equal(mutedBlockedOff.vibrated, false);
+  assert.equal(mutedBlockedOff.visual, false);
+  assert.equal(mutedBlockedOff.audio, false);
+  assert.equal(mutedVib.length, 1, 'Blocked offTrack must not invoke navigator.vibrate');
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision', 'Blocked offTrack must preserve collision rim overlay');
+
+  const mutedExpPreempt = hMutedAndroid.dispatch('explosion', { now: 50080 });
+  assert.equal(mutedExpPreempt.fired, true, 'Explosion must preempt collision on muted Android');
+  assert.equal(mutedExpPreempt.vibrated, true);
+  assert.equal(mutedExpPreempt.visual, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'explosion');
+
+  // Profile 3: Reduced-motion Android (navigator.vibrate present, prefersReducedMotion=true, explicit full mode)
+  const rmAndroidVib = [];
+  const hRmAndroid = sandbox.createHapticsManager({
+    navigatorRef: { vibrate: (p) => { rmAndroidVib.push(p); return true; } },
+    storageRef: null,
+    isReducedMotion: () => true,
+    isSoundOn: () => true,
+    isAudioActive: () => true,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  hRmAndroid.setMode('full', true);
+  const rmCol = hRmAndroid.dispatch('collision', { now: 60000 });
+  assert.equal(rmCol.fired, true);
+  assert.equal(rmCol.vibrated, true);
+  assert.equal(rmCol.visual, true);
+  assert.equal(rmCol.reducedMotion, true);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  const rmBlockedOff = hRmAndroid.dispatch('offTrack', { now: 60040 });
+  assert.equal(rmBlockedOff.fired, false, 'Reduced-motion Android must block offTrack within 120 ms of collision');
+  assert.equal(rmBlockedOff.reason, 'throttled');
+  assert.equal(rmBlockedOff.vibrated, false);
+  assert.equal(rmBlockedOff.visual, false);
+  assert.equal(rmBlockedOff.audio, false);
+  assert.equal(rmAndroidVib.length, 1);
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  // Preemption: kerb -> collision within 120 ms on reduced-motion Android
+  const rmKerb = hRmAndroid.dispatch('kerb', { now: 61000 });
+  assert.equal(rmKerb.fired, true);
+  const rmColPreempt = hRmAndroid.dispatch('collision', { now: 61030 });
+  assert.equal(rmColPreempt.fired, true, 'Collision (80) must preempt kerb (20) on reduced-motion Android');
+  assert.equal(sandbox.tactileRimState.rimKey, 'collision');
+
+  // Profile 4: iOS Safari light mode (filtered handling without advancing arbiter + throttled micro-audio)
+  let iosLightAudioOn = false;
+  tones.length = 0;
+  noises.length = 0;
+  const hIosLightArbiter = sandbox.createHapticsManager({
+    navigatorRef: {},
+    storageRef: null,
+    isReducedMotion: () => false,
+    isSoundOn: () => iosLightAudioOn,
+    isAudioActive: () => iosLightAudioOn,
+    onVisual: sandbox.emitTactileVisual,
+    onAudio: sandbox.emitTactileAudio,
+    onClearVisuals: sandbox.clearTactileVisuals
+  });
+  hIosLightArbiter.setMode('light', true);
+
+  const filteredKerb = hIosLightArbiter.dispatch('kerb', { now: 70000 });
+  assert.equal(filteredKerb.fired, false);
+  assert.equal(filteredKerb.reason, 'filtered', 'iOS light mode kerb with audio inactive must return filtered');
+  const filteredSlip = hIosLightArbiter.dispatch('slipstream', { now: 70020 });
+  assert.equal(filteredSlip.fired, false);
+  assert.equal(filteredSlip.reason, 'filtered', 'iOS light mode slipstream with audio inactive must return filtered');
+  // Enabling audio immediately after filtered events must NOT be throttled by them
+  iosLightAudioOn = true;
+  const immediateKerbAfterFiltered = hIosLightArbiter.dispatch('kerb', { now: 70040 });
+  assert.equal(immediateKerbAfterFiltered.fired, true, 'Filtered events must not advance lastTriggerAt or activePriority');
+  assert.equal(immediateKerbAfterFiltered.visual, false);
+  assert.equal(immediateKerbAfterFiltered.audio, true);
+
+  // Within 120 ms of lapRecord in iOS light mode with audio active, slipstream is throttled (no audio)
+  tones.length = 0;
+  noises.length = 0;
+  const iosLightLap = hIosLightArbiter.dispatch('lapRecord', { now: 71000 });
+  assert.equal(iosLightLap.fired, true);
+  assert.equal(iosLightLap.visual, true);
+  const iosLightBlockedSlip = hIosLightArbiter.dispatch('slipstream', { now: 71050 });
+  assert.equal(iosLightBlockedSlip.fired, false);
+  assert.equal(iosLightBlockedSlip.reason, 'throttled');
+  assert.equal(iosLightBlockedSlip.audio, false);
+  assert.equal(tones.length + noises.length, 0);
+
+  // After 120 ms, slipstream fires audio-only (0.55-scaled)
+  const iosLightAllowedSlip = hIosLightArbiter.dispatch('slipstream', { now: 71150 });
+  assert.equal(iosLightAllowedSlip.fired, true);
+  assert.equal(iosLightAllowedSlip.visual, false);
+  assert.equal(iosLightAllowedSlip.audio, true);
+  assert.ok(tones.length >= 1, 'Unthrottled iOS light slipstream must emit micro-audio');
 });
 
 // PROP-28 [perf]: Viewport-culled particle spawning/drawing and color+alpha batched Canvas 2D draws
@@ -18538,6 +18721,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     drawPointerId: 7,
     pendingDraw: { x: 100, y: 100 },
     drawStrokePausedByPinch: false,
+    drawStrokeState: 'closed',
     rawDrawPoints: [
       { x: 200, y: 200 }, { x: 600, y: 200 }, { x: 600, y: 600 },
       { x: 200, y: 600 }, { x: 200, y: 400 }, { x: 200, y: 250 }
@@ -19137,3 +19321,391 @@ test('PROP-34 [ux/robust]: Startup reconnect visibility & #joinBtn guard, join t
   assert.equal(timers.size, 0, 'releaseStartRacePending must clear timeout timer');
 });
 
+// PROP-34 [minimap/spectator]: Spectator-aware minimap lifts fog for finished/eliminated/exploded players, highlights follow target, dims retired/finished cars, and invalidates throttle cache immediately
+test('PROP-34 [minimap/spectator]: Minimap rendering and cache key are spectator-aware across fog, follow/overview modes, retired layering, and throttle invalidation', () => {
+  const vm = require('node:vm');
+
+  // 1. Structural & guardrail checks
+  assert.match(INDEX_HTML, /#minimapCanvas\s*\{[^}]*pointer-events:\s*none;/, '#minimapCanvas must remain non-interactive (pointer-events: none)');
+  const minimapBlockMatch = INDEX_HTML.match(/let minimapBase = null;[\s\S]*?function renderMinimapThrottled\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(minimapBlockMatch, 'Minimap block must exist in index.html');
+  assert.ok(minimapBlockMatch[0].includes('function getMinimapViewState()'), 'Shared getMinimapViewState helper must exist');
+  const stateKeyMatch = minimapBlockMatch[0].match(/function getMinimapStateKey\(\)\s*\{[\s\S]*?\n      \}/);
+  const renderMinimapMatch = minimapBlockMatch[0].match(/function renderMinimap\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(stateKeyMatch && stateKeyMatch[0].includes('getMinimapViewState()'), 'getMinimapStateKey must use shared getMinimapViewState helper');
+  assert.ok(renderMinimapMatch && renderMinimapMatch[0].includes('getMinimapViewState()'), 'renderMinimap must use shared getMinimapViewState helper');
+
+  const spectatorFnMatch = INDEX_HTML.match(/function getActiveSpectatorCars\(carsCollection\)\s*\{[\s\S]*?function toggleSpectatorOverview\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(spectatorFnMatch, 'Spectator target switching functions must exist in index.html');
+
+  // 2. Build integrated VM sandbox with real spectator functions + real minimap block
+  let perfNow = 1000;
+  let drawOps = [];
+  let drawImageCalls = 0;
+  const mainCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    lineCap: '',
+    lineJoin: '',
+    globalAlpha: 1,
+    save() { drawOps.push({ op: 'save', alpha: mainCtx.globalAlpha }); },
+    restore() { drawOps.push({ op: 'restore', alpha: mainCtx.globalAlpha }); },
+    scale() {},
+    translate() {},
+    rotate() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    fillRect() {},
+    drawImage() { drawImageCalls++; },
+    arc(x, y, r) { drawOps.push({ op: 'arc', x, y, r, alpha: mainCtx.globalAlpha }); },
+    fill() { drawOps.push({ op: 'fill', fillStyle: mainCtx.fillStyle, alpha: mainCtx.globalAlpha }); },
+    stroke() { drawOps.push({ op: 'stroke', strokeStyle: mainCtx.strokeStyle, lineWidth: mainCtx.lineWidth, alpha: mainCtx.globalAlpha }); }
+  };
+  const noopCtx = {
+    fillStyle: '', strokeStyle: '', lineWidth: 0, lineCap: '', lineJoin: '',
+    fillRect: () => {}, drawImage: () => {}, save: () => {}, restore: () => {},
+    scale: () => {}, translate: () => {}, rotate: () => {}, beginPath: () => {},
+    moveTo: () => {}, lineTo: () => {}, closePath: () => {}, stroke: () => {},
+    arc: () => {}, fill: () => {}
+  };
+  const mockMinimap = {
+    width: 136,
+    height: 77,
+    getBoundingClientRect: () => ({ width: 136, height: 77 }),
+    getContext: () => mainCtx
+  };
+
+  const track = { center: [{ x: 200, y: 200 }, { x: 800, y: 200 }, { x: 800, y: 600 }, { x: 200, y: 600 }] };
+  const carP1 = { id: 'p1', name: 'Me', rank: 1, x: 250, y: 200, color: '#e11d2e', finished: false, eliminated: false, exploded: false };
+  const carR1 = { id: 'r1', name: 'Rival 1', rank: 2, x: 420, y: 200, color: '#3b82f6', finished: false, eliminated: false, exploded: false };
+  const carR2 = { id: 'r2', name: 'Rival 2', rank: 3, x: 600, y: 200, color: '#22c55e', finished: false, eliminated: false, exploded: false };
+  const carDead = { id: 'r3', name: 'Wreck', rank: 4, x: 750, y: 350, color: '#f97316', finished: false, eliminated: false, exploded: true };
+  const renderCars = new Map([
+    ['p1', carP1],
+    ['r1', carR1],
+    ['r2', carR2],
+    ['r3', carDead],
+  ]);
+
+  const sb = {
+    window: { devicePixelRatio: 2 },
+    performance: { now: () => perfNow },
+    minimapCanvas: mockMinimap,
+    trackData: track,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 58,
+    TAU: Math.PI * 2,
+    renderCars,
+    myId: 'p1',
+    raceMeta: { weather: 'foggy' },
+    lobbyState: { weather: 'foggy' },
+    serverState: { phase: 'race', cars: [carP1, carR1, carR2, carDead] },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null },
+    spectatorPill: null,
+    screens: { race: { classList: { contains: () => true } } },
+    updateHUD: () => {},
+    announceStatus: () => {},
+    document: { createElement: () => ({ width: 0, height: 0, getContext: () => noopCtx }) }
+  };
+
+  vm.runInNewContext(
+    `${spectatorFnMatch[0]};
+     ${minimapBlockMatch[0]};
+     this.getMinimapViewState = getMinimapViewState;
+     this.getMinimapStateKey = getMinimapStateKey;
+     this.renderMinimap = renderMinimap;
+     this.renderMinimapThrottled = renderMinimapThrottled;
+     this.resizeMinimapCanvas = resizeMinimapCanvas;
+     this.cycleSpectatorTarget = cycleSpectatorTarget;
+     this.toggleSpectatorOverview = toggleSpectatorOverview;`,
+    sb
+  );
+
+  // 3. Active driver in foggy weather sees ONLY their own highlighted marker
+  sb.resizeMinimapCanvas();
+  drawOps = [];
+  sb.renderMinimapThrottled(perfNow);
+  assert.equal(sb.getMinimapViewState().fogMinimap, true, 'Active driver in fog must keep fogMinimap enabled');
+  assert.equal(sb.getMinimapViewState().highlightId, 'p1', 'Active driver must highlight own car');
+  let fills = drawOps.filter((o) => o.op === 'fill');
+  let strokes = drawOps.filter((o) => o.op === 'stroke');
+  assert.equal(fills.length, 1, 'Active driver in fog must only see own car');
+  assert.equal(fills[0].fillStyle, '#e11d2e');
+  assert.ok(strokes.some((s) => s.strokeStyle === '#f5c518'), 'Active driver must have gold highlight ring');
+
+  // 4. Finished player in foggy weather immediately lifts fog, dims parked finished & exploded cars, shows active rivals, and highlights followed target
+  perfNow += 5; // inside 80 ms throttle window
+  carP1.finished = true;
+  sb.spectatorState.active = true;
+  sb.spectatorState.reason = 'finished';
+  sb.spectatorState.mode = 'follow';
+  sb.spectatorState.targetId = 'r1';
+  drawOps = [];
+  const blitsBeforeFinish = drawImageCalls;
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'Finishing in fog must bypass 80 ms throttle and redraw immediately');
+  assert.equal(drawImageCalls, blitsBeforeFinish + 1);
+  assert.equal(sb.getMinimapViewState().fogMinimap, false, 'Finished spectator in fog must lift fog hiding');
+  assert.equal(sb.getMinimapViewState().highlightId, 'r1', 'Follow mode must highlight spectatorState.targetId');
+
+  fills = drawOps.filter((o) => o.op === 'fill');
+  const arcs = drawOps.filter((o) => o.op === 'arc');
+  strokes = drawOps.filter((o) => o.op === 'stroke');
+  // Layer 1 (dimmed): p1 (finished) & r3 (exploded) -> alpha < 1, r = 22, muted stroke #94a3b8
+  assert.equal(fills.length, 4, 'Finished spectator in fog must see all 4 cars (2 dimmed inactive + 1 active rival + 1 highlighted target)');
+  assert.equal(fills[0].fillStyle, '#e11d2e', 'Parked finished car draws in lower layer');
+  assert.ok(fills[0].alpha < 0.6, `Parked finished car must have reduced opacity, got ${fills[0].alpha}`);
+  assert.equal(fills[1].fillStyle, '#f97316', 'Exploded car draws in lower layer');
+  assert.ok(fills[1].alpha < 0.6, `Exploded car must have reduced opacity, got ${fills[1].alpha}`);
+  assert.equal(arcs[0].r, 22);
+  assert.equal(arcs[1].r, 22);
+  // Layer 2 (active non-highlighted): r2 -> alpha = 1, r = 34, white stroke
+  assert.equal(fills[2].fillStyle, '#22c55e', 'Active non-followed rival draws above inactive cars');
+  assert.equal(fills[2].alpha, 1);
+  assert.equal(arcs[2].r, 34);
+  // Layer 3 (highlighted follow target): r1 -> alpha = 1, r = 48 + dark outer halo r = 58 + gold ring
+  assert.equal(fills[3].fillStyle, '#3b82f6', 'Followed target draws last on top');
+  assert.equal(fills[3].alpha, 1);
+  assert.equal(arcs[arcs.length - 1].r, 48);
+  assert.ok(strokes.slice(-2).some((s) => s.strokeStyle === '#f5c518'), 'Followed target must have gold highlight ring');
+
+  // 5. cycleSpectatorTarget changes getMinimapStateKey and triggers immediate redraw inside throttle window
+  const keyBeforeCycle = sb.getMinimapStateKey();
+  const nextTarget = sb.cycleSpectatorTarget(1);
+  assert.equal(nextTarget.id, 'r2', 'cycleSpectatorTarget(+1) must advance from r1 to r2');
+  const keyAfterCycle = sb.getMinimapStateKey();
+  assert.notEqual(keyAfterCycle, keyBeforeCycle, 'cycleSpectatorTarget must change getMinimapStateKey');
+  perfNow += 5; // still inside 80 ms throttle window
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'cycleSpectatorTarget must bypass 80 ms throttle');
+  fills = drawOps.filter((o) => o.op === 'fill');
+  assert.equal(fills[fills.length - 1].fillStyle, '#22c55e', 'Newly followed rival r2 must now be highlighted on top');
+
+  // 6. toggleSpectatorOverview removes single-car highlight and triggers immediate redraw inside throttle window
+  const keyBeforeOverview = sb.getMinimapStateKey();
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'overview');
+  const keyAfterOverview = sb.getMinimapStateKey();
+  assert.notEqual(keyAfterOverview, keyBeforeOverview, 'toggleSpectatorOverview must change getMinimapStateKey');
+  perfNow += 5; // still inside 80 ms throttle window
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'toggleSpectatorOverview must bypass 80 ms throttle');
+  assert.equal(sb.getMinimapViewState().highlightId, null, 'Overview mode must highlight no single car');
+  assert.ok(!drawOps.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Overview mode must omit gold single-car highlight ring');
+  fills = drawOps.filter((o) => o.op === 'fill');
+  assert.equal(fills.length, 4, 'Overview mode still renders all inactive and active cars');
+  assert.equal(fills[2].fillStyle, '#3b82f6');
+  assert.equal(fills[3].fillStyle, '#22c55e');
+
+  // 7. Toggling overview back to follow immediately restores highlight ring
+  perfNow += 5;
+  sb.toggleSpectatorOverview();
+  assert.equal(sb.spectatorState.mode, 'follow');
+  drawOps = [];
+  assert.equal(sb.renderMinimapThrottled(perfNow), true, 'Returning from overview to follow must bypass 80 ms throttle');
+  assert.ok(drawOps.some((o) => o.op === 'stroke' && o.strokeStyle === '#f5c518'), 'Follow mode must restore gold highlight ring');
+
+  // 8. Eliminated and exploded local spectators also lift fog and highlight followed target in follow mode
+  for (const stateFlag of ['eliminated', 'exploded']) {
+    carP1.finished = false;
+    carP1.eliminated = stateFlag === 'eliminated';
+    carP1.exploded = stateFlag === 'exploded';
+    sb.spectatorState.reason = stateFlag;
+    sb.spectatorState.mode = 'follow';
+    sb.spectatorState.targetId = 'r1';
+    const view = sb.getMinimapViewState();
+    assert.equal(view.fogMinimap, false, `${stateFlag} spectator must lift fog hiding`);
+    assert.equal(view.highlightId, 'r1', `${stateFlag} spectator in follow mode must highlight targetId`);
+  }
+
+  // 9. Steady-state spectator frames still respect 80 ms MINIMAP_REDRAW_INTERVAL_MS throttle
+  perfNow += 100;
+  sb.renderMinimapThrottled(perfNow);
+  const blitsAtStart = drawImageCalls;
+  perfNow += 16;
+  carR1.x += 10;
+  assert.equal(sb.renderMinimapThrottled(perfNow), false, 'Steady-state movement within 80 ms must remain throttled');
+  assert.equal(drawImageCalls, blitsAtStart);
+});
+
+// PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointer query and canvas bounds, and dirty-checks UI mutations
+test('PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointer query and canvas bounds, and dirty-checks UI mutations', () => {
+  const vm = require('node:vm');
+
+  // 1. Static guardrails: cached coarsePointerQuery, scroll invalidation, and no unguarded getDrawViewportMetrics(true) in pointermove/wheel
+  assert.ok(
+    /const coarsePointerQuery\s*=\s*typeof window\.matchMedia === 'function'\s*\?\s*window\.matchMedia\('\(pointer: coarse\)'\)\s*:\s*null;/.test(INDEX_HTML),
+    'coarsePointerQuery must be cached at top level matching reducedMotionQuery pattern'
+  );
+  assert.ok(
+    /screens\.draw\.addEventListener\('scroll',\s*\(\)\s*=>\s*\{\s*drawCanvasRect\s*=\s*null;\s*\},\s*\{\s*passive:\s*true\s*\}\)/.test(INDEX_HTML),
+    'screens.draw scroll listener must passively invalidate drawCanvasRect'
+  );
+  const pointerMoveMatch = INDEX_HTML.match(/drawCanvas\.addEventListener\('pointermove',[\s\S]*?\n      \}\);/);
+  assert.ok(pointerMoveMatch, 'pointermove handler must exist');
+  assert.ok(!pointerMoveMatch[0].includes('getDrawViewportMetrics(true)'), 'pointermove must not force getDrawViewportMetrics(true)');
+  assert.ok(!pointerMoveMatch[0].includes('renderDrawCanvas()'), 'pointermove must not call renderDrawCanvas() synchronously');
+  assert.ok(!pointerMoveMatch[0].includes('refreshDrawValidationAndUI()'), 'pointermove must not call refreshDrawValidationAndUI() synchronously');
+
+  const wheelMatch = INDEX_HTML.match(/drawCanvas\.addEventListener\('wheel',[\s\S]*?\n      \},\s*\{\s*passive:\s*false\s*\}\);/);
+  assert.ok(wheelMatch, 'wheel handler must exist');
+  assert.ok(!wheelMatch[0].includes('getDrawViewportMetrics(true)'), 'wheel must not force getDrawViewportMetrics(true)');
+  assert.ok(!wheelMatch[0].includes('renderDrawCanvas()'), 'wheel must not call renderDrawCanvas() synchronously');
+
+  // 2. Behavioral check: scheduleDrawFrame coalescing & coordination with startDrawPulseLoop
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `${name} must exist in index.html`);
+    return m[0];
+  };
+
+  let nextRaf = 1;
+  const rafQueue = new Map();
+  let validateCalls = 0;
+  let syncCalls = 0;
+  let zoomUiCalls = 0;
+  let renderCalls = 0;
+
+  const schedSandbox = {
+    drawPulseRaf: 0,
+    drawFrameRaf: 0,
+    drawNeedsValidationSync: false,
+    drawNeedsZoomUiSync: false,
+    drawNeedsRender: false,
+    prefersReducedMotion: false,
+    isDrawingTrack: false,
+    rawDrawPoints: [{ x: 100, y: 100 }],
+    WORLD_W: 2200,
+    WORLD_H: 1400,
+    drawValidation: { ok: false, empty: false, reason: 'drawing' },
+    document: { hidden: false },
+    screens: { draw: { classList: { contains: (c) => c === 'active' } } },
+    validateDrawTrack: () => { validateCalls += 1; return { ok: false, empty: false, drawing: true, reason: 'drawing' }; },
+    syncDrawControls: () => { syncCalls += 1; },
+    updateZoomPillUI: () => { zoomUiCalls += 1; },
+    renderDrawCanvas: () => { renderCalls += 1; },
+    requestAnimationFrame: (cb) => { const id = nextRaf++; rafQueue.set(id, cb); return id; },
+    cancelAnimationFrame: (id) => { rafQueue.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('cancelScheduledDrawFrame')}
+    ${extractFn('flushDrawFrame')}
+    ${extractFn('scheduleDrawFrame')}
+    ${extractFn('refreshDrawValidationAndUI')}
+    ${extractFn('startDrawPulseLoop')}
+    ${extractFn('stopDrawPulseLoop')}
+    this.cancelScheduledDrawFrame = cancelScheduledDrawFrame;
+    this.flushDrawFrame = flushDrawFrame;
+    this.scheduleDrawFrame = scheduleDrawFrame;
+    this.refreshDrawValidationAndUI = refreshDrawValidationAndUI;
+    this.startDrawPulseLoop = startDrawPulseLoop;
+    this.stopDrawPulseLoop = stopDrawPulseLoop;
+  `, schedSandbox);
+
+  // Burst of 10 zoom/pan events without pulse loop -> coalesces into 1 rAF & 1 render
+  for (let i = 0; i < 10; i++) {
+    schedSandbox.scheduleDrawFrame({ zoomUi: true, render: true });
+  }
+  assert.equal(rafQueue.size, 1, '10 burst scheduleDrawFrame calls must queue only 1 rAF');
+  assert.equal(renderCalls, 0, 'scheduleDrawFrame must not render synchronously');
+  const firstRafId = Array.from(rafQueue.keys())[0];
+  const firstCb = rafQueue.get(firstRafId);
+  rafQueue.delete(firstRafId);
+  firstCb();
+  assert.equal(zoomUiCalls, 1, 'Coalesced zoom frame must call updateZoomPillUI once');
+  assert.equal(renderCalls, 1, 'Coalesced zoom frame must call renderDrawCanvas once');
+
+  // Active pulse loop -> scheduleDrawFrame does not queue a second rAF; pulse tick flushes validation/UI + renders once
+  schedSandbox.isDrawingTrack = true;
+  schedSandbox.startDrawPulseLoop();
+  assert.equal(rafQueue.size, 1, 'startDrawPulseLoop must queue 1 rAF');
+  for (let i = 0; i < 20; i++) {
+    schedSandbox.scheduleDrawFrame({ validate: true, render: true });
+  }
+  assert.equal(rafQueue.size, 1, 'scheduleDrawFrame while pulse loop is active must not queue a second rAF');
+  assert.equal(validateCalls, 0, 'Validation must be deferred until the pulse rAF tick');
+  const pulseId = Array.from(rafQueue.keys())[0];
+  const pulseCb = rafQueue.get(pulseId);
+  rafQueue.delete(pulseId);
+  pulseCb();
+  assert.equal(validateCalls, 1, 'Pulse tick must validate once for all 20 coalesced moves');
+  assert.equal(syncCalls, 1, 'Pulse tick must sync controls once');
+  assert.equal(renderCalls, 2, 'Pulse tick must render once');
+
+  // Synchronous refreshDrawValidationAndUI cancels any pending drawFrameRaf
+  schedSandbox.stopDrawPulseLoop();
+  schedSandbox.isDrawingTrack = false;
+  schedSandbox.scheduleDrawFrame({ validate: true, render: true });
+  assert.equal(rafQueue.size, 1);
+  schedSandbox.refreshDrawValidationAndUI();
+  assert.equal(rafQueue.size, 0, 'refreshDrawValidationAndUI must cancel pending drawFrameRaf');
+  assert.equal(validateCalls, 2);
+  assert.equal(renderCalls, 3);
+
+  // 3. Behavioral check: updateZoomPillUI dirty-checks DOM writes and skips matchMedia when isCoarsePointerDevice is cached
+  let setAttrCalls = 0;
+  let matchMediaCalls = 0;
+  let matchesCalls = 0;
+  function makeTrackedBtn() {
+    const attrs = new Map();
+    return {
+      textContent: '',
+      disabled: false,
+      hidden: true,
+      setAttribute(k, v) { setAttrCalls += 1; attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || null; },
+      focus() {}
+    };
+  }
+  const trackedCanvas = {
+    dataset: {},
+    matches() { matchesCalls += 1; return false; }
+  };
+  const zoomSandbox = {
+    drawZoom: 1,
+    drawPanX: 0,
+    drawPanY: 0,
+    DRAW_MIN_ZOOM: 1,
+    DRAW_MAX_ZOOM: 3,
+    drawInteractionMode: 'draw',
+    isCoarsePointerDevice: true,
+    resetZoomBtn: makeTrackedBtn(),
+    drawZoomResetChip: makeTrackedBtn(),
+    drawZoomResetLabel: { textContent: '' },
+    zoomOutBtn: makeTrackedBtn(),
+    zoomInBtn: makeTrackedBtn(),
+    drawPanModeBtn: makeTrackedBtn(),
+    drawPanPad: { hidden: true, contains: () => false, matches: () => { matchesCalls += 1; return false; } },
+    panUpBtn: makeTrackedBtn(),
+    panDownBtn: makeTrackedBtn(),
+    panLeftBtn: makeTrackedBtn(),
+    panRightBtn: makeTrackedBtn(),
+    drawCanvas: trackedCanvas,
+    window: { matchMedia: () => { matchMediaCalls += 1; return { matches: true }; } },
+    document: { activeElement: null },
+    isElementFocusable: () => true
+  };
+  vm.runInNewContext(`
+    ${extractFn('applyFocusSafeState')}
+    ${extractFn('updateZoomPillUI')}
+    this.updateZoomPillUI = updateZoomPillUI;
+  `, zoomSandbox);
+
+  zoomSandbox.updateZoomPillUI();
+  const initialAttrs = setAttrCalls;
+  assert.ok(initialAttrs > 0, 'First updateZoomPillUI call initializes attributes');
+  assert.equal(matchMediaCalls, 0, 'updateZoomPillUI must use cached isCoarsePointerDevice without calling matchMedia');
+  assert.equal(matchesCalls, 0, 'updateZoomPillUI must skip :focus-visible/:focus-within matches when not zoomed');
+
+  // 25 identical calls -> 0 additional setAttribute, matchMedia, or matches calls
+  for (let i = 0; i < 25; i++) {
+    zoomSandbox.updateZoomPillUI();
+  }
+  assert.equal(setAttrCalls, initialAttrs, 'Repeated unchanged updateZoomPillUI calls must perform 0 setAttribute calls');
+  assert.equal(matchMediaCalls, 0, 'Repeated updateZoomPillUI calls must perform 0 matchMedia calls');
+  assert.equal(matchesCalls, 0, 'Repeated 1x updateZoomPillUI calls must perform 0 selector matches calls');
+});

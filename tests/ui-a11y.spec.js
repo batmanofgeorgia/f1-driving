@@ -4563,6 +4563,228 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
   });
 });
 
+test.describe('Track editor open-stroke continuation and pinch-pause state machine', () => {
+  test('360x640 mobile 2x zoom preserves open stroke across Posun pan & pinch-pause, undoes by segment, persists open draft, closes via Uzavřít smyčku, and clears to empty', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    await page.addInitScript(() => {
+      window.__openStrokeRenderStats = { closePathCount: 0, cyanHandleStrokes: 0, continuationLabels: 0 };
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+        const ctx = origGetContext.call(this, type, ...args);
+        if (type === '2d' && this.id === 'drawCanvas' && ctx && !ctx.__openStrokeHooked) {
+          ctx.__openStrokeHooked = true;
+          const origFillRect = ctx.fillRect.bind(ctx);
+          const origClosePath = ctx.closePath.bind(ctx);
+          const origStroke = ctx.stroke.bind(ctx);
+          const origFillText = ctx.fillText.bind(ctx);
+          ctx.fillRect = function (...fArgs) {
+            if (String(this.fillStyle || '').toLowerCase() === '#163a1e') {
+              window.__openStrokeRenderStats = { closePathCount: 0, cyanHandleStrokes: 0, continuationLabels: 0 };
+            }
+            return origFillRect(...fArgs);
+          };
+          ctx.closePath = function (...cArgs) {
+            window.__openStrokeRenderStats.closePathCount++;
+            return origClosePath(...cArgs);
+          };
+          ctx.stroke = function (...sArgs) {
+            if (String(this.strokeStyle || '').toLowerCase() === '#22d3ee') {
+              window.__openStrokeRenderStats.cyanHandleStrokes++;
+            }
+            return origStroke(...sArgs);
+          };
+          ctx.fillText = function (text, ...tArgs) {
+            if (text === 'Pokračuj odtud') {
+              window.__openStrokeRenderStats.continuationLabels++;
+            }
+            return origFillText(text, ...tArgs);
+          };
+        }
+        return ctx;
+      };
+    });
+
+    try {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MobileHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      // Clear any preloaded track so we start in empty state
+      if (await page.locator('#clearTrackBtn').isEnabled()) {
+        await page.click('#clearTrackBtn');
+        await page.click('#clearTrackBtn');
+      }
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'empty');
+
+      // Zoom to 2,0x (two clicks of +0.5 from 1.0)
+      await page.click('#zoomInBtn');
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetLabel')).toHaveText('2,0×');
+
+      const box = await page.locator('#drawCanvas').boundingBox();
+      expect(box).toBeTruthy();
+
+      // Helper to dispatch pointer events on #drawCanvas
+      const dispatchPointer = async (type, pointerId, clientX, clientY) => {
+        await page.evaluate(({ t, id, x, y }) => {
+          const canvas = document.getElementById('drawCanvas');
+          canvas.dispatchEvent(new PointerEvent(t, {
+            pointerId: id,
+            pointerType: 'touch',
+            isPrimary: id === 1,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+            cancelable: true,
+          }));
+        }, { t: type, id: pointerId, x: clientX, y: clientY });
+      };
+
+      // 1. Draw a 15+ point partial arc at 2.0x zoom (top-left to right-top, away from start)
+      const seg1Steps = 18;
+      const startX = box.x + box.width * 0.14;
+      const startY = box.y + box.height * 0.65;
+      await dispatchPointer('pointerdown', 1, startX, startY);
+      for (let i = 1; i <= seg1Steps; i++) {
+        const t = i / seg1Steps;
+        const px = startX + t * (box.width * 0.72);
+        const py = startY - Math.sin(t * Math.PI * 0.75) * (box.height * 0.42);
+        await dispatchPointer('pointermove', 1, px, py);
+      }
+      await dispatchPointer('pointerup', 1, startX + box.width * 0.72, startY - Math.sin(Math.PI * 0.75) * (box.height * 0.42));
+
+      // Verify stroke stayed open with >= 15 points, continuation handle rendered, and Uzavřít smyčku visible
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      await expect(page.locator('#drawStatusText')).toContainText('Otevřená trať');
+      await expect(page.locator('#closeLoopBtn')).toBeVisible();
+      await expect(page.locator('#saveTrackBtn')).toBeDisabled();
+
+      const draftAfterSeg1 = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftAfterSeg1 && draftAfterSeg1.strokeState).toBe('open');
+      expect(draftAfterSeg1.points.length).toBeGreaterThanOrEqual(15);
+
+      const openStats = await page.evaluate(() => window.__openStrokeRenderStats);
+      expect(openStats.cyanHandleStrokes).toBeGreaterThanOrEqual(1);
+      expect(openStats.continuationLabels).toBeGreaterThanOrEqual(1);
+
+      // 2. Switch to Posun mode, pan canvas left, switch back to Kreslit, and append 5+ points
+      await page.click('#drawPanModeBtn');
+      await expect(page.locator('#drawPanModeBtn')).toHaveText('Posun');
+      await dispatchPointer('pointerdown', 2, box.x + box.width * 0.75, box.y + box.height * 0.5);
+      await dispatchPointer('pointermove', 2, box.x + box.width * 0.35, box.y + box.height * 0.5);
+      await dispatchPointer('pointerup', 2, box.x + box.width * 0.35, box.y + box.height * 0.5);
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+
+      await page.click('#drawPanModeBtn');
+      await expect(page.locator('#drawPanModeBtn')).toHaveText('Kreslit');
+
+      const seg2StartX = box.x + box.width * 0.50;
+      const seg2StartY = box.y + box.height * 0.38;
+      await dispatchPointer('pointerdown', 3, seg2StartX, seg2StartY);
+      for (let i = 1; i <= 8; i++) {
+        const t = i / 8;
+        await dispatchPointer('pointermove', 3, seg2StartX + t * (box.width * 0.25), seg2StartY + t * (box.height * 0.38));
+      }
+      await dispatchPointer('pointerup', 3, seg2StartX + box.width * 0.25, seg2StartY + box.height * 0.38);
+
+      const draftAfterSeg2 = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftAfterSeg2.strokeState).toBe('open');
+      expect(draftAfterSeg2.points.length).toBeGreaterThanOrEqual(draftAfterSeg1.points.length + 5);
+      expect(draftAfterSeg2.points.length).toBeGreaterThanOrEqual(20);
+      expect(draftAfterSeg2.points.slice(0, draftAfterSeg1.points.length)).toEqual(draftAfterSeg1.points);
+
+      // 3. Start a 3rd segment, pinch mid-stroke with two fingers, lift both fingers, then drag again
+      const seg3StartX = box.x + box.width * 0.72;
+      const seg3StartY = box.y + box.height * 0.78;
+      await dispatchPointer('pointerdown', 4, seg3StartX, seg3StartY);
+      for (let i = 1; i <= 6; i++) {
+        await dispatchPointer('pointermove', 4, seg3StartX - i * 14, seg3StartY + i * 2);
+      }
+      const countBeforePinch = await page.evaluate(() => {
+        const d = JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null');
+        return d ? d.points.length : 0;
+      });
+      // Add second finger -> enters pinch-pause
+      await dispatchPointer('pointerdown', 5, box.x + box.width * 0.30, box.y + box.height * 0.30);
+      await dispatchPointer('pointermove', 5, box.x + box.width * 0.24, box.y + box.height * 0.26);
+      await dispatchPointer('pointerup', 5, box.x + box.width * 0.24, box.y + box.height * 0.26);
+      await dispatchPointer('pointerup', 4, seg3StartX - 6 * 14, seg3StartY + 6 * 2);
+
+      // Stroke must remain open after lifting pinch fingers (not finalized!)
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      const draftAfterPinch = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftAfterPinch.strokeState).toBe('open');
+      expect(draftAfterPinch.points.length).toBeGreaterThan(draftAfterSeg2.points.length);
+      expect(draftAfterPinch.points.length).toBeGreaterThanOrEqual(countBeforePinch);
+
+      // Drag again after pinch -> appends to paused stroke without wiping
+      const seg4StartX = box.x + box.width * 0.45;
+      const seg4StartY = box.y + box.height * 0.82;
+      await dispatchPointer('pointerdown', 6, seg4StartX, seg4StartY);
+      for (let i = 1; i <= 6; i++) {
+        await dispatchPointer('pointermove', 6, seg4StartX - i * 16, seg4StartY - i * 2);
+      }
+      await dispatchPointer('pointerup', 6, seg4StartX - 6 * 16, seg4StartY - 6 * 2);
+
+      const draftAfterSeg4 = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftAfterSeg4.strokeState).toBe('open');
+      expect(draftAfterSeg4.points.length).toBeGreaterThan(draftAfterPinch.points.length);
+
+      // 4. Tap Zpět -> reverts only the last appended segment and preserves open state
+      await page.click('#undoTrackBtn');
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      const draftAfterUndo = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftAfterUndo.strokeState).toBe('open');
+      expect(draftAfterUndo.points.length).toBe(draftAfterPinch.points.length);
+
+      // 5. Switching to lobby and back preserves open draft state
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      await expect(page.locator('#closeLoopBtn')).toBeVisible();
+
+      // 6. Tap Uzavřít smyčku -> closes loop, runs closed validation, hides pill
+      await page.click('#closeLoopBtn');
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'closed');
+      await expect(page.locator('#closeLoopBtn')).toBeHidden();
+      const draftClosed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(draftClosed.strokeState).toBe('closed');
+
+      // 7. Tap Vymazat + confirm -> clears rawDrawPoints and returns to empty state
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#clearTrackBtn')).toHaveText('Potvrdit?');
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'empty');
+      await expect(page.locator('#clearTrackBtn')).toBeDisabled();
+      const draftCleared = await page.evaluate(() => sessionStorage.getItem('f1_draw_draft'));
+      expect(draftCleared).toBeNull();
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
 test.describe('Track Editor landscape DOM order & focus order with handedness', () => {
   async function startFreshServer() {
     const app = createAppServer(null, {});
@@ -5567,6 +5789,225 @@ test.describe('Disclosure focus-visible ring is unclipped across collapsed, expa
     } finally {
       if (guestContext) await guestContext.close();
       await server.close();
+    }
+  });
+});
+
+test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () => {
+  test('freehand draw, pinch-zoom, single-finger pan, wheel zoom, undo, clear, preset & save coalesce renders without per-move layout reads', async ({ page }) => {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    try {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.addInitScript(() => {
+        window.__drawPerf = {
+          gbrCalls: 0,
+          renderCalls: 0,
+          matchMediaCalls: 0,
+          reset() {
+            this.gbrCalls = 0;
+            this.renderCalls = 0;
+            this.matchMediaCalls = 0;
+          }
+        };
+        window.__sentWsMessages = [];
+        const origSend = window.WebSocket.prototype.send;
+        window.WebSocket.prototype.send = function (data) {
+          try { window.__sentWsMessages.push(JSON.parse(data)); } catch {}
+          return origSend.call(this, data);
+        };
+        const origGbr = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function (...args) {
+          if (this && this.id === 'drawCanvas') window.__drawPerf.gbrCalls += 1;
+          return origGbr.apply(this, args);
+        };
+        const origMM = window.matchMedia;
+        window.matchMedia = function (...args) {
+          window.__drawPerf.matchMediaCalls += 1;
+          return origMM.apply(this, args);
+        };
+        const origGetCtx = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+          const ctx = origGetCtx.call(this, type, ...rest);
+          if (type === '2d' && this.id === 'drawCanvas' && ctx && !ctx.__perfHooked) {
+            ctx.__perfHooked = true;
+            const origFillRect = ctx.fillRect.bind(ctx);
+            ctx.fillRect = function (...fArgs) {
+              if (String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+                window.__drawPerf.renderCalls += 1;
+              }
+              return origFillRect(...fArgs);
+            };
+          }
+          return ctx;
+        };
+      });
+
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'PerfTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 10000 });
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 10000 });
+
+      const dismissBtn = page.locator('#dismissHintBtn');
+      if (await dismissBtn.isVisible().catch(() => false)) {
+        await dismissBtn.click();
+      }
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+      const box = await page.locator('#drawCanvas').boundingBox();
+      const cx = box.x + box.width * 0.5;
+      const cy = box.y + box.height * 0.5;
+      const rx = box.width * 0.34;
+      const ry = box.height * 0.34;
+
+      // 1. Freehand 50-move burst stroke: no per-pointermove getBoundingClientRect or renderDrawCanvas
+      await page.evaluate(() => window.__drawPerf.reset());
+      const strokeStats = await page.evaluate(async ({ cx, cy, rx, ry }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', cx + rx, cy);
+        for (let i = 1; i <= 50; i++) {
+          const ang = (i / 50) * Math.PI * 2;
+          fire('pointermove', cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry);
+        }
+        const midStroke = { ...window.__drawPerf };
+        fire('pointerup', cx + rx, cy);
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { midStroke, afterStroke: { ...window.__drawPerf } };
+      }, { cx, cy, rx, ry });
+
+      expect(strokeStats.midStroke.gbrCalls).toBeLessThanOrEqual(1);
+      expect(strokeStats.midStroke.renderCalls).toBe(0);
+      expect(strokeStats.afterStroke.gbrCalls).toBeLessThanOrEqual(1);
+      expect(strokeStats.afterStroke.renderCalls).toBeLessThanOrEqual(2);
+      expect(strokeStats.afterStroke.matchMediaCalls).toBe(0);
+
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#undoTrackBtn')).toBeEnabled();
+      await expect(page.locator('#clearTrackBtn')).toBeEnabled();
+      const drawnDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(drawnDraft && Array.isArray(drawnDraft.points) && drawnDraft.points.length).toBeGreaterThan(30);
+
+      // 2. Two-finger pinch-zoom (20 burst moves): cached bounds, coalesced render, immediate dataset sync on pointerup
+      await page.evaluate(() => window.__drawPerf.reset());
+      const pinchStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, id, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch', isPrimary: id === 10,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', 10, cx - 40, cy);
+        fire('pointerdown', 11, cx + 40, cy);
+        for (let i = 1; i <= 20; i++) {
+          const spread = 40 + i * 3;
+          fire('pointermove', 10, cx - spread, cy);
+          fire('pointermove', 11, cx + spread, cy);
+        }
+        const midPinch = { ...window.__drawPerf };
+        fire('pointerup', 10, cx - 100, cy);
+        fire('pointerup', 11, cx + 100, cy);
+        const datasetAtEnd = { ...el.dataset };
+        await new Promise((r) => requestAnimationFrame(r));
+        return { midPinch, afterPinch: { ...window.__drawPerf }, datasetAtEnd };
+      }, { cx, cy });
+
+      expect(pinchStats.midPinch.gbrCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.midPinch.renderCalls).toBe(0);
+      expect(pinchStats.afterPinch.gbrCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.afterPinch.renderCalls).toBeLessThanOrEqual(2);
+      expect(pinchStats.afterPinch.matchMediaCalls).toBe(0);
+      expect(Number(pinchStats.datasetAtEnd.zoom)).toBeGreaterThan(1.5);
+
+      // 3. Single-finger pan (20 burst moves): cached bounds, coalesced render, immediate pan dataset sync on pointerup
+      await page.click('#drawPanModeBtn');
+      await expect(page.locator('#drawPanModeBtn')).toHaveAttribute('aria-pressed', 'true');
+      await page.evaluate(() => window.__drawPerf.reset());
+      const panStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 20, pointerType: 'touch', isPrimary: true,
+          clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1
+        }));
+        fire('pointerdown', cx, cy);
+        for (let i = 1; i <= 20; i++) {
+          fire('pointermove', cx + i * 2, cy + i);
+        }
+        const midPan = { ...window.__drawPerf };
+        fire('pointerup', cx + 40, cy + 20);
+        const datasetAtEnd = { ...el.dataset };
+        await new Promise((r) => requestAnimationFrame(r));
+        return { midPan, afterPan: { ...window.__drawPerf }, datasetAtEnd };
+      }, { cx, cy });
+
+      expect(panStats.midPan.gbrCalls).toBeLessThanOrEqual(1);
+      expect(panStats.midPan.renderCalls).toBe(0);
+      expect(panStats.afterPan.renderCalls).toBeLessThanOrEqual(2);
+      expect(panStats.afterPan.matchMediaCalls).toBe(0);
+      expect(Number(panStats.datasetAtEnd.panX)).toBeGreaterThan(10);
+
+      // 4. Wheel zoom (10 burst events): 0 getBoundingClientRect calls, coalesced to 1 rAF render
+      await page.evaluate(() => window.__drawPerf.reset());
+      const wheelStats = await page.evaluate(async ({ cx, cy }) => {
+        const el = document.getElementById('drawCanvas');
+        for (let i = 0; i < 10; i++) {
+          el.dispatchEvent(new WheelEvent('wheel', {
+            bubbles: true, cancelable: true, clientX: cx, clientY: cy, deltaY: 120
+          }));
+        }
+        const syncCounters = { ...window.__drawPerf };
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return { syncCounters, afterRaf: { ...window.__drawPerf }, zoom: el.dataset.zoom };
+      }, { cx, cy });
+
+      expect(wheelStats.syncCounters.gbrCalls).toBe(0);
+      expect(wheelStats.syncCounters.renderCalls).toBe(0);
+      expect(wheelStats.afterRaf.gbrCalls).toBe(0);
+      expect(wheelStats.afterRaf.renderCalls).toBe(1);
+      expect(wheelStats.afterRaf.matchMediaCalls).toBe(0);
+      expect(Number(wheelStats.zoom)).toBeLessThan(Number(pinchStats.datasetAtEnd.zoom));
+
+      // 5. Clear (two-tap), Undo, Preset load & Save produce consistent points and control states
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#clearTrackBtn')).toHaveText('Potvrdit?');
+      await page.click('#clearTrackBtn');
+      await expect(page.locator('#saveTrackBtn')).toBeDisabled();
+      await expect(page.locator('#clearTrackBtn')).toBeDisabled();
+
+      await page.click('#undoTrackBtn');
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+      const restoredDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(restoredDraft.points).toEqual(drawnDraft.points);
+
+      const monzaBtn = page.locator('.preset-track-btn[data-preset="monza"]');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      const sentMsgs = await page.evaluate(() => window.__sentWsMessages);
+      const saveMsg = [...sentMsgs].reverse().find((m) => m && (m.type === 'presetTrack' || m.type === 'draw'));
+      expect(saveMsg).toEqual({ type: 'presetTrack', preset: 'monza' });
+    } finally {
+      await closeServer();
     }
   });
 });
