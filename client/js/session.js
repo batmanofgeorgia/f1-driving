@@ -293,12 +293,14 @@ export function initSession(boot) {
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
           if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (name !== 'draw') {
           drawCanvasFocused = false;
           if (typeof stopDrawPulseLoop === 'function') stopDrawPulseLoop();
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
+          if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
         }
         if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
           showBannerError(lobbyError, '');
@@ -612,8 +614,8 @@ export function initSession(boot) {
       const openDrawBtn = $('openDrawBtn'), startRaceBtn = $('startRaceBtn'), drawCanvas = $('drawCanvas');
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
-      const hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus');
+      const hudBar = $('hudBar'), hudSpectatorTag = $('hudSpectatorTag'), hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
@@ -2018,6 +2020,38 @@ export function initSession(boot) {
         restoreQrFocus = false;
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+      const QR_MODAL_FOCUSABLE_SELECTOR = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      qrModal.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!qrModal.open && !qrModal.classList.contains('open')) return;
+        const focusables = Array.from(qrModal.querySelectorAll(QR_MODAL_FOCUSABLE_SELECTOR))
+          .filter((el) => isElementFocusable(el));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          if (document.activeElement !== qrModal) {
+            if (!qrModal.hasAttribute('tabindex')) qrModal.setAttribute('tabindex', '-1');
+            qrModal.focus();
+          }
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (focusables.length === 1) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || !focusables.includes(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !focusables.includes(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
@@ -2044,6 +2078,75 @@ export function initSession(boot) {
       }
       let audioGestureResumeArmed = false;
       const AUDIO_RESUME_EVENTS = ['pointerdown', 'touchstart', 'keydown'];
+      function isRaceAudioActivePhase() {
+        return Boolean(
+          typeof screens !== 'undefined' &&
+          screens &&
+          screens.race &&
+          screens.race.classList &&
+          screens.race.classList.contains('active') &&
+          typeof serverState !== 'undefined' &&
+          serverState &&
+          (serverState.phase === 'countdown' || serverState.phase === 'race')
+        );
+      }
+      function shouldShowAudioUnlockPill() {
+        return Boolean(
+          soundOn &&
+          isRaceAudioActivePhase() &&
+          (!audioCtx || audioCtx.state !== 'running')
+        );
+      }
+      function syncActiveRaceAudio() {
+        if (!soundOn || !audioCtx || audioCtx.state !== 'running') return;
+        if (!isRaceAudioActivePhase()) return;
+        const activeWeather = (typeof raceMeta !== 'undefined' && raceMeta && raceMeta.weather) || (typeof lobbyState !== 'undefined' && lobbyState && lobbyState.weather) || 'sunny';
+        if (typeof updateRainSound === 'function') updateRainSound(activeWeather, true);
+        if (typeof updateEngineSound === 'function' && Array.isArray(serverState.cars)) {
+          const myCar = serverState.cars.find(c => c && c.id === myId) || serverState.cars[0];
+          if (myCar) {
+            updateEngineSound(
+              myCar.speedKmh,
+              Boolean(typeof gasPressed !== 'undefined' && gasPressed),
+              serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated
+            );
+          }
+        }
+      }
+      function syncAudioUnlockUI() {
+        const showPill = shouldShowAudioUnlockPill();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
+          const wasHidden = Boolean(audioUnlockPill.hidden);
+          audioUnlockPill.hidden = !showPill;
+          if (wasHidden !== audioUnlockPill.hidden && typeof syncSteeringZoneTop === 'function') {
+            syncSteeringZoneTop();
+          }
+        }
+        if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
+          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          const raceScreenActive = Boolean(
+            typeof screens !== 'undefined' &&
+            screens &&
+            screens.race &&
+            screens.race.classList &&
+            screens.race.classList.contains('active')
+          );
+          const audioLockedOnRace = Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+          if (!soundOn) {
+            if (stateEl) stateEl.textContent = ': VYP';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          } else if (audioLockedOnRace) {
+            if (stateEl) stateEl.textContent = ': Čeká na klepnutí';
+            soundToggleBtn.setAttribute('aria-pressed', 'false');
+            soundToggleBtn.setAttribute('data-audio-locked', 'true');
+          } else {
+            if (stateEl) stateEl.textContent = ': ZAP';
+            soundToggleBtn.setAttribute('aria-pressed', 'true');
+            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          }
+        }
+      }
       function clearAudioGestureResume() {
         if (!audioGestureResumeArmed) return;
         audioGestureResumeArmed = false;
@@ -2051,33 +2154,79 @@ export function initSession(boot) {
           AUDIO_RESUME_EVENTS.forEach(ev => window.removeEventListener(ev, onAudioResumeGesture, true));
         }
       }
-      function onAudioResumeGesture() {
+      function onAudioResumeGesture(e) {
+        if (
+          e &&
+          e.target &&
+          typeof audioUnlockPill !== 'undefined' &&
+          audioUnlockPill &&
+          !audioUnlockPill.hidden &&
+          typeof audioUnlockPill.contains === 'function' &&
+          audioUnlockPill.contains(e.target)
+        ) {
+          return;
+        }
         clearAudioGestureResume();
-        if (!soundOn || !audioCtx) return;
+        if (!soundOn) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
+        if (!audioCtx) {
+          if (typeof ensureAudio === 'function') ensureAudio();
+          if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+          return;
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
             if (p && typeof p.then === 'function') {
               p.then(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running')) {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running') armAudioGestureResume();
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running')) armAudioGestureResume();
           }
+        } else if (audioCtx.state === 'running') {
+          if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+        } else {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function armAudioGestureResume() {
-        if (audioGestureResumeArmed || !soundOn || !audioCtx || audioCtx.state === 'running') return;
+        if (audioGestureResumeArmed || !soundOn || (audioCtx && audioCtx.state === 'running')) return;
         if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
         audioGestureResumeArmed = true;
         AUDIO_RESUME_EVENTS.forEach(ev => window.addEventListener(ev, onAudioResumeGesture, { capture: true, passive: true }));
       }
       function ensureAudio() {
         if (!soundOn) return;
-        if (!audioCtx) { try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; } }
+        if (!audioCtx) {
+          try {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx && typeof audioCtx.addEventListener === 'function') {
+              audioCtx.addEventListener('statechange', () => {
+                if (audioCtx && audioCtx.state === 'running') {
+                  if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && typeof armAudioGestureResume === 'function') {
+                  armAudioGestureResume();
+                }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+              });
+            }
+          } catch { return; }
+        }
         if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
           try {
             const p = audioCtx.resume();
@@ -2085,17 +2234,20 @@ export function initSession(boot) {
               p.then(() => {
                 if (audioCtx && audioCtx.state === 'running') {
                   if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               }).catch(() => {
-                if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
+                if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
               });
             }
           } catch {
-            if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+            if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
               armAudioGestureResume();
             }
           }
@@ -2121,6 +2273,10 @@ export function initSession(boot) {
           rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
           rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
         }
+        if (audioCtx && audioCtx.state === 'running' && typeof syncActiveRaceAudio === 'function') {
+          syncActiveRaceAudio();
+        }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
       }
       function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
         if (!soundOn || !audioCtx) return;
@@ -2208,7 +2364,13 @@ export function initSession(boot) {
               if (p && typeof p.catch === 'function') p.catch(() => {});
             } catch {}
           }
-        } else if (soundOn && audioCtx) {
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+        } else if (soundOn) {
+          if (!audioCtx) {
+            if (typeof armAudioGestureResume === 'function') armAudioGestureResume();
+            if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+            return;
+          }
           if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
             try {
               const p = audioCtx.resume();
@@ -2216,13 +2378,16 @@ export function initSession(boot) {
                 p.then(() => {
                   if (audioCtx && audioCtx.state === 'running') {
                     if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
-                  } else if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                    if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
+                  } else if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 }).catch(() => {
-                  if (soundOn && audioCtx && audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
+                  if (soundOn && (!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
                     armAudioGestureResume();
                   }
+                  if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
                 });
               }
             } catch {
@@ -2232,6 +2397,7 @@ export function initSession(boot) {
           if (audioCtx.state !== 'running' && typeof armAudioGestureResume === 'function') {
             armAudioGestureResume();
           }
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         }
       }
       function addCameraTrauma(amount) {
@@ -2501,12 +2667,30 @@ export function initSession(boot) {
           }
         } else if (unlock) {
           ensureAudio();
+        } else if ((!audioCtx || audioCtx.state !== 'running') && typeof armAudioGestureResume === 'function') {
+          armAudioGestureResume();
         }
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist && typeof writeLocalPrefs === 'function') writeLocalPrefs();
         if (announce && typeof announceStatus === 'function') {
           announceStatus(soundOn ? 'Zvuk: ZAP' : 'Zvuk: VYP', 'polite', { repeat: true });
         }
+      }
+      if (audioUnlockPill) {
+        audioUnlockPill.addEventListener('touchstart', (e) => {
+          e.stopPropagation();
+        }, { passive: true });
+        audioUnlockPill.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
+        audioUnlockPill.addEventListener('click', (e) => {
+          e.stopPropagation();
+          ensureAudio();
+          syncAudioUnlockUI();
+        });
       }
       document.querySelectorAll('.sound-toggle-input').forEach(cb => cb.addEventListener('change', (e) => {
         soundOn = Boolean(e.target.checked);
@@ -3279,6 +3463,7 @@ export function initSession(boot) {
             }
           }
           if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
           updateHUD();
           syncClientLoops();
         } else if (msg.type === 'qualFinish') {
@@ -3446,7 +3631,14 @@ export function initSession(boot) {
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const soloNoteEl = $('soloNote');
+        if (soloNoteEl) {
+          applyFocusSafeState(
+            soloNoteEl,
+            () => { soloNoteEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+            [$('inviteBtn'), $('tabBtnRace'), $('lobbyTitle')]
+          );
+        }
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) {
           applyFocusSafeState(
@@ -3539,6 +3731,7 @@ export function initSession(boot) {
           cancelClearConfirm();
           drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
+          resetDrawZoom(false);
           restoreDrawDraftIfNeeded();
           sendMsg({ type: 'editingTrack', editing: true });
           showScreen('draw');
@@ -3758,7 +3951,7 @@ export function initSession(boot) {
         ].filter(Boolean);
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`);
           applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
         }
         if (drawZoomResetChip) {
@@ -5888,7 +6081,13 @@ export function initSession(boot) {
       }
       function syncSteeringZoneTop() {
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
-        const hudBottom = getHudBarBottom();
+        let hudBottom = getHudBarBottom();
+        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill && !audioUnlockPill.hidden && typeof audioUnlockPill.getBoundingClientRect === 'function') {
+          const pillRect = audioUnlockPill.getBoundingClientRect();
+          if (Number.isFinite(pillRect.bottom) && pillRect.bottom > hudBottom) {
+            hudBottom = pillRect.bottom;
+          }
+        }
         if (hudBottom > 0) {
           screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
         }
@@ -5970,7 +6169,8 @@ export function initSession(boot) {
         if (typeof wheelCompassCue === 'undefined' || !wheelCompassCue || !wheelCompassCue.classList) return;
         const raceScreenActive = Boolean(screens.race && screens.race.classList.contains('active'));
         const phaseReady = !serverState || serverState.phase === 'countdown' || serverState.phase === 'race';
-        const shouldShow = raceScreenActive && phaseReady && !steeringCueSeen && isTouchSteeringDevice();
+        const spectating = (typeof isLocalSpectating === 'function' && isLocalSpectating()) || Boolean(typeof spectatorState !== 'undefined' && spectatorState && spectatorState.active);
+        const shouldShow = raceScreenActive && phaseReady && !steeringCueSeen && !spectating && isTouchSteeringDevice();
         wheelCompassCue.classList.toggle('visible', shouldShow);
         wheelCompassCue.classList.toggle('dismissed', Boolean(steeringCueSeen));
       }
@@ -6387,7 +6587,7 @@ export function initSession(boot) {
         if (spectatorLabel) {
           const nextLabel = isOverview
             ? (activeCars.length > 0 ? `Celá trať (${activeCars.length})` : 'Celá trať')
-            : `Sleduješ: P${target.rank || '?'} · ${target.name || 'Jezdec'}`;
+            : `P${target.rank || '?'} · ${target.name || 'Jezdec'}`;
           if (spectatorLabel.textContent !== nextLabel) spectatorLabel.textContent = nextLabel;
         }
         if (spectatorDot) {
@@ -6423,6 +6623,7 @@ export function initSession(boot) {
         spectatorState.mode = 'follow';
         spectatorState.targetId = nextTarget.id;
         updateSpectatorPillUI(activeCars);
+        if (typeof updateHUD === 'function') updateHUD(true);
         announceStatus(`Sleduješ: P${nextTarget.rank || '?'} ${nextTarget.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
         return nextTarget;
       }
@@ -6435,13 +6636,31 @@ export function initSession(boot) {
           spectatorState.mode = 'follow';
           const target = resolveSpectatorTarget(activeCars);
           updateSpectatorPillUI(activeCars);
+          if (typeof updateHUD === 'function') updateHUD(true);
           if (target) {
             announceStatus(`Sleduješ: P${target.rank || '?'} ${target.name || 'Jezdec'}`, 'polite', { key: 'spectatorTarget', repeat: true });
           }
         } else {
           spectatorState.mode = 'overview';
           updateSpectatorPillUI(activeCars);
+          if (typeof updateHUD === 'function') updateHUD(true);
           announceStatus('Celá trať — přehled všech aktivních vozů', 'polite', { key: 'spectatorTarget', repeat: true });
+        }
+      }
+
+      function syncSpectatorMenuItems(isSpectating) {
+        const hideDriving = Boolean(isSpectating);
+        const drivingBtns = [
+          typeof autoGasBtn !== 'undefined' ? autoGasBtn : null,
+          typeof hapticsToggleBtn !== 'undefined' ? hapticsToggleBtn : null,
+          typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null
+        ];
+        for (const btn of drivingBtns) {
+          if (!btn) continue;
+          if (hideDriving && typeof document !== 'undefined' && document.activeElement === btn && typeof btn.blur === 'function') {
+            btn.blur();
+          }
+          btn.hidden = hideDriving;
         }
       }
 
@@ -6455,6 +6674,12 @@ export function initSession(boot) {
         spectatorState.camX = null;
         spectatorState.camY = null;
         if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
+        if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
+          hudBar.classList.remove('spectator-telemetry');
+          hudBar.classList.remove('spectator-overview');
+        }
+        if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) hudSpectatorTag.hidden = true;
+        if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(false);
         if (hudExplodedWarn) {
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
@@ -6463,6 +6688,7 @@ export function initSession(boot) {
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
           gasPedal.hidden = isOneThumb;
         }
+        if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
           focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
         }
@@ -6484,6 +6710,7 @@ export function initSession(boot) {
         if (screens.race && screens.race.classList) {
           screens.race.classList.toggle('spectator-mode', nowActive);
         }
+        if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(nowActive);
 
         if (nowActive && !wasActive) {
           spectatorState.mode = 'follow';
@@ -6492,13 +6719,17 @@ export function initSession(boot) {
           spectatorState.camY = null;
           hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
           clearDrivingInputs();
+          if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         } else if (!nowActive && wasActive) {
           resetSpectatorState();
           return;
+        } else if (typeof syncSteeringOnboardingCue === 'function') {
+          syncSteeringOnboardingCue();
         }
 
         if (nowActive) {
           updateSpectatorPillUI(state && state.cars);
+          if (!wasActive && typeof updateHUD === 'function') updateHUD(true);
           if (hadGasFocus && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
@@ -6830,108 +7061,75 @@ export function initSession(boot) {
       }
 
       let lastHudUpdate = 0, lastStartLightsOn = 0;
-      function updateHUD() {
+      function updateHUD(force = false) {
         if (!serverState || !serverState.cars) return;
         const hudNow = performance.now();
-        if (hudNow - lastHudUpdate < 100) return;
+        if (!force && hudNow - lastHudUpdate < 100) return;
         lastHudUpdate = hudNow;
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
-        hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+        const spectatorReason = getLocalSpectatorReason(serverState, myId);
+        const spectating = Boolean(spectatorReason);
         const lapsTarget = raceMeta.lapsTarget || 3;
-        hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
-        const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
-        if (showWrongWay) {
-          if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
-            lastWrongWayCueAt = hudNow;
-            playTone(320, 0.12, 'sawtooth', 0.14, 0);
-            playTone(240, 0.16, 'sawtooth', 0.14, 0.12);
-            triggerTactileFeedback('wrongWay', { now: hudNow });
-          }
-        } else {
-          lastWrongWayCueAt = 0;
-        }
-        wasMyCarWrongWay = showWrongWay;
-        hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
-        announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
+        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
         const hudQualEl = $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
         hudQualEl.style.display = showQual ? 'block' : 'none';
         announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
-        hudLapTime.textContent = formatRaceTime(myCar.lapTime);
-        hudSpeed.textContent = `${myCar.speedKmh} km/h`;
-        hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
         const hudSlipEl = $('hudSlipBadge');
-        const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
-        if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
-          triggerTactileFeedback('slipstream', { now: hudNow });
-        }
-        wasMyCarSlip = showSlip;
-        hudSlipEl.style.display = showSlip ? 'block' : 'none';
-        announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
 
-        const activeMode = raceMeta.mode || lobbyState.mode;
-        const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
-        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying)) : null;
-        if (hudElimStatus) {
-          const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
-          if (showElimChip) {
-            const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
-            const inDropZone = elimCtx.dropIds.has(myCar.id);
-            const nextElimText = inDropZone
-              ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
-              : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
-            if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
-            hudElimStatus.classList.toggle('elim-danger', inDropZone);
-            hudElimStatus.classList.toggle('elim-safe', !inDropZone);
-            hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
-            hudElimStatus.style.display = 'block';
-            announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
-          } else {
+        if (spectating) {
+          const activeCars = getActiveSpectatorCars(cars);
+          const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
+          const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
+
+          if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             hudElimStatus.style.display = 'none';
-            hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-            delete hudElimStatus.dataset.elimZone;
+            if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+            if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
             announceStatus('', 'assertive', { key: 'hudElimStatus' });
           }
-        }
-
-        const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
-        const expThreat = showOffLap ? computeExplosionThreat(myCar, cars) : null;
-        hudOffLap.style.display = showOffLap ? 'block' : 'none';
-        if (showOffLap && expThreat) {
-          const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
-          const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
-          const nextOffLapText = baseOffLapText + tierSuffix;
-          if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
-          hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
-          hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
-          hudOffLap.dataset.threatTier = expThreat.tier;
-          if (expThreat.tier === 'danger') {
-            announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
-          } else if (expThreat.tier === 'warn') {
-            announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
-          } else {
-            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
-          }
-        } else {
-          hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-          hudOffLap.dataset.threatTier = 'safe';
+          if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+          if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
           announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
-        }
 
-        const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
-        if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
-          triggerTactileFeedback('offTrack', { now: hudNow });
-        }
-        wasMyCarOff = isOffNow;
+          if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
+            hudBar.classList.toggle('spectator-telemetry', !isOverviewHud);
+            hudBar.classList.toggle('spectator-overview', isOverviewHud);
+          }
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
+            hudSpectatorTag.hidden = isOverviewHud;
+          }
 
-        hudOffWarn.style.display = isOffNow ? 'block' : 'none';
-        const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
-        if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
-        announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
-        const spectatorReason = getLocalSpectatorReason(serverState, myId);
-        if (spectatorReason) {
+          if (isOverviewHud) {
+            hudPos.textContent = 'Celá trať';
+            hudLap.textContent = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
+            hudLapTime.textContent = '—';
+            hudSpeed.textContent = '—';
+            hudSpeedFill.style.width = '0%';
+            hudOffLap.style.display = 'none';
+          } else {
+            hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
+            hudLap.textContent = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
+            hudLapTime.textContent = formatRaceTime(followedCar.lapTime);
+            hudSpeed.textContent = `${followedCar.speedKmh} km/h`;
+            hudSpeedFill.style.width = `${Math.min(100, Math.round((followedCar.speedKmh / 200) * 100))}%`;
+            hudOffLap.style.display = showOffLap ? 'block' : 'none';
+            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(followedCar.offSecondsLap || 0).toFixed(1)} s`;
+          }
+
+          lastWrongWayCueAt = 0;
+          wasMyCarWrongWay = false;
+          hudWrongWay.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudWrongWay' });
+          wasMyCarSlip = false;
+          hudSlipEl.style.display = 'none';
+          announceStatus('', 'polite', { key: 'hudSlipBadge' });
+          wasMyCarOff = false;
+          hudOffWarn.style.display = 'none';
+          announceStatus('', 'assertive', { key: 'hudOffWarn' });
+
           const nextSpectatorText = spectatorReason === 'exploded'
             ? 'VYBOUCHL JSI · SLEDUJEŠ'
             : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
@@ -6941,6 +7139,109 @@ export function initSession(boot) {
           announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
           updateSpectatorPillUI(cars);
         } else {
+          if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
+            hudBar.classList.remove('spectator-telemetry');
+            hudBar.classList.remove('spectator-overview');
+          }
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
+            hudSpectatorTag.hidden = true;
+          }
+
+          hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+          hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+          if (showWrongWay) {
+            if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
+              lastWrongWayCueAt = hudNow;
+              playTone(320, 0.12, 'sawtooth', 0.14, 0);
+              playTone(240, 0.16, 'sawtooth', 0.14, 0.12);
+              triggerTactileFeedback('wrongWay', { now: hudNow });
+            }
+          } else {
+            lastWrongWayCueAt = 0;
+          }
+          wasMyCarWrongWay = showWrongWay;
+          hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+          announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
+          hudLapTime.textContent = formatRaceTime(myCar.lapTime);
+          hudSpeed.textContent = `${myCar.speedKmh} km/h`;
+          hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
+          const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+          if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
+            triggerTactileFeedback('slipstream', { now: hudNow });
+          }
+          wasMyCarSlip = showSlip;
+          hudSlipEl.style.display = showSlip ? 'block' : 'none';
+          announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+
+          const activeMode = raceMeta.mode || lobbyState.mode;
+          const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
+          const elimCtx = (isLivePhase && typeof computeEliminationContext === 'function')
+            ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying))
+            : null;
+          if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
+            const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
+            if (showElimChip) {
+              const myActiveIdx = elimCtx.activeCars.findIndex(c => c.id === myCar.id);
+              const inDropZone = elimCtx.dropIds.has(myCar.id);
+              const nextElimText = inDropZone
+                ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
+                : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
+              if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
+              if (hudElimStatus.classList) {
+                hudElimStatus.classList.toggle('elim-danger', inDropZone);
+                hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+              }
+              if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
+              hudElimStatus.style.display = 'block';
+              announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+            } else {
+              hudElimStatus.style.display = 'none';
+              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
+              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            }
+          }
+
+          const expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
+            ? computeExplosionThreat(myCar, cars)
+            : null;
+          hudOffLap.style.display = showOffLap ? 'block' : 'none';
+          if (showOffLap && expThreat) {
+            const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+            const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
+            const nextOffLapText = baseOffLapText + tierSuffix;
+            if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
+            if (hudOffLap.classList) {
+              hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+              hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+            }
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
+            if (expThreat.tier === 'danger') {
+              announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+            } else if (expThreat.tier === 'warn') {
+              announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+            } else {
+              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            }
+          } else {
+            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
+
+          const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+          if (isOffNow && !wasMyCarOff && serverState.phase === 'race' && !myCar.finished) {
+            triggerTactileFeedback('offTrack', { now: hudNow });
+          }
+          wasMyCarOff = isOffNow;
+
+          hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+          const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
+          if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+          announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
           announceStatus('', 'polite', { key: 'hudExplodedWarn' });
@@ -6948,8 +7249,13 @@ export function initSession(boot) {
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
         updateLeaderboard();
-        updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        if (spectating) {
+          updateEngineSound(0, false, false);
+        } else {
+          updateEngineSound(myCar.speedKmh, gasPressed, serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
+        }
         updateRainSound(activeWeather, serverState.phase === 'countdown' || serverState.phase === 'race');
+        if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
 
         if (serverState.phase === 'countdown') {
           startLightsEl.style.display = 'flex';
