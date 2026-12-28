@@ -1834,6 +1834,173 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
     }
   });
 
+  test('stacks saved track rows on narrow screens and preserves readability under WCAG 2.2 SC 1.4.12 text spacing', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const myTracks = [
+        { id: 't-priv', name: 'Moje Monza GP', map_size: 'standard', biome: 'europe', length: 1420, is_public: false, owner_name: 'Tester' },
+        { id: 't-pub', name: 'Monako Večerní', map_size: 'large', biome: 'monaco', length: 1980, is_public: true, owner_name: 'Tester' },
+        { id: 't-long', name: 'SuperDlouhyNazevTrateBezMezer1', map_size: 'standard', biome: 'desert', length: 2340, is_public: false, owner_name: 'Tester' },
+      ];
+      const publicTracks = [
+        { id: 't-gal', name: 'Silverstone Sprint', map_size: 'standard', biome: 'europe', length: 1650, is_public: true, owner_name: 'Karel' },
+      ];
+
+      await page.addInitScript(() => {
+        try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+      });
+      await page.route('**/api/config', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ authEnabled: true }),
+        });
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks, publicTracks }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ReflowHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(3);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(1);
+
+      const measureRows = async () => page.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const rows = Array.from(document.querySelectorAll('#myTracksList .track-row, #publicTracksList .track-row')).map((row) => {
+          const rowRect = row.getBoundingClientRect();
+          const rowStyle = getComputedStyle(row);
+          const padX = parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight);
+          const borderX = parseFloat(rowStyle.borderLeftWidth) + parseFloat(rowStyle.borderRightWidth);
+          const innerWidth = rowRect.width - padX - borderX;
+          const info = row.querySelector('.track-row-info');
+          const name = row.querySelector('.track-row-name');
+          const actions = row.querySelector('.track-row-actions');
+          const infoRect = info.getBoundingClientRect();
+          const actionsRect = actions.getBoundingClientRect();
+          const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+            const r = btn.getBoundingClientRect();
+            return {
+              text: btn.textContent.trim(),
+              width: r.width,
+              height: r.height,
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+            };
+          });
+          return {
+            nameText: name.textContent.trim(),
+            rowLeft: rowRect.left,
+            rowRight: rowRect.right,
+            rowInnerWidth: innerWidth,
+            infoWidth: infoRect.width,
+            infoBottom: infoRect.bottom,
+            actionsTop: actionsRect.top,
+            nameScrollWidth: name.scrollWidth,
+            nameClientWidth: name.clientWidth,
+            buttons,
+          };
+        });
+        return {
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          scrollBodyOverflow: scrollBody.scrollWidth > scrollBody.clientWidth + 1,
+          rows,
+        };
+      });
+
+      const applyTextSpacing = async (enabled) => {
+        await page.evaluate((on) => {
+          const sheet = document.styleSheets[0];
+          const prevCount = window.__wcagTextSpacingRuleCount || 0;
+          if (prevCount > 0) {
+            for (let i = 0; i < prevCount; i++) {
+              sheet.deleteRule(sheet.cssRules.length - 1);
+            }
+            window.__wcagTextSpacingRuleCount = 0;
+          }
+          if (!on) return;
+          const rules = [
+            '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
+            'p { margin-bottom: 2em !important; }',
+          ];
+          for (const rule of rules) {
+            sheet.insertRule(rule, sheet.cssRules.length);
+          }
+          window.__wcagTextSpacingRuleCount = rules.length;
+        }, enabled);
+      };
+
+      for (const vp of [
+        { width: 320, height: 568 },
+        { width: 375, height: 667 },
+      ]) {
+        await page.setViewportSize(vp);
+        for (const textSpacing of [false, true]) {
+          await applyTextSpacing(textSpacing);
+          if (textSpacing) {
+            const letterSpacingPx = await page.evaluate(() => {
+              const el = document.querySelector('#myTracksList .track-row-name');
+              return parseFloat(getComputedStyle(el).letterSpacing) || 0;
+            });
+            expect(letterSpacingPx, 'WCAG 1.4.12 letter-spacing must be active').toBeGreaterThan(1);
+          }
+          const metrics = await measureRows();
+          expect(metrics.pageOverflow, `page overflow at ${vp.width}x${vp.height} textSpacing=${textSpacing}`).toBe(false);
+          expect(metrics.scrollBodyOverflow, `scrollBody overflow at ${vp.width}x${vp.height} textSpacing=${textSpacing}`).toBe(false);
+          expect(metrics.rows.length).toBe(4);
+          for (const row of metrics.rows) {
+            expect(row.actionsTop, `${row.nameText} actions stacked below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+            expect(row.infoWidth, `${row.nameText} full readable width`).toBeGreaterThanOrEqual(row.rowInnerWidth - 2);
+            expect(row.nameScrollWidth, `${row.nameText} no horizontal clipping`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+            expect(row.buttons.length).toBeGreaterThanOrEqual(1);
+            for (const btn of row.buttons) {
+              expect(btn.width, `${row.nameText} button ${btn.text} width >= 44`).toBeGreaterThanOrEqual(44);
+              expect(btn.height, `${row.nameText} button ${btn.text} height >= 44`).toBeGreaterThanOrEqual(44);
+              expect(btn.left, `${row.nameText} button ${btn.text} within row left`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+              expect(btn.right, `${row.nameText} button ${btn.text} within row right`).toBeLessThanOrEqual(row.rowRight + 1);
+            }
+          }
+        }
+        await applyTextSpacing(false);
+      }
+
+      // Desktop layout keeps rows readable with 44x44px touch targets and zero overflow
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const desktop = await measureRows();
+      expect(desktop.pageOverflow).toBe(false);
+      expect(desktop.scrollBodyOverflow).toBe(false);
+      for (const row of desktop.rows) {
+        expect(row.infoWidth).toBeGreaterThanOrEqual(160);
+        expect(row.nameScrollWidth).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        for (const btn of row.buttons) {
+          expect(btn.width).toBeGreaterThanOrEqual(44);
+          expect(btn.height).toBeGreaterThanOrEqual(44);
+          expect(btn.left).toBeGreaterThanOrEqual(row.rowLeft - 1);
+          expect(btn.right).toBeLessThanOrEqual(row.rowRight + 1);
+        }
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
   test('landscape host side rail and pinned top guest status banner stay above fold across mobile viewports', async ({ browser }) => {
     const server = await startFreshServer();
     const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });

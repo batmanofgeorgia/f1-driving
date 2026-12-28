@@ -566,6 +566,11 @@
       .hud-spectator-tag { display: none; }
       .hud-chip { white-space: normal; }
     }
+    @media (max-width: 420px) {
+      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-info { flex: 0 0 auto; width: 100%; }
+      .track-row-actions { width: 100%; }
+    }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
     }
@@ -3985,7 +3990,6 @@
             });
             const actions = mkEl('div', 'track-row-actions');
             actions.append(loadBtn);
-            row.append(info, actions);
             if (isOwnerList) {
               const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
               const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
@@ -4086,6 +4090,7 @@
               }
               actions.append(pubBtn, delBtn);
             }
+            row.append(info, actions);
             container.appendChild(row);
           }
         }
