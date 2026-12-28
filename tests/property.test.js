@@ -5083,6 +5083,122 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     }
   }
 
+  // 5b2. Live HUD exclusion rectangles prevent arrow & label overlap across all 360 degrees on phone viewports
+  const mobileExclusionCases = [
+    {
+      name: '360x640 portrait',
+      cw: 360,
+      ch: 640,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 8, right: 232, bottom: 98 },
+        { name: '#minimapCanvas', left: 240, top: 8, right: 352, bottom: 71 },
+        { name: '#leaderboard', left: 214, top: 77, right: 352, bottom: 268 },
+        { name: '#steeringWheel', left: 16, top: 470, right: 156, bottom: 610 },
+        { name: '#gasPedal', left: 224, top: 470, right: 344, bottom: 610 },
+        { name: '#raceMenuBtn', left: 132, top: 590, right: 228, bottom: 630 },
+      ],
+    },
+    {
+      name: '390x844 portrait',
+      cw: 390,
+      ch: 844,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 8, right: 256, bottom: 98 },
+        { name: '#minimapCanvas', left: 270, top: 8, right: 382, bottom: 71 },
+        { name: '#leaderboard', left: 244, top: 77, right: 382, bottom: 276 },
+        { name: '#steeringWheel', left: 18, top: 656, right: 158, bottom: 796 },
+        { name: '#gasPedal', left: 252, top: 656, right: 372, bottom: 796 },
+        { name: '#raceMenuBtn', left: 147, top: 794, right: 243, bottom: 834 },
+      ],
+    },
+    {
+      name: '667x375 landscape',
+      cw: 667,
+      ch: 375,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 6, right: 410, bottom: 72 },
+        { name: '#minimapCanvas', left: 547, top: 6, right: 659, bottom: 69 },
+        { name: '#leaderboard', left: 521, top: 74, right: 659, bottom: 248 },
+        { name: '#steeringWheel', left: 16, top: 225, right: 146, bottom: 355 },
+        { name: '#gasPedal', left: 531, top: 255, right: 651, bottom: 355 },
+        { name: '#raceMenuBtn', left: 285, top: 327, right: 382, bottom: 367 },
+      ],
+    },
+    {
+      name: '844x390 landscape',
+      cw: 844,
+      ch: 390,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 6, right: 460, bottom: 72 },
+        { name: '#minimapCanvas', left: 724, top: 6, right: 836, bottom: 69 },
+        { name: '#leaderboard', left: 698, top: 74, right: 836, bottom: 252 },
+        { name: '#steeringWheel', left: 18, top: 236, right: 148, bottom: 366 },
+        { name: '#gasPedal', left: 706, top: 266, right: 826, bottom: 366 },
+        { name: '#raceMenuBtn', left: 374, top: 342, right: 470, bottom: 382 },
+      ],
+    },
+  ];
+  for (const tc of mobileExclusionCases) {
+    const anchorY = tc.ch / 2 - helpers.computePortraitBiasPx(tc.cw, tc.ch);
+    for (const textW of [sampleTextW, 74]) {
+      for (let deg = 0; deg < 360; deg += 3) {
+        const ang = (deg * Math.PI) / 180;
+        const res = helpers.computeClampedOffTrackArrow(tc.cw, tc.ch, anchorY, ang, textW, out, tc.exclusions);
+        assert.equal(res, out, `computeClampedOffTrackArrow with exclusions must reuse out (${tc.name})`);
+        assert.ok(
+          Number.isFinite(res.ax) && Number.isFinite(res.ay) && Number.isFinite(res.labelX) && Number.isFinite(res.labelY),
+          `Excluded arrow coordinates must be finite at ${tc.name} deg=${deg}`
+        );
+        const c = Math.cos(ang), s = Math.sin(ang);
+        for (const [vx, vy] of arrowVerts) {
+          const px = res.ax + vx * c - vy * s;
+          const py = res.ay + vx * s + vy * c;
+          assert.ok(px >= 2 && px <= tc.cw - 2, `Excluded arrow vertex X=${px.toFixed(1)} out of [0,${tc.cw}] at ${tc.name} deg=${deg}`);
+          assert.ok(py >= 2 && py <= tc.ch - 2, `Excluded arrow vertex Y=${py.toFixed(1)} out of [0,${tc.ch}] at ${tc.name} deg=${deg}`);
+          for (const ex of tc.exclusions) {
+            const hitsVert = px >= ex.left && px <= ex.right && py >= ex.top && py <= ex.bottom;
+            assert.ok(!hitsVert, `Arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) overlaps ${ex.name} at ${tc.name} deg=${deg}`);
+          }
+        }
+        const lLeft = res.labelX - textW / 2;
+        const lRight = res.labelX + textW / 2;
+        const lTop = res.labelY - 16;
+        const lBottom = res.labelY + 4;
+        assert.ok(lLeft >= 0 && lRight <= tc.cw, `Excluded label X out of bounds at ${tc.name} deg=${deg}`);
+        assert.ok(lTop >= 0 && lBottom <= tc.ch, `Excluded label Y out of bounds at ${tc.name} deg=${deg}`);
+        for (const ex of tc.exclusions) {
+          const hitsLabel = lRight > ex.left && lLeft < ex.right && lBottom > ex.top && lTop < ex.bottom;
+          assert.ok(!hitsLabel, `Label box [${lLeft.toFixed(1)},${lTop.toFixed(1)},${lRight.toFixed(1)},${lBottom.toFixed(1)}] overlaps ${ex.name} at ${tc.name} deg=${deg}`);
+        }
+      }
+    }
+  }
+
+  // Degenerate viewports where obstacles cover the full ray clamp r to 0 and stay finite within [0, cw] x [0, ch]
+  for (const [cw, ch] of [[200, 150], [160, 120]]) {
+    const fullCover = [{ left: 0, top: 0, right: cw, bottom: ch }];
+    for (let deg = 0; deg < 360; deg += 45) {
+      const res = helpers.computeClampedOffTrackArrow(cw, ch, ch / 2, (deg * Math.PI) / 180, sampleTextW, out, fullCover);
+      assert.equal(res, out, 'Degenerate excluded call must reuse out');
+      assert.ok(Number.isFinite(res.ax) && res.ax >= 0 && res.ax <= cw, `Degenerate excluded ax out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.ay) && res.ay >= 0 && res.ay <= ch, `Degenerate excluded ay out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelX) && res.labelX >= 0 && res.labelX <= cw, `Degenerate excluded labelX out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelY) && res.labelY >= 0 && res.labelY <= ch, `Degenerate excluded labelY out of bounds at ${cw}x${ch}`);
+    }
+  }
+
+  // Wiring: cached HUD obstacle rects refreshed outside renderLoop and passed to both arrow calls
+  assert.ok(INDEX_HTML.includes('const arrowObstacleRects = [];'), 'index.html must declare reusable arrowObstacleRects buffer');
+  assert.ok(INDEX_HTML.includes('function refreshArrowObstacleRects()'), 'index.html must define refreshArrowObstacleRects helper');
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  assert.ok(!renderLoopMatch[0].includes('getBoundingClientRect'), 'renderLoop must not call getBoundingClientRect per frame');
+  const arrowCalls = renderLoopMatch[0].match(/computeClampedOffTrackArrow\([^\n;]+/g) || [];
+  assert.equal(arrowCalls.length, 2, 'renderLoop must have 2 computeClampedOffTrackArrow calls (off-track + wrong-way)');
+  for (const call of arrowCalls) {
+    assert.ok(call.includes('arrowObstacleRects'), `renderLoop arrow call must pass arrowObstacleRects: ${call}`);
+  }
+
   // 5c. clampCameraCenter clamps camera center to world bounds and centers axis when viewport exceeds world span
   const camOut = { x: 0, y: 0 };
   for (const [cw, ch, worldW, worldH] of [
