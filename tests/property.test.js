@@ -15249,14 +15249,14 @@ test('PROP-33 [ux/robust]: Dismissible error banners with retry, OAuth/HTTPS/WS-
   assert.match(wsBannerCalls[1].msg, /příliš mnoho spojení/i);
   assert.equal(lobbyStatusRefreshes, 2);
 
-  // 3c. Reconnect open does NOT hide #hudReconnect before welcome
+  // 3c. Reconnect on #joinScreen shows reconnect status and open does NOT hide #hudReconnect before welcome
   wsSandbox.sessionToken = 'tok-123';
   hudReconnectEl.style.display = 'block';
   reconnectStatusCalls = [];
   wsSandbox.openSocket(true);
   sockets[2].emit('open');
   assert.equal(hudReconnectEl.style.display, 'block', '#hudReconnect must stay visible on reconnect open until welcome');
-  assert.equal(reconnectStatusCalls.length, 0, 'Reconnect open must not call setReconnectStatusVisible(false)');
+  assert.deepEqual(reconnectStatusCalls, [true], 'Startup reconnect on #joinScreen must show reconnect status and never call setReconnectStatusVisible(false) on open');
 
   // 4. updateLobbyUI must not unconditionally clear #lobbyError; showScreen clears #lobbyError when leaving lobby
   const updateLobbyMatch = INDEX_HTML.match(/function updateLobbyUI\(\)\s*\{[\s\S]*?\n      \}/);
@@ -16854,16 +16854,21 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   pendingDeleteResolve();
   await new Promise((r) => setImmediate(r));
 
-  // 7. connectAndJoin() guards #joinBtn with Připojuji… and never closes a connecting socket on double-tap
+  // 7. runWsPendingAction wraps runAsyncButtonAction; connectAndJoin() and startRaceBtn guard via runWsPendingAction
   assert.match(
     INDEX_HTML,
-    /function connectAndJoin\(\)\s*\{\s*if \(isButtonBusy\(joinBtn\) \|\| joinPendingResolve\) return;\s*runAsyncButtonAction\(joinBtn, 'Připojuji…'/,
-    'connectAndJoin must guard #joinBtn via runAsyncButtonAction and ignore repeat taps while connecting'
+    /function runWsPendingAction\([\s\S]*?return runAsyncButtonAction\(button, pendingLabel,/,
+    'runWsPendingAction must wrap runAsyncButtonAction'
   );
   assert.match(
     INDEX_HTML,
-    /startRaceBtn\.addEventListener\('click', \(\) => \{\s*if \(!isHost \|\| isButtonBusy\(startRaceBtn\) \|\| startRaceBtn\.disabled\) return;[\s\S]*?runAsyncButtonAction\(startRaceBtn, 'Spouštím…'/,
-    '#startRaceBtn must guard race start via runAsyncButtonAction'
+    /function connectAndJoin\(\)\s*\{\s*if \(isButtonBusy\(joinBtn\) \|\| isWsPending\('join'\)\) return;\s*runWsPendingAction\('join', joinBtn, 'Připojuji…'/,
+    'connectAndJoin must guard #joinBtn via runWsPendingAction and ignore repeat taps while connecting'
+  );
+  assert.match(
+    INDEX_HTML,
+    /function triggerStartRace\(\)\s*\{\s*if \(!isHost \|\| isButtonBusy\(startRaceBtn\) \|\| startRaceBtn\.disabled \|\| isWsPending\('startRace'\)\) return;[\s\S]*?runWsPendingAction\('startRace', startRaceBtn, 'Spouštím…'/,
+    '#startRaceBtn must guard race start via runWsPendingAction'
   );
   assert.ok(
     INDEX_HTML.includes('startRaceBtn.disabled = isButtonBusy(startRaceBtn) || !canStartRace();'),
@@ -18857,5 +18862,264 @@ test('PROP-auto-gas-background: auto_gas coasts on blur/hide, flushes gas: false
   assert.equal(sb.gasPressed, false);
   sb.clearDrivingInputs();
   assert.equal(sb.gasPressed, true, 'Focused clearDrivingInputs() must resume auto_gas throttle');
+});
+
+test('PROP-34 [ux/robust]: Startup reconnect visibility & #joinBtn guard, join timeout recovery, and #startRaceBtn disconnected/timeout feedback', async () => {
+  const vm = require('vm');
+  const asyncGuardMatch = INDEX_HTML.match(
+    /const busyButtons = new WeakSet\(\);[\s\S]*?async function runAsyncButtonAction\([\s\S]*?\n      \}/
+  );
+  assert.ok(asyncGuardMatch, 'runAsyncButtonAction block must exist');
+
+  const wsPendingMatch = INDEX_HTML.match(
+    /const WS_ACTION_TIMEOUT_MS = 10000;[\s\S]*?function runWsPendingAction\([\s\S]*?\n      \}/
+  );
+  assert.ok(wsPendingMatch, 'Shared WS pending-action helpers must exist');
+
+  const openSocketMatch = INDEX_HTML.match(
+    /function formatWs1013Message\(reason\)\s*\{[\s\S]*?\n      \}\n      function openSocket\(isReconnect\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(openSocketMatch, 'openSocket must exist');
+
+  const connectAndJoinMatch = INDEX_HTML.match(
+    /function connectAndJoin\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(connectAndJoinMatch, 'connectAndJoin must exist');
+
+  const triggerStartRaceMatch = INDEX_HTML.match(
+    /function triggerStartRace\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(triggerStartRaceMatch, 'triggerStartRace must exist');
+
+  const makeBtn = (label) => {
+    const attrs = new Map();
+    return {
+      textContent: label,
+      disabled: false,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); }
+    };
+  };
+
+  const sockets = [];
+  class FakeWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0; // CONNECTING
+      this.listeners = {};
+      this.sent = [];
+      this.closed = false;
+      sockets.push(this);
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners[ev]) this.listeners[ev] = [];
+      this.listeners[ev].push(fn);
+    }
+    emit(ev, payload) {
+      for (const fn of (this.listeners[ev] || [])) fn(payload);
+    }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.closed = true; this.readyState = 3; }
+  }
+  FakeWS.CONNECTING = 0;
+  FakeWS.OPEN = 1;
+  FakeWS.CLOSING = 2;
+  FakeWS.CLOSED = 3;
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (cb, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { cb, ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const fireAllTimers = () => {
+    const entries = Array.from(timers.entries());
+    timers.clear();
+    for (const [, t] of entries) t.cb();
+  };
+
+  const joinBtn = makeBtn('Připojit se do lobby');
+  const startRaceBtn = makeBtn('Start závodu');
+  const joinError = { id: 'joinError' };
+  const lobbyError = { id: 'lobbyError' };
+  const bannerCalls = [];
+  const reconnectCalls = [];
+  const sentMsgs = [];
+  let recoverCalls = 0;
+  let clearTokenCalls = 0;
+  let joinScreenActive = true;
+  let raceStartAllowed = true;
+
+  const sandbox = {
+    WebSocket: FakeWS,
+    window: { location: { protocol: 'http:', host: '127.0.0.1:3000' } },
+    joinBtn,
+    startRaceBtn,
+    joinError,
+    lobbyError,
+    playerNameInput: { value: 'Pilot' },
+    ws: null,
+    myId: null,
+    isHost: true,
+    sessionToken: 'saved-tok-1',
+    intentionalLeave: false,
+    reconnectAttempts: 0,
+    MAX_RECONNECT_ATTEMPTS: 5,
+    reconnectTimer: null,
+    hasExplicitCarModel: false,
+    myCarModel: 'f1',
+    CAR_MODEL_BY_ID: { f1: true },
+    screens: {
+      join: { classList: { contains: (c) => c === 'active' && joinScreenActive } },
+      race: { classList: { contains: () => false } }
+    },
+    isInSessionScreen: () => !joinScreenActive,
+    clearSessionToken: () => { clearTokenCalls++; sandbox.sessionToken = null; },
+    saveProfilePrefs: () => {},
+    clearQualCountdown: () => {},
+    syncClientLoops: () => {},
+    resetSessionToJoin: () => {},
+    loadLobbyStatus: () => {},
+    handleServerMessage: () => {},
+    stopSoundPresetPreview: () => {},
+    ensureAudio: () => {},
+    sendMsg: (obj) => { sentMsgs.push(obj); },
+    canStartRace: () => raceStartAllowed,
+    recoverConnectionIfNeeded: () => { recoverCalls++; },
+    setReconnectStatusVisible: (v) => { reconnectCalls.push(v); },
+    showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`
+    ${asyncGuardMatch[0]}
+    ${wsPendingMatch[0]}
+    ${openSocketMatch[0]}
+    ${connectAndJoinMatch[0]}
+    ${triggerStartRaceMatch[0]}
+    this.openSocket = openSocket;
+    this.connectAndJoin = connectAndJoin;
+    this.triggerStartRace = triggerStartRace;
+    this.releaseJoinPending = releaseJoinPending;
+    this.releaseStartRacePending = releaseStartRacePending;
+    this.isButtonBusy = isButtonBusy;
+    this.isWsPending = isWsPending;
+    this.WS_ACTION_TIMEOUT_MS = WS_ACTION_TIMEOUT_MS;
+  `, sandbox);
+
+  // 1. Startup openSocket(true) on #joinScreen shows reconnect banner, guards #joinBtn, blocks connectAndJoin & preserves sessionToken
+  sandbox.openSocket(true);
+  assert.deepEqual(reconnectCalls, [true], 'Startup openSocket(true) on #joinScreen must call setReconnectStatusVisible(true)');
+  assert.equal(joinBtn.disabled, true, 'Startup reconnect must disable #joinBtn');
+  assert.equal(joinBtn.getAttribute('aria-busy'), 'true', 'Startup reconnect must mark #joinBtn aria-busy');
+  assert.equal(joinBtn.textContent, 'Obnovuji spojení…', 'Startup reconnect must show restoring label on #joinBtn');
+  assert.equal(sockets.length, 1);
+
+  // Tapping join / Enter while startup reconnect is running must be ignored without clearing sessionToken or closing socket
+  sandbox.connectAndJoin();
+  assert.equal(clearTokenCalls, 0, 'connectAndJoin during startup reconnect must not clear sessionToken');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1');
+  assert.equal(sockets[0].closed, false, 'connectAndJoin during startup reconnect must not close the in-flight socket');
+  assert.equal(sockets.length, 1);
+
+  // 2. Startup reconnect timeout closes hung socket, hides reconnect banner, preserves sessionToken, restores #joinBtn, and shows retryable #joinError
+  assert.equal(timers.size, 1);
+  assert.equal(Array.from(timers.values())[0].ms, 10000);
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(sockets[0].closed, true, 'Startup reconnect timeout must close the hung WebSocket');
+  assert.equal(sandbox.ws, null, 'Startup reconnect timeout must detach ws before closing');
+  assert.equal(reconnectCalls[reconnectCalls.length - 1], false, 'Startup reconnect timeout must hide #reconnectBanner');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1', 'Startup reconnect timeout must preserve sessionToken for explicit retry');
+  assert.equal(joinBtn.disabled, false, 'Startup reconnect timeout must re-enable #joinBtn');
+  assert.equal(joinBtn.textContent, 'Připojit se do lobby', 'Startup reconnect timeout must restore default #joinBtn label');
+  const reconnectTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(reconnectTimeoutBanner.el, joinError);
+  assert.ok(reconnectTimeoutBanner.msg.length > 0);
+  assert.equal(reconnectTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Explicit retry in #joinError retries openSocket(true) with preserved sessionToken
+  reconnectTimeoutBanner.opts.onAction();
+  assert.equal(sockets.length, 2, 'Retry button on startup reconnect timeout must open a new reconnect socket');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1');
+  assert.equal(joinBtn.textContent, 'Obnovuji spojení…');
+  // Resolving via releaseJoinPending (e.g., welcome) clears timer and restores #joinBtn without firing timeout banner
+  sandbox.releaseJoinPending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0, 'releaseJoinPending must clear startup reconnect timer');
+  assert.equal(joinBtn.disabled, false);
+
+  // 3. Normal connectAndJoin clears sessionToken, starts fresh join, and times out with retryable #joinError + closed hung socket
+  sandbox.connectAndJoin();
+  assert.equal(sandbox.sessionToken, null, 'Normal connectAndJoin after timeout must start a fresh session by clearing sessionToken');
+  assert.equal(joinBtn.disabled, true);
+  assert.equal(joinBtn.textContent, 'Připojuji…');
+  assert.equal(sockets.length, 3);
+  const joinSock = sockets[2];
+
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(joinSock.closed, true, 'connectAndJoin timeout must close hung socket');
+  assert.equal(sandbox.ws, null);
+  assert.equal(joinBtn.disabled, false);
+  assert.equal(joinBtn.textContent, 'Připojit se do lobby');
+  const joinTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(joinTimeoutBanner.el, joinError);
+  assert.ok(joinTimeoutBanner.msg.length > 0);
+  assert.equal(joinTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Retry button on join timeout re-invokes connectAndJoin
+  joinTimeoutBanner.opts.onAction();
+  assert.equal(sockets.length, 4, 'Retry action on join timeout must call connectAndJoin');
+  sandbox.releaseJoinPending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0);
+
+  // 4. startRaceBtn click when disconnected shows #lobbyError and triggers recoverConnectionIfNeeded()
+  joinScreenActive = false;
+  sandbox.ws = null;
+  bannerCalls.length = 0;
+  recoverCalls = 0;
+  sandbox.triggerStartRace();
+  assert.equal(recoverCalls, 1, 'Disconnected startRaceBtn click must call recoverConnectionIfNeeded()');
+  assert.equal(bannerCalls.length, 1);
+  assert.equal(bannerCalls[0].el, lobbyError);
+  assert.ok(bannerCalls[0].msg.length > 0);
+  assert.equal(sentMsgs.length, 0);
+
+  // 5. startRaceBtn timeout with open socket restores label, shows retryable #lobbyError, and retry respects canStartRace()
+  sandbox.ws = { readyState: FakeWS.OPEN };
+  sandbox.triggerStartRace();
+  assert.equal(startRaceBtn.disabled, true);
+  assert.equal(startRaceBtn.textContent, 'Spouštím…');
+  assert.deepEqual(sentMsgs.map((m) => ({ ...m })), [{ type: 'start' }]);
+  assert.equal(timers.size, 1);
+
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(startRaceBtn.disabled, false, 'startRaceBtn timeout must re-enable button when canStartRace() is true');
+  assert.equal(startRaceBtn.textContent, 'Start závodu', 'startRaceBtn timeout must restore default label');
+  const startTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(startTimeoutBanner.el, lobbyError);
+  assert.ok(startTimeoutBanner.msg.length > 0);
+  assert.equal(startTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Retry is ignored if canStartRace() no longer holds
+  raceStartAllowed = false;
+  startTimeoutBanner.opts.onAction();
+  assert.equal(sentMsgs.length, 1, 'startRaceBtn timeout retry must not fire when canStartRace() is false');
+
+  // Retry re-invokes race start when canStartRace() holds
+  raceStartAllowed = true;
+  startTimeoutBanner.opts.onAction();
+  assert.equal(sentMsgs.length, 2, 'startRaceBtn timeout retry must re-invoke race start when canStartRace() is true');
+  sandbox.releaseStartRacePending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0, 'releaseStartRacePending must clear timeout timer');
 });
 

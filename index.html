@@ -5410,26 +5410,65 @@
           announceStatus('', 'assertive', { key: 'hudReconnect' });
         }
       }
-      let joinPendingResolve = null;
-      let joinPendingTimer = null;
-      let startRacePendingResolve = null;
-      let startRacePendingTimer = null;
       let trackSavePendingResolve = null;
       let trackSavePendingTimer = null;
       const WS_ACTION_TIMEOUT_MS = 10000;
+      const wsPendingActions = {
+        join: { resolve: null, timer: null },
+        startRace: { resolve: null, timer: null }
+      };
+
+      function isWsPending(key) {
+        return Boolean(wsPendingActions[key] && wsPendingActions[key].resolve);
+      }
+
+      function releaseWsPending(key) {
+        const slot = wsPendingActions[key];
+        if (!slot) return false;
+        if (slot.timer) { clearTimeout(slot.timer); slot.timer = null; }
+        const resolve = slot.resolve;
+        slot.resolve = null;
+        if (typeof resolve === 'function') {
+          resolve();
+          return true;
+        }
+        return false;
+      }
 
       function releaseJoinPending() {
-        if (joinPendingTimer) { clearTimeout(joinPendingTimer); joinPendingTimer = null; }
-        const resolve = joinPendingResolve;
-        joinPendingResolve = null;
-        if (typeof resolve === 'function') resolve();
+        return releaseWsPending('join');
       }
 
       function releaseStartRacePending() {
-        if (startRacePendingTimer) { clearTimeout(startRacePendingTimer); startRacePendingTimer = null; }
-        const resolve = startRacePendingResolve;
-        startRacePendingResolve = null;
-        if (typeof resolve === 'function') resolve();
+        return releaseWsPending('startRace');
+      }
+
+      function closeSocketSilently(sockToClose) {
+        if (!sockToClose) return;
+        if (ws === sockToClose) ws = null;
+        if (sockToClose.readyState === undefined || sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING) {
+          try { sockToClose.close(); } catch {}
+        }
+      }
+
+      function runWsPendingAction(key, button, pendingLabel, actionFn, options = {}) {
+        const slot = wsPendingActions[key];
+        if (!slot || !button || isButtonBusy(button) || slot.resolve) return undefined;
+        return runAsyncButtonAction(button, pendingLabel, () => new Promise((resolve) => {
+          slot.resolve = resolve;
+          clearTimeout(slot.timer);
+          slot.timer = setTimeout(() => {
+            slot.timer = null;
+            if (!releaseWsPending(key)) return;
+            if (typeof options.onTimeout === 'function') options.onTimeout();
+          }, options.timeoutMs || WS_ACTION_TIMEOUT_MS);
+          try {
+            actionFn();
+          } catch (err) {
+            releaseWsPending(key);
+            throw err;
+          }
+        }), options);
       }
 
       function releaseTrackSavePending() {
@@ -5498,68 +5537,103 @@
       }
       function openSocket(isReconnect) {
         if (!isReconnect) intentionalLeave = false;
-        const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
-        const sock = new WebSocket(url);
-        ws = sock;
-        sock.addEventListener('open', () => {
-          if (ws !== sock) { try { sock.close(); } catch {} return; }
-          reconnectAttempts = 0;
-          if (!isReconnect) setReconnectStatusVisible(false);
-          if (isReconnect && sessionToken) {
-            sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
-          } else {
-            const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-            const joinPayload = { type: 'join', name: rawName };
-            if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
-              joinPayload.carModel = myCarModel;
+        const isJoinScreenReconnect = Boolean(isReconnect && sessionToken && screens && screens.join && screens.join.classList.contains('active'));
+        const canGuardJoinReconnect = Boolean(
+          isJoinScreenReconnect
+          && typeof runWsPendingAction === 'function'
+          && typeof joinBtn !== 'undefined'
+          && joinBtn
+        );
+        if (canGuardJoinReconnect && ((typeof isButtonBusy === 'function' && isButtonBusy(joinBtn)) || (typeof isWsPending === 'function' && isWsPending('join')))) {
+          return;
+        }
+        if (isJoinScreenReconnect) {
+          if (typeof joinError !== 'undefined' && typeof showBannerError === 'function') showBannerError(joinError, '');
+          setReconnectStatusVisible(true);
+        }
+        const startSocket = () => {
+          const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
+          const sock = new WebSocket(url);
+          ws = sock;
+          sock.addEventListener('open', () => {
+            if (ws !== sock) { try { sock.close(); } catch {} return; }
+            reconnectAttempts = 0;
+            if (!isReconnect) setReconnectStatusVisible(false);
+            if (isReconnect && sessionToken) {
+              sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
+            } else {
+              const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+              const joinPayload = { type: 'join', name: rawName };
+              if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+                joinPayload.carModel = myCarModel;
+              }
+              sock.send(JSON.stringify(joinPayload));
             }
-            sock.send(JSON.stringify(joinPayload));
-          }
-          syncClientLoops();
-        });
-        sock.addEventListener('message', (ev) => {
-          if (ws !== sock) return;
-          try { handleServerMessage(JSON.parse(ev.data)); } catch {}
-        });
-        sock.addEventListener('close', (ev) => {
-          if (ws !== sock || intentionalLeave) return;
-          releaseJoinPending();
-          releaseStartRacePending();
-          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
-          clearQualCountdown();
-          syncClientLoops();
-          const canReconnect = isInSessionScreen() && Boolean(sessionToken);
-          if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-            reconnectAttempts++;
-            setReconnectStatusVisible(true);
-            clearTimeout(reconnectTimer);
-            const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
-            reconnectTimer = setTimeout(() => {
-              reconnectTimer = null;
-              if (sessionToken && isInSessionScreen()) openSocket(true);
-            }, delayMs);
-          } else if (myId !== null || sessionToken) {
-            resetSessionToJoin('Spojení se serverem bylo ukončeno.');
-          } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
-            showBannerError(joinError, formatWs1013Message(ev.reason), {
-              actionLabel: 'Zkusit znovu',
-              onAction: () => { connectAndJoin(); }
-            });
-            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
-          }
-        });
-        sock.addEventListener('error', () => {
-          if (ws !== sock) return;
-          releaseJoinPending();
-          releaseStartRacePending();
-          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
-          if (screens.join.classList.contains('active')) {
-            showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
-              actionLabel: 'Zkusit znovu',
-              onAction: () => { connectAndJoin(); }
-            });
-          }
-        });
+            syncClientLoops();
+          });
+          sock.addEventListener('message', (ev) => {
+            if (ws !== sock) return;
+            try { handleServerMessage(JSON.parse(ev.data)); } catch {}
+          });
+          sock.addEventListener('close', (ev) => {
+            if (ws !== sock || intentionalLeave) return;
+            releaseJoinPending();
+            releaseStartRacePending();
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            clearQualCountdown();
+            syncClientLoops();
+            const canReconnect = isInSessionScreen() && Boolean(sessionToken);
+            if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+              reconnectAttempts++;
+              setReconnectStatusVisible(true);
+              clearTimeout(reconnectTimer);
+              const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
+              reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                if (sessionToken && isInSessionScreen()) openSocket(true);
+              }, delayMs);
+            } else if (myId !== null || sessionToken) {
+              resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+            } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+              showBannerError(joinError, formatWs1013Message(ev.reason), {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => { connectAndJoin(); }
+              });
+              if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+            }
+          });
+          sock.addEventListener('error', () => {
+            if (ws !== sock) return;
+            releaseJoinPending();
+            releaseStartRacePending();
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (screens.join.classList.contains('active')) {
+              setReconnectStatusVisible(false);
+              showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => { connectAndJoin(); }
+              });
+            }
+          });
+        };
+        if (canGuardJoinReconnect) {
+          runWsPendingAction('join', joinBtn, 'Obnovuji spojení…', startSocket, {
+            onTimeout: () => {
+              if (typeof closeSocketSilently === 'function') closeSocketSilently(ws);
+              else if (ws) { const hungWs = ws; ws = null; try { hungWs.close(); } catch {} }
+              setReconnectStatusVisible(false);
+              showBannerError(joinError, 'Obnovení spojení vypršelo. Zkus to znovu nebo se připoj jako nový hráč.', {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => {
+                  if (sessionToken) openSocket(true);
+                  else connectAndJoin();
+                }
+              });
+            }
+          });
+        } else {
+          startSocket();
+        }
       }
       function recoverConnectionIfNeeded() {
         if (!sessionToken) return;
@@ -5584,27 +5658,26 @@
       window.addEventListener('online', refreshJoinLobbyStatusIfActive);
       window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
-        if (isButtonBusy(joinBtn) || joinPendingResolve) return;
-        runAsyncButtonAction(joinBtn, 'Připojuji…', () => new Promise((resolve) => {
-          joinPendingResolve = resolve;
-          clearTimeout(joinPendingTimer);
-          joinPendingTimer = setTimeout(() => {
-            joinPendingTimer = null;
-            releaseJoinPending();
-          }, WS_ACTION_TIMEOUT_MS);
+        if (isButtonBusy(joinBtn) || isWsPending('join')) return;
+        runWsPendingAction('join', joinBtn, 'Připojuji…', () => {
           showBannerError(joinError, '');
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
           reconnectAttempts = 0;
           clearSessionToken();
-          if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-            const oldWs = ws;
-            ws = null;
-            try { oldWs.close(); } catch {}
-          }
+          closeSocketSilently(ws);
           saveProfilePrefs();
           openSocket(false);
-        }));
+        }, {
+          onTimeout: () => {
+            closeSocketSilently(ws);
+            setReconnectStatusVisible(false);
+            showBannerError(joinError, 'Připojení k serveru vypršelo. Zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+          }
+        });
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
       playerNameInput.addEventListener('input', writeLocalPrefs);
@@ -5745,6 +5818,7 @@
             resetSessionToJoin(expiredMsg);
             return;
           }
+          if (myId === null && typeof setReconnectStatusVisible === 'function') setReconnectStatusVisible(false);
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
           if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
@@ -5868,6 +5942,7 @@
         } else if (msg.type === 'lobbyInfo') {
           if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
+          if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = lastStateQual;
           const curQual = msg.isQualifying !== undefined ? Boolean(msg.isQualifying) : Boolean(raceMeta.isQualifying);
@@ -6271,22 +6346,31 @@
           showScreen('draw');
         }
       });
-      startRaceBtn.addEventListener('click', () => {
-        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      function triggerStartRace() {
+        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled || isWsPending('startRace')) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          showBannerError(lobbyError, 'Spojení se serverem není aktivní. Obnovuji spojení, zkus to za okamžik znovu.');
+          recoverConnectionIfNeeded();
+          return;
+        }
         showBannerError(lobbyError, '');
-        runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
-          startRacePendingResolve = resolve;
-          clearTimeout(startRacePendingTimer);
-          startRacePendingTimer = setTimeout(() => {
-            startRacePendingTimer = null;
-            releaseStartRacePending();
-          }, WS_ACTION_TIMEOUT_MS);
+        runWsPendingAction('startRace', startRaceBtn, 'Spouštím…', () => {
           stopSoundPresetPreview();
           ensureAudio();
           sendMsg({ type: 'start' });
-        }), { shouldDisableAfter: () => !canStartRace() });
-      });
+        }, {
+          shouldDisableAfter: () => !canStartRace(),
+          onTimeout: () => {
+            showBannerError(lobbyError, 'Spuštění závodu vypršelo. Zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => {
+                if (canStartRace()) triggerStartRace();
+              }
+            });
+          }
+        });
+      }
+      startRaceBtn.addEventListener('click', triggerStartRace);
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
