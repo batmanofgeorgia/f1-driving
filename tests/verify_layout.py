@@ -581,6 +581,189 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
         ctx.close()
 
 
+def verify_audio_unlock_pill(browser, base_url: str, screenshot_dir: str | None = None):
+    cases = [
+        (360, 640, True),
+        (390, 844, True),
+        (640, 360, False),
+        (844, 390, False),
+    ]
+    for vw, vh, is_portrait in cases:
+        ctx = browser.new_context(viewport={"width": vw, "height": vh})
+        page = ctx.new_page()
+        page.goto(base_url, wait_until="networkidle")
+
+        setup_race_hud(page, False, False)
+        # Close menu popover & reset classes so #raceScreen is in normal active race state
+        baseline = page.evaluate("""() => {
+            const race = document.getElementById('raceScreen');
+            race.classList.remove('race-menu-open', 'spectator-mode', 'controls-swapped');
+            document.body.dataset.hand = 'left';
+            document.getElementById('raceMenuPopover').hidden = true;
+            document.getElementById('raceMenuBtn').setAttribute('aria-expanded', 'false');
+            document.getElementById('spectatorPill').hidden = true;
+            const pill = document.getElementById('audioUnlockPill');
+            pill.hidden = true;
+            window.dispatchEvent(new Event('resize'));
+            const sz = document.getElementById('steeringZone').getBoundingClientRect();
+            return {
+                steeringZoneTopVar: race.style.getPropertyValue('--steering-zone-top'),
+                szTop: sz.top,
+                szHeight: sz.height,
+            };
+        }""")
+
+        for hand in ("left", "right"):
+            metrics = page.evaluate("""(hand) => {
+                const rectOf = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+                };
+                const race = document.getElementById('raceScreen');
+                document.body.dataset.hand = hand;
+                race.classList.toggle('controls-swapped', hand === 'right');
+                race.classList.remove('race-menu-open', 'spectator-mode');
+                document.getElementById('raceMenuPopover').hidden = true;
+                document.getElementById('spectatorPill').hidden = true;
+                const pill = document.getElementById('audioUnlockPill');
+                pill.hidden = false;
+                window.dispatchEvent(new Event('resize'));
+                const sz = rectOf(document.getElementById('steeringZone'));
+                return {
+                    vw: window.innerWidth,
+                    vh: window.innerHeight,
+                    inHudAlerts: Boolean(document.querySelector('.hud-alerts #audioUnlockPill')),
+                    parentId: pill.parentElement ? pill.parentElement.id : '',
+                    pillZ: parseInt(getComputedStyle(pill).zIndex, 10),
+                    pillDisplay: getComputedStyle(pill).display,
+                    steeringZoneTopVar: race.style.getPropertyValue('--steering-zone-top'),
+                    szTop: sz.top,
+                    szHeight: sz.height,
+                    rects: {
+                        pill: rectOf(pill),
+                        gas: rectOf(document.getElementById('gasPedal')),
+                        wheel: rectOf(document.getElementById('steeringWheel')),
+                        menuBtn: rectOf(document.getElementById('raceMenuBtn')),
+                        leaderboard: rectOf(document.getElementById('leaderboard')),
+                        hudBar: rectOf(document.querySelector('.hud-bar')),
+                    },
+                };
+            }""", hand)
+
+            assert not metrics["inHudAlerts"], f"#audioUnlockPill must not be inside .hud-alerts at {vw}x{vh} ({hand})"
+            assert metrics["parentId"] == "raceScreen", f"#audioUnlockPill must be a direct child of #raceScreen, got #{metrics['parentId']}"
+            assert metrics["pillDisplay"] != "none", f"#audioUnlockPill should be visible at {vw}x{vh} ({hand})"
+            assert metrics["pillZ"] >= 35, f"#audioUnlockPill z-index={metrics['pillZ']} < 35 at {vw}x{vh} ({hand})"
+
+            assert metrics["steeringZoneTopVar"] == baseline["steeringZoneTopVar"], (
+                f"--steering-zone-top changed when #audioUnlockPill became visible at {vw}x{vh} ({hand}): "
+                f"{baseline['steeringZoneTopVar']!r} -> {metrics['steeringZoneTopVar']!r}"
+            )
+            assert abs(metrics["szTop"] - baseline["szTop"]) <= 0.5 and abs(metrics["szHeight"] - baseline["szHeight"]) <= 0.5, (
+                f"#steeringZone geometry changed when #audioUnlockPill became visible at {vw}x{vh} ({hand}): "
+                f"baseline=({baseline['szTop']:.1f}, {baseline['szHeight']:.1f}) vs ({metrics['szTop']:.1f}, {metrics['szHeight']:.1f})"
+            )
+
+            pill = metrics["rects"]["pill"]
+            gas = metrics["rects"]["gas"]
+            menu = metrics["rects"]["menuBtn"]
+            assert pill["width"] >= 44.0 and pill["height"] >= 44.0, (
+                f"#audioUnlockPill touch target too small ({pill['width']:.1f}x{pill['height']:.1f}) at {vw}x{vh} ({hand})"
+            )
+            assert pill["left"] >= 0 and pill["top"] >= 0 and pill["right"] <= metrics["vw"] and pill["bottom"] <= metrics["vh"], (
+                f"#audioUnlockPill out of viewport at {vw}x{vh} ({hand}): {pill}"
+            )
+            assert pill["top"] >= metrics["vh"] * (2.0 / 3.0) - 0.5, (
+                f"#audioUnlockPill not in bottom third at {vw}x{vh} ({hand}): top={pill['top']:.1f} < {metrics['vh'] * 2 / 3:.1f}"
+            )
+
+            for other_name in ("gas", "wheel", "menuBtn", "leaderboard", "hudBar"):
+                ox, oy = rect_overlap(pill, metrics["rects"][other_name])
+                assert ox == 0.0 or oy == 0.0, (
+                    f"#audioUnlockPill overlaps #{other_name} ({ox:.1f}x{oy:.1f}px) at {vw}x{vh} ({hand}): "
+                    f"{pill} vs {metrics['rects'][other_name]}"
+                )
+
+            if is_portrait:
+                gap_to_gas = gas["top"] - pill["bottom"]
+                assert 8.0 <= gap_to_gas <= 12.0, (
+                    f"Portrait #audioUnlockPill gap above #gasPedal={gap_to_gas:.1f}px outside [8, 12] at {vw}x{vh} ({hand})"
+                )
+                if hand == "left":
+                    assert abs(pill["right"] - gas["right"]) <= 1.5, (
+                        f"Portrait left-hand #audioUnlockPill right ({pill['right']:.1f}) != #gasPedal right ({gas['right']:.1f}) at {vw}x{vh}"
+                    )
+                else:
+                    assert abs(pill["left"] - gas["left"]) <= 1.5, (
+                        f"Portrait right-hand #audioUnlockPill left ({pill['left']:.1f}) != #gasPedal left ({gas['left']:.1f}) at {vw}x{vh}"
+                    )
+            else:
+                pill_cx = (pill["left"] + pill["right"]) / 2.0
+                assert abs(pill_cx - metrics["vw"] / 2.0) <= 2.0, (
+                    f"Landscape #audioUnlockPill not centered (cx={pill_cx:.1f} vs {metrics['vw'] / 2:.1f}) at {vw}x{vh} ({hand})"
+                )
+                assert pill["bottom"] <= menu["top"] + 0.5, (
+                    f"Landscape #audioUnlockPill bottom ({pill['bottom']:.1f}) below #raceMenuBtn top ({menu['top']:.1f}) at {vw}x{vh} ({hand})"
+                )
+
+            if screenshot_dir:
+                if (vw, vh) == (390, 844) and hand == "left":
+                    page.screenshot(path=os.path.join(screenshot_dir, "audio-pill-portrait-390x844.png"))
+                elif (vw, vh) == (390, 844) and hand == "right":
+                    page.screenshot(path=os.path.join(screenshot_dir, "audio-pill-portrait-right-390x844.png"))
+                elif (vw, vh) == (844, 390) and hand == "left":
+                    page.screenshot(path=os.path.join(screenshot_dir, "audio-pill-landscape-844x390.png"))
+
+            print(
+                f"PASS audioUnlockPill {vw}x{vh} [{hand}]: top={pill['top']:.1f}/{metrics['vh']}, "
+                f"size={pill['width']:.0f}x{pill['height']:.0f}, szHeight={metrics['szHeight']:.1f}"
+            )
+
+        # Menu open hides #audioUnlockPill
+        menu_open_display = page.evaluate("""() => {
+            const race = document.getElementById('raceScreen');
+            race.classList.add('race-menu-open');
+            document.getElementById('raceMenuPopover').hidden = false;
+            return getComputedStyle(document.getElementById('audioUnlockPill')).display;
+        }""")
+        assert menu_open_display == "none", (
+            f"#audioUnlockPill must be hidden when #raceScreen.race-menu-open is active at {vw}x{vh}, got {menu_open_display!r}"
+        )
+
+        # Spectator mode raises #audioUnlockPill cleanly above #spectatorPill
+        spec = page.evaluate("""() => {
+            const race = document.getElementById('raceScreen');
+            race.classList.remove('race-menu-open');
+            document.getElementById('raceMenuPopover').hidden = true;
+            race.classList.add('spectator-mode');
+            const specPill = document.getElementById('spectatorPill');
+            specPill.hidden = false;
+            const pill = document.getElementById('audioUnlockPill');
+            pill.hidden = false;
+            const p = pill.getBoundingClientRect();
+            const s = specPill.getBoundingClientRect();
+            return {
+                display: getComputedStyle(pill).display,
+                pill: { left: p.left, top: p.top, right: p.right, bottom: p.bottom, width: p.width, height: p.height },
+                spec: { left: s.left, top: s.top, right: s.right, bottom: s.bottom, width: s.width, height: s.height },
+            };
+        }""")
+        assert spec["display"] != "none", f"#audioUnlockPill should remain visible in spectator-mode at {vw}x{vh}"
+        ox, oy = rect_overlap(spec["pill"], spec["spec"])
+        assert ox == 0.0 or oy == 0.0, (
+            f"#audioUnlockPill overlaps #spectatorPill in spectator-mode at {vw}x{vh}: {spec['pill']} vs {spec['spec']}"
+        )
+        assert spec["pill"]["bottom"] <= spec["spec"]["top"] + 0.5, (
+            f"#audioUnlockPill should sit above #spectatorPill at {vw}x{vh}: "
+            f"pill.bottom={spec['pill']['bottom']:.1f} > spec.top={spec['spec']['top']:.1f}"
+        )
+        if screenshot_dir and (vw, vh) == (390, 844):
+            page.screenshot(path=os.path.join(screenshot_dir, "audio-pill-spectator-390x844.png"))
+        print(f"PASS audioUnlockPill {vw}x{vh} [menu-open & spectator-mode]")
+
+        ctx.close()
+
+
 def verify_layout(screenshot_dir: str | None = None):
     port = pick_free_port()
     base_url = f"http://127.0.0.1:{port}/"
@@ -941,15 +1124,25 @@ def verify_layout(screenshot_dir: str | None = None):
                     const pillR = statusPill.getBoundingClientRect();
                     const zoomBar = document.querySelector('.draw-zoom-bar');
                     const controls = document.querySelector('.draw-controls');
+                    const presetRow = document.querySelector('.preset-row');
                     const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
                         const r = b.getBoundingClientRect();
-                        return { label: b.textContent.trim(), w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
+                        return {
+                            label: b.textContent.trim(),
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            bottom: r.bottom,
+                            w: r.width,
+                            h: r.height,
+                            cy: (r.top + r.bottom) / 2,
+                        };
                     });
                     const drawControls = Array.from(document.querySelectorAll('.draw-controls .btn')).map(b => {
                         const r = b.getBoundingClientRect();
                         return { id: b.id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
                     });
-                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn'];
+                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
                     const buttons = {};
                     for (const id of ids) {
                         const el = document.getElementById(id);
@@ -957,6 +1150,8 @@ def verify_layout(screenshot_dir: str | None = None):
                         buttons[id] = {
                             width: r.width,
                             height: r.height,
+                            left: r.left,
+                            right: r.right,
                             top: r.top,
                             bottom: r.bottom,
                             cy: r.top + r.height / 2,
@@ -968,6 +1163,7 @@ def verify_layout(screenshot_dir: str | None = None):
                     const zRect = zoomBar.getBoundingClientRect();
                     const cRect = controls.getBoundingClientRect();
                     return {
+                        viewportW: window.innerWidth,
                         resetInHud: Boolean(hud && hud.querySelector('#resetZoomBtn')),
                         statusTruncated: statusText.scrollWidth > statusText.clientWidth + 1,
                         statusPillOverflow: statusPill.scrollWidth > statusPill.clientWidth + 1,
@@ -975,6 +1171,7 @@ def verify_layout(screenshot_dir: str | None = None):
                         pillPointerEvents: getComputedStyle(statusPill).pointerEvents,
                         zoomBarBottom: zRect.bottom,
                         controlsTop: cRect.top,
+                        presetRowOverflow: presetRow.scrollWidth > presetRow.clientWidth + 1,
                         buttons,
                         presets,
                         drawControls,
@@ -994,6 +1191,10 @@ def verify_layout(screenshot_dir: str | None = None):
                     f".draw-zoom-bar should sit above .draw-controls "
                     f"({draw_layout['zoomBarBottom']} > {draw_layout['controlsTop']})"
                 )
+                assert not draw_layout["presetRowOverflow"], (
+                    ".preset-row should fit all four presets without horizontal overflow at 390x844"
+                )
+                assert len(draw_layout["presets"]) == 4, f"Expected 4 preset buttons, got {len(draw_layout['presets'])}"
                 for btn_id, metrics in draw_layout["buttons"].items():
                     assert metrics["width"] >= 44 and metrics["height"] >= 44, (
                         f"#{btn_id} below 44x44 hit target: {metrics['width']:.1f}x{metrics['height']:.1f}"
@@ -1003,6 +1204,12 @@ def verify_layout(screenshot_dir: str | None = None):
                     )
                 for pr in draw_layout["presets"]:
                     assert pr["cy"] >= 380 and pr["w"] >= 44 and pr["h"] >= 44, f"Preset invalid: {pr}"
+                    assert pr["left"] >= 0 and pr["right"] <= draw_layout["viewportW"] + 1, (
+                        f"Preset {pr['label']!r} clips outside 390x844 viewport: {pr}"
+                    )
+                    assert abs(pr["top"] - draw_layout["presets"][0]["top"]) <= 2, (
+                        f"Preset {pr['label']!r} wrapped onto a second row at 390x844: {draw_layout['presets']}"
+                    )
                 for dc in draw_layout["drawControls"]:
                     assert dc["cy"] >= 380 and dc["w"] >= 44 and dc["h"] >= 44, f"Draw control invalid: {dc}"
                 assert draw_layout["buttons"]["zoomOutBtn"]["disabled"] is True
@@ -1018,6 +1225,101 @@ def verify_layout(screenshot_dir: str | None = None):
                         for k, v in draw_layout["buttons"].items()
                     )
                 )
+
+                # Verify portrait 360x640 preset row fits all four F1 presets without horizontal overflow
+                draw_page.set_viewport_size({"width": 360, "height": 640})
+                draw_page.wait_for_timeout(100)
+                portrait_360 = draw_page.evaluate("""() => {
+                    const presetRow = document.querySelector('.preset-row');
+                    const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
+                        const r = b.getBoundingClientRect();
+                        return {
+                            label: b.textContent.trim(),
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            w: r.width,
+                            h: r.height,
+                        };
+                    });
+                    return {
+                        viewportW: window.innerWidth,
+                        presetRowOverflow: presetRow.scrollWidth > presetRow.clientWidth + 1,
+                        presets,
+                    };
+                }""")
+                assert not portrait_360["presetRowOverflow"], (
+                    ".preset-row should fit all four presets without horizontal overflow at 360x640"
+                )
+                assert len(portrait_360["presets"]) == 4
+                for pr in portrait_360["presets"]:
+                    assert pr["w"] >= 44 and pr["h"] >= 44, f"Preset below 44x44 at 360x640: {pr}"
+                    assert pr["left"] >= 0 and pr["right"] <= portrait_360["viewportW"] + 1, (
+                        f"Preset {pr['label']!r} clips outside 360x640 viewport: {pr}"
+                    )
+                    assert abs(pr["top"] - portrait_360["presets"][0]["top"]) <= 2, (
+                        f"Preset {pr['label']!r} wrapped onto a second row at 360x640: {portrait_360['presets']}"
+                    )
+                if screenshot_dir:
+                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-360x640.png"))
+                print("PASS drawScreen portrait 360x640: all 4 presets fit on one row without overflow")
+
+                # Verify landscape 844x390 zoom bar groups all three zoom controls on row 1 and mode/direction on row 2
+                draw_page.set_viewport_size({"width": 844, "height": 390})
+                draw_page.wait_for_timeout(100)
+                landscape_844 = draw_page.evaluate("""() => {
+                    const bar = document.querySelector('.draw-side-rail .draw-zoom-bar');
+                    const barRect = bar.getBoundingClientRect();
+                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
+                    const buttons = {};
+                    for (const id of ids) {
+                        const el = document.getElementById(id);
+                        const r = el.getBoundingClientRect();
+                        buttons[id] = {
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            bottom: r.bottom,
+                            w: r.width,
+                            h: r.height,
+                        };
+                    }
+                    return {
+                        barOverflow: bar.scrollWidth > bar.clientWidth + 1,
+                        barRight: barRect.right,
+                        viewportW: window.innerWidth,
+                        buttons,
+                    };
+                }""")
+                assert not landscape_844["barOverflow"], ".draw-zoom-bar overflowed horizontally at 844x390"
+                assert landscape_844["barRight"] <= landscape_844["viewportW"] + 1
+                lb = landscape_844["buttons"]
+                for btn_id, m in lb.items():
+                    assert m["w"] >= 44 and m["h"] >= 44, (
+                        f"Landscape #{btn_id} below 44x44 at 844x390: {m['w']:.1f}x{m['h']:.1f}"
+                    )
+                    assert m["right"] <= landscape_844["viewportW"] + 1, (
+                        f"Landscape #{btn_id} clips outside 844x390 viewport: {m}"
+                    )
+                assert abs(lb["zoomOutBtn"]["top"] - lb["resetZoomBtn"]["top"]) <= 2, (
+                    f"Expected #zoomOutBtn and #resetZoomBtn on row 1 at 844x390: {lb}"
+                )
+                assert abs(lb["zoomOutBtn"]["top"] - lb["zoomInBtn"]["top"]) <= 2, (
+                    f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 1 at 844x390: {lb}"
+                )
+                assert lb["drawPanModeBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
+                    f"Expected #drawPanModeBtn on row 2 below zoom controls at 844x390: {lb}"
+                )
+                assert abs(lb["drawPanModeBtn"]["top"] - lb["reverseTrackBtn"]["top"]) <= 2, (
+                    f"Expected #drawPanModeBtn and #reverseTrackBtn to share row 2 at 844x390: {lb}"
+                )
+                if screenshot_dir:
+                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-844x390.png"))
+                print("PASS drawScreen landscape 844x390: zoom controls share row 1, mode+direction share row 2")
+
+                # Restore 390x844 for subsequent zoom stepping and pan tests
+                draw_page.set_viewport_size({"width": 390, "height": 844})
+                draw_page.wait_for_timeout(100)
 
                 # Test discrete zoom stepping: 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> back to 1.0
                 expected_up = ["1,5×", "2,0×", "2,5×", "3,0×"]
@@ -1402,6 +1704,9 @@ def verify_layout(screenshot_dir: str | None = None):
 
                 # 3. Verify #raceScreen HUD layout across portrait and landscape mobile viewports
                 verify_race_hud(browser, base_url, screenshot_dir)
+
+                # 3b. Verify #audioUnlockPill bottom thumb-zone layout, handedness, menu-open, and spectator-mode
+                verify_audio_unlock_pill(browser, base_url, screenshot_dir)
 
                 # 4. Verify #drawScreen single-pointer & keyboard zoom/pan controls at 375x667 and 1280x800
                 verify_draw_zoom_pan(browser, screenshot_dir)
