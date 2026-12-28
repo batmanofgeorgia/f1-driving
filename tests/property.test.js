@@ -17515,4 +17515,158 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
   }
 });
 
+// PROP-37: Pinned #finishSelfSummary strip, .is-self (ty) highlight, and compact expandable race result rows
+test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, collapsible race rows, and high-contrast/reduced-motion styles', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. Markup & CSS invariants
+  assert.match(
+    INDEX_HTML,
+    /<div id="qualNote"[\s\S]*?<button id="finishSelfSummary" type="button" class="finish-self-summary" hidden><\/button>[\s\S]*?<ol id="resultsList"/,
+    '#finishSelfSummary must sit between #qualNote and #resultsList inside #finishScreen > .card'
+  );
+  assert.match(styleBlock, /\.finish-self-summary\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.finish-self-summary must enforce 44px min-height');
+  assert.match(styleBlock, /\.result-main\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.result-main must enforce 44px min-height');
+  assert.match(styleBlock, /\.result-row\.is-self\s*\{/, 'Stylesheet must style .result-row.is-self');
+  const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*\}\s*<\/style>/)[0];
+  assert.match(forcedColorsBlock, /\.finish-self-summary\s*\{/, 'forced-colors must style .finish-self-summary');
+  assert.match(forcedColorsBlock, /\.result-row\.is-self\s*\{/, 'forced-colors must style .result-row.is-self');
+
+  // 2. Runtime behavior of renderFinishSelfSummary + renderResultsList
+  const helperBlockMatch = INDEX_HTML.match(/let finishSelfJumpHandler = null;[\s\S]*?function renderResultsList\(results, isQual\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(helperBlockMatch, 'renderFinishSelfSummary + renderResultsList block must exist');
+
+  function makeInteractiveMockEl(tag, cls, txt) {
+    const attrs = {};
+    const listeners = {};
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: txt !== undefined ? String(txt) : '',
+      style: {},
+      hidden: false,
+      children: [],
+      scrolledIntoView: null,
+      classList: {
+        add: (...names) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const n of names) set.add(n);
+          el.className = Array.from(set).join(' ');
+        },
+        toggle: (name, force) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          const shouldAdd = force !== undefined ? Boolean(force) : !set.has(name);
+          if (shouldAdd) set.add(name); else set.delete(name);
+          el.className = Array.from(set).join(' ');
+          return shouldAdd;
+        },
+        contains: (name) => el.className.split(/\s+/).includes(name)
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+      removeEventListener(type, fn) {
+        if (!listeners[type]) return;
+        listeners[type] = listeners[type].filter((f) => f !== fn);
+      },
+      click() { for (const fn of (listeners.click || [])) fn(); },
+      scrollIntoView(opts) { el.scrolledIntoView = opts; },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { for (const n of nodes) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      queryAll(clsName) {
+        const out = [];
+        const walk = (node) => {
+          if (node.classList && node.classList.contains(clsName)) out.push(node);
+          for (const c of (node.children || [])) walk(c);
+        };
+        walk(el);
+        return out;
+      }
+    };
+    return el;
+  }
+
+  const resultsListEl = makeInteractiveMockEl('ol', 'results-list');
+  const selfSummaryEl = makeInteractiveMockEl('button', 'finish-self-summary');
+  selfSummaryEl.hidden = true;
+  const sb = {
+    myId: 6,
+    prefersReducedMotion: false,
+    resultsList: resultsListEl,
+    finishSelfSummary: selfSummaryEl,
+    mkEl: makeInteractiveMockEl,
+    mkColorDot: (cls, color) => { const d = makeInteractiveMockEl('span', cls); d.style.background = color; return d; },
+    CAR_MODELS: [{ id: 'f1', name: 'Formula 1' }, { id: 'gt', name: 'GT' }],
+    CAR_MODEL_BY_ID: { f1: { id: 'f1', name: 'Formula 1' }, gt: { id: 'gt', name: 'GT' } },
+    formatRaceTime: (sec) => {
+      const s = Math.max(0, Number(sec) || 0);
+      const mins = Math.floor(s / 60);
+      const rem = (s % 60).toFixed(1);
+      return mins + ':' + (rem < 10 ? '0' + rem : rem);
+    }
+  };
+  vm.runInNewContext(`${helperBlockMatch[0]}; this.renderResultsList = renderResultsList;`, sb);
+
+  const raceResults = [
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', status: 'finished', totalTime: 62.4, bestLap: 20.6, maxSpeedKmh: 298, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [21.0, 20.8, 20.6] },
+    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'finished', totalTime: 71.7, bestLap: 23.7, maxSpeedKmh: 268, offSecondsTotal: 0.9, gapToWinner: 9.3, lapTimes: [24.2, 23.8, 23.7] }
+  ];
+  sb.renderResultsList(raceResults, false);
+
+  assert.equal(selfSummaryEl.hidden, false, '#finishSelfSummary must be visible when myId matches');
+  assert.equal(selfSummaryEl.queryAll('result-rank')[0].textContent, '6.');
+  assert.equal(selfSummaryEl.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.match(selfSummaryEl.queryAll('result-driver-model')[0].textContent, /Mezera \+0:09\.3.*Nej\. kolo 0:23\.7/);
+  assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, '1:11.7');
+
+  const botRow = resultsListEl.children[0];
+  const selfRow = resultsListEl.children[1];
+  assert.equal(botRow.classList.contains('is-self'), false);
+  assert.equal(selfRow.classList.contains('is-self'), true, 'Matching row must have .is-self');
+  assert.equal(selfRow.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+
+  const botToggle = botRow.queryAll('result-toggle')[0];
+  const botDetails = botRow.queryAll('result-details')[0];
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(botToggle.getAttribute('aria-controls'), botDetails.id);
+  assert.equal(botDetails.hidden, true, 'Race row details must start collapsed');
+
+  // Toggle row open and closed
+  botToggle.click();
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(botDetails.hidden, false);
+  assert.equal(botRow.classList.contains('is-expanded'), true);
+  botToggle.click();
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(botDetails.hidden, true);
+
+  // Clicking #finishSelfSummary scrolls self row into view and expands it
+  const selfToggle = selfRow.queryAll('result-toggle')[0];
+  const selfDetails = selfRow.queryAll('result-details')[0];
+  assert.equal(selfDetails.hidden, true);
+  selfSummaryEl.click();
+  assert.deepEqual({ ...selfRow.scrolledIntoView }, { behavior: 'smooth', block: 'nearest' });
+  assert.equal(selfToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(selfDetails.hidden, false);
+
+  // Qualifying mode resets expanded state, shows self summary without race metrics, keeps (ty)
+  sb.renderResultsList([
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', totalTime: 21.1 },
+    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', totalTime: null }
+  ], true);
+  assert.equal(selfSummaryEl.hidden, false);
+  assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, 'nedojel');
+  assert.equal(resultsListEl.children[1].classList.contains('is-self'), true);
+  assert.equal(resultsListEl.children[1].queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.equal(resultsListEl.children[1].queryAll('result-details').length, 0);
+
+  // Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+  sb.myId = 999;
+  sb.renderResultsList(raceResults, false);
+  assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide when myId is absent');
+});
+
+
 
