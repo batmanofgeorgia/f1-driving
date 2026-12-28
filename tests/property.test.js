@@ -16705,6 +16705,7 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
     appConfig: { authEnabled: true },
     authUser: { id: 'u1', display_name: 'Karel' },
     isHost: true,
+    sessionToken: 'host-session-tok-33',
     lobbyState: { biome: 'europe', mapSize: 'standard' },
     lobbyError: makeTrackedEl('div'),
     MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
@@ -16731,7 +16732,7 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
     isElementFocusable: (el) => Boolean(el),
     apiFetch: (url, opts = {}) => {
       const method = opts.method || 'GET';
-      apiRequests.push({ method, url });
+      apiRequests.push({ method, url, body: opts.body });
       if (url === '/api/tracks' && method === 'GET') {
         return new Promise((resolve, reject) => {
           pendingFetchResolve = () => {
@@ -16789,17 +16790,17 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   assert.equal(winCounts.keydown.size, 2, 'Rerender must destroy old keydown listeners before creating new ones');
   assert.equal(docCounts.pointerdown.size, 2, 'Rerender must destroy old pointerdown listeners before creating new ones');
 
-  // 5. Cross-map-size loadBtn sends one atomic { type: 'draw', raw, mapSize: 'large' } without setTimeout or separate mapSize
+  // 5. Cross-map-size loadBtn calls POST /api/tracks/:id/load with sessionToken and sends zero WS messages
   assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
   const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
   const loadBtn = row1Btns[0];
   const delBtn = row1Btns[2];
   loadBtn.dispatch('click');
   await new Promise((r) => setImmediate(r));
-  assert.equal(sentMsgs.length, 1, 'Cross-map-size load must send exactly one WS message when biome matches');
-  assert.equal(sentMsgs[0].type, 'draw');
-  assert.equal(sentMsgs[0].mapSize, 'large');
-  assert.ok(Array.isArray(sentMsgs[0].raw) && sentMsgs[0].raw.length === 3);
+  assert.equal(sentMsgs.length, 0, 'Cloud track load must not upload points or send biome/mapSize over WS');
+  const loadReqs = apiRequests.filter((r) => r.method === 'POST' && r.url === '/api/tracks/t-large/load');
+  assert.equal(loadReqs.length, 1, 'loadBtn must call POST /api/tracks/:id/load once');
+  assert.deepEqual(JSON.parse(loadReqs[0].body), { sessionToken: 'host-session-tok-33' });
 
   // 6. One tap on Smazat arms Potvrdit? without calling DELETE; second tap disables with Mažu… and calls DELETE once
   delBtn.dispatch('click');
@@ -17353,6 +17354,297 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
         }
       }
     }
+  }
+});
+
+// PROP-34: Server-side atomic cloud track loading via POST /api/tracks/:id/load
+test('PROP-34 [perf/atomic-load]: POST /api/tracks/:id/load commits cross-size/cross-biome track atomically with single lobby+track broadcast, shared drawLimiter, and failure rollback', async () => {
+  const OWNER_A = '11111111-1111-4111-8111-111111111111';
+  const OWNER_B = '22222222-2222-4222-8222-222222222222';
+  const TOKEN_A = 'token-owner-a';
+  const TOKEN_B = 'token-owner-b';
+  const PUBLIC_LARGE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const PRIVATE_A_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const PRIVATE_B_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const CORRUPT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const DELAYED_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+  const largePoints = makeParametricTrack(makeRng(3401), 2400, 1350);
+  const stdPoints = makeParametricTrack(makeRng(3402), 1600, 900);
+  const trackStore = new Map([
+    [PUBLIC_LARGE_ID, {
+      id: PUBLIC_LARGE_ID, owner_id: OWNER_B, owner_name: 'Bob', name: 'Desert Large',
+      map_size: 'large', biome: 'desert', length: 3400, is_public: true, points: largePoints
+    }],
+    [PRIVATE_A_ID, {
+      id: PRIVATE_A_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Monaco Private',
+      map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, points: stdPoints
+    }],
+    [PRIVATE_B_ID, {
+      id: PRIVATE_B_ID, owner_id: OWNER_B, owner_name: 'Bob', name: 'Bob Secret',
+      map_size: 'large', biome: 'desert', length: 3300, is_public: false, points: largePoints
+    }],
+    [CORRUPT_ID, {
+      id: CORRUPT_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Corrupt Track',
+      map_size: 'large', biome: 'monaco', length: 100, is_public: true, points: [{ x: 10, y: 10 }, { x: 20, y: 20 }]
+    }],
+    [DELAYED_ID, {
+      id: DELAYED_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Delayed Track',
+      map_size: 'large', biome: 'desert', length: 3400, is_public: true, points: largePoints
+    }]
+  ]);
+
+  let releaseDelayedFetch = null;
+  let delayedFetchStarted = null;
+  const mockSb = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === TOKEN_A) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_A, email: 'a@test.local', user_metadata: { name: 'Alice' } }));
+        return;
+      }
+      if (bearer === TOKEN_B) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_B, email: 'b@test.local', user_metadata: { name: 'Bob' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid token' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const idEq = u.searchParams.get('id') || '';
+      const id = idEq.startsWith('eq.') ? idEq.slice(3) : '';
+      if (id === DELAYED_ID) {
+        if (delayedFetchStarted) delayedFetchStarted();
+        await new Promise((r) => { releaseDelayedFetch = r; });
+      }
+      const row = trackStore.get(id);
+      const isPublicOnly = u.searchParams.get('is_public') === 'eq.true';
+      const callerId = bearer === TOKEN_A ? OWNER_A : (bearer === TOKEN_B ? OWNER_B : null);
+      let visible = false;
+      if (row) {
+        if (isPublicOnly) visible = row.is_public === true;
+        else visible = row.is_public === true || (callerId !== null && row.owner_id === callerId);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(visible ? [row] : []));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  }, { publicTrackDetailCacheTtlMs: 0 });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  const connectClient = (name) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const inbox = [];
+    let settled = false;
+    ws.on('error', (e) => { if (!settled) { settled = true; reject(e); } });
+    ws.on('message', (buf) => {
+      const raw = buf.toString();
+      const msg = JSON.parse(raw);
+      inbox.push({ msg, bytes: Buffer.byteLength(raw, 'utf8') });
+      if (msg.type === 'welcome' && !settled) {
+        settled = true;
+        resolve({ ws, inbox, id: msg.id, isHost: msg.isHost, sessionToken: msg.sessionToken });
+      }
+    });
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'join', name })));
+  });
+
+  const clients = [];
+  try {
+    // Connect 4 lobby clients (1 host + 3 guests)
+    const host = await connectClient('Host');
+    clients.push(host);
+    assert.equal(host.isHost, true);
+    for (let i = 1; i <= 3; i++) {
+      const guest = await connectClient(`Guest${i}`);
+      clients.push(guest);
+      assert.equal(guest.isHost, false);
+    }
+    // Wait briefly for initial join lobby broadcasts to drain
+    await new Promise((r) => setTimeout(r, 40));
+    const clearAllInboxes = () => { for (const c of clients) c.inbox.length = 0; };
+
+    // Set hostEditingTrack = true so we verify atomic load resets it to false
+    host.ws.send(JSON.stringify({ type: 'editingTrack', editing: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(app.engine.getState().hostEditingTrack, true);
+    clearAllInboxes();
+
+    // 1. Cross-size, cross-biome public cloud track load via POST /api/tracks/:id/load
+    const loadRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(loadRes.status, 200);
+    const loadRaw = await loadRes.text();
+    const loadData = JSON.parse(loadRaw);
+    assert.equal(loadData.ok, true);
+    assert.equal('points' in loadData.track, false, 'HTTP response must not return track.points');
+    assert.equal(loadData.track.map_size, 'large');
+    assert.equal(loadData.track.biome, 'desert');
+    assert.ok(Buffer.byteLength(loadRaw, 'utf8') < 512, 'HTTP response must be compact metadata');
+
+    await new Promise((r) => setTimeout(r, 40));
+    for (const c of clients) {
+      const types = c.inbox.map((e) => e.msg.type);
+      assert.deepEqual(types, ['lobby', 'track'], 'Every client must receive exactly [lobby, track] in order');
+      assert.equal(c.inbox[0].msg.mapSize, 'large');
+      assert.equal(c.inbox[0].msg.worldW, 2400);
+      assert.equal(c.inbox[0].msg.worldH, 1350);
+      assert.equal(c.inbox[0].msg.biome, 'desert');
+      assert.equal(c.inbox[0].msg.hostEditingTrack, false);
+      assert.equal(c.inbox[0].msg.activePreset, null);
+      assert.equal(c.inbox[1].msg.c.length, 720);
+    }
+
+    // 2. Private track loads for verified owner (TOKEN_A), rejected (404) for unauthenticated or other user (TOKEN_B)
+    clearAllInboxes();
+    const privUnauth = await fetch(`${base}/api/tracks/${PRIVATE_A_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privUnauth.status, 404);
+    const privWrongOwner = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN_A}` },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privWrongOwner.status, 404);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '404 must emit zero WS broadcasts');
+    assert.equal(app.engine.getState().mapSize, 'large');
+    assert.equal(app.engine.getState().gameBiome, 'desert');
+
+    const privOk = await fetch(`${base}/api/tracks/${PRIVATE_A_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN_A}` },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privOk.status, 200);
+    await new Promise((r) => setTimeout(r, 40));
+    for (const c of clients) {
+      assert.deepEqual(c.inbox.map((e) => e.msg.type), ['lobby', 'track']);
+      assert.equal(c.inbox[0].msg.mapSize, 'standard');
+      assert.equal(c.inbox[0].msg.biome, 'monaco');
+    }
+
+    // 3. Non-host and expired/missing sessionToken return 403 with zero state changes and zero broadcasts
+    const beforeSnap = app.engine.getState();
+    clearAllInboxes();
+    const guestRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: clients[1].sessionToken })
+    });
+    assert.equal(guestRes.status, 403);
+    const expiredRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: 'expired-or-bogus-token' })
+    });
+    assert.equal(expiredRes.status, 403);
+    const missingTokRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    assert.equal(missingTokRes.status, 403);
+
+    // 4. Corrupted/invalid track points return 400 and leave mapSize, biome, and trackData untouched
+    const corruptRes = await fetch(`${base}/api/tracks/${CORRUPT_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(corruptRes.status, 400);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '403/400 failures must emit zero WS broadcasts');
+    const afterFailSnap = app.engine.getState();
+    assert.equal(afterFailSnap.mapSize, beforeSnap.mapSize);
+    assert.equal(afterFailSnap.gameBiome, beforeSnap.gameBiome);
+    assert.equal(afterFailSnap.trackData, beforeSnap.trackData);
+
+    // 5. Phase transitions to countdown/race DURING in-flight Supabase fetch -> re-check returns 409 without mutating state
+    clearAllInboxes();
+    const startedPromise = new Promise((r) => { delayedFetchStarted = r; });
+    const inflightLoad = fetch(`${base}/api/tracks/${DELAYED_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    await startedPromise;
+    // Transition phase out of lobby while Supabase fetch is still in flight
+    app.engine.setConfig({ gamePhase: 'countdown' });
+    releaseDelayedFetch();
+    const raceConflictRes = await inflightLoad;
+    assert.equal(raceConflictRes.status, 409);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '409 phase conflict must emit zero WS broadcasts');
+    assert.equal(app.engine.getState().mapSize, 'standard');
+    assert.equal(app.engine.getState().gameBiome, 'monaco');
+
+    // Immediate pre-check also returns 409 when already in non-lobby phase
+    const preConflictRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(preConflictRes.status, 409);
+
+    // 6. Shared drawLimiter: unit test on fresh engine confirms 1 token per atomic load and 429 on burst exhaustion
+    const unitEngine = srv.createGameEngine();
+    const uHost = makeMockSocket(unitEngine);
+    uHost.clientSend({ type: 'join', name: 'RateHost' });
+    const uWelcome = uHost.inbox.find((m) => m.type === 'welcome');
+    uHost.inbox.length = 0;
+    // Exhaust WS_RATE_DRAW_BURST (30) tokens via 29 HTTP loads + 1 WS presetTrack, then next HTTP load returns 429
+    for (let i = 0; i < 29; i++) {
+      const r = unitEngine.loadCloudTrack({
+        sessionToken: uWelcome.sessionToken,
+        points: i % 2 === 0 ? largePoints : stdPoints,
+        mapSize: i % 2 === 0 ? 'large' : 'standard',
+        biome: i % 2 === 0 ? 'desert' : 'europe'
+      });
+      assert.equal(r.ok, true, `Expected token #${i + 1} to succeed`);
+    }
+    uHost.clientSend({ type: 'presetTrack', preset: 'monza' }); // consumes 30th token from shared bucket
+    uHost.inbox.length = 0;
+    const rateLimited = unitEngine.loadCloudTrack({
+      sessionToken: uWelcome.sessionToken,
+      points: largePoints,
+      mapSize: 'large',
+      biome: 'monaco'
+    });
+    assert.equal(rateLimited.ok, false);
+    assert.equal(rateLimited.status, 429);
+    assert.equal(uHost.inbox.length, 0, 'Rate-limited load must emit zero broadcasts');
+  } finally {
+    for (const c of clients) {
+      try { c.ws.close(); } catch {}
+    }
+    await app.close();
+    await new Promise((r) => mockSb.close(r));
   }
 });
 

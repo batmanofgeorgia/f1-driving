@@ -2675,7 +2675,7 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
         });
       });
 
-      await page.route('**/api/tracks/track-err', async (route) => {
+      await page.route('**/api/tracks/track-err/load', async (route) => {
         failFetchCount++;
         await new Promise((r) => { resolveFailFetch = r; });
         await route.fulfill({
@@ -2685,14 +2685,15 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
         });
       });
 
-      await page.route('**/api/tracks/track-ok', async (route) => {
+      await page.route('**/api/tracks/track-ok/load', async (route) => {
         okFetchCount++;
         await new Promise((r) => { resolveOkFetch = r; });
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', points: samplePoints },
+            ok: true,
+            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', length: 2400 },
           }),
         });
       });
@@ -3398,6 +3399,19 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       const req = route.request();
       const url = new URL(req.url());
       const method = req.method();
+      const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+      if (loadMatch && method === 'POST') {
+        const id = decodeURIComponent(loadMatch[1]);
+        apiCalls.getTrack.push(id);
+        const found = myTracks.find((t) => t.id === id);
+        await route.fulfill({
+          status: found ? 200 : 404,
+          contentType: 'application/json',
+          body: JSON.stringify(found ? { ok: true, track: found } : { error: 'Trať nenalezena.' }),
+        });
+        return;
+      }
+
       const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
 
       if (!match && method === 'GET') {
