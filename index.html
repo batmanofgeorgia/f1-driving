@@ -442,6 +442,7 @@
     .hud-chip.lap-toast.final { background: linear-gradient(90deg, rgba(120, 53, 15, 0.94), rgba(15, 23, 42, 0.94)); border-color: #f5c518; color: #fef08a; }
     .hud-chip.lap-toast.record { background: linear-gradient(90deg, rgba(161, 98, 7, 0.95), rgba(15, 23, 42, 0.94)); border-color: #fde047; color: #fef9c3; box-shadow: 0 6px 20px rgba(245, 197, 24, 0.28); }
     .hud-chip.lap-toast.elimination { background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(30, 15, 22, 0.96)); border-color: #f87171; color: #fef2f2; box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35); }
+    .hud-chip.lap-toast.explosion { background: linear-gradient(90deg, rgba(220, 38, 38, 0.97), rgba(147, 0, 10, 0.97)); border-color: #ffb2b9; color: #fff6f5; box-shadow: 0 6px 22px rgba(220, 38, 38, 0.48); }
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .hud-chip.elim-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; letter-spacing: 0.3px; box-shadow: 0 0 12px rgba(239, 68, 68, 0.42); animation: dangerChipPulse 1.4s ease-in-out infinite; }
     .hud-chip.elim-safe { background: rgba(20, 83, 45, 0.92); border-color: #4ade80; color: #f0fdf4; letter-spacing: 0.2px; }
@@ -470,6 +471,7 @@
     #leaderboard .lb-row.is-me { background: rgba(245, 184, 0, 0.16); box-shadow: inset 2px 0 0 #f5b800; }
     #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; box-shadow: none; color: #fee2e2; }
     #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; box-shadow: none; }
+    #leaderboard .lb-row.is-exploded { background: rgba(147, 0, 10, 0.52); border-left: 2px solid #dc2626; box-shadow: none; color: #fff6f5; }
     #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
     #leaderboard .lb-cutline::before,
     #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
@@ -621,6 +623,14 @@
     .spectator-overview-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
     .spectator-overview-btn:hover { background: rgba(51, 65, 85, 0.85); color: #f8fafc; }
     .spectator-overview-btn[aria-pressed="true"] { background: #f59e0b; color: #090d16; }
+    .knockout-hold-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; width: min(366px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 5px 4px 12px; border-radius: 999px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(255, 185, 95, 0.78); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
+    .knockout-hold-pill[hidden] { display: none; }
+    .knockout-hold-info { display: inline-flex; align-items: center; gap: 7px; min-width: 0; flex: 1 1 auto; }
+    .knockout-hold-dot { width: 8px; height: 8px; border-radius: 50%; background: #ffb95f; flex-shrink: 0; animation: spectatorPulse 1.2s ease-in-out infinite; }
+    .knockout-hold-text { font-size: 11.5px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+    .knockout-skip-btn { min-height: 36px; padding: 0 12px; border-radius: 999px; background: rgba(34, 42, 61, 0.95); border: 1px solid var(--hud-control-border); color: #ffb95f; font-size: 11.5px; font-weight: 800; letter-spacing: 0.35px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.14s ease, transform 0.12s ease; }
+    .knockout-skip-btn:hover { background: rgba(49, 57, 77, 0.98); color: #ffddb8; }
+    .knockout-skip-btn:active { transform: scale(0.98); }
     .finish-checkered-divider { width: 112px; height: 6px; margin: 6px auto 10px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
     #qualNote { margin-bottom: 8px; }
     .finish-self-summary { position: sticky; top: 0; z-index: 4; width: 100%; min-height: var(--touch-min); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; margin: 0 0 8px; border-radius: 12px; background: #162033; border: 1.5px solid rgba(245, 158, 11, 0.55); color: #f8fafc; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); transition: background-color 0.15s ease, border-color 0.15s ease; }
@@ -855,6 +865,7 @@
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
       .hud-center-band { grid-column: 1 / -1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+      .knockout-hold-pill { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
       #raceScreen.spectator-mode .race-bottom-dock { position: fixed; left: 50%; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; display: inline-flex; flex-direction: row; align-items: center; gap: 8px; max-width: calc(100vw - 16px); pointer-events: none; }
       #raceScreen.spectator-mode .spectator-pill { position: static; left: auto; bottom: auto; transform: none; width: auto; min-width: 0; max-width: min(352px, calc(100vw - 112px)); flex: 0 1 auto; }
       #raceScreen.spectator-mode .race-quick-menu { position: relative; left: auto; bottom: auto; transform: none; flex: 0 0 auto; }
@@ -1077,7 +1088,8 @@
       .hud-chip.finished-banner { background: Canvas; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
       .hud-chip.audio-unlock-pill { background: ButtonFace; color: ButtonText; border: 2px solid Highlight; box-shadow: none; }
       .hud-chip.elim-danger,
-      .hud-chip.off-tier-danger { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      .hud-chip.off-tier-danger,
+      .hud-chip.lap-toast.explosion { forced-color-adjust: none; background: Highlight; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       .hud-chip.elim-safe,
       .hud-chip.off-tier-warn { background: Canvas; color: CanvasText; border: 2px dashed CanvasText; box-shadow: none; }
       #leaderboard .lb-cutline { color: CanvasText; }
@@ -1085,16 +1097,19 @@
       #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
       #leaderboard .lb-row.is-me { border-left: 3px solid Highlight; box-shadow: none; }
       #leaderboard .lb-row.is-drop-zone,
-      #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
+      #leaderboard .lb-row.is-rival-vulnerable,
+      #leaderboard .lb-row.is-exploded { border-left: 3px solid Highlight; }
       #leaderboard .lb-ai { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-      .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .spectator-pill,
+      .knockout-hold-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .late-spectator-bar,
       .finish-spectator-bar { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .late-spectator-text,
       .late-spectator-lap { color: CanvasText; }
       .late-spectator-leave-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn,
-      .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .spectator-overview-btn,
+      .knockout-skip-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
       .error-banner { background: Canvas; background-image: none; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
       .error-banner-msg { color: CanvasText; }
@@ -1659,6 +1674,13 @@
       <svg class="wheel-compass-arrow arrow-s" viewBox="0 0 16 16" fill="none"><path d="M3.5 5.5L8 10l4.5-4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <svg class="wheel-compass-arrow arrow-w" viewBox="0 0 16 16" fill="none"><path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="wheel-compass-hint">Táhni ve směru jízdy</span>
+    </div>
+    <div id="knockoutHoldPill" class="knockout-hold-pill" role="region" aria-label="Přechod na sledování" hidden>
+      <div class="knockout-hold-info">
+        <span class="knockout-hold-dot" aria-hidden="true"></span>
+        <span id="knockoutHoldLabel" class="knockout-hold-text">Přepínám na sledování</span>
+      </div>
+      <button id="knockoutSkipBtn" type="button" class="knockout-skip-btn">Přeskočit</button>
     </div>
     <div class="race-bottom-dock">
       <div id="spectatorPill" class="spectator-pill" role="region" aria-label="Přepínání sledovaného jezdce" hidden>
@@ -2418,10 +2440,13 @@
       const raceHelpSheet = $('raceHelpSheet'), raceHelpCloseBtn = $('raceHelpCloseBtn'), raceHelpTouchItem = $('raceHelpTouchItem'), raceHelpKeysSteerItem = $('raceHelpKeysSteerItem'), raceHelpKeysGasItem = $('raceHelpKeysGasItem');
       const raceCountdownHint = $('raceCountdownHint'), raceCountdownHintText = $('raceCountdownHintText'), raceCountdownHintCloseBtn = $('raceCountdownHintCloseBtn');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
+      const knockoutHoldPill = $('knockoutHoldPill'), knockoutHoldLabel = $('knockoutHoldLabel'), knockoutSkipBtn = $('knockoutSkipBtn');
+      const KNOCKOUT_HOLD_MS = 1100;
+      const KNOCKOUT_HOLD_REDUCED_MS = 400;
       const lateSpectatorBar = $('lateSpectatorBar'), lateSpectatorText = $('lateSpectatorText'), lateSpectatorLap = $('lateSpectatorLap'), spectatorLeaveBtn = $('spectatorLeaveBtn');
       const finishSpectatorBar = $('finishSpectatorBar'), finishSpectatorText = $('finishSpectatorText'), finishSpectatorLeaveBtn = $('finishSpectatorLeaveBtn');
       let raceMenuOpen = false;
-      const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
+      const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null, holdUntil: 0, holdTimerId: null, pendingFocusFromGas: false };
       const lateSpectator = { active: false, queued: false, queuePosition: null, roomFull: false };
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
       const saveTrackModeGroup = $('saveTrackModeGroup'), saveModeNewBtn = $('saveModeNewBtn'), saveModeOverwriteBtn = $('saveModeOverwriteBtn');
@@ -6487,21 +6512,56 @@
           lapToastTimer = null;
         }
         hudLapToast.textContent = text;
-        hudLapToast.classList.remove('final', 'record', 'elimination');
+        hudLapToast.classList.remove('final', 'record', 'elimination', 'explosion');
         if (variant === 'record' || variant === 'final-record') hudLapToast.classList.add('record');
         if (variant === 'final' || variant === 'final-record') hudLapToast.classList.add('final');
         if (variant === 'elimination') hudLapToast.classList.add('elimination');
+        if (variant === 'explosion') hudLapToast.classList.add('explosion');
         hudLapToast.classList.add('visible');
-        if (variant === 'elimination') {
+        if (variant === 'elimination' || variant === 'explosion') {
           announceStatus(text, 'assertive', { repeat: true });
         } else {
           announceStatus(text, 'polite', { repeat: true });
         }
         lapToastTimer = setTimeout(() => {
           lapToastTimer = null;
-          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination', 'explosion');
           hudLapToast.textContent = '';
         }, LAP_TOAST_DURATION_MS);
+      }
+      function formatExplosionToast(newlyExploded, explosionEventsById, localId, carsList) {
+        if (!Array.isArray(newlyExploded) || newlyExploded.length === 0) return '';
+        const findDriverName = (id) => {
+          if (id === null || id === undefined) return null;
+          if (Array.isArray(carsList)) {
+            const c = carsList.find(item => item && item.id === id);
+            if (c && c.name) return c.name;
+          }
+          if (typeof knownCars !== 'undefined' && knownCars && typeof knownCars.get === 'function') {
+            const kc = knownCars.get(id);
+            if (kc && kc.name) return kc.name;
+          }
+          if (typeof raceMeta !== 'undefined' && raceMeta && Array.isArray(raceMeta.players)) {
+            const p = raceMeta.players.find(item => item && item.id === id);
+            if (p && p.name) return p.name;
+          }
+          return `#${id}`;
+        };
+        const localVictim = newlyExploded.find(sc => sc && sc.id === localId) || null;
+        if (localVictim) {
+          const ev = explosionEventsById && typeof explosionEventsById.get === 'function' ? explosionEventsById.get(localVictim.id) : null;
+          const rivalName = ev && ev.survivorId !== undefined && ev.survivorId !== null ? findDriverName(ev.survivorId) : null;
+          return rivalName ? `VYBOUCHL JSI! Srážka s ${rivalName}` : 'VYBOUCHL JSI!';
+        }
+        if (newlyExploded.length === 1) {
+          const victim = newlyExploded[0];
+          const victimName = victim.name || `#${victim.id}`;
+          const ev = explosionEventsById && typeof explosionEventsById.get === 'function' ? explosionEventsById.get(victim.id) : null;
+          const rivalName = ev && ev.survivorId !== undefined && ev.survivorId !== null ? findDriverName(ev.survivorId) : null;
+          return rivalName ? `VYBOUCHL: ${victimName} (${rivalName})` : `VYBOUCHL: ${victimName}`;
+        }
+        const expNames = newlyExploded.map(sc => (sc && sc.name) ? sc.name : `#${sc ? sc.id : '?'}`);
+        return `VYBOUCHLI: ${expNames.join(', ')}`;
       }
       function formatQualNoteText(remainingMs) {
         const ms = (typeof remainingMs === 'number' && Number.isFinite(remainingMs)) ? remainingMs : DEFAULT_QUAL_PAUSE_MS;
@@ -6544,7 +6604,7 @@
           lapToastTimer = null;
         }
         if (hudLapToast) {
-          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
+          hudLapToast.classList.remove('visible', 'final', 'record', 'elimination', 'explosion');
           hudLapToast.textContent = '';
         }
         camTrauma = 0;
@@ -7830,11 +7890,24 @@
 
           if (msg.phase === 'race') {
             const nowMs = performance.now();
+            const explosionEventsById = new Map();
+            if (Array.isArray(msg.exp)) {
+              for (let i = 0; i < msg.exp.length; i++) {
+                const ev = msg.exp[i];
+                if (Array.isArray(ev) && ev.length >= 2) {
+                  explosionEventsById.set(ev[0], { explodedId: ev[0], survivorId: ev[1], reason: ev[2] || 'off_track_collision' });
+                } else if (ev && typeof ev === 'object' && ev.explodedId !== undefined) {
+                  explosionEventsById.set(ev.explodedId, { explodedId: ev.explodedId, survivorId: ev.survivorId, reason: ev.reason || 'off_track_collision' });
+                }
+              }
+            }
+            const newlyExploded = [];
             const newlyEliminated = [];
             for (let i = 0; i < cars.length; i++) {
               const sc = cars[i];
               if (sc.exploded && !playedExplodedIds.has(sc.id)) {
                 playedExplodedIds.add(sc.id);
+                newlyExploded.push(sc);
                 playExplosionSound();
                 spawnExplosionBurst(sc.x, sc.y);
                 if (sc.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('explosion'); addCameraTrauma(EXPLOSION_TRAUMA); }
@@ -7843,6 +7916,11 @@
                 playedEliminatedIds.add(sc.id);
                 newlyEliminated.push(sc);
               }
+            }
+            if (newlyExploded.length > 0) {
+              const expToastText = formatExplosionToast(newlyExploded, explosionEventsById, myId, cars);
+              if (expToastText) showLapToast(expToastText, 'explosion');
+              lastHudUpdate = 0;
             }
             if (newlyEliminated.length > 0) {
               playEliminationSound();
@@ -11896,6 +11974,61 @@
         return Boolean(getLocalSpectatorReason(state !== undefined ? state : serverState, myId));
       }
 
+      function isKnockoutHoldActive(nowMs) {
+        if (!spectatorState.active) return false;
+        if (spectatorState.reason !== 'exploded' && spectatorState.reason !== 'eliminated') return false;
+        const t = nowMs !== undefined ? nowMs : performance.now();
+        return Number.isFinite(spectatorState.holdUntil) && spectatorState.holdUntil > t;
+      }
+
+      function clearKnockoutHoldTimer() {
+        if (spectatorState.holdTimerId !== null && spectatorState.holdTimerId !== undefined) {
+          if (typeof clearTimeout === 'function') clearTimeout(spectatorState.holdTimerId);
+          spectatorState.holdTimerId = null;
+        }
+      }
+
+      function updateKnockoutHoldPillUI(carsCollection) {
+        const holdPill = typeof knockoutHoldPill !== 'undefined' ? knockoutHoldPill : null;
+        if (!holdPill) return;
+        const activeHold = Boolean(isKnockoutHoldActive() && screens.race && screens.race.classList.contains('active'));
+        if (!activeHold) {
+          holdPill.hidden = true;
+          return;
+        }
+        const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
+        const nextTarget = activeCars.length > 0 ? activeCars[0] : null;
+        if (!nextTarget) {
+          holdPill.hidden = true;
+          return;
+        }
+        const holdLabel = typeof knockoutHoldLabel !== 'undefined' ? knockoutHoldLabel : null;
+        if (holdLabel) {
+          const nextText = `Přepínám na sledování · P${nextTarget.rank || '?'} ${nextTarget.name || 'Jezdec'}`;
+          if (holdLabel.textContent !== nextText) holdLabel.textContent = nextText;
+        }
+        holdPill.hidden = false;
+      }
+
+      function endKnockoutHold(options) {
+        const wasHolding = Boolean(spectatorState.holdUntil > 0 || spectatorState.holdTimerId !== null);
+        clearKnockoutHoldTimer();
+        spectatorState.holdUntil = 0;
+        const holdPill = typeof knockoutHoldPill !== 'undefined' ? knockoutHoldPill : null;
+        const hadHoldFocus = Boolean(holdPill && typeof holdPill.contains === 'function' && holdPill.contains(document.activeElement));
+        if (holdPill) holdPill.hidden = true;
+        const shouldRestoreFocus = Boolean(spectatorState.pendingFocusFromGas || hadHoldFocus || (options && options.fromSkip));
+        spectatorState.pendingFocusFromGas = false;
+        if (!spectatorState.active) return;
+        if (wasHolding || shouldRestoreFocus) {
+          updateSpectatorPillUI(serverState && serverState.cars);
+          if (typeof updateHUD === 'function') updateHUD(true);
+          if (shouldRestoreFocus && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          }
+        }
+      }
+
       function getActiveSpectatorCars(carsCollection) {
         if (!carsCollection) return [];
         const list = [];
@@ -11928,15 +12061,18 @@
 
       function updateSpectatorPillUI(carsCollection) {
         if (!spectatorPill) return;
-        const isActive = Boolean(spectatorState.active && screens.race && screens.race.classList.contains('active'));
+        const inHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive();
+        const isActive = Boolean(spectatorState.active && !inHold && screens.race && screens.race.classList.contains('active'));
         if (!isActive) {
           const hadPillFocus = Boolean(typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
           if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
           spectatorPill.hidden = true;
+          if (typeof updateKnockoutHoldPillUI === 'function') updateKnockoutHoldPillUI(carsCollection);
           return;
         }
+        if (typeof updateKnockoutHoldPillUI === 'function') updateKnockoutHoldPillUI(carsCollection);
         spectatorPill.hidden = false;
 
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
@@ -11968,6 +12104,12 @@
 
       function cycleSpectatorTarget(delta) {
         if (!spectatorState.active) return null;
+        if (typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive()) {
+          if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
+          spectatorState.holdUntil = 0;
+          spectatorState.pendingFocusFromGas = false;
+          if (typeof knockoutHoldPill !== 'undefined' && knockoutHoldPill) knockoutHoldPill.hidden = true;
+        }
         const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
         const activeCars = getActiveSpectatorCars(carsSource);
         if (activeCars.length === 0) {
@@ -11992,6 +12134,12 @@
 
       function toggleSpectatorOverview() {
         if (!spectatorState.active) return;
+        if (typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive()) {
+          if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
+          spectatorState.holdUntil = 0;
+          spectatorState.pendingFocusFromGas = false;
+          if (typeof knockoutHoldPill !== 'undefined' && knockoutHoldPill) knockoutHoldPill.hidden = true;
+        }
         const carsSource = (serverState && Array.isArray(serverState.cars)) ? serverState.cars : renderCars;
         const activeCars = getActiveSpectatorCars(carsSource);
         if (spectatorState.mode === 'overview') {
@@ -12041,13 +12189,21 @@
 
       function resetSpectatorState() {
         const wasActive = spectatorState.active;
-        const hadPillFocus = Boolean(spectatorPill && typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
+        const holdPill = typeof knockoutHoldPill !== 'undefined' ? knockoutHoldPill : null;
+        const hadPillFocus = Boolean(
+          (spectatorPill && typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement)) ||
+          (holdPill && typeof holdPill.contains === 'function' && holdPill.contains(document.activeElement))
+        );
+        if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
         spectatorState.active = false;
         spectatorState.reason = null;
         spectatorState.mode = 'follow';
         spectatorState.targetId = null;
         spectatorState.camX = null;
         spectatorState.camY = null;
+        spectatorState.holdUntil = 0;
+        spectatorState.pendingFocusFromGas = false;
+        if (holdPill) holdPill.hidden = true;
         if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
         if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
           hudBar.classList.remove('spectator-telemetry');
@@ -12099,6 +12255,24 @@
           spectatorState.camY = null;
           hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
           clearDrivingInputs();
+          if (reason === 'exploded' || reason === 'eliminated') {
+            if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
+            const holdMs = (typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion)
+              ? (typeof KNOCKOUT_HOLD_REDUCED_MS === 'number' ? KNOCKOUT_HOLD_REDUCED_MS : 400)
+              : (typeof KNOCKOUT_HOLD_MS === 'number' ? KNOCKOUT_HOLD_MS : 1100);
+            spectatorState.holdUntil = performance.now() + holdMs;
+            spectatorState.pendingFocusFromGas = hadGasFocus;
+            if (typeof setTimeout === 'function') {
+              spectatorState.holdTimerId = setTimeout(() => {
+                spectatorState.holdTimerId = null;
+                if (typeof endKnockoutHold === 'function') endKnockoutHold();
+              }, holdMs);
+            }
+          } else {
+            if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
+            spectatorState.holdUntil = 0;
+            spectatorState.pendingFocusFromGas = false;
+          }
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         } else if (!nowActive && wasActive) {
           resetSpectatorState();
@@ -12108,15 +12282,27 @@
         }
 
         if (nowActive) {
+          const inHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive();
           updateSpectatorPillUI(state && state.cars);
           if (!wasActive && typeof updateHUD === 'function') updateHUD(true);
-          if (hadGasFocus && typeof focusFirstFocusable === 'function') {
+          if (!inHold && hadGasFocus && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
           if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
             gasPedal.hidden = true;
           }
         }
+      }
+
+      if (knockoutHoldPill) {
+        knockoutHoldPill.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      }
+      if (knockoutSkipBtn) {
+        knockoutSkipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          endKnockoutHold({ fromSkip: true });
+          if (e.detail > 0) knockoutSkipBtn.blur();
+        });
       }
 
       if (spectatorPill) {
@@ -12446,7 +12632,7 @@
           leaderboardRowPool.push({
             row, rankEl, dot, nameEl, codeEl, fullEl, aiEl, statusEl,
             rankText: '', codeText: '', fullText: '', isBot: false,
-            statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: ''
+            statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, isExploded: false, statusMod: ''
           });
         }
 
@@ -12534,6 +12720,11 @@
             if (entry.row.classList) entry.row.classList.toggle('is-rival-vulnerable', isRivalVuln);
             entry.isRivalVuln = isRivalVuln;
           }
+          const isExploded = Boolean(car.exploded);
+          if (entry.isExploded !== isExploded) {
+            if (entry.row.classList) entry.row.classList.toggle('is-exploded', isExploded);
+            entry.isExploded = isExploded;
+          }
           if (entry.statusMod !== statusMod) {
             if (entry.statusEl.classList) {
               entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger', 'is-leader', 'is-terminal');
@@ -12584,9 +12775,10 @@
           : (startLightsEl && typeof startLightsEl.querySelectorAll === 'function' ? startLightsEl.querySelectorAll('.light') : []);
 
         if (spectating) {
+          const inKnockoutHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(hudNow);
           const activeCars = getActiveSpectatorCars(cars);
           const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
-          const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
+          const isOverviewHud = !inKnockoutHold && (spectatorState.mode === 'overview' || !followedCar);
 
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             if (hc.elimDisplay !== 'none') {
@@ -12607,8 +12799,8 @@
             announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
           }
 
-          const barSpectatorTelemetry = !isOverviewHud;
-          const barSpectatorOverview = isOverviewHud;
+          const barSpectatorTelemetry = !inKnockoutHold && !isOverviewHud;
+          const barSpectatorOverview = !inKnockoutHold && isOverviewHud;
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
             if (hc.barSpectatorTelemetry !== barSpectatorTelemetry) {
               hc.barSpectatorTelemetry = barSpectatorTelemetry;
@@ -12619,12 +12811,27 @@
               hudBar.classList.toggle('spectator-overview', barSpectatorOverview);
             }
           }
-          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== false) {
-            hc.spectatorTagHidden = false;
-            hudSpectatorTag.hidden = false;
+          const nextSpectatorTagHidden = inKnockoutHold;
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== nextSpectatorTagHidden) {
+            hc.spectatorTagHidden = nextSpectatorTagHidden;
+            hudSpectatorTag.hidden = nextSpectatorTagHidden;
           }
 
-          if (isOverviewHud) {
+          if (inKnockoutHold) {
+            if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
+            const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+            const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+            const nextLapTimeText = formatRaceTime(myCar.lapTime);
+            const nextSpeedText = `${myCar.speedKmh} km/h`;
+            const speedPct = Math.max(0, Math.min(100, Math.round(((Number(myCar.speedKmh) || 0) / 200) * 100)));
+            const nextOffLapDisplay = 'none';
+            if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+            if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
+            if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+            if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+            if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
+            if (hc.offLapDisplay !== nextOffLapDisplay) { hc.offLapDisplay = nextOffLapDisplay; hudOffLap.style.display = nextOffLapDisplay; }
+          } else if (isOverviewHud) {
             if (hc.posHidden !== true) { hc.posHidden = true; hudPos.hidden = true; }
             const nextPosText = '';
             const nextLapText = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
@@ -14197,11 +14404,14 @@
           const myFocusCar = renderCars.get(myId);
           const isLateSpec = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
           const isSpectating = Boolean(isLateSpec || (serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded)));
-          const spectateTargetCar = isSpectating ? resolveSpectatorTarget(renderCars) : null;
-          const isOverviewSpectator = Boolean(isSpectating && (spectatorState.mode === 'overview' || !spectateTargetCar));
-          const focusCar = isSpectating
-            ? (isOverviewSpectator ? null : spectateTargetCar)
-            : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null));
+          const inKnockoutHold = Boolean(!isLateSpec && isSpectating && myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded) && typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(now));
+          const spectateTargetCar = (isSpectating && !inKnockoutHold) ? resolveSpectatorTarget(renderCars) : null;
+          const isOverviewSpectator = Boolean(isSpectating && !inKnockoutHold && (spectatorState.mode === 'overview' || !spectateTargetCar));
+          const focusCar = inKnockoutHold
+            ? myFocusCar
+            : (isSpectating
+              ? (isOverviewSpectator ? null : spectateTargetCar)
+              : (myFocusCar || (renderCars.size > 0 ? renderCars.values().next().value : null)));
           let hasSpectate = false, spectateX = 0, spectateY = 0, spectateZoom = 1;
 
           offTrackNearest = null;
