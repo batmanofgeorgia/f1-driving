@@ -2495,7 +2495,9 @@ else showBannerError(lobbyError, msg);
 }
 });
 if (!isOwnerList) {
-row.appendChild(loadBtn);
+const actionsWrap = mkEl('div', 'track-row-actions');
+actionsWrap.appendChild(loadBtn);
+row.appendChild(actionsWrap);
 } else {
 const actionsWrap = mkEl('div', 'track-row-actions');
 const captureFocusIntent = (btn, actionOverride) => {
