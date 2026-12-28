@@ -10829,7 +10829,7 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
 test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives at the top of .lobby-bottom-dock, not inline inside #tabRace
+  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives inside .lobby-bottom-dock between #hostTabsBar and #hostLobbyControls, not inline inside #tabRace
   const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
   assert.ok(tabRaceMatch, '#tabRace must exist');
   assert.ok(
@@ -10839,8 +10839,8 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
   assert.ok(dockMatch, '.lobby-bottom-dock must exist');
   assert.ok(
-    /<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<div id="hostTabsBar"/.test(dockMatch[1]),
-    '.lobby-bottom-dock must place #lobbyInviteDock (.invite-row + #inviteStatus) above #hostTabsBar'
+    /<div id="hostTabsBar"[\s\S]*?<\/div>\s*<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<footer id="hostLobbyControls"/.test(dockMatch[1]),
+    '.lobby-bottom-dock must place #hostTabsBar, #lobbyInviteDock (.invite-row + #inviteStatus), and #hostLobbyControls in visual top-to-bottom DOM order'
   );
   assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
 
@@ -10857,6 +10857,10 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
   assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must stack #lobbyInviteDock and host controls cleanly');
   assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*0 0 auto/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must keep intrinsic height without compressing or overflowing the dock');
+  assert.ok(
+    !/\.lobby-bottom-dock[^{]*\{[^}]*\border\s*:/.test(landscapeDockMatch[1]),
+    'Landscape .lobby-bottom-dock children must not use CSS order overrides that diverge from DOM focus order'
+  );
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
   assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>Závodní lobby<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1" and text Závodní lobby');
@@ -17011,4 +17015,238 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
     }
   }
 });
+
+test('sendJson: async zlib compression, 1024B size threshold, error fallback, disconnect safety, and sync-blocking regression guard', async () => {
+  // 1. Static regression guard: sendJson must not call synchronous zlib compression helpers
+  const sendJsonSrc = srv.sendJson.toString();
+  assert.equal(srv.DEFAULT_JSON_MIN_COMPRESS_BYTES, 1024);
+  assert.equal(/brotliCompressSync|gzipSync/.test(sendJsonSrc), false,
+    'sendJson must not call zlib.brotliCompressSync or zlib.gzipSync');
+
+  const makeMockRes = () => {
+    const mock = {
+      status: null,
+      headers: null,
+      body: null,
+      writeHeadCalls: 0,
+      endCalls: 0,
+      writableEnded: false,
+      destroyed: false,
+      writeHead(status, headers) {
+        mock.writeHeadCalls += 1;
+        mock.status = status;
+        mock.headers = headers;
+      },
+      end(chunk) {
+        mock.endCalls += 1;
+        mock.writableEnded = true;
+        mock.body = chunk === undefined ? Buffer.alloc(0) : (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
+      }
+    };
+    return mock;
+  };
+
+  // Spy on sync & async zlib functions
+  const origBrotliSync = zlib.brotliCompressSync;
+  const origGzipSync = zlib.gzipSync;
+  const origBrotliAsync = zlib.brotliCompress;
+  const origGzipAsync = zlib.gzip;
+  let syncCalls = 0;
+  let asyncBrotliCalls = 0;
+  let asyncGzipCalls = 0;
+
+  zlib.brotliCompressSync = (...args) => { syncCalls += 1; return origBrotliSync(...args); };
+  zlib.gzipSync = (...args) => { syncCalls += 1; return origGzipSync(...args); };
+  zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+  zlib.gzip = (...args) => { asyncGzipCalls += 1; return origGzipAsync(...args); };
+
+  try {
+    // 2. Small payloads (< 1024 bytes) skip compression even with Accept-Encoding: br, gzip
+    const okRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, okRes, 200, { ok: true }, { cacheControl: 'private, no-cache', etag: true });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers['Content-Encoding'], undefined, '11B {"ok":true} must omit Content-Encoding');
+    assert.equal(okRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(okRes.headers['Cache-Control'], 'private, no-cache');
+    assert.equal(okRes.body.toString('utf8'), '{"ok":true}');
+    assert.equal(okRes.body.length, 11);
+    assert.ok(okRes.headers.ETag && okRes.headers.ETag.endsWith('-identity"'), 'Small payload ETag must use identity suffix');
+    assert.equal(asyncBrotliCalls, 0);
+    assert.equal(asyncGzipCalls, 0);
+
+    // 40B error response skips compression and keeps no-store
+    const errObj = { error: 'Not found: track id missing!' }; // 40 bytes JSON
+    assert.equal(Buffer.byteLength(JSON.stringify(errObj), 'utf8'), 40);
+    const errRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, errRes, 404, errObj);
+    assert.equal(errRes.status, 404);
+    assert.equal(errRes.headers['Content-Encoding'], undefined);
+    assert.equal(errRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(errRes.headers['Cache-Control'], 'no-store');
+    assert.equal(errRes.body.length, 40);
+
+    // Boundary check: 1023 bytes skips compression, 1024 bytes compresses
+    const pad1023 = { p: 'a'.repeat(1023 - '{"p":""}'.length) };
+    assert.equal(Buffer.byteLength(JSON.stringify(pad1023), 'utf8'), 1023);
+    const res1023 = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, res1023, 200, pad1023);
+    assert.equal(res1023.headers['Content-Encoding'], undefined, '1023B payload must stay identity');
+    assert.equal(asyncBrotliCalls, 0);
+
+    const pad1024 = { p: 'a'.repeat(1024 - '{"p":""}'.length) };
+    assert.equal(Buffer.byteLength(JSON.stringify(pad1024), 'utf8'), 1024);
+    const res1024 = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, res1024, 200, pad1024, { etag: true });
+    assert.equal(res1024.headers['Content-Encoding'], 'br', '1024B payload must compress with br');
+    assert.ok(res1024.headers.ETag && res1024.headers.ETag.endsWith('-br"'));
+    assert.equal(zlib.brotliDecompressSync(res1024.body).toString('utf8'), JSON.stringify(pad1024));
+    assert.equal(asyncBrotliCalls, 1);
+
+    // options.minCompressBytes override works in both directions
+    const resOverrideLow = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, resOverrideLow, 200, { ok: true }, { minCompressBytes: 8 });
+    assert.equal(resOverrideLow.headers['Content-Encoding'], 'br');
+    assert.equal(zlib.brotliDecompressSync(resOverrideLow.body).toString('utf8'), '{"ok":true}');
+
+    const resOverrideHigh = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, resOverrideHigh, 200, pad1024, { minCompressBytes: 2048 });
+    assert.equal(resOverrideHigh.headers['Content-Encoding'], undefined);
+
+    // 3. Async compression parity (br quality 5 text mode, gzip level 6) and 304 before scheduling compression
+    const largeObj = { tracks: Array.from({ length: 40 }, (_, i) => ({ id: i, name: `Circuit ${i}`, biome: 'monaco', length: 2500 + i })) };
+    const largeRaw = Buffer.from(JSON.stringify(largeObj), 'utf8');
+    assert.ok(largeRaw.length > 2000);
+
+    const brRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, brRes, 200, largeObj, { cacheControl: 'private, no-cache', etag: true });
+    assert.equal(brRes.headers['Content-Encoding'], 'br');
+    assert.equal(brRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(zlib.brotliDecompressSync(brRes.body).toString('utf8'), largeRaw.toString('utf8'));
+    const expectedBr = origBrotliSync(largeRaw, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+      }
+    });
+    assert.deepEqual(brRes.body, expectedBr, 'Async br output must match quality 5 text mode parity');
+
+    // 304 Not Modified must return immediately before scheduling compression
+    const brCallsBefore304 = asyncBrotliCalls;
+    const br304 = makeMockRes();
+    await srv.sendJson(
+      { headers: { 'accept-encoding': 'br, gzip', 'if-none-match': brRes.headers.ETag } },
+      br304, 200, largeObj, { cacheControl: 'private, no-cache', etag: true }
+    );
+    assert.equal(br304.status, 304);
+    assert.equal(br304.body.length, 0);
+    assert.equal(br304.headers.ETag, brRes.headers.ETag);
+    assert.equal(br304.headers.Vary, 'Accept-Encoding');
+    assert.equal(asyncBrotliCalls, brCallsBefore304, '304 must not schedule async compression');
+
+    const gzRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'gzip' } }, gzRes, 200, largeObj, { etag: true });
+    assert.equal(gzRes.headers['Content-Encoding'], 'gzip');
+    assert.equal(zlib.gunzipSync(gzRes.body).toString('utf8'), largeRaw.toString('utf8'));
+    assert.deepEqual(gzRes.body, origGzipSync(largeRaw, { level: 6 }), 'Async gzip output must match level 6 parity');
+    assert.equal(asyncGzipCalls, 1);
+
+    // Zero synchronous zlib calls across all sendJson invocations above
+    assert.equal(syncCalls, 0, 'sendJson must never invoke zlib.brotliCompressSync or zlib.gzipSync');
+
+    // 4. Compression error fallback: falls back to uncompressed rawBuf without Content-Encoding and with -identity ETag
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      setImmediate(() => cb(new Error('simulated brotli worker failure')));
+    };
+    const fallbackRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, fallbackRes, 200, largeObj, { etag: true });
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.headers['Content-Encoding'], undefined, 'Error fallback must omit Content-Encoding');
+    assert.equal(fallbackRes.headers.Vary, 'Accept-Encoding');
+    const expectedDigest = crypto.createHash('sha256').update(largeRaw).digest('hex').slice(0, 24);
+    assert.equal(fallbackRes.headers.ETag, `"${expectedDigest}-identity"`, 'Error fallback must emit identity ETag');
+    assert.deepEqual(fallbackRes.body, largeRaw);
+
+    // 5. Client disconnect safety: destroying res while compression is in-flight must exit cleanly without writing
+    let finishDeferred = null;
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      finishDeferred = () => cb(null, Buffer.from('compressed-bytes'));
+    };
+    const disconnectedRes = makeMockRes();
+    const pendingSend = srv.sendJson({ headers: { 'accept-encoding': 'br' } }, disconnectedRes, 200, largeObj, { etag: true });
+    assert.equal(typeof finishDeferred, 'function', 'Async compression should be in-flight');
+    disconnectedRes.destroyed = true;
+    finishDeferred();
+    await pendingSend;
+    assert.equal(disconnectedRes.writeHeadCalls, 0, 'Destroyed response must not call writeHead');
+    assert.equal(disconnectedRes.endCalls, 0, 'Destroyed response must not call end');
+
+    // Restore async zlib before live HTTP check
+    zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+
+    // 6. Live createAppServer integration check: small API responses stay uncompressed while /api/tracks compresses asynchronously
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url && req.url.includes('is_public=eq.true')) {
+        const rows = Array.from({ length: 30 }, (_, i) => ({
+          id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+          owner_id: '11111111-1111-4000-8000-000000000001',
+          owner_name: 'Pilot',
+          name: `Track ${i}`,
+          map_size: 'standard',
+          biome: 'europe',
+          length: 2500 + i,
+          is_public: true,
+          created_at: '2026-01-01T00:00:00.000Z'
+        }));
+        res.end(JSON.stringify(rows));
+        return;
+      }
+      res.end(JSON.stringify([]));
+    });
+    await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+    const app = srv.createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${mockSb.address().port}`,
+      SUPABASE_ANON_KEY: 'anon',
+      SUPABASE_SERVICE_ROLE_KEY: 'svc'
+    });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+
+    const rawGet = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: urlPath, method: 'GET', headers }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+    try {
+      syncCalls = 0;
+      const small404 = await rawGet('/api/nonexistent-endpoint', { 'Accept-Encoding': 'br, gzip' });
+      assert.equal(small404.status, 404);
+      assert.equal(small404.headers['content-encoding'], undefined, 'Small 404 API reply must skip compression');
+      assert.equal(small404.headers.vary, 'Accept-Encoding');
+      assert.equal(JSON.parse(small404.body.toString('utf8')).error, 'Požadovaná služba nebyla nalezena.');
+
+      const tracksRes = await rawGet('/api/tracks', { 'Accept-Encoding': 'br, gzip' });
+      assert.equal(tracksRes.status, 200);
+      assert.equal(tracksRes.headers['content-encoding'], 'br');
+      assert.equal(tracksRes.headers.vary, 'Accept-Encoding');
+      assert.ok(tracksRes.headers.etag);
+      assert.equal(JSON.parse(zlib.brotliDecompressSync(tracksRes.body).toString('utf8')).publicTracks.length, 30);
+      assert.equal(syncCalls, 0, 'Live GET /api/tracks must not invoke synchronous zlib compression');
+    } finally {
+      await app.close();
+      await new Promise((r) => mockSb.close(r));
+    }
+  } finally {
+    zlib.brotliCompressSync = origBrotliSync;
+    zlib.gzipSync = origGzipSync;
+    zlib.brotliCompress = origBrotliAsync;
+    zlib.gzip = origGzipAsync;
+  }
+});
+
 
