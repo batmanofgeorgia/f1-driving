@@ -1,11 +1,11 @@
     .error-banner-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-    .error-banner-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
-    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #fecdd3; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .error-banner-msg { flex: 1 1 auto; align-self: center; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
+    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: #fecdd3; font-size: 20px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
     .error-banner-close:hover { background: rgba(239, 68, 68, 0.22); color: #ffffff; }
     .error-banner-close:active { background: rgba(239, 68, 68, 0.34); }
     .error-banner-close:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
-    .error-banner-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 8px; }
-    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+    .error-banner-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 10px; }
+    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); max-width: 100%; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 13px; font-weight: 700; line-height: 1.25; text-align: center; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
     .error-banner-action:hover { background: rgba(239, 68, 68, 0.28); border-color: #fca5a5; }
     .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
     .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }

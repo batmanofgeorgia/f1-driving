@@ -51,12 +51,34 @@
         );
         if (typeof mutate === 'function') mutate();
         if (!hadFocus || isElementFocusable(activeBefore)) return false;
-        for (const candidateOrFn of fallbacks) {
+        const tryFocusCandidate = (candidateOrFn) => {
           const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
           if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
             candidate.focus();
             return true;
           }
+          return false;
+        };
+        if (Array.isArray(fallbacks)) {
+          for (const candidateOrFn of fallbacks) {
+            if (tryFocusCandidate(candidateOrFn)) return true;
+          }
+        }
+        const attrSelector = target && typeof target.getAttribute === 'function'
+          ? target.getAttribute('data-focus-fallback')
+          : null;
+        if (attrSelector && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+          for (const rawSelector of String(attrSelector).split(',')) {
+            const selector = rawSelector.trim();
+            if (!selector) continue;
+            let candidate = null;
+            try { candidate = document.querySelector(selector); } catch {}
+            if (tryFocusCandidate(candidate)) return true;
+          }
+        }
+        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.getScreenFocusFallback === 'function') {
+          const screenFallback = sessionApi.getScreenFocusFallback();
+          if (tryFocusCandidate(screenFallback)) return true;
         }
         return false;
       }
@@ -183,6 +205,11 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+        if (typeof hudCache !== 'undefined' && hudCache) {
+          for (const k of Object.keys(hudCache)) delete hudCache[k];
+        } else if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.resetHudCache === 'function') {
+          sessionApi.resetHudCache();
+        }
       }
 
       const bannerErrorFields = new WeakMap();
@@ -219,14 +246,41 @@
       function showBannerError(el, msg, options = {}) {
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
+        const prevLinkedField = (typeof bannerErrorFields !== 'undefined' && bannerErrorFields && bannerErrorFields.get(el)?.field) || null;
         clearBannerFieldError(el);
         const text = msg ? String(msg) : '';
         const opts = options || {};
         const canBuildDom = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceChildren === 'function';
-        if (canBuildDom) {
-          if (!text) {
-            el.replaceChildren();
+        const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
+        const isJoinBanner = (typeof joinError !== 'undefined' && el === joinError) || el.id === 'joinError';
+        const isLobbyBanner = (typeof lobbyError !== 'undefined' && el === lobbyError) || el.id === 'lobbyError';
+        if (!text) {
+          const clearAndHide = () => {
+            if (canBuildDom) {
+              el.replaceChildren();
+            } else {
+              el.textContent = '';
+            }
+            el.style.display = 'none';
+          };
+          if (typeof applyFocusSafeState === 'function') {
+            const fallbacks = [prevLinkedField];
+            if (isJoinBanner) {
+              fallbacks.push(() => (typeof $ === 'function' ? $('playerNameInput') : null));
+            } else if (isLobbyBanner) {
+              fallbacks.push(
+                () => (typeof document !== 'undefined' && document.querySelector ? document.querySelector('#lobbyScreen .tab-btn.active') : null),
+                () => (typeof $ === 'function' ? $('lobbyTitle') : null)
+              );
+            } else if (isDrawBanner) {
+              fallbacks.push(() => (typeof $ === 'function' && $('drawScreen') ? $('drawScreen').querySelector('.preset-track-btn') : null));
+            }
+            applyFocusSafeState(el, clearAndHide, fallbacks);
           } else {
+            clearAndHide();
+          }
+        } else {
+          if (canBuildDom) {
             const row = document.createElement('div');
             row.className = 'error-banner-row';
             const msgEl = document.createElement('p');
@@ -256,19 +310,18 @@
             } else {
               el.replaceChildren(row);
             }
+          } else {
+            el.textContent = text;
           }
-        } else {
-          el.textContent = text;
+          el.style.display = 'block';
         }
-        el.style.display = text ? 'block' : 'none';
-        const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
         const isVisible = Boolean(text);
         if (isDrawBanner && (wasVisible || isVisible)) {
-          if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.onDrawBannerToggled === 'function') {
-            sessionApi.onDrawBannerToggled();
-          } else if (typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
+          if (typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
             if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
             if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
+          } else if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.onDrawBannerToggled === 'function') {
+            sessionApi.onDrawBannerToggled();
           }
         }
         if (!text) return;
@@ -300,10 +353,207 @@
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
+      const AUTH_REFRESH_TOKEN_KEY = 'f1DrivingAuthRefreshTokenV11';
+      const AUTH_EXPIRES_AT_KEY = 'f1DrivingAuthExpiresAtV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
       const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
       const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+      let authRefreshToken = null;
+      let authExpiresAt = 0;
+      let authRefreshInFlight = null;
+      let lastAuthRefreshTransient = false;
+
+      function readStoredAuthToken() {
+        try {
+          const val = localStorage.getItem(AUTH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredRefreshToken() {
+        try {
+          const val = localStorage.getItem(AUTH_REFRESH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredAuthExpiresAt() {
+        try {
+          const raw = Number(localStorage.getItem(AUTH_EXPIRES_AT_KEY));
+          return Number.isFinite(raw) && raw > 0 ? raw : 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function computeAuthExpiresAt(data) {
+        if (!data || typeof data !== 'object') return 0;
+        const expAt = Number(data.expires_at);
+        if (Number.isFinite(expAt) && expAt > 0) {
+          return expAt > 1e12 ? Math.floor(expAt) : Math.floor(expAt * 1000);
+        }
+        const expIn = Number(data.expires_in);
+        if (Number.isFinite(expIn) && expIn > 0) {
+          return Math.floor(Date.now() + expIn * 1000);
+        }
+        return 0;
+      }
+
+      function persistAuthSession(data, options = {}) {
+        if (!data || typeof data.access_token !== 'string' || !data.access_token) return false;
+        const replaceRefreshIfMissing = Boolean(options && options.replaceRefreshIfMissing);
+        authToken = data.access_token;
+        try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+        if (typeof data.refresh_token === 'string' && data.refresh_token) {
+          authRefreshToken = data.refresh_token;
+          try { localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, authRefreshToken); } catch {}
+        } else if (replaceRefreshIfMissing) {
+          authRefreshToken = null;
+          try { localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY); } catch {}
+        }
+        const nextExpiresAt = computeAuthExpiresAt(data);
+        if (nextExpiresAt > 0) {
+          authExpiresAt = nextExpiresAt;
+          try { localStorage.setItem(AUTH_EXPIRES_AT_KEY, String(nextExpiresAt)); } catch {}
+        } else {
+          authExpiresAt = 0;
+          try { localStorage.removeItem(AUTH_EXPIRES_AT_KEY); } catch {}
+        }
+        return true;
+      }
+
+      function clearStoredAuthCredentials() {
+        authToken = null;
+        authRefreshToken = null;
+        authExpiresAt = 0;
+        try {
+          localStorage.removeItem(AUTH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_EXPIRES_AT_KEY);
+        } catch {}
+      }
+
+      function clearCachedPrivateTracks() {
+        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.clearCachedPrivateTracks === 'function') {
+          sessionApi.clearCachedPrivateTracks();
+          return;
+        }
+        try {
+          if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+          if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = null;
+          if (typeof trackPointsCache !== 'undefined' && trackPointsCache && typeof trackPointsCache.clear === 'function') {
+            trackPointsCache.clear();
+          }
+          if (typeof renderTrackList === 'function' && typeof myTracksListEl !== 'undefined' && myTracksListEl) {
+            renderTrackList(myTracksListEl, [], true);
+          }
+        } catch {}
+      }
+
+      function handleExpiredAuthSession() {
+        clearStoredAuthCredentials();
+        authUser = null;
+        clearCachedPrivateTracks();
+        if (typeof updateAuthUI === 'function') updateAuthUI();
+      }
+
+      async function refreshAuthSession(failedAccessToken = null) {
+        lastAuthRefreshTransient = false;
+        if (!appConfig || !appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          return false;
+        }
+        if (authRefreshInFlight) {
+          return authRefreshInFlight;
+        }
+        const run = (async () => {
+          const storedAccess = readStoredAuthToken();
+          const storedRefresh = readStoredRefreshToken();
+          const storedExpiresAt = readStoredAuthExpiresAt();
+          if (failedAccessToken && storedAccess && storedAccess !== failedAccessToken) {
+            authToken = storedAccess;
+            if (storedRefresh) authRefreshToken = storedRefresh;
+            authExpiresAt = storedExpiresAt;
+            return true;
+          }
+          if (failedAccessToken && authToken && authToken !== failedAccessToken) {
+            return true;
+          }
+          const refreshToken = storedRefresh || authRefreshToken;
+          if (!refreshToken) {
+            return false;
+          }
+          let res;
+          try {
+            res = await fetch(`${appConfig.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: appConfig.supabaseAnonKey
+              },
+              body: JSON.stringify({ refresh_token: refreshToken })
+            });
+          } catch {
+            lastAuthRefreshTransient = true;
+            return false;
+          }
+          if (!res.ok) {
+            if (res.status >= 500 || res.status === 0) {
+              lastAuthRefreshTransient = true;
+              return false;
+            }
+            const latestAccess = readStoredAuthToken();
+            const latestRefresh = readStoredRefreshToken();
+            if (failedAccessToken && latestAccess && latestAccess !== failedAccessToken) {
+              authToken = latestAccess;
+              if (latestRefresh) authRefreshToken = latestRefresh;
+              authExpiresAt = readStoredAuthExpiresAt();
+              return true;
+            }
+            return false;
+          }
+          const data = await res.json().catch(() => ({}));
+          if (persistAuthSession(data, { replaceRefreshIfMissing: false })) {
+            return true;
+          }
+          return false;
+        })();
+        authRefreshInFlight = run;
+        try {
+          return await run;
+        } finally {
+          if (authRefreshInFlight === run) authRefreshInFlight = null;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('storage', (ev) => {
+          if (!ev || (ev.key !== null && ev.key !== AUTH_TOKEN_KEY && ev.key !== AUTH_REFRESH_TOKEN_KEY && ev.key !== AUTH_EXPIRES_AT_KEY)) {
+            return;
+          }
+          const nextAccess = readStoredAuthToken();
+          const nextRefresh = readStoredRefreshToken();
+          const nextExpiresAt = readStoredAuthExpiresAt();
+          if (!nextAccess) {
+            authToken = null;
+            authRefreshToken = null;
+            authExpiresAt = 0;
+            if (authUser) {
+              authUser = null;
+              clearCachedPrivateTracks();
+              if (typeof updateAuthUI === 'function') updateAuthUI();
+            }
+          } else {
+            authToken = nextAccess;
+            authRefreshToken = nextRefresh;
+            authExpiresAt = nextExpiresAt;
+          }
+        });
+      }
 
       function clearOAuthReturnDraft() {
         try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
@@ -427,9 +677,7 @@
             return 'rejected';
           }
           const data = await res.json().catch(() => ({}));
-          if (data && typeof data.access_token === 'string' && data.access_token) {
-            authToken = data.access_token;
-            try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+          if (persistAuthSession(data, { replaceRefreshIfMissing: true })) {
             return 'exchanged';
           }
         } catch {}
@@ -445,15 +693,18 @@
         const cloudTrackSaveBlock = $('cloudTrackSaveBlock');
         const myTracksBlock = $('myTracksBlock');
         const enabled = Boolean(appConfig.authEnabled);
+        const hostMode = typeof isHost !== 'undefined' ? Boolean(isHost) : (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.getIsHost === 'function' ? Boolean(sessionApi.getIsHost()) : true);
         if (tracksBtn) {
-          tracksBtn.hidden = !enabled;
-          if (tracksBtn.style) tracksBtn.style.display = enabled ? '' : 'none';
+          const showTracks = enabled && hostMode;
+          tracksBtn.hidden = !showTracks;
+          if (tracksBtn.style) tracksBtn.style.display = showTracks ? '' : 'none';
         }
         if (tracksPane) {
-          tracksPane.hidden = !enabled;
-          if (!enabled && tracksPane.classList && tracksPane.classList.contains('active')) {
-            if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.activateLobbyTab === 'function') sessionApi.activateLobbyTab('race');
-            else if (typeof activateLobbyTab === 'function') activateLobbyTab('race');
+          const showTracks = enabled && hostMode;
+          tracksPane.hidden = !showTracks;
+          if (!showTracks && tracksPane.classList && tracksPane.classList.contains('active')) {
+            if (typeof activateLobbyTab === 'function') activateLobbyTab(hostMode ? 'race' : 'guestSetup');
+            else if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.activateLobbyTab === 'function') sessionApi.activateLobbyTab(hostMode ? 'race' : 'guestSetup');
           }
         }
         if (cloudSec) {
@@ -576,17 +827,59 @@
       }
 
       async function apiFetch(url, opts = {}) {
-        const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        let res;
-        try {
-          res = await fetch(url, { ...opts, headers });
-        } catch (err) {
-          const mapped = new Error(mapApiErrorMessage(err, 0));
-          mapped.isUserMessage = true;
-          throw mapped;
+        const {
+          skipAuthRefresh = false,
+          skipExpiredAuthHandler = false,
+          ...fetchOpts
+        } = opts || {};
+        const baseHeaders = { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) };
+        const explicitAuth = baseHeaders.Authorization || baseHeaders.authorization || '';
+        let requestToken = null;
+        if (explicitAuth) {
+          const bearerMatch = String(explicitAuth).match(/^Bearer\s+(.+)$/i);
+          requestToken = bearerMatch ? bearerMatch[1].trim() : null;
+        } else if (authToken) {
+          requestToken = authToken;
+          baseHeaders.Authorization = `Bearer ${authToken}`;
         }
-        const data = await res.json().catch(() => ({}));
+        const isAuthenticated = Boolean(explicitAuth || authToken);
+        const executeRequest = async (headers) => {
+          let res;
+          try {
+            res = await fetch(url, { ...fetchOpts, headers });
+          } catch (err) {
+            const mapped = new Error(mapApiErrorMessage(err, 0));
+            mapped.status = 0;
+            mapped.isUserMessage = true;
+            throw mapped;
+          }
+          const data = await res.json().catch(() => ({}));
+          return { res, data };
+        };
+
+        let { res, data } = await executeRequest(baseHeaders);
+        if (!res.ok && res.status === 401 && isAuthenticated) {
+          if (!skipAuthRefresh && typeof refreshAuthSession === 'function') {
+            const refreshed = await refreshAuthSession(requestToken);
+            if (refreshed && authToken) {
+              const retryHeaders = { ...baseHeaders };
+              delete retryHeaders.authorization;
+              retryHeaders.Authorization = `Bearer ${authToken}`;
+              ({ res, data } = await executeRequest(retryHeaders));
+              if (res.ok) return data;
+              if (res.status === 401 && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            } else {
+              const isTransientRefreshFailure = typeof lastAuthRefreshTransient !== 'undefined' && Boolean(lastAuthRefreshTransient);
+              if (!isTransientRefreshFailure && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            }
+          } else if (!skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+            handleExpiredAuthSession();
+          }
+        }
         if (!res.ok) {
           const mapped = new Error(mapApiErrorMessage(data && data.error, res.status));
           mapped.status = res.status;
@@ -614,8 +907,6 @@
       }
 
       function writeLocalPrefs() {
-        const sPrefs = (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.getPrefs === 'function') ? sessionApi.getPrefs() : null;
-        if (sPrefs) { myCarModel = sPrefs.myCarModel; soundPreset = sPrefs.soundPreset; soundOn = sPrefs.soundOn; hasExplicitCarModel = Boolean(sPrefs.hasExplicitCarModel); }
         const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
         let sound_enabled = true;
         try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
@@ -666,21 +957,22 @@
             try { if (typeof soundOn === 'boolean') soundOn = localPrefs.sound_enabled; } catch {}
           }
         }
-        if (typeof applySoundPref === 'function') applySoundPref(false);
-        if (typeof applySoundPreset === 'function') applySoundPreset();
-        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn });
+        if (typeof applySoundPref === 'function') if (typeof applySoundPreset === 'function') applySoundPreset(); if (typeof applySoundPref === 'function') applySoundPref(false); if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn });
+        if (typeof applySoundPreset === 'function') applySoundPreset(); if (typeof applySoundPref === 'function') applySoundPref(false); if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn });
         stripAuthHash();
         const searchParams = new URLSearchParams(window.location.search);
         const hasOAuthParams = Boolean(searchParams.get('code') || searchParams.get('state') || searchParams.get('error'));
         let initialToken = authToken;
         if (!initialToken && !hasOAuthParams) {
-          try { initialToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+          initialToken = readStoredAuthToken();
         }
         const configPromise = apiFetch('/api/config');
         let profilePromise = null;
         if (!hasOAuthParams && initialToken) {
           profilePromise = apiFetch('/api/profile', {
-            headers: { Authorization: `Bearer ${initialToken}` }
+            headers: { Authorization: `Bearer ${initialToken}` },
+            skipAuthRefresh: true,
+            skipExpiredAuthHandler: true
           }).then(
             (prof) => ({ ok: true, prof }),
             (err) => ({ ok: false, err })
@@ -692,36 +984,86 @@
           if (initialToken) {
             authToken = initialToken;
           } else {
-            try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+            authToken = readStoredAuthToken();
           }
         }
-        if (appConfig.authEnabled && authToken) {
+        if (!authRefreshToken && callbackStatus !== 'error') {
+          authRefreshToken = readStoredRefreshToken();
+        }
+        if (!authExpiresAt && callbackStatus !== 'error') {
+          authExpiresAt = readStoredAuthExpiresAt();
+        }
+        if (appConfig.authEnabled && (authToken || authRefreshToken)) {
           try {
-            let prof;
-            if (profilePromise && authToken === initialToken) {
+            let prof = null;
+            if (!authToken && authRefreshToken) {
+              const refreshed = await refreshAuthSession(null);
+              if (refreshed && authToken) {
+                prof = await apiFetch('/api/profile', {
+                  skipAuthRefresh: true,
+                  skipExpiredAuthHandler: true
+                });
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              }
+            } else if (profilePromise && authToken === initialToken) {
               const result = await profilePromise;
               if (!result.ok) throw result.err;
               prof = result.prof;
             } else {
-              prof = await apiFetch('/api/profile');
+              prof = await apiFetch('/api/profile', {
+                skipAuthRefresh: true,
+                skipExpiredAuthHandler: true
+              });
             }
-            authUser = prof;
-            if (prof.display_name) playerNameInput.value = prof.display_name;
-            if (prof.car_model && (typeof CAR_MODEL_BY_ID !== 'undefined' ? Boolean(CAR_MODEL_BY_ID[prof.car_model]) : VALID_CAR_MODELS.has(prof.car_model))) {
-              myCarModel = prof.car_model;
-              try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+            if (prof) {
+              authUser = prof;
+              if (prof.display_name) playerNameInput.value = prof.display_name;
+              if (prof.car_model && (typeof CAR_MODEL_BY_ID !== 'undefined' ? Boolean(CAR_MODEL_BY_ID[prof.car_model]) : VALID_CAR_MODELS.has(prof.car_model))) {
+                myCarModel = prof.car_model;
+                try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+              }
+              if (prof.sound_preset && (typeof SOUND_PRESETS !== 'undefined' ? Boolean(SOUND_PRESETS[prof.sound_preset]) : VALID_SOUND_PRESETS.has(prof.sound_preset))) { soundPreset = prof.sound_preset; if (typeof applySoundPreset === 'function') applySoundPreset(); if (typeof applySoundPref === 'function') applySoundPref(false); if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn }); }
             }
-            if (prof.sound_preset && (typeof SOUND_PRESETS !== 'undefined' ? Boolean(SOUND_PRESETS[prof.sound_preset]) : VALID_SOUND_PRESETS.has(prof.sound_preset))) { soundPreset = prof.sound_preset; }
-          } catch {
-            authToken = null; authUser = null;
-            try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+          } catch (err) {
+            const errStatus = err && Number.isInteger(err.status) ? err.status : 0;
+            if (errStatus === 401) {
+              const refreshed = await refreshAuthSession(authToken);
+              if (refreshed && authToken) {
+                try {
+                  const prof = await apiFetch('/api/profile', {
+                    skipAuthRefresh: true,
+                    skipExpiredAuthHandler: true
+                  });
+                  authUser = prof;
+                  if (prof.display_name) playerNameInput.value = prof.display_name;
+                  if (prof.car_model && (typeof CAR_MODEL_BY_ID !== 'undefined' ? Boolean(CAR_MODEL_BY_ID[prof.car_model]) : VALID_CAR_MODELS.has(prof.car_model))) {
+                    myCarModel = prof.car_model;
+                    try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+                  }
+                  if (prof.sound_preset && (typeof SOUND_PRESETS !== 'undefined' ? Boolean(SOUND_PRESETS[prof.sound_preset]) : VALID_SOUND_PRESETS.has(prof.sound_preset))) { soundPreset = prof.sound_preset; if (typeof applySoundPreset === 'function') applySoundPreset(); if (typeof applySoundPref === 'function') applySoundPref(false); if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn }); }
+                } catch (retryErr) {
+                  const retryStatus = retryErr && Number.isInteger(retryErr.status) ? retryErr.status : 0;
+                  if (retryStatus === 401) {
+                    handleExpiredAuthSession();
+                  } else {
+                    authUser = null;
+                  }
+                }
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              } else {
+                authUser = null;
+              }
+            } else {
+              // Preserve stored tokens on transient network (status 0) or 5xx startup failures
+              authUser = null;
+            }
           }
         }
         updateAuthUI();
-        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn });
-        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.tryApplyOAuthReturnInLobby === 'function') {
-          sessionApi.tryApplyOAuthReturnInLobby();
-        } else if (typeof tryApplyOAuthReturnInLobby === 'function') {
+        if (typeof applySoundPreset === 'function') applySoundPreset(); if (typeof applySoundPref === 'function') applySoundPref(false); if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.syncPrefsFromBootstrap === 'function') sessionApi.syncPrefsFromBootstrap({ myCarModel, hasExplicitCarModel, soundPreset, soundOn });
+        if (typeof tryApplyOAuthReturnInLobby === 'function') {
           tryApplyOAuthReturnInLobby();
         }
         if (callbackStatus === 'error' || callbackStatus === 'rejected') {
@@ -752,17 +1094,27 @@
         const humanCount = Number.isFinite(status.humanCount) && status.humanCount >= 0 ? status.humanCount : 0;
         const totalPlayers = Number.isFinite(status.totalPlayers) && status.totalPlayers >= humanCount ? status.totalPlayers : humanCount;
         const botCount = Math.max(0, totalPlayers - humanCount);
+        const queuedCount = Number.isFinite(status.queuedCount) && status.queuedCount >= 0 ? status.queuedCount : 0;
         const phase = typeof status.phase === 'string' ? status.phase : 'lobby';
         const phaseLabel = LOBBY_PHASE_LABELS[phase] || 'Lobby';
         const canJoin = Boolean(status.canJoin);
+        const canSpectate = Boolean(status.canSpectate);
+        const canQueueNext = phase !== 'lobby' && (humanCount + queuedCount) < maxPlayers;
         const countLabel = botCount > 0
           ? `${humanCount}/${maxPlayers} hráčů (+${botCount} AI)`
           : `${humanCount}/${maxPlayers} hráčů`;
-        const availLabel = canJoin
-          ? 'Volno k připojení'
-          : (phase === 'lobby' ? 'Lobby je plná' : 'Připojení po dojezdu');
+        let availLabel;
+        let joinBtnText = 'Připojit se do lobby';
+        if (phase === 'lobby') {
+          availLabel = canJoin ? 'Volno k připojení' : 'Lobby je plná';
+        } else if (canSpectate) {
+          availLabel = canQueueNext ? 'Sledovat živě + fronta' : 'Pouze sledování (lobby plná)';
+          joinBtnText = canQueueNext ? 'Sledovat a zařadit se' : 'Sledovat závod';
+        } else {
+          availLabel = 'Připojení po dojezdu';
+        }
         const stateClass = canJoin ? '' : (phase === 'lobby' ? 'is-full' : 'is-busy');
-        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
+        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass, joinBtnText };
       }
 
       let lobbyStatusInFlight = false;
@@ -785,6 +1137,10 @@
           if (formatted.stateClass) pill.classList.add(formatted.stateClass);
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
+          const joinBtnEl = $('joinBtn');
+          if (joinBtnEl && formatted.joinBtnText && !(joinBtnEl.getAttribute('aria-busy') === 'true' || (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.isButtonBusy === 'function' && sessionApi.isButtonBusy(joinBtnEl)))) {
+            joinBtnEl.textContent = formatted.joinBtnText;
+          }
           announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
         } catch {} finally {
           lobbyStatusInFlight = false;
@@ -792,9 +1148,7 @@
       }
 
       function buildTracksOAuthReturnDraft() {
-        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.buildTracksOAuthReturnDraft === 'function') {
-          return sessionApi.buildTracksOAuthReturnDraft();
-        }
+        if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.buildTracksOAuthReturnDraft === 'function') return sessionApi.buildTracksOAuthReturnDraft();
         const nameEl = typeof favTrackNameEl !== 'undefined' ? favTrackNameEl : $('favTrackName');
         const pubEl = typeof favTrackPublicEl !== 'undefined' ? favTrackPublicEl : $('favTrackPublic');
         const name = nameEl && typeof nameEl.value === 'string' ? nameEl.value.trim().slice(0, 30) : '';
@@ -813,8 +1167,8 @@
       }
 
       async function startGoogleOAuthLogin(options = {}) {
-        const errEl = (options && options.fromTracksTab && $('lobbyError'))
-          ? $('lobbyError')
+        const errEl = (options && options.fromTracksTab && typeof lobbyError !== 'undefined')
+          ? lobbyError
           : (typeof joinError !== 'undefined' ? joinError : $('joinError'));
         if (!appConfig.supabaseUrl) {
           if (typeof showBannerError === 'function' && errEl) {
@@ -868,16 +1222,16 @@
         tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
       }
       $('logoutBtn').addEventListener('click', () => {
-        authToken = null;
+        clearStoredAuthCredentials();
         authUser = null;
         if (typeof sessionApi !== 'undefined' && sessionApi && typeof sessionApi.onLogout === 'function') sessionApi.onLogout();
-        try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
         clearOAuthSessionState();
         clearOAuthReturnDraft();
         updateAuthUI();
       });
 
-      // Cloud tracks (managed in lazy-loaded session.js)
+
+      // Session-managed tracks
 
       let lobbyStatusTimerId = null;
       const LOBBY_STATUS_POLL_MS = 5000;
