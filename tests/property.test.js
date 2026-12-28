@@ -11770,6 +11770,8 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   assert.equal(drawZoomResetChip.hidden, false, '#drawZoomResetChip must be visible at 1.5x');
   assert.equal(drawZoomResetLabel.textContent, '1,5×');
   assert.ok(drawZoomResetChip.getAttribute('aria-label').includes('1,5×'), '#drawZoomResetChip aria-label must include visible zoom label');
+  assert.equal(resetZoomBtn.textContent, '1,5×');
+  assert.ok(resetZoomBtn.getAttribute('aria-label').includes('1,5×'), '#resetZoomBtn aria-label must include visible zoom label when zoomed');
 
   // Coarse pointer with keyboard focus on #drawCanvas -> pan pad shown
   canvasFocusVisible = true;
@@ -11785,6 +11787,8 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   zoomSandbox.updateZoomPillUI();
   assert.equal(drawPanPad.hidden, true);
   assert.equal(zoomInBtn.focuses, 1, 'Focus inside #drawPanPad must move to zoomInBtn on zoom reset');
+  assert.equal(resetZoomBtn.textContent, '1,0×');
+  assert.ok(resetZoomBtn.getAttribute('aria-label').includes('1,0×'), '#resetZoomBtn aria-label must include visible zoom label at default zoom');
 
   // Desktop fine pointer at 1.5x -> pan pad visible without keyboard focus
   coarseMatches = false;

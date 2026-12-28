@@ -270,6 +270,61 @@ async function runContrastAudit(page, stateName, rootSelector) {
         };
         checked.push(entry);
         if (!pass) failures.push(entry);
+
+        if (el.tagName === 'INPUT') {
+          const placeholderText = (el.placeholder || '').replace(/\s+/g, ' ').trim();
+          if (placeholderText) {
+            const placeholderCs = getComputedStyle(el, '::placeholder');
+            const placeholderFgRaw = parseRgba(placeholderCs.color);
+            if (placeholderFgRaw) {
+              const elOpacity = parseFloat(cs.opacity);
+              const phOpacity = parseFloat(placeholderCs.opacity);
+              const effectiveOpacity =
+                (Number.isFinite(elOpacity) ? elOpacity : 1) *
+                (Number.isFinite(phOpacity) ? phOpacity : 1);
+              let worstPlaceholderRatio = Infinity;
+              let worstPlaceholderBg = bgCandidates[0];
+              let worstPlaceholderFg = placeholderFgRaw;
+
+              for (const bg of bgCandidates) {
+                const effPlaceholderFg = composite(
+                  { ...placeholderFgRaw, a: placeholderFgRaw.a * effectiveOpacity },
+                  bg
+                );
+                const ratio = contrastRatio(effPlaceholderFg, bg);
+                if (ratio < worstPlaceholderRatio) {
+                  worstPlaceholderRatio = ratio;
+                  worstPlaceholderBg = bg;
+                  worstPlaceholderFg = effPlaceholderFg;
+                }
+              }
+
+              const placeholderFontSize = parseFloat(placeholderCs.fontSize) || fontSize;
+              const placeholderFontWeight = parseInt(placeholderCs.fontWeight, 10) || fontWeight;
+              const placeholderIsLargeText =
+                placeholderFontSize >= 24 || (placeholderFontSize >= 18.66 && placeholderFontWeight >= 700);
+              const placeholderRequired = placeholderIsLargeText ? 3.0 : 4.5;
+              const roundedPlaceholderRatio = Math.round(worstPlaceholderRatio * 100) / 100;
+              const placeholderPass = worstPlaceholderRatio >= placeholderRequired;
+
+              const placeholderEntry = {
+                key: `contrast::${state}::${selector}::placeholder`,
+                state,
+                selector: `${selector}::placeholder`,
+                text: placeholderText.slice(0, 60),
+                ratio: roundedPlaceholderRatio,
+                required: placeholderRequired,
+                fg: fmtColor(worstPlaceholderFg),
+                bg: fmtColor(worstPlaceholderBg),
+                fontSize: placeholderFontSize,
+                fontWeight: placeholderFontWeight,
+                pass: placeholderPass,
+              };
+              checked.push(placeholderEntry);
+              if (!placeholderPass) failures.push(placeholderEntry);
+            }
+          }
+        }
       }
 
       return { checked, failures };
@@ -798,6 +853,27 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
       () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
     ]);
+
+    // Verify #resetZoomBtn aria-label contains its visible textContent at default, zoomed, and reset states (WCAG 2.5.3)
+    const resetZoomBtn = page.locator('#resetZoomBtn');
+    const defaultZoomText = (await resetZoomBtn.textContent()).trim();
+    const defaultZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(defaultZoomText).toBe('1,0×');
+    expect(defaultZoomAria).toContain(defaultZoomText);
+
+    await page.click('#zoomInBtn');
+    await expect(resetZoomBtn).toBeEnabled();
+    const zoomedText = (await resetZoomBtn.textContent()).trim();
+    const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(zoomedText).not.toBe('1,0×');
+    expect(zoomedAria).toContain(zoomedText);
+
+    await resetZoomBtn.click();
+    await expect(resetZoomBtn).toBeDisabled();
+    const restoredZoomText = (await resetZoomBtn.textContent()).trim();
+    const restoredZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(restoredZoomText).toBe('1,0×');
+    expect(restoredZoomAria).toContain(restoredZoomText);
 
     // Select preset circuit, save track, return to lobby, verify transition focus
     await page.click('.preset-track-btn[data-preset="monza"]');
@@ -2904,7 +2980,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
-      await expect(page.locator('#lobbyError')).toContainText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
+      await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
     } finally {
