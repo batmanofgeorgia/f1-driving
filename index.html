@@ -36,6 +36,7 @@
       --btn-green-border: #86efac;
       --hud-control-border: #94a3b8;
       --input-border: #94a3b8;
+      --text-placeholder: #94a3b8;
       --control-border: #7c8ca3;
       --divider-border: #64748b;
       --touch-min: 44px;
@@ -89,6 +90,7 @@
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
+    input[type="text"]::placeholder { color: var(--text-placeholder); opacity: 1; }
     input[type="text"]:focus { border-color: #e11d2e; }
     input[type="text"][aria-invalid="true"] { border-color: #ef4444; }
     .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: var(--touch-min); padding: 11px 14px; font-size: 14.5px; font-weight: 700; border-radius: 10px; border: 1.5px solid var(--btn-primary-border); cursor: pointer; transition: background-color 0.15s, opacity 0.15s, transform 0.08s; color: #ffffff; background: var(--btn-primary-bg); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
@@ -601,13 +603,15 @@
       #lobbyScreen:not(.is-host) .lobby-scroll-body { grid-column: 1 / -1; padding: 2px 0 8px; }
       .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 6; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
       #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 5; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
+      body[data-hand="right"] #lobbyScreen.is-host > .card { grid-template-columns: clamp(204px, 33%, 248px) minmax(0, 1fr); }
+      body[data-hand="right"] #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 1; }
+      body[data-hand="right"] #lobbyScreen.is-host .lobby-scroll-body { grid-column: 2; padding: 2px 0 8px 4px; }
       .lobby-bottom-dock > .lobby-invite-dock { flex: 0 0 auto; min-width: 0; }
-      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock { order: 2; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .invite-row { gap: 4px; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .btn-sm { padding: 6px 8px; font-size: 11.5px; line-height: 1.15; }
-      .lobby-bottom-dock .lobby-tabs { order: 1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
+      .lobby-bottom-dock .lobby-tabs { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
       .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
-      .lobby-bottom-dock > .sticky-footer { order: 3; flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
+      .lobby-bottom-dock > .sticky-footer { flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
       .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
@@ -1129,17 +1133,17 @@
       </div>
 
       <div class="lobby-bottom-dock">
+        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
+          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
+          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
+          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
+        </div>
         <div id="lobbyInviteDock" class="lobby-invite-dock">
           <div class="invite-row">
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
           </div>
           <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
-        </div>
-        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
-          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
-          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
-          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
         </div>
         <footer id="hostLobbyControls" class="sticky-footer">
           <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>
@@ -1197,7 +1201,7 @@
         <div class="draw-side-rail">
           <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
             <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
-            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1×" disabled>1,0×</button>
+            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="Přiblížení 1,0×" disabled>1,0×</button>
             <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
             <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Režim Kreslit aktivní, klepnutím přepnout na Posun">Kreslit</button>
             <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>Otočit směr</button>
@@ -1627,6 +1631,7 @@
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
+          if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
         }
         if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
           showBannerError(lobbyError, '');
@@ -4242,6 +4247,38 @@
         restoreQrFocus = false;
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+      const QR_MODAL_FOCUSABLE_SELECTOR = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      qrModal.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!qrModal.open && !qrModal.classList.contains('open')) return;
+        const focusables = Array.from(qrModal.querySelectorAll(QR_MODAL_FOCUSABLE_SELECTOR))
+          .filter((el) => isElementFocusable(el));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          if (document.activeElement !== qrModal) {
+            if (!qrModal.hasAttribute('tabindex')) qrModal.setAttribute('tabindex', '-1');
+            qrModal.focus();
+          }
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (focusables.length === 1) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || !focusables.includes(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !focusables.includes(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
@@ -5937,6 +5974,7 @@
           cancelClearConfirm();
           drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
+          resetDrawZoom(false);
           restoreDrawDraftIfNeeded();
           sendMsg({ type: 'editingTrack', editing: true });
           showScreen('draw');
@@ -6156,7 +6194,7 @@
         ].filter(Boolean);
         if (resetZoomBtn) {
           resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : 'Přiblížení 1×');
+          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`);
           applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
         }
         if (drawZoomResetChip) {

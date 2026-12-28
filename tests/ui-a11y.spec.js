@@ -270,6 +270,61 @@ async function runContrastAudit(page, stateName, rootSelector) {
         };
         checked.push(entry);
         if (!pass) failures.push(entry);
+
+        if (el.tagName === 'INPUT') {
+          const placeholderText = (el.placeholder || '').replace(/\s+/g, ' ').trim();
+          if (placeholderText) {
+            const placeholderCs = getComputedStyle(el, '::placeholder');
+            const placeholderFgRaw = parseRgba(placeholderCs.color);
+            if (placeholderFgRaw) {
+              const elOpacity = parseFloat(cs.opacity);
+              const phOpacity = parseFloat(placeholderCs.opacity);
+              const effectiveOpacity =
+                (Number.isFinite(elOpacity) ? elOpacity : 1) *
+                (Number.isFinite(phOpacity) ? phOpacity : 1);
+              let worstPlaceholderRatio = Infinity;
+              let worstPlaceholderBg = bgCandidates[0];
+              let worstPlaceholderFg = placeholderFgRaw;
+
+              for (const bg of bgCandidates) {
+                const effPlaceholderFg = composite(
+                  { ...placeholderFgRaw, a: placeholderFgRaw.a * effectiveOpacity },
+                  bg
+                );
+                const ratio = contrastRatio(effPlaceholderFg, bg);
+                if (ratio < worstPlaceholderRatio) {
+                  worstPlaceholderRatio = ratio;
+                  worstPlaceholderBg = bg;
+                  worstPlaceholderFg = effPlaceholderFg;
+                }
+              }
+
+              const placeholderFontSize = parseFloat(placeholderCs.fontSize) || fontSize;
+              const placeholderFontWeight = parseInt(placeholderCs.fontWeight, 10) || fontWeight;
+              const placeholderIsLargeText =
+                placeholderFontSize >= 24 || (placeholderFontSize >= 18.66 && placeholderFontWeight >= 700);
+              const placeholderRequired = placeholderIsLargeText ? 3.0 : 4.5;
+              const roundedPlaceholderRatio = Math.round(worstPlaceholderRatio * 100) / 100;
+              const placeholderPass = worstPlaceholderRatio >= placeholderRequired;
+
+              const placeholderEntry = {
+                key: `contrast::${state}::${selector}::placeholder`,
+                state,
+                selector: `${selector}::placeholder`,
+                text: placeholderText.slice(0, 60),
+                ratio: roundedPlaceholderRatio,
+                required: placeholderRequired,
+                fg: fmtColor(worstPlaceholderFg),
+                bg: fmtColor(worstPlaceholderBg),
+                fontSize: placeholderFontSize,
+                fontWeight: placeholderFontWeight,
+                pass: placeholderPass,
+              };
+              checked.push(placeholderEntry);
+              if (!placeholderPass) failures.push(placeholderEntry);
+            }
+          }
+        }
       }
 
       return { checked, failures };
@@ -798,6 +853,27 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
       () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
     ]);
+
+    // Verify #resetZoomBtn aria-label contains its visible textContent at default, zoomed, and reset states (WCAG 2.5.3)
+    const resetZoomBtn = page.locator('#resetZoomBtn');
+    const defaultZoomText = (await resetZoomBtn.textContent()).trim();
+    const defaultZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(defaultZoomText).toBe('1,0×');
+    expect(defaultZoomAria).toContain(defaultZoomText);
+
+    await page.click('#zoomInBtn');
+    await expect(resetZoomBtn).toBeEnabled();
+    const zoomedText = (await resetZoomBtn.textContent()).trim();
+    const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(zoomedText).not.toBe('1,0×');
+    expect(zoomedAria).toContain(zoomedText);
+
+    await resetZoomBtn.click();
+    await expect(resetZoomBtn).toBeDisabled();
+    const restoredZoomText = (await resetZoomBtn.textContent()).trim();
+    const restoredZoomAria = await resetZoomBtn.getAttribute('aria-label');
+    expect(restoredZoomText).toBe('1,0×');
+    expect(restoredZoomAria).toContain(restoredZoomText);
 
     // Select preset circuit, save track, return to lobby, verify transition focus
     await page.click('.preset-track-btn[data-preset="monza"]');
@@ -1642,13 +1718,57 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and host opens track editor
+      // Guest joins so host #startRaceBtn is enabled, then verify monotonic downward Tab order in landscape dock
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'BannerGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
 
+      if (await hostPage.locator('#startRaceBtn').isDisabled()) {
+        await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
+
+      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      for (const vp of [
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.locator('#tabBtnRace').focus();
+        const tabTrace = [];
+        for (let step = 0; step < expectedDockOrder.length; step++) {
+          const active = await hostPage.evaluate(() => {
+            const el = document.activeElement;
+            const rect = el ? el.getBoundingClientRect() : null;
+            return {
+              id: el ? el.id : null,
+              top: rect ? rect.top : null,
+              bottom: rect ? rect.bottom : null,
+            };
+          });
+          tabTrace.push(active);
+          if (step < expectedDockOrder.length - 1) {
+            await hostPage.keyboard.press('Tab');
+          }
+        }
+        expect(
+          tabTrace.map((item) => item.id),
+          `landscape host dock Tab order at ${vp.width}x${vp.height}`
+        ).toEqual(expectedDockOrder);
+        for (let i = 1; i < tabTrace.length; i++) {
+          expect(
+            tabTrace[i].top,
+            `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
+          ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
+        }
+        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
+        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+      }
+
+      // Host opens track editor
       await hostPage.click('#openDrawBtn');
       await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
@@ -1814,6 +1934,152 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       }
     } finally {
       if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+
+  test('mirrors landscape host lobby action rail to left column under right-hand steering while keeping guest full-width stacking', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'HandHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Default left-hand steering keeps host dock on the right column
+      const defaultOrder = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return {
+          hand: document.body.dataset.hand,
+          dockRightOfScroll: dockRect.left >= scrollRect.right - 1,
+        };
+      });
+      expect(defaultOrder.hand).toBe('left');
+      expect(defaultOrder.dockRightOfScroll).toBe(true);
+
+      // Toggle Volant vpravo in host settings
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails summary');
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'right');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+
+      // Verify mirrored host layout across 844x390 and 640x360 and across all lobby tabs
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        let baselineDockWidth = null;
+
+        for (const tabBtnSel of ['#tabBtnRace', '#tabBtnSettings', '#tabBtnTracks']) {
+          const tabBtn = hostPage.locator(tabBtnSel);
+          if (!(await tabBtn.isVisible())) continue;
+          await tabBtn.click();
+
+          const metrics = await hostPage.evaluate(() => {
+            const card = document.querySelector('#lobbyScreen > .card');
+            const title = document.getElementById('lobbyTitle');
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const openDrawBtn = document.getElementById('openDrawBtn');
+            const startRaceBtn = document.getElementById('startRaceBtn');
+            const cardRect = card.getBoundingClientRect();
+            const titleRect = title.getBoundingClientRect();
+            const scrollRect = scrollBody.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+            const drawRect = openDrawBtn.getBoundingClientRect();
+            const startRect = startRaceBtn.getBoundingClientRect();
+            const scrollStyle = getComputedStyle(scrollBody);
+            return {
+              dockWidth: Math.round(dockRect.width),
+              dockLeftOfScroll: dockRect.right <= scrollRect.left + 1,
+              dockWithinViewport: dockRect.left >= 0 && dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+              scrollWithinViewport: scrollRect.right <= window.innerWidth + 1,
+              titleSpansCard: titleRect.width >= cardRect.width - 32,
+              scrollPaddingLeft: parseFloat(scrollStyle.paddingLeft) || 0,
+              scrollPaddingRight: parseFloat(scrollStyle.paddingRight) || 0,
+              openDrawClipped: openDrawBtn.scrollWidth > openDrawBtn.clientWidth + 1 || drawRect.right > dockRect.right + 1 || drawRect.bottom > window.innerHeight + 1,
+              startRaceClipped: startRaceBtn.scrollWidth > startRaceBtn.clientWidth + 1 || startRect.right > dockRect.right + 1 || startRect.bottom > window.innerHeight + 1,
+              hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+
+          expect(metrics.dockLeftOfScroll, `dock left of scroll at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.dockWithinViewport, `dock within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollWithinViewport, `scroll within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.titleSpansCard, `title spans card at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollPaddingLeft, `mirrored scroll left padding at ${vp.width}x${vp.height}`).toBe(4);
+          expect(metrics.scrollPaddingRight, `mirrored scroll right padding at ${vp.width}x${vp.height}`).toBe(0);
+          expect(metrics.openDrawClipped, `#openDrawBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.startRaceClipped, `#startRaceBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.hasHorizontalOverflow, `no horizontal overflow at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+
+          if (baselineDockWidth === null) {
+            baselineDockWidth = metrics.dockWidth;
+          } else {
+            expect(Math.abs(metrics.dockWidth - baselineDockWidth), `dock width stable across tabs at ${vp.width}x${vp.height} (${tabBtnSel})`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+
+      // Guest joins and enables Volant vpravo -> guest lobby keeps full-width vertical stacking
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'HandGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#lobbyScreen')).not.toHaveClass(/is-host/);
+      await guestPage.click('#guestPersonalPrefsDetails summary');
+      await guestPage.click('#guestPersonalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(guestPage.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const card = document.querySelector('#lobbyScreen > .card');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const cardRect = card.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          return {
+            dockBelowScroll: scrollRect.bottom <= dockRect.top + 1,
+            scrollFullWidth: scrollRect.width >= cardRect.width - 40,
+            dockFullWidth: dockRect.width >= cardRect.width - 2,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.dockBelowScroll, `guest dock below scroll at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollFullWidth, `guest scroll full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockFullWidth, `guest dock full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Switching host back to Volant vlevo restores dock to right column
+      await hostPage.setViewportSize({ width: 844, height: 390 });
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="left"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'left');
+      const restoredRight = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return dockRect.left >= scrollRect.right - 1;
+      });
+      expect(restoredRight).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
       await server.close();
     }
   });
@@ -2882,7 +3148,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
 
-      // 1. Publish private track -> polite status announcement & focus preserved
+      // 1. Publish private track -> polite action announcement & focus preserved
       const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
@@ -2892,7 +3158,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
 
-      // 2. Hide public track -> polite status announcement
+      // 2. Hide public track -> polite action announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
       await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
@@ -2958,6 +3224,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeVisible();
       await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
