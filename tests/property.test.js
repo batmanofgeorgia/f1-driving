@@ -3712,7 +3712,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(INDEX_HTML.includes("e.code === 'KeyD'"), 'Right steering must support KeyD');
   assert.ok(INDEX_HTML.includes("e.code === 'KeyW'"), 'Throttle must support KeyW');
   assert.ok(INDEX_HTML.includes("e.code === 'Space'"), 'Throttle must support Space');
-  assert.ok(INDEX_HTML.includes("window.addEventListener('blur', clearDrivingInputs)"), 'Window blur must clear driving inputs');
+  assert.ok(
+    /window\.addEventListener\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?clearDrivingInputs\(\);[\s\S]*?\}\);/.test(INDEX_HTML),
+    'Window blur must clear driving inputs'
+  );
 
   // 7. prefers-reduced-motion CSS & JS guards
   assert.ok(/@media\s*\(prefers-reduced-motion:\s*reduce\)/.test(styleBlock), 'CSS must include @media (prefers-reduced-motion: reduce)');
@@ -5554,15 +5557,18 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   assert.equal(activeIntervals.size, 1, 'Reconnect must restart 30 Hz input timer');
   assert.equal(sentMsgs.length, 2, 'Reconnect must immediately send current input');
 
-  // Hidden browser tab during race -> cancels RAF; returning restarts RAF with fresh lastFrameTime
+  // Hidden browser tab during race -> cancels RAF & 30 Hz input timer; returning restarts both with fresh lastFrameTime and immediate input tick
   sandbox.document.hidden = true;
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 0, 'Hidden tab must cancel RAF');
+  assert.equal(activeIntervals.size, 0, 'Hidden tab must stop 30 Hz input timer');
   sandbox.lastFrameFps = 58;
   nowMs = 15000;
   sandbox.document.hidden = false;
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 1, 'Visible tab must restart RAF');
+  assert.equal(activeIntervals.size, 1, 'Visible tab must restart 30 Hz input timer');
+  assert.equal(sentMsgs.length, 3, 'Resuming visible tab must immediately send current input');
   assert.equal(sandbox.lastFrameTime, 15000, 'Resuming visible tab must reset lastFrameTime to avoid dt spike');
   assert.equal(sandbox.lastFrameFps, 0, 'Resuming visible tab must reset lastFrameFps');
 
@@ -5580,7 +5586,7 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
   sandbox.syncClientLoops();
   assert.equal(activeRafs.size, 1, 'Main race countdown must restart renderLoop');
   assert.equal(activeIntervals.size, 1, 'Main race countdown must restart input timer');
-  assert.equal(sentMsgs.length, 3, 'Main race entry must immediately send input');
+  assert.equal(sentMsgs.length, 4, 'Main race entry must immediately send input');
 
   // 4. Draw pulse loop gating (active-stroke + visible-tab + reduced-motion) & cached drawCanvas metrics
   assert.ok(
@@ -11195,8 +11201,12 @@ test('PROP-30 [a11y]: Centralized opaque border tokens cover shared buttons, edi
   const btnGreenRule = styleBlock.match(/(?:^|\n)\s*\.btn-green\s*\{[^}]*\}/)[0];
   assert.match(btnGreenRule, /border-color:\s*var\(--btn-green-border\);/, '.btn-green must use var(--btn-green-border)');
 
-  // 3. Track editor zoom/pan and race HUD controls consume --hud-control-border
-  for (const sel of ['.draw-zoom-btn', '.draw-pan-btn', '.hud-sound-btn', '.hud-exit-btn']) {
+  const settingsDetailsRule = styleBlock.match(/(?:^|\n)\s*\.settings-details\s*\{[^}]*\}/)[0];
+  assert.match(settingsDetailsRule, /border:\s*1\.5px solid var\(--btn-border\);/, '.settings-details must use 1.5px solid var(--btn-border)');
+  assert.doesNotMatch(settingsDetailsRule, /border:\s*[^;]*rgba\(/, '.settings-details must not use a translucent border');
+
+  // 3. Track editor zoom/pan/reset chip and race HUD controls consume --hud-control-border
+  for (const sel of ['.draw-zoom-btn', '.draw-pan-btn', '.draw-zoom-reset-chip', '.hud-sound-btn', '.hud-exit-btn']) {
     const escaped = sel.replace('.', '\\.');
     const rule = styleBlock.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{[^}]*\\}`))[0];
     assert.match(rule, /border:\s*1\.5px solid var\(--hud-control-border\);/, `${sel} must use 1.5px solid var(--hud-control-border)`);
@@ -11211,11 +11221,13 @@ test('PROP-30 [a11y]: Centralized opaque border tokens cover shared buttons, edi
   assert.match(styleBlock, /\.hud-exit-btn\.confirming\s*\{[^}]*border-color:\s*#fca5a5;/, '.hud-exit-btn.confirming must preserve #fca5a5 border');
   assert.match(styleBlock, /\.btn-confirm-danger\s*\{[^}]*border-color:\s*#f87171\s*!important;/, '.btn-confirm-danger must preserve #f87171 border');
 
-  // 5. @media (forced-colors: active) retains .hud-exit-btn:focus-visible and #resetZoomBtn:focus-visible
+  // 5. @media (forced-colors: active) retains focus-visible rules and adds ButtonText borders for .settings-details & .draw-zoom-reset-chip
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
   assert.ok(forcedMatch[0].includes('.hud-exit-btn:focus-visible'), 'forced-colors must include .hud-exit-btn:focus-visible');
   assert.ok(forcedMatch[0].includes('#resetZoomBtn:focus-visible'), 'forced-colors must include #resetZoomBtn:focus-visible');
+  assert.match(forcedMatch[0], /\.settings-details\s*\{[^}]*border:\s*1\.5px solid ButtonText;/, 'forced-colors must set 1.5px solid ButtonText border on .settings-details');
+  assert.match(forcedMatch[0], /\.draw-zoom-reset-chip\s*\{[^}]*border:\s*1\.5px solid ButtonText;/, 'forced-colors must set 1.5px solid ButtonText border on .draw-zoom-reset-chip');
 });
 
 // PROP-31: Consolidated lobby presets (#lobbyPresetRow only), presetTrack save routing for unmodified presets, and compact single-row mobile editor preset strip
@@ -14799,23 +14811,51 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
     return m[0];
   };
 
-  // 1. Markup & CSS for #audioUnlockPill inside .hud-alerts
+  // 1. Markup & CSS for #audioUnlockPill mounted directly inside #raceScreen (outside .hud-alerts)
   const hudAlertsMatch = INDEX_HTML.match(/<div class="hud-alerts">([\s\S]*?)<\/div>\s*\n\s*<\/div>/);
   assert.ok(hudAlertsMatch, '.hud-alerts container must exist');
   assert.ok(
-    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(hudAlertsMatch[1]),
-    '#audioUnlockPill must be an accessible button inside .hud-alerts with speaker SVG and "Klepni pro zvuk" label'
+    !/id="audioUnlockPill"/.test(hudAlertsMatch[1]),
+    '#audioUnlockPill must not be mounted inside top-left .hud-alerts'
+  );
+  const raceScreenMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
+  assert.ok(raceScreenMatch, '#raceScreen section must exist');
+  assert.ok(
+    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(raceScreenMatch[0]),
+    '#audioUnlockPill must be an accessible button inside #raceScreen with speaker SVG and "Klepni pro zvuk" label'
   );
   const pillRuleMatch = styleBlock.match(/\.hud-chip\.audio-unlock-pill\s*\{[^}]*\}/);
   assert.ok(pillRuleMatch, '.hud-chip.audio-unlock-pill CSS rule must exist');
+  assert.ok(/position:\s*fixed/.test(pillRuleMatch[0]), '.audio-unlock-pill must use position: fixed');
+  assert.ok(/z-index:\s*35/.test(pillRuleMatch[0]), '.audio-unlock-pill must layer at z-index: 35');
   assert.ok(/pointer-events:\s*auto/.test(pillRuleMatch[0]), '.audio-unlock-pill must have pointer-events: auto');
   assert.ok(/min-height:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target height');
+  assert.ok(/min-width:\s*(?:44px|var\(--touch-min[^)]*\))/.test(pillRuleMatch[0]), '.audio-unlock-pill must enforce 44px minimum touch target width');
   assert.ok(/white-space:\s*nowrap/.test(pillRuleMatch[0]), '.audio-unlock-pill must keep single-line text with white-space: nowrap');
+  assert.ok(/left:\s*50%/.test(pillRuleMatch[0]) && /transform:\s*translateX\(-50%\)/.test(pillRuleMatch[0]), '.audio-unlock-pill must center horizontally above #raceMenuBtn by default');
+  assert.ok(/bottom:\s*calc\(60px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(pillRuleMatch[0]), '.audio-unlock-pill must sit above #raceMenuBtn in landscape/desktop');
+  assert.ok(/#raceScreen\.race-menu-open\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*display:\s*none/.test(styleBlock), '#audioUnlockPill must hide when #raceScreen.race-menu-open is active');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*bottom:\s*calc\(/.test(styleBlock), '#audioUnlockPill must raise above #spectatorPill in spectator-mode');
+  const portraitMediaBlocks = Array.from(
+    styleBlock.matchAll(/@media\s*\(max-width:\s*600px\)\s*and\s*\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g),
+    (m) => m[0]
+  ).join('\n');
+  assert.ok(portraitMediaBlocks.length > 0, 'Portrait @media (max-width: 600px) and (orientation: portrait) block must exist');
+  assert.ok(
+    /\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*var\(--gas-right\)[^}]*bottom:\s*calc\(var\(--gas-bottom\)\s*\+\s*var\(--gas-h\)\s*\+\s*10px\)/.test(portraitMediaBlocks),
+    'Portrait layout must dock .audio-unlock-pill above #gasPedal using --gas-right and --gas-bottom + --gas-h + 10px'
+  );
+  assert.ok(
+    /body\[data-hand="right"\]\s+\.hud-chip\.audio-unlock-pill[\s\S]*?#raceScreen\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\)/.test(portraitMediaBlocks),
+    'Portrait layout must mirror .audio-unlock-pill to left: var(--gas-left) for right-handed / controls-swapped mode'
+  );
   assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
   const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
   const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedColorsBlock && forcedColorsBlock[0].includes('.hud-chip.audio-unlock-pill'), 'forced-colors must style .audio-unlock-pill');
+  const syncSteeringFn = extractFn('syncSteeringZoneTop');
+  assert.ok(!/audioUnlockPill/.test(syncSteeringFn), 'syncSteeringZoneTop() must not offset --steering-zone-top by #audioUnlockPill');
 
   // 2. Global first-gesture bootstrap works when audioCtx is null (armAudioGestureResume, onAudioResumeGesture, handleAudioLifecycle(false))
   const windowListeners = new Map();
@@ -15493,7 +15533,7 @@ test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure
   }
 
   const settingsDetailsRule = styleBlock.match(/(?:^|\n)\s*\.settings-details\s*\{[^}]*\}/)[0];
-  assert.match(settingsDetailsRule, /border:\s*1\.5px solid var\(--control-border\);/, '.settings-details must use 1.5px solid var(--control-border)');
+  assert.match(settingsDetailsRule, /border:\s*1\.5px solid var\(--btn-border\);/, '.settings-details must use 1.5px solid var(--btn-border)');
 
   const settingsBodyRule = styleBlock.match(/(?:^|\n)\s*\.settings-details-body\s*\{[^}]*\}/)[0];
   assert.match(settingsBodyRule, /border-top:\s*1px solid var\(--divider-border\);/, '.settings-details-body must use 1px solid var(--divider-border)');
@@ -16699,6 +16739,7 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
     appConfig: { authEnabled: true },
     authUser: { id: 'u1', display_name: 'Karel' },
     isHost: true,
+    sessionToken: 'host-session-tok-33',
     lobbyState: { biome: 'europe', mapSize: 'standard' },
     lobbyError: makeTrackedEl('div'),
     MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
@@ -16725,7 +16766,7 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
     isElementFocusable: (el) => Boolean(el),
     apiFetch: (url, opts = {}) => {
       const method = opts.method || 'GET';
-      apiRequests.push({ method, url });
+      apiRequests.push({ method, url, body: opts.body });
       if (url === '/api/tracks' && method === 'GET') {
         return new Promise((resolve, reject) => {
           pendingFetchResolve = () => {
@@ -16783,17 +16824,17 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   assert.equal(winCounts.keydown.size, 2, 'Rerender must destroy old keydown listeners before creating new ones');
   assert.equal(docCounts.pointerdown.size, 2, 'Rerender must destroy old pointerdown listeners before creating new ones');
 
-  // 5. Cross-map-size loadBtn sends one atomic { type: 'draw', raw, mapSize: 'large' } without setTimeout or separate mapSize
+  // 5. Cross-map-size loadBtn calls POST /api/tracks/:id/load with sessionToken and sends zero WS messages
   assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
   const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
   const loadBtn = row1Btns[0];
   const delBtn = row1Btns[2];
   loadBtn.dispatch('click');
   await new Promise((r) => setImmediate(r));
-  assert.equal(sentMsgs.length, 1, 'Cross-map-size load must send exactly one WS message when biome matches');
-  assert.equal(sentMsgs[0].type, 'draw');
-  assert.equal(sentMsgs[0].mapSize, 'large');
-  assert.ok(Array.isArray(sentMsgs[0].raw) && sentMsgs[0].raw.length === 3);
+  assert.equal(sentMsgs.length, 0, 'Cloud track load must not upload points or send biome/mapSize over WS');
+  const loadReqs = apiRequests.filter((r) => r.method === 'POST' && r.url === '/api/tracks/t-large/load');
+  assert.equal(loadReqs.length, 1, 'loadBtn must call POST /api/tracks/:id/load once');
+  assert.deepEqual(JSON.parse(loadReqs[0].body), { sessionToken: 'host-session-tok-33' });
 
   // 6. One tap on Smazat arms Potvrdit? without calling DELETE; second tap disables with Mažu… and calls DELETE once
   delBtn.dispatch('click');
@@ -17355,263 +17396,295 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
   }
 });
 
-test('PROP-34 [ux/robust]: Startup reconnect visibility & #joinBtn guard, join timeout recovery, and #startRaceBtn disconnected/timeout feedback', async () => {
-  const vm = require('vm');
-  const asyncGuardMatch = INDEX_HTML.match(
-    /const busyButtons = new WeakSet\(\);[\s\S]*?async function runAsyncButtonAction\([\s\S]*?\n      \}/
-  );
-  assert.ok(asyncGuardMatch, 'runAsyncButtonAction block must exist');
+// PROP-34: Server-side atomic cloud track loading via POST /api/tracks/:id/load
+test('PROP-34 [perf/atomic-load]: POST /api/tracks/:id/load commits cross-size/cross-biome track atomically with single lobby+track broadcast, shared drawLimiter, and failure rollback', async () => {
+  const OWNER_A = '11111111-1111-4111-8111-111111111111';
+  const OWNER_B = '22222222-2222-4222-8222-222222222222';
+  const TOKEN_A = 'token-owner-a';
+  const TOKEN_B = 'token-owner-b';
+  const PUBLIC_LARGE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const PRIVATE_A_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const PRIVATE_B_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const CORRUPT_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const DELAYED_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
-  const wsPendingMatch = INDEX_HTML.match(
-    /const WS_ACTION_TIMEOUT_MS = 10000;[\s\S]*?function runWsPendingAction\([\s\S]*?\n      \}/
-  );
-  assert.ok(wsPendingMatch, 'Shared WS pending-action helpers must exist');
+  const largePoints = makeParametricTrack(makeRng(3401), 2400, 1350);
+  const stdPoints = makeParametricTrack(makeRng(3402), 1600, 900);
+  const trackStore = new Map([
+    [PUBLIC_LARGE_ID, {
+      id: PUBLIC_LARGE_ID, owner_id: OWNER_B, owner_name: 'Bob', name: 'Desert Large',
+      map_size: 'large', biome: 'desert', length: 3400, is_public: true, points: largePoints
+    }],
+    [PRIVATE_A_ID, {
+      id: PRIVATE_A_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Monaco Private',
+      map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, points: stdPoints
+    }],
+    [PRIVATE_B_ID, {
+      id: PRIVATE_B_ID, owner_id: OWNER_B, owner_name: 'Bob', name: 'Bob Secret',
+      map_size: 'large', biome: 'desert', length: 3300, is_public: false, points: largePoints
+    }],
+    [CORRUPT_ID, {
+      id: CORRUPT_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Corrupt Track',
+      map_size: 'large', biome: 'monaco', length: 100, is_public: true, points: [{ x: 10, y: 10 }, { x: 20, y: 20 }]
+    }],
+    [DELAYED_ID, {
+      id: DELAYED_ID, owner_id: OWNER_A, owner_name: 'Alice', name: 'Delayed Track',
+      map_size: 'large', biome: 'desert', length: 3400, is_public: true, points: largePoints
+    }]
+  ]);
 
-  const openSocketMatch = INDEX_HTML.match(
-    /function formatWs1013Message\(reason\)\s*\{[\s\S]*?\n      \}\n      function openSocket\(isReconnect\)\s*\{[\s\S]*?\n      \}/
-  );
-  assert.ok(openSocketMatch, 'openSocket must exist');
+  let releaseDelayedFetch = null;
+  let delayedFetchStarted = null;
+  const mockSb = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
 
-  const connectAndJoinMatch = INDEX_HTML.match(
-    /function connectAndJoin\(\)\s*\{[\s\S]*?\n      \}/
-  );
-  assert.ok(connectAndJoinMatch, 'connectAndJoin must exist');
-
-  const triggerStartRaceMatch = INDEX_HTML.match(
-    /function triggerStartRace\(\)\s*\{[\s\S]*?\n      \}/
-  );
-  assert.ok(triggerStartRaceMatch, 'triggerStartRace must exist');
-
-  const makeBtn = (label) => {
-    const attrs = new Map();
-    return {
-      textContent: label,
-      disabled: false,
-      setAttribute(k, v) { attrs.set(k, String(v)); },
-      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-      removeAttribute(k) { attrs.delete(k); }
-    };
-  };
-
-  const sockets = [];
-  class FakeWS {
-    constructor(url) {
-      this.url = url;
-      this.readyState = 0; // CONNECTING
-      this.listeners = {};
-      this.sent = [];
-      this.closed = false;
-      sockets.push(this);
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === TOKEN_A) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_A, email: 'a@test.local', user_metadata: { name: 'Alice' } }));
+        return;
+      }
+      if (bearer === TOKEN_B) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_B, email: 'b@test.local', user_metadata: { name: 'Bob' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid token' }));
+      return;
     }
-    addEventListener(ev, fn) {
-      if (!this.listeners[ev]) this.listeners[ev] = [];
-      this.listeners[ev].push(fn);
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const idEq = u.searchParams.get('id') || '';
+      const id = idEq.startsWith('eq.') ? idEq.slice(3) : '';
+      if (id === DELAYED_ID) {
+        if (delayedFetchStarted) delayedFetchStarted();
+        await new Promise((r) => { releaseDelayedFetch = r; });
+      }
+      const row = trackStore.get(id);
+      const isPublicOnly = u.searchParams.get('is_public') === 'eq.true';
+      const callerId = bearer === TOKEN_A ? OWNER_A : (bearer === TOKEN_B ? OWNER_B : null);
+      let visible = false;
+      if (row) {
+        if (isPublicOnly) visible = row.is_public === true;
+        else visible = row.is_public === true || (callerId !== null && row.owner_id === callerId);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(visible ? [row] : []));
+      return;
     }
-    emit(ev, payload) {
-      for (const fn of (this.listeners[ev] || [])) fn(payload);
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'test-anon-key'
+  }, { publicTrackDetailCacheTtlMs: 0 });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const port = app.server.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  const connectClient = (name) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const inbox = [];
+    let settled = false;
+    ws.on('error', (e) => { if (!settled) { settled = true; reject(e); } });
+    ws.on('message', (buf) => {
+      const raw = buf.toString();
+      const msg = JSON.parse(raw);
+      inbox.push({ msg, bytes: Buffer.byteLength(raw, 'utf8') });
+      if (msg.type === 'welcome' && !settled) {
+        settled = true;
+        resolve({ ws, inbox, id: msg.id, isHost: msg.isHost, sessionToken: msg.sessionToken });
+      }
+    });
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'join', name })));
+  });
+
+  const clients = [];
+  try {
+    // Connect 4 lobby clients (1 host + 3 guests)
+    const host = await connectClient('Host');
+    clients.push(host);
+    assert.equal(host.isHost, true);
+    for (let i = 1; i <= 3; i++) {
+      const guest = await connectClient(`Guest${i}`);
+      clients.push(guest);
+      assert.equal(guest.isHost, false);
     }
-    send(data) { this.sent.push(JSON.parse(data)); }
-    close() { this.closed = true; this.readyState = 3; }
+    // Wait briefly for initial join lobby broadcasts to drain
+    await new Promise((r) => setTimeout(r, 40));
+    const clearAllInboxes = () => { for (const c of clients) c.inbox.length = 0; };
+
+    // Set hostEditingTrack = true so we verify atomic load resets it to false
+    host.ws.send(JSON.stringify({ type: 'editingTrack', editing: true }));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(app.engine.getState().hostEditingTrack, true);
+    clearAllInboxes();
+
+    // 1. Cross-size, cross-biome public cloud track load via POST /api/tracks/:id/load
+    const loadRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(loadRes.status, 200);
+    const loadRaw = await loadRes.text();
+    const loadData = JSON.parse(loadRaw);
+    assert.equal(loadData.ok, true);
+    assert.equal('points' in loadData.track, false, 'HTTP response must not return track.points');
+    assert.equal(loadData.track.map_size, 'large');
+    assert.equal(loadData.track.biome, 'desert');
+    assert.ok(Buffer.byteLength(loadRaw, 'utf8') < 512, 'HTTP response must be compact metadata');
+
+    await new Promise((r) => setTimeout(r, 40));
+    for (const c of clients) {
+      const types = c.inbox.map((e) => e.msg.type);
+      assert.deepEqual(types, ['lobby', 'track'], 'Every client must receive exactly [lobby, track] in order');
+      assert.equal(c.inbox[0].msg.mapSize, 'large');
+      assert.equal(c.inbox[0].msg.worldW, 2400);
+      assert.equal(c.inbox[0].msg.worldH, 1350);
+      assert.equal(c.inbox[0].msg.biome, 'desert');
+      assert.equal(c.inbox[0].msg.hostEditingTrack, false);
+      assert.equal(c.inbox[0].msg.activePreset, null);
+      assert.equal(c.inbox[1].msg.c.length, 720);
+    }
+
+    // 2. Private track loads for verified owner (TOKEN_A), rejected (404) for unauthenticated or other user (TOKEN_B)
+    clearAllInboxes();
+    const privUnauth = await fetch(`${base}/api/tracks/${PRIVATE_A_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privUnauth.status, 404);
+    const privWrongOwner = await fetch(`${base}/api/tracks/${PRIVATE_B_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN_A}` },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privWrongOwner.status, 404);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '404 must emit zero WS broadcasts');
+    assert.equal(app.engine.getState().mapSize, 'large');
+    assert.equal(app.engine.getState().gameBiome, 'desert');
+
+    const privOk = await fetch(`${base}/api/tracks/${PRIVATE_A_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${TOKEN_A}` },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(privOk.status, 200);
+    await new Promise((r) => setTimeout(r, 40));
+    for (const c of clients) {
+      assert.deepEqual(c.inbox.map((e) => e.msg.type), ['lobby', 'track']);
+      assert.equal(c.inbox[0].msg.mapSize, 'standard');
+      assert.equal(c.inbox[0].msg.biome, 'monaco');
+    }
+
+    // 3. Non-host and expired/missing sessionToken return 403 with zero state changes and zero broadcasts
+    const beforeSnap = app.engine.getState();
+    clearAllInboxes();
+    const guestRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: clients[1].sessionToken })
+    });
+    assert.equal(guestRes.status, 403);
+    const expiredRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: 'expired-or-bogus-token' })
+    });
+    assert.equal(expiredRes.status, 403);
+    const missingTokRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    assert.equal(missingTokRes.status, 403);
+
+    // 4. Corrupted/invalid track points return 400 and leave mapSize, biome, and trackData untouched
+    const corruptRes = await fetch(`${base}/api/tracks/${CORRUPT_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(corruptRes.status, 400);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '403/400 failures must emit zero WS broadcasts');
+    const afterFailSnap = app.engine.getState();
+    assert.equal(afterFailSnap.mapSize, beforeSnap.mapSize);
+    assert.equal(afterFailSnap.gameBiome, beforeSnap.gameBiome);
+    assert.equal(afterFailSnap.trackData, beforeSnap.trackData);
+
+    // 5. Phase transitions to countdown/race DURING in-flight Supabase fetch -> re-check returns 409 without mutating state
+    clearAllInboxes();
+    const startedPromise = new Promise((r) => { delayedFetchStarted = r; });
+    const inflightLoad = fetch(`${base}/api/tracks/${DELAYED_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    await startedPromise;
+    // Transition phase out of lobby while Supabase fetch is still in flight
+    app.engine.setConfig({ gamePhase: 'countdown' });
+    releaseDelayedFetch();
+    const raceConflictRes = await inflightLoad;
+    assert.equal(raceConflictRes.status, 409);
+    await new Promise((r) => setTimeout(r, 30));
+    for (const c of clients) assert.equal(c.inbox.length, 0, '409 phase conflict must emit zero WS broadcasts');
+    assert.equal(app.engine.getState().mapSize, 'standard');
+    assert.equal(app.engine.getState().gameBiome, 'monaco');
+
+    // Immediate pre-check also returns 409 when already in non-lobby phase
+    const preConflictRes = await fetch(`${base}/api/tracks/${PUBLIC_LARGE_ID}/load`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionToken: host.sessionToken })
+    });
+    assert.equal(preConflictRes.status, 409);
+
+    // 6. Shared drawLimiter: unit test on fresh engine confirms 1 token per atomic load and 429 on burst exhaustion
+    const unitEngine = srv.createGameEngine();
+    const uHost = makeMockSocket(unitEngine);
+    uHost.clientSend({ type: 'join', name: 'RateHost' });
+    const uWelcome = uHost.inbox.find((m) => m.type === 'welcome');
+    uHost.inbox.length = 0;
+    // Exhaust WS_RATE_DRAW_BURST (30) tokens via 29 HTTP loads + 1 WS presetTrack, then next HTTP load returns 429
+    for (let i = 0; i < 29; i++) {
+      const r = unitEngine.loadCloudTrack({
+        sessionToken: uWelcome.sessionToken,
+        points: i % 2 === 0 ? largePoints : stdPoints,
+        mapSize: i % 2 === 0 ? 'large' : 'standard',
+        biome: i % 2 === 0 ? 'desert' : 'europe'
+      });
+      assert.equal(r.ok, true, `Expected token #${i + 1} to succeed`);
+    }
+    uHost.clientSend({ type: 'presetTrack', preset: 'monza' }); // consumes 30th token from shared bucket
+    uHost.inbox.length = 0;
+    const rateLimited = unitEngine.loadCloudTrack({
+      sessionToken: uWelcome.sessionToken,
+      points: largePoints,
+      mapSize: 'large',
+      biome: 'monaco'
+    });
+    assert.equal(rateLimited.ok, false);
+    assert.equal(rateLimited.status, 429);
+    assert.equal(uHost.inbox.length, 0, 'Rate-limited load must emit zero broadcasts');
+  } finally {
+    for (const c of clients) {
+      try { c.ws.close(); } catch {}
+    }
+    await app.close();
+    await new Promise((r) => mockSb.close(r));
   }
-  FakeWS.CONNECTING = 0;
-  FakeWS.OPEN = 1;
-  FakeWS.CLOSING = 2;
-  FakeWS.CLOSED = 3;
-
-  let nextTimerId = 1;
-  const timers = new Map();
-  const fakeSetTimeout = (cb, ms) => {
-    const id = nextTimerId++;
-    timers.set(id, { cb, ms });
-    return id;
-  };
-  const fakeClearTimeout = (id) => { timers.delete(id); };
-  const fireAllTimers = () => {
-    const entries = Array.from(timers.entries());
-    timers.clear();
-    for (const [, t] of entries) t.cb();
-  };
-
-  const joinBtn = makeBtn('Připojit se do lobby');
-  const startRaceBtn = makeBtn('Start závodu');
-  const joinError = { id: 'joinError' };
-  const lobbyError = { id: 'lobbyError' };
-  const bannerCalls = [];
-  const reconnectCalls = [];
-  const sentMsgs = [];
-  let recoverCalls = 0;
-  let clearTokenCalls = 0;
-  let joinScreenActive = true;
-  let raceStartAllowed = true;
-
-  const sandbox = {
-    WebSocket: FakeWS,
-    window: { location: { protocol: 'http:', host: '127.0.0.1:3000' } },
-    joinBtn,
-    startRaceBtn,
-    joinError,
-    lobbyError,
-    playerNameInput: { value: 'Pilot' },
-    ws: null,
-    myId: null,
-    isHost: true,
-    sessionToken: 'saved-tok-1',
-    intentionalLeave: false,
-    reconnectAttempts: 0,
-    MAX_RECONNECT_ATTEMPTS: 5,
-    reconnectTimer: null,
-    hasExplicitCarModel: false,
-    myCarModel: 'f1',
-    CAR_MODEL_BY_ID: { f1: true },
-    screens: {
-      join: { classList: { contains: (c) => c === 'active' && joinScreenActive } },
-      race: { classList: { contains: () => false } }
-    },
-    isInSessionScreen: () => !joinScreenActive,
-    clearSessionToken: () => { clearTokenCalls++; sandbox.sessionToken = null; },
-    saveProfilePrefs: () => {},
-    clearQualCountdown: () => {},
-    syncClientLoops: () => {},
-    resetSessionToJoin: () => {},
-    loadLobbyStatus: () => {},
-    handleServerMessage: () => {},
-    stopSoundPresetPreview: () => {},
-    ensureAudio: () => {},
-    sendMsg: (obj) => { sentMsgs.push(obj); },
-    canStartRace: () => raceStartAllowed,
-    recoverConnectionIfNeeded: () => { recoverCalls++; },
-    setReconnectStatusVisible: (v) => { reconnectCalls.push(v); },
-    showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
-    setTimeout: fakeSetTimeout,
-    clearTimeout: fakeClearTimeout
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(`
-    ${asyncGuardMatch[0]}
-    ${wsPendingMatch[0]}
-    ${openSocketMatch[0]}
-    ${connectAndJoinMatch[0]}
-    ${triggerStartRaceMatch[0]}
-    this.openSocket = openSocket;
-    this.connectAndJoin = connectAndJoin;
-    this.triggerStartRace = triggerStartRace;
-    this.releaseJoinPending = releaseJoinPending;
-    this.releaseStartRacePending = releaseStartRacePending;
-    this.isButtonBusy = isButtonBusy;
-    this.isWsPending = isWsPending;
-    this.WS_ACTION_TIMEOUT_MS = WS_ACTION_TIMEOUT_MS;
-  `, sandbox);
-
-  // 1. Startup openSocket(true) on #joinScreen shows reconnect banner, guards #joinBtn, blocks connectAndJoin & preserves sessionToken
-  sandbox.openSocket(true);
-  assert.deepEqual(reconnectCalls, [true], 'Startup openSocket(true) on #joinScreen must call setReconnectStatusVisible(true)');
-  assert.equal(joinBtn.disabled, true, 'Startup reconnect must disable #joinBtn');
-  assert.equal(joinBtn.getAttribute('aria-busy'), 'true', 'Startup reconnect must mark #joinBtn aria-busy');
-  assert.equal(joinBtn.textContent, 'Obnovuji spojení…', 'Startup reconnect must show restoring label on #joinBtn');
-  assert.equal(sockets.length, 1);
-
-  // Tapping join / Enter while startup reconnect is running must be ignored without clearing sessionToken or closing socket
-  sandbox.connectAndJoin();
-  assert.equal(clearTokenCalls, 0, 'connectAndJoin during startup reconnect must not clear sessionToken');
-  assert.equal(sandbox.sessionToken, 'saved-tok-1');
-  assert.equal(sockets[0].closed, false, 'connectAndJoin during startup reconnect must not close the in-flight socket');
-  assert.equal(sockets.length, 1);
-
-  // 2. Startup reconnect timeout closes hung socket, hides reconnect banner, preserves sessionToken, restores #joinBtn, and shows retryable #joinError
-  assert.equal(timers.size, 1);
-  assert.equal(Array.from(timers.values())[0].ms, 10000);
-  fireAllTimers();
-  await new Promise((r) => setImmediate(r));
-
-  assert.equal(sockets[0].closed, true, 'Startup reconnect timeout must close the hung WebSocket');
-  assert.equal(sandbox.ws, null, 'Startup reconnect timeout must detach ws before closing');
-  assert.equal(reconnectCalls[reconnectCalls.length - 1], false, 'Startup reconnect timeout must hide #reconnectBanner');
-  assert.equal(sandbox.sessionToken, 'saved-tok-1', 'Startup reconnect timeout must preserve sessionToken for explicit retry');
-  assert.equal(joinBtn.disabled, false, 'Startup reconnect timeout must re-enable #joinBtn');
-  assert.equal(joinBtn.textContent, 'Připojit se do lobby', 'Startup reconnect timeout must restore default #joinBtn label');
-  const reconnectTimeoutBanner = bannerCalls[bannerCalls.length - 1];
-  assert.equal(reconnectTimeoutBanner.el, joinError);
-  assert.ok(reconnectTimeoutBanner.msg.length > 0);
-  assert.equal(reconnectTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
-
-  // Explicit retry in #joinError retries openSocket(true) with preserved sessionToken
-  reconnectTimeoutBanner.opts.onAction();
-  assert.equal(sockets.length, 2, 'Retry button on startup reconnect timeout must open a new reconnect socket');
-  assert.equal(sandbox.sessionToken, 'saved-tok-1');
-  assert.equal(joinBtn.textContent, 'Obnovuji spojení…');
-  // Resolving via releaseJoinPending (e.g., welcome) clears timer and restores #joinBtn without firing timeout banner
-  sandbox.releaseJoinPending();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(timers.size, 0, 'releaseJoinPending must clear startup reconnect timer');
-  assert.equal(joinBtn.disabled, false);
-
-  // 3. Normal connectAndJoin clears sessionToken, starts fresh join, and times out with retryable #joinError + closed hung socket
-  sandbox.connectAndJoin();
-  assert.equal(sandbox.sessionToken, null, 'Normal connectAndJoin after timeout must start a fresh session by clearing sessionToken');
-  assert.equal(joinBtn.disabled, true);
-  assert.equal(joinBtn.textContent, 'Připojuji…');
-  assert.equal(sockets.length, 3);
-  const joinSock = sockets[2];
-
-  fireAllTimers();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(joinSock.closed, true, 'connectAndJoin timeout must close hung socket');
-  assert.equal(sandbox.ws, null);
-  assert.equal(joinBtn.disabled, false);
-  assert.equal(joinBtn.textContent, 'Připojit se do lobby');
-  const joinTimeoutBanner = bannerCalls[bannerCalls.length - 1];
-  assert.equal(joinTimeoutBanner.el, joinError);
-  assert.ok(joinTimeoutBanner.msg.length > 0);
-  assert.equal(joinTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
-
-  // Retry button on join timeout re-invokes connectAndJoin
-  joinTimeoutBanner.opts.onAction();
-  assert.equal(sockets.length, 4, 'Retry action on join timeout must call connectAndJoin');
-  sandbox.releaseJoinPending();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(timers.size, 0);
-
-  // 4. startRaceBtn click when disconnected shows #lobbyError and triggers recoverConnectionIfNeeded()
-  joinScreenActive = false;
-  sandbox.ws = null;
-  bannerCalls.length = 0;
-  recoverCalls = 0;
-  sandbox.triggerStartRace();
-  assert.equal(recoverCalls, 1, 'Disconnected startRaceBtn click must call recoverConnectionIfNeeded()');
-  assert.equal(bannerCalls.length, 1);
-  assert.equal(bannerCalls[0].el, lobbyError);
-  assert.ok(bannerCalls[0].msg.length > 0);
-  assert.equal(sentMsgs.length, 0);
-
-  // 5. startRaceBtn timeout with open socket restores label, shows retryable #lobbyError, and retry respects canStartRace()
-  sandbox.ws = { readyState: FakeWS.OPEN };
-  sandbox.triggerStartRace();
-  assert.equal(startRaceBtn.disabled, true);
-  assert.equal(startRaceBtn.textContent, 'Spouštím…');
-  assert.deepEqual(sentMsgs.map((m) => ({ ...m })), [{ type: 'start' }]);
-  assert.equal(timers.size, 1);
-
-  fireAllTimers();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(startRaceBtn.disabled, false, 'startRaceBtn timeout must re-enable button when canStartRace() is true');
-  assert.equal(startRaceBtn.textContent, 'Start závodu', 'startRaceBtn timeout must restore default label');
-  const startTimeoutBanner = bannerCalls[bannerCalls.length - 1];
-  assert.equal(startTimeoutBanner.el, lobbyError);
-  assert.ok(startTimeoutBanner.msg.length > 0);
-  assert.equal(startTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
-
-  // Retry is ignored if canStartRace() no longer holds
-  raceStartAllowed = false;
-  startTimeoutBanner.opts.onAction();
-  assert.equal(sentMsgs.length, 1, 'startRaceBtn timeout retry must not fire when canStartRace() is false');
-
-  // Retry re-invokes race start when canStartRace() holds
-  raceStartAllowed = true;
-  startTimeoutBanner.opts.onAction();
-  assert.equal(sentMsgs.length, 2, 'startRaceBtn timeout retry must re-invoke race start when canStartRace() is true');
-  sandbox.releaseStartRacePending();
-  await new Promise((r) => setImmediate(r));
-  assert.equal(timers.size, 0, 'releaseStartRacePending must clear timeout timer');
 });
 
 // PROP-37 [audio/sound-toggle-unlock]: First tap on locked #soundToggleBtn unlocks audio without muting or capture race
@@ -18304,3 +18377,749 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
     zlib.gzip = origGzipAsync;
   }
 });
+
+test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw draft, explicit non-host trackError, and saveTrackBtn busy/timeout lifecycle', async () => {
+  // 1. Server-side: immediate lobby host transfer preserved, new host can save normally, demoted/non-host draw & presetTrack return explicit trackError
+  const eng = srv.createGameEngine();
+  try {
+    const hostWs = makeMockSocket(eng);
+    hostWs.clientSend({ type: 'join', name: 'OriginalHost' });
+    const hostWelcome = hostWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(hostWelcome && hostWelcome.isHost === true && hostWelcome.sessionToken);
+
+    const guestWs = makeMockSocket(eng);
+    guestWs.clientSend({ type: 'join', name: 'GuestPlayer' });
+    const guestWelcome = guestWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(guestWelcome && guestWelcome.isHost === false);
+
+    // Non-host guest sending draw or presetTrack gets explicit trackError (not silent drop)
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'presetTrack', preset: 'monza' });
+    const guestPresetErr = guestWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(guestPresetErr && Array.isArray(guestPresetErr.errors) && guestPresetErr.errors.length > 0, 'Non-host presetTrack must return trackError');
+    assert.match(guestPresetErr.errors.join(' '), /hostitel/i, 'trackError must explain host privilege requirement in Czech');
+
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'draw', raw: srv.buildPresetTrackPoints('monza', 1600, 900) });
+    const guestDrawErr = guestWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(guestDrawErr && Array.isArray(guestDrawErr.errors) && guestDrawErr.errors.length > 0, 'Non-host draw must return trackError');
+
+    // Original host starts editing then disconnects -> immediate host transfer to guest
+    hostWs.clientSend({ type: 'editingTrack', editing: true });
+    assert.equal(eng.getState().hostEditingTrack, true);
+    guestWs.inbox.length = 0;
+    hostWs.disconnect();
+    assert.equal(eng.getState().hostEditingTrack, false, 'hostEditingTrack must clear on host disconnect');
+    const guestPromoted = guestWs.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(guestPromoted, 'Guest must immediately receive host privileges on lobby disconnect');
+
+    // New host saves a track normally without interference
+    guestWs.inbox.length = 0;
+    guestWs.clientSend({ type: 'presetTrack', preset: 'monaco' });
+    assert.ok(guestWs.inbox.some(m => m.type === 'track'), 'New host must be able to save presetTrack normally');
+    assert.equal(guestWs.inbox.some(m => m.type === 'trackError'), false);
+
+    // Original host reconnects -> demoted to isHost: false; attempting draw or presetTrack returns explicit trackError
+    const reconnectedWs = makeMockSocket(eng);
+    reconnectedWs.clientSend({ type: 'reconnect', sessionToken: hostWelcome.sessionToken });
+    const reconWelcome = reconnectedWs.inbox.find(m => m.type === 'welcome');
+    assert.ok(reconWelcome && reconWelcome.isHost === false && reconWelcome.reconnected === true, 'Reconnecting host must be demoted when another connected host exists');
+
+    reconnectedWs.inbox.length = 0;
+    reconnectedWs.clientSend({ type: 'draw', raw: srv.buildPresetTrackPoints('monza', 1600, 900) });
+    const demotedDrawErr = reconnectedWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(demotedDrawErr && demotedDrawErr.errors.length > 0, 'Demoted host draw must receive explicit trackError');
+
+    reconnectedWs.inbox.length = 0;
+    reconnectedWs.clientSend({ type: 'presetTrack', preset: 'silverstone' });
+    const demotedPresetErr = reconnectedWs.inbox.find(m => m.type === 'trackError');
+    assert.ok(demotedPresetErr && demotedPresetErr.errors.length > 0, 'Demoted host presetTrack must receive explicit trackError');
+  } finally {
+    eng.clearAllReconnectTimers();
+    eng.clearAllUnjoinedTimers();
+    eng.clearQualTimer();
+  }
+
+  // 2. Client-side VM verification: welcome/lobby demotion exit, draft preservation, saveTrackBtn guard/busy/timeout, and trackError reset
+  const vm = require('vm');
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  };
+  const extractAsyncFn = (name) => {
+    const re = new RegExp(`async function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected async function ${name} in index.html`);
+    return m[0];
+  };
+  const saveClickMatch = INDEX_HTML.match(/saveTrackBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(saveClickMatch, 'Expected saveTrackBtn click listener in index.html');
+
+  const sessionStore = new Map();
+  const timers = new Map();
+  let nextTimerId = 1;
+  const sentMsgs = [];
+  const bannerCalls = [];
+  const lobbyInfoCalls = [];
+  const screenTransitions = [];
+
+  const makeScreen = (active = false) => {
+    const cls = new Set(active ? ['active'] : []);
+    return {
+      classList: {
+        contains: (c) => cls.has(c),
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c)
+      }
+    };
+  };
+  const makeBtn = (text) => {
+    const attrs = new Map();
+    const listeners = {};
+    return {
+      textContent: text,
+      disabled: false,
+      title: '',
+      attrs,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(ev, fn) { listeners[ev] = fn; },
+      click() { if (listeners.click) listeners.click(); }
+    };
+  };
+
+  const screens = {
+    join: makeScreen(false),
+    lobby: makeScreen(false),
+    draw: makeScreen(true),
+    race: makeScreen(false),
+    finish: makeScreen(false)
+  };
+  const saveTrackBtn = makeBtn('Uložit trať');
+  const drawError = { id: 'drawError' };
+  const lobbyError = { id: 'lobbyError' };
+  const joinError = { id: 'joinError' };
+  const drawDimsLabel = { textContent: '' };
+
+  const sb = {
+    DRAW_DRAFT_KEY: 'f1_draw_draft',
+    MAX_TRACK_RAW_POINTS: 5000,
+    WS_ACTION_TIMEOUT_MS: 10000,
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    MAP_NAMES: { standard: 'Standardní (1600 × 900)', large: 'Velká (2400 × 1350)' },
+    WebSocket: { OPEN: 1, CONNECTING: 0, CLOSED: 3 },
+    ws: { readyState: 1 },
+    myId: 1,
+    isHost: true,
+    myColor: '#e11d2e',
+    myCarModel: 'f1',
+    lastWelcomeReconnected: false,
+    pendingTrackSave: false,
+    activePresetKey: null,
+    isDrawingTrack: true,
+    drawPointerId: 7,
+    pendingDraw: { x: 100, y: 100 },
+    drawStrokePausedByPinch: false,
+    rawDrawPoints: [
+      { x: 200, y: 200 }, { x: 600, y: 200 }, { x: 600, y: 600 },
+      { x: 200, y: 600 }, { x: 200, y: 400 }, { x: 200, y: 250 }
+    ],
+    drawValidation: { ok: true, reason: 'Trať je platná' },
+    lobbyState: { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: 'europe', mapSize: 'standard', hasTrack: false, phase: 'lobby' },
+    raceMeta: { players: new Map() },
+    trackData: null,
+    trackDataMapSize: null,
+    serverState: null,
+    finishScreenMode: null,
+    drawBackdropSuppressed: false,
+    screens,
+    saveTrackBtn,
+    openDrawBtn: makeBtn('Nakreslit trať'),
+    drawError,
+    lobbyError,
+    joinError,
+    $: (id) => (id === 'drawDimsLabel' ? drawDimsLabel : null),
+    sessionStorage: {
+      getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+      setItem: (k, v) => { sessionStore.set(k, String(v)); },
+      removeItem: (k) => { sessionStore.delete(k); }
+    },
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: (id) => { timers.delete(id); },
+    saveSessionToken: () => {},
+    setReconnectStatusVisible: () => {},
+    updateLobbyUI: () => {},
+    restoreDrawDraftIfNeeded: () => {},
+    renderDrawCanvas: () => {},
+    tryApplyOAuthReturnInLobby: () => {},
+    cancelClearConfirm: () => {},
+    clearSinglePanState: () => {},
+    syncClientLoops: () => {},
+    syncDrawControls: () => { saveTrackBtn.disabled = !sb.drawValidation.ok || sb.isButtonBusy(saveTrackBtn); },
+    validateDrawTrack: () => sb.drawValidation,
+    recoverConnectionIfNeeded: () => {},
+    sendMsg: (obj) => { sentMsgs.push(obj); },
+    showBannerError: (el, msg) => { bannerCalls.push({ el: el.id, msg }); },
+    showLobbyInfo: (msg, durationMs) => { lobbyInfoCalls.push({ msg, durationMs }); },
+    showScreen: (name) => {
+      screenTransitions.push(name);
+      for (const [k, s] of Object.entries(screens)) {
+        if (k === name) s.classList.add('active');
+        else s.classList.remove('active');
+      }
+    }
+  };
+
+  vm.runInNewContext(`
+    const busyButtons = new WeakSet();
+    let trackSavePendingResolve = null;
+    let trackSavePendingTimer = null;
+    ${extractFn('saveDrawDraft')}
+    ${extractFn('loadDrawDraft')}
+    ${extractFn('isButtonBusy')}
+    ${extractAsyncFn('runAsyncButtonAction')}
+    ${extractFn('releaseTrackSavePending')}
+    ${extractFn('exitDrawEditorOnHostDemotion')}
+    ${extractFn('handleServerMessage')}
+    ${saveClickMatch[0]}
+    this.saveDrawDraft = saveDrawDraft;
+    this.loadDrawDraft = loadDrawDraft;
+    this.isButtonBusy = isButtonBusy;
+    this.releaseTrackSavePending = releaseTrackSavePending;
+    this.exitDrawEditorOnHostDemotion = exitDrawEditorOnHostDemotion;
+    this.handleServerMessage = handleServerMessage;
+  `, sb);
+
+  // 2a. welcome demotion while #drawScreen is active saves draft, clears pendingTrackSave, exits to #lobbyScreen, shows #lobbyInfo
+  sb.pendingTrackSave = true;
+  sb.handleServerMessage({ type: 'welcome', id: 1, isHost: false, reconnected: true, color: '#e11d2e' });
+  assert.equal(sb.pendingTrackSave, false, 'welcome demotion must clear pendingTrackSave');
+  assert.equal(screens.draw.classList.contains('active'), false, 'welcome demotion must exit #drawScreen');
+  assert.equal(screens.lobby.classList.contains('active'), true, 'welcome demotion must activate #lobbyScreen');
+  assert.ok(sessionStore.has('f1_draw_draft'), 'welcome demotion must preserve DRAW_DRAFT_KEY in sessionStorage');
+  const savedDraft = JSON.parse(sessionStore.get('f1_draw_draft'));
+  assert.equal(savedDraft.points.length, 6, 'Saved draft must contain the 6 in-progress draw points');
+  assert.equal(lobbyInfoCalls.length, 1, 'welcome demotion must show #lobbyInfo notice');
+  assert.match(lobbyInfoCalls[0].msg, /hostitel/i);
+
+  // 2b. lobby demotion while #drawScreen is active exits cleanly and does NOT clear existing DRAW_DRAFT_KEY when rawDrawPoints is empty
+  sb.isHost = true;
+  sb.rawDrawPoints = [];
+  sb.showScreen('draw');
+  lobbyInfoCalls.length = 0;
+  sb.handleServerMessage({ type: 'lobby', phase: 'lobby', mapSize: 'standard', players: [{ id: 1, isHost: false }, { id: 2, isHost: true }] });
+  assert.equal(screens.lobby.classList.contains('active'), true, 'lobby demotion must exit #drawScreen to #lobbyScreen');
+  assert.ok(sessionStore.has('f1_draw_draft'), 'lobby demotion must not clear existing DRAW_DRAFT_KEY');
+  assert.equal(lobbyInfoCalls.length, 1, 'lobby demotion must display #lobbyInfo notice');
+
+  // 2c. saveTrackBtn rejects non-host clicks before sending
+  sb.showScreen('draw');
+  sb.isHost = false;
+  sb.rawDrawPoints = savedDraft.points;
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 0, 'saveTrackBtn must not send WS message when isHost is false');
+  assert.equal(sb.pendingTrackSave, false, 'saveTrackBtn must not set pendingTrackSave when isHost is false');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /hostitel/i.test(c.msg)), 'saveTrackBtn must show host error banner when isHost is false');
+
+  // 2d. saveTrackBtn sets busy state, blocks repeated clicks, and clears/reports error on trackError
+  sb.isHost = true;
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 1, 'First saveTrackBtn click must send draw message');
+  assert.equal(sentMsgs[0].type, 'draw');
+  assert.equal(sb.pendingTrackSave, true);
+  assert.equal(saveTrackBtn.disabled, true, 'saveTrackBtn must be disabled while saving');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), 'true', 'saveTrackBtn must expose aria-busy="true" while saving');
+  assert.equal(saveTrackBtn.textContent, 'Ukládám…');
+  assert.equal(timers.size, 1, 'saveTrackBtn must start WS_ACTION_TIMEOUT_MS timer');
+  assert.equal([...timers.values()][0].ms, 10000);
+
+  // Repeated click while busy is ignored
+  saveTrackBtn.click();
+  assert.equal(sentMsgs.length, 1, 'Repeated saveTrackBtn click while busy must be ignored');
+
+  // trackError arrives -> clears pendingTrackSave, cancels timer, restores button, renders error
+  sb.handleServerMessage({ type: 'trackError', errors: ['Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.'] });
+  await Promise.resolve();
+  assert.equal(sb.pendingTrackSave, false, 'trackError must clear pendingTrackSave');
+  assert.equal(timers.size, 0, 'trackError must cancel track-save timeout timer');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'trackError must clear aria-busy on saveTrackBtn');
+  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'trackError must restore saveTrackBtn label');
+  assert.equal(saveTrackBtn.disabled, false, 'trackError must re-enable saveTrackBtn for valid track');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /hostitel/i.test(c.msg)), 'trackError must render server error message');
+
+  // 2e. Timeout after WS_ACTION_TIMEOUT_MS clears pendingTrackSave, restores button, and shows timeout error
+  sentMsgs.length = 0;
+  bannerCalls.length = 0;
+  saveTrackBtn.click();
+  assert.equal(sb.pendingTrackSave, true);
+  assert.equal(timers.size, 1);
+  const timeoutEntry = [...timers.values()][0];
+  timeoutEntry.fn();
+  await Promise.resolve();
+  assert.equal(sb.pendingTrackSave, false, 'Save timeout must clear pendingTrackSave');
+  assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'Save timeout must clear aria-busy');
+  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'Save timeout must restore button label');
+  assert.equal(saveTrackBtn.disabled, false, 'Save timeout must re-enable saveTrackBtn');
+  assert.ok(bannerCalls.some(c => c.el === 'drawError' && /vypršelo/i.test(c.msg)), 'Save timeout must display timeout error banner');
+});
+
+// PROP-auto-gas-background: Pause auto-gas and 30 Hz input loop when tab hides or window blurs, flushing gas: false before stopping
+test('PROP-auto-gas-background: auto_gas coasts on blur/hide, flushes gas: false before stopping input loop, and resumes on focus/visible', () => {
+  const vm = require('node:vm');
+
+  // 1. Static lifecycle wiring checks
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('blur',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?\}\);/,
+    'window.blur must set windowBlurred = true, clearDrivingInputs(), flush sendInputTick(), and syncClientLoops()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('focus',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*false;[\s\S]*?updateGasVisual\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?\}\);/,
+    'window.focus must clear windowBlurred, call updateGasVisual(), syncClientLoops(), and sendInputTick()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(document\.hidden\)\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?\}\s*else\s*\{[\s\S]*?windowBlurred\s*=\s*false;[\s\S]*?updateGasVisual\(\);[\s\S]*?\}[\s\S]*?syncClientLoops\(\);[\s\S]*?if\s*\(!document\.hidden\)\s*sendInputTick\(\);[\s\S]*?\}\);/,
+    'visibilitychange must suspend auto_gas and flush gas: false before syncClientLoops() on hide, and resume on visible'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('pagehide',\s*\(\)\s*=>\s*\{[\s\S]*?windowBlurred\s*=\s*true;[\s\S]*?clearDrivingInputs\(\);[\s\S]*?sendInputTick\(\);[\s\S]*?syncClientLoops\(\);[\s\S]*?\}\);/,
+    'pagehide must set windowBlurred = true, clearDrivingInputs(), flush sendInputTick(), and syncClientLoops()'
+  );
+  assert.match(
+    INDEX_HTML,
+    /steeringZone\.addEventListener\('pointerdown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'steeringZone pointerdown must clear windowBlurred so a missed focus event cannot lock out throttle'
+  );
+  assert.match(
+    INDEX_HTML,
+    /gasPedal\.addEventListener\('pointerdown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'gasPedal pointerdown must clear windowBlurred'
+  );
+  assert.match(
+    INDEX_HTML,
+    /window\.addEventListener\('keydown',[\s\S]*?windowBlurred\s*=\s*false;/,
+    'window keydown driving handler must clear windowBlurred'
+  );
+
+  // 2. Behavioral VM verification of auto_gas across blur/focus and visibilitychange transitions
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  };
+
+  let nowMs = 1000;
+  let nextInterval = 1;
+  const activeIntervals = new Map();
+  const sentMsgs = [];
+  const pedalClasses = new Set();
+  const pedalAttrs = {};
+
+  const sb = {
+    WebSocket: { OPEN: 1, CLOSED: 3 },
+    performance: { now: () => nowMs },
+    document: { hidden: false },
+    screens: {
+      race: { classList: { contains: (c) => c === 'active' } }
+    },
+    ws: { readyState: 1 },
+    serverState: { phase: 'race' },
+    controlMode: 'auto_gas',
+    autoGasEnabled: true,
+    windowBlurred: false,
+    steeringHeading: 0.25,
+    gasPressed: false,
+    gasButtonKeyHeld: false,
+    gasPointerIds: new Set(),
+    keysDown: { left: false, right: false, up: false },
+    gasPedal: {
+      textContent: '',
+      classList: { toggle(c, force) { if (force) pedalClasses.add(c); else pedalClasses.delete(c); } },
+      setAttribute(k, v) { pedalAttrs[k] = v; }
+    },
+    resetSteeringInput: () => {},
+    renderRafId: null,
+    inputTimerId: null,
+    lastSentHeading: null,
+    lastSentGas: null,
+    lastInputSentAt: 0,
+    sendMsg: (obj) => sentMsgs.push({ ...obj }),
+    startRenderLoop: () => {},
+    stopRenderLoop: () => {},
+    setInterval: (cb, ms) => { const id = nextInterval++; activeIntervals.set(id, { cb, ms }); return id; },
+    clearInterval: (id) => { activeIntervals.delete(id); }
+  };
+
+  vm.runInNewContext(`
+    ${extractFn('isRaceInputActive')}
+    ${extractFn('updateGasVisual')}
+    ${extractFn('clearDrivingInputs')}
+    ${extractFn('sendInputTick')}
+    ${extractFn('startInputLoop')}
+    ${extractFn('stopInputLoop')}
+    ${extractFn('syncClientLoops')}
+    this.isRaceInputActive = isRaceInputActive;
+    this.updateGasVisual = updateGasVisual;
+    this.clearDrivingInputs = clearDrivingInputs;
+    this.sendInputTick = sendInputTick;
+    this.syncClientLoops = syncClientLoops;
+  `, sb);
+
+  // Active focused race in auto_gas -> throttle engaged and input loop sends gas: true
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'auto_gas must engage gasPressed when focused and visible');
+  assert.equal(activeIntervals.size, 1, '30 Hz input loop must be active while visible');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true });
+
+  // Simulate window.blur while holding coast pedal -> must coast (gasPressed = false), NOT flip to gas: true
+  nowMs = 1100;
+  sb.gasPointerIds.add(7);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false, 'Holding UBRAT pedal in auto_gas must coast');
+  sb.sendInputTick();
+  assert.equal(sentMsgs[sentMsgs.length - 1].gas, false);
+
+  // Release coast pedal to return to auto-throttle, then fire window.blur
+  nowMs = 1200;
+  sb.gasPointerIds.clear();
+  sb.updateGasVisual();
+  sb.sendInputTick();
+  assert.equal(sb.gasPressed, true);
+  assert.equal(sentMsgs[sentMsgs.length - 1].gas, true);
+
+  nowMs = 1300;
+  sb.windowBlurred = true;
+  sb.clearDrivingInputs();
+  sb.sendInputTick();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'window.blur must deactivate race input');
+  assert.equal(sb.gasPressed, false, 'window.blur must coast auto_gas');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: false }, 'window.blur must flush gas: false to server');
+
+  // Simulate window.focus -> resumes auto_gas and flushes gas: true automatically
+  nowMs = 1400;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  sb.sendInputTick();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'window.focus must resume auto_gas throttle');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true }, 'window.focus must flush gas: true to server');
+
+  // Simulate visibilitychange (document.hidden = true) -> coasts, flushes gas: false, then stops inputTimerId
+  nowMs = 1500;
+  sb.document.hidden = true;
+  sb.windowBlurred = true;
+  sb.clearDrivingInputs();
+  sb.sendInputTick();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'document.hidden must deactivate race input');
+  assert.equal(sb.gasPressed, false, 'document.hidden must coast auto_gas');
+  assert.equal(activeIntervals.size, 0, 'document.hidden must stop 30 Hz input timer');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: false }, 'document.hidden must flush gas: false before stopping input loop');
+
+  // Even if window.focus fires while still hidden, throttle and input loop remain paused
+  nowMs = 1600;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  assert.equal(sb.isRaceInputActive(), false, 'document.hidden must keep race input inactive even if windowBlurred clears');
+  assert.equal(sb.gasPressed, false);
+  assert.equal(activeIntervals.size, 0);
+
+  // Simulate visibilitychange (document.hidden = false) -> resumes auto_gas, restarts inputTimerId, sends gas: true
+  nowMs = 2000;
+  sb.document.hidden = false;
+  sb.windowBlurred = false;
+  sb.updateGasVisual();
+  sb.syncClientLoops();
+  sb.sendInputTick();
+  assert.equal(sb.isRaceInputActive(), true);
+  assert.equal(sb.gasPressed, true, 'Visible tab must resume auto_gas throttle without manual tap');
+  assert.equal(activeIntervals.size, 1, 'Visible tab must restart 30 Hz input timer');
+  assert.deepEqual(sentMsgs[sentMsgs.length - 1], { type: 'input', heading: 0.25, gas: true }, 'Visible tab must immediately send gas: true');
+
+  // Focused clearDrivingInputs() (e.g. toggling WASD shortcuts) still resumes auto_gas
+  sb.gasPointerIds.add(9);
+  sb.updateGasVisual();
+  assert.equal(sb.gasPressed, false);
+  sb.clearDrivingInputs();
+  assert.equal(sb.gasPressed, true, 'Focused clearDrivingInputs() must resume auto_gas throttle');
+});
+
+test('PROP-34 [ux/robust]: Startup reconnect visibility & #joinBtn guard, join timeout recovery, and #startRaceBtn disconnected/timeout feedback', async () => {
+  const vm = require('vm');
+  const asyncGuardMatch = INDEX_HTML.match(
+    /const busyButtons = new WeakSet\(\);[\s\S]*?async function runAsyncButtonAction\([\s\S]*?\n      \}/
+  );
+  assert.ok(asyncGuardMatch, 'runAsyncButtonAction block must exist');
+
+  const wsPendingMatch = INDEX_HTML.match(
+    /const WS_ACTION_TIMEOUT_MS = 10000;[\s\S]*?function runWsPendingAction\([\s\S]*?\n      \}/
+  );
+  assert.ok(wsPendingMatch, 'Shared WS pending-action helpers must exist');
+
+  const openSocketMatch = INDEX_HTML.match(
+    /function formatWs1013Message\(reason\)\s*\{[\s\S]*?\n      \}\n      function openSocket\(isReconnect\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(openSocketMatch, 'openSocket must exist');
+
+  const connectAndJoinMatch = INDEX_HTML.match(
+    /function connectAndJoin\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(connectAndJoinMatch, 'connectAndJoin must exist');
+
+  const triggerStartRaceMatch = INDEX_HTML.match(
+    /function triggerStartRace\(\)\s*\{[\s\S]*?\n      \}/
+  );
+  assert.ok(triggerStartRaceMatch, 'triggerStartRace must exist');
+
+  const makeBtn = (label) => {
+    const attrs = new Map();
+    return {
+      textContent: label,
+      disabled: false,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); }
+    };
+  };
+
+  const sockets = [];
+  class FakeWS {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 0; // CONNECTING
+      this.listeners = {};
+      this.sent = [];
+      this.closed = false;
+      sockets.push(this);
+    }
+    addEventListener(ev, fn) {
+      if (!this.listeners[ev]) this.listeners[ev] = [];
+      this.listeners[ev].push(fn);
+    }
+    emit(ev, payload) {
+      for (const fn of (this.listeners[ev] || [])) fn(payload);
+    }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.closed = true; this.readyState = 3; }
+  }
+  FakeWS.CONNECTING = 0;
+  FakeWS.OPEN = 1;
+  FakeWS.CLOSING = 2;
+  FakeWS.CLOSED = 3;
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (cb, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { cb, ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const fireAllTimers = () => {
+    const entries = Array.from(timers.entries());
+    timers.clear();
+    for (const [, t] of entries) t.cb();
+  };
+
+  const joinBtn = makeBtn('Připojit se do lobby');
+  const startRaceBtn = makeBtn('Start závodu');
+  const joinError = { id: 'joinError' };
+  const lobbyError = { id: 'lobbyError' };
+  const bannerCalls = [];
+  const reconnectCalls = [];
+  const sentMsgs = [];
+  let recoverCalls = 0;
+  let clearTokenCalls = 0;
+  let joinScreenActive = true;
+  let raceStartAllowed = true;
+
+  const sandbox = {
+    WebSocket: FakeWS,
+    window: { location: { protocol: 'http:', host: '127.0.0.1:3000' } },
+    joinBtn,
+    startRaceBtn,
+    joinError,
+    lobbyError,
+    playerNameInput: { value: 'Pilot' },
+    ws: null,
+    myId: null,
+    isHost: true,
+    sessionToken: 'saved-tok-1',
+    intentionalLeave: false,
+    reconnectAttempts: 0,
+    MAX_RECONNECT_ATTEMPTS: 5,
+    reconnectTimer: null,
+    hasExplicitCarModel: false,
+    myCarModel: 'f1',
+    CAR_MODEL_BY_ID: { f1: true },
+    screens: {
+      join: { classList: { contains: (c) => c === 'active' && joinScreenActive } },
+      race: { classList: { contains: () => false } }
+    },
+    isInSessionScreen: () => !joinScreenActive,
+    clearSessionToken: () => { clearTokenCalls++; sandbox.sessionToken = null; },
+    saveProfilePrefs: () => {},
+    clearQualCountdown: () => {},
+    syncClientLoops: () => {},
+    resetSessionToJoin: () => {},
+    loadLobbyStatus: () => {},
+    handleServerMessage: () => {},
+    stopSoundPresetPreview: () => {},
+    ensureAudio: () => {},
+    sendMsg: (obj) => { sentMsgs.push(obj); },
+    canStartRace: () => raceStartAllowed,
+    recoverConnectionIfNeeded: () => { recoverCalls++; },
+    setReconnectStatusVisible: (v) => { reconnectCalls.push(v); },
+    showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`
+    ${asyncGuardMatch[0]}
+    ${wsPendingMatch[0]}
+    ${openSocketMatch[0]}
+    ${connectAndJoinMatch[0]}
+    ${triggerStartRaceMatch[0]}
+    this.openSocket = openSocket;
+    this.connectAndJoin = connectAndJoin;
+    this.triggerStartRace = triggerStartRace;
+    this.releaseJoinPending = releaseJoinPending;
+    this.releaseStartRacePending = releaseStartRacePending;
+    this.isButtonBusy = isButtonBusy;
+    this.isWsPending = isWsPending;
+    this.WS_ACTION_TIMEOUT_MS = WS_ACTION_TIMEOUT_MS;
+  `, sandbox);
+
+  // 1. Startup openSocket(true) on #joinScreen shows reconnect banner, guards #joinBtn, blocks connectAndJoin & preserves sessionToken
+  sandbox.openSocket(true);
+  assert.deepEqual(reconnectCalls, [true], 'Startup openSocket(true) on #joinScreen must call setReconnectStatusVisible(true)');
+  assert.equal(joinBtn.disabled, true, 'Startup reconnect must disable #joinBtn');
+  assert.equal(joinBtn.getAttribute('aria-busy'), 'true', 'Startup reconnect must mark #joinBtn aria-busy');
+  assert.equal(joinBtn.textContent, 'Obnovuji spojení…', 'Startup reconnect must show restoring label on #joinBtn');
+  assert.equal(sockets.length, 1);
+
+  // Tapping join / Enter while startup reconnect is running must be ignored without clearing sessionToken or closing socket
+  sandbox.connectAndJoin();
+  assert.equal(clearTokenCalls, 0, 'connectAndJoin during startup reconnect must not clear sessionToken');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1');
+  assert.equal(sockets[0].closed, false, 'connectAndJoin during startup reconnect must not close the in-flight socket');
+  assert.equal(sockets.length, 1);
+
+  // 2. Startup reconnect timeout closes hung socket, hides reconnect banner, preserves sessionToken, restores #joinBtn, and shows retryable #joinError
+  assert.equal(timers.size, 1);
+  assert.equal(Array.from(timers.values())[0].ms, 10000);
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(sockets[0].closed, true, 'Startup reconnect timeout must close the hung WebSocket');
+  assert.equal(sandbox.ws, null, 'Startup reconnect timeout must detach ws before closing');
+  assert.equal(reconnectCalls[reconnectCalls.length - 1], false, 'Startup reconnect timeout must hide #reconnectBanner');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1', 'Startup reconnect timeout must preserve sessionToken for explicit retry');
+  assert.equal(joinBtn.disabled, false, 'Startup reconnect timeout must re-enable #joinBtn');
+  assert.equal(joinBtn.textContent, 'Připojit se do lobby', 'Startup reconnect timeout must restore default #joinBtn label');
+  const reconnectTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(reconnectTimeoutBanner.el, joinError);
+  assert.ok(reconnectTimeoutBanner.msg.length > 0);
+  assert.equal(reconnectTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Explicit retry in #joinError retries openSocket(true) with preserved sessionToken
+  reconnectTimeoutBanner.opts.onAction();
+  assert.equal(sockets.length, 2, 'Retry button on startup reconnect timeout must open a new reconnect socket');
+  assert.equal(sandbox.sessionToken, 'saved-tok-1');
+  assert.equal(joinBtn.textContent, 'Obnovuji spojení…');
+  // Resolving via releaseJoinPending (e.g., welcome) clears timer and restores #joinBtn without firing timeout banner
+  sandbox.releaseJoinPending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0, 'releaseJoinPending must clear startup reconnect timer');
+  assert.equal(joinBtn.disabled, false);
+
+  // 3. Normal connectAndJoin clears sessionToken, starts fresh join, and times out with retryable #joinError + closed hung socket
+  sandbox.connectAndJoin();
+  assert.equal(sandbox.sessionToken, null, 'Normal connectAndJoin after timeout must start a fresh session by clearing sessionToken');
+  assert.equal(joinBtn.disabled, true);
+  assert.equal(joinBtn.textContent, 'Připojuji…');
+  assert.equal(sockets.length, 3);
+  const joinSock = sockets[2];
+
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(joinSock.closed, true, 'connectAndJoin timeout must close hung socket');
+  assert.equal(sandbox.ws, null);
+  assert.equal(joinBtn.disabled, false);
+  assert.equal(joinBtn.textContent, 'Připojit se do lobby');
+  const joinTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(joinTimeoutBanner.el, joinError);
+  assert.ok(joinTimeoutBanner.msg.length > 0);
+  assert.equal(joinTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Retry button on join timeout re-invokes connectAndJoin
+  joinTimeoutBanner.opts.onAction();
+  assert.equal(sockets.length, 4, 'Retry action on join timeout must call connectAndJoin');
+  sandbox.releaseJoinPending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0);
+
+  // 4. startRaceBtn click when disconnected shows #lobbyError and triggers recoverConnectionIfNeeded()
+  joinScreenActive = false;
+  sandbox.ws = null;
+  bannerCalls.length = 0;
+  recoverCalls = 0;
+  sandbox.triggerStartRace();
+  assert.equal(recoverCalls, 1, 'Disconnected startRaceBtn click must call recoverConnectionIfNeeded()');
+  assert.equal(bannerCalls.length, 1);
+  assert.equal(bannerCalls[0].el, lobbyError);
+  assert.ok(bannerCalls[0].msg.length > 0);
+  assert.equal(sentMsgs.length, 0);
+
+  // 5. startRaceBtn timeout with open socket restores label, shows retryable #lobbyError, and retry respects canStartRace()
+  sandbox.ws = { readyState: FakeWS.OPEN };
+  sandbox.triggerStartRace();
+  assert.equal(startRaceBtn.disabled, true);
+  assert.equal(startRaceBtn.textContent, 'Spouštím…');
+  assert.deepEqual(sentMsgs.map((m) => ({ ...m })), [{ type: 'start' }]);
+  assert.equal(timers.size, 1);
+
+  fireAllTimers();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(startRaceBtn.disabled, false, 'startRaceBtn timeout must re-enable button when canStartRace() is true');
+  assert.equal(startRaceBtn.textContent, 'Start závodu', 'startRaceBtn timeout must restore default label');
+  const startTimeoutBanner = bannerCalls[bannerCalls.length - 1];
+  assert.equal(startTimeoutBanner.el, lobbyError);
+  assert.ok(startTimeoutBanner.msg.length > 0);
+  assert.equal(startTimeoutBanner.opts.actionLabel, 'Zkusit znovu');
+
+  // Retry is ignored if canStartRace() no longer holds
+  raceStartAllowed = false;
+  startTimeoutBanner.opts.onAction();
+  assert.equal(sentMsgs.length, 1, 'startRaceBtn timeout retry must not fire when canStartRace() is false');
+
+  // Retry re-invokes race start when canStartRace() holds
+  raceStartAllowed = true;
+  startTimeoutBanner.opts.onAction();
+  assert.equal(sentMsgs.length, 2, 'startRaceBtn timeout retry must re-invoke race start when canStartRace() is true');
+  sandbox.releaseStartRacePending();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(timers.size, 0, 'releaseStartRacePending must clear timeout timer');
+});
+
