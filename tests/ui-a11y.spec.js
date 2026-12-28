@@ -1718,13 +1718,57 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and host opens track editor
+      // Guest joins so host #startRaceBtn is enabled, then verify monotonic downward Tab order in landscape dock
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'BannerGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
 
+      if (await hostPage.locator('#startRaceBtn').isDisabled()) {
+        await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
+
+      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      for (const vp of [
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.locator('#tabBtnRace').focus();
+        const tabTrace = [];
+        for (let step = 0; step < expectedDockOrder.length; step++) {
+          const active = await hostPage.evaluate(() => {
+            const el = document.activeElement;
+            const rect = el ? el.getBoundingClientRect() : null;
+            return {
+              id: el ? el.id : null,
+              top: rect ? rect.top : null,
+              bottom: rect ? rect.bottom : null,
+            };
+          });
+          tabTrace.push(active);
+          if (step < expectedDockOrder.length - 1) {
+            await hostPage.keyboard.press('Tab');
+          }
+        }
+        expect(
+          tabTrace.map((item) => item.id),
+          `landscape host dock Tab order at ${vp.width}x${vp.height}`
+        ).toEqual(expectedDockOrder);
+        for (let i = 1; i < tabTrace.length; i++) {
+          expect(
+            tabTrace[i].top,
+            `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
+          ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
+        }
+        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
+        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+      }
+
+      // Host opens track editor
       await hostPage.click('#openDrawBtn');
       await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
@@ -2370,6 +2414,60 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'RaceFocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      const setSoloOnRaceTab = async () => {
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        await page.click('.bot-count-btn[data-bots="0"]');
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+        await expect(page.locator('#soloNote')).toBeVisible();
+        await expect(page.locator('#soloAddBotBtn')).toBeVisible();
+      };
+
+      // 1. Activating #soloAddBotBtn with Enter hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('inviteBtn');
+
+      // 2. Activating #soloAddBotBtn with Space hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('inviteBtn');
+
+      // 3. Background hide while focus is on #tabBtnRace must not steal focus
+      await setSoloOnRaceTab();
+      await page.locator('#tabBtnRace').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
     const server = await startMockedServer();
     try {
@@ -2579,6 +2677,147 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       const afterUndoToEmpty = await readActiveElement(page);
       expect(afterUndoToEmpty.tagName).not.toBe('BODY');
       expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndoToEmpty.id);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track Editor zoom shortcuts (+, =, -, _, 0, Numpad) are scoped to #drawCanvas focus (WCAG 2.2 SC 2.1.4)', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ZoomScopeHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      const drawCanvas = page.locator('#drawCanvas');
+      await expect(drawCanvas).toBeVisible();
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      const zoomInKeys = [
+        { key: '+', code: 'Equal', shiftKey: true },
+        { key: '=', code: 'Equal', shiftKey: false },
+        { key: '+', code: 'NumpadAdd', shiftKey: false },
+      ];
+      const zoomOutAndResetKeys = [
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: '_', code: 'Minus', shiftKey: true },
+        { key: '-', code: 'NumpadSubtract', shiftKey: false },
+        { key: '0', code: 'Digit0', shiftKey: false },
+        { key: '0', code: 'Numpad0', shiftKey: false },
+      ];
+
+      const dispatchKeyOnFocused = (selector, spec) =>
+        page.evaluate(({ sel, s }) => {
+          const el = document.querySelector(sel);
+          el.focus();
+          const ev = new KeyboardEvent('keydown', {
+            key: s.key,
+            code: s.code,
+            shiftKey: Boolean(s.shiftKey),
+            ctrlKey: Boolean(s.ctrlKey),
+            metaKey: Boolean(s.metaKey),
+            altKey: Boolean(s.altKey),
+            bubbles: true,
+            cancelable: true,
+          });
+          el.dispatchEvent(ev);
+          return {
+            defaultPrevented: ev.defaultPrevented,
+            zoom: document.getElementById('drawCanvas').dataset.zoom,
+            activeId: document.activeElement ? document.activeElement.id : '',
+          };
+        }, { sel: selector, s: spec });
+
+      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom-in keys do not change data-zoom
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomInKeys, ...zoomOutAndResetKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.00');
+        }
+      }
+
+      // Zoom in via toolbar button to 1.50, then verify zoom-out/reset/in keys still do nothing on #cancelDrawBtn and #zoomInBtn
+      await page.click('#zoomInBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomOutAndResetKeys, ...zoomInKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.50');
+        }
+      }
+
+      // Arrow panning on window still works when zoomed and focus is outside #drawCanvas
+      const panBefore = await drawCanvas.getAttribute('data-pan-x');
+      await page.locator('#cancelDrawBtn').focus();
+      await page.keyboard.press('ArrowRight');
+      const panAfter = await drawCanvas.getAttribute('data-pan-x');
+      expect(panAfter).not.toBe(panBefore);
+
+      // Reset zoom back to 1.00 via toolbar button before testing focused #drawCanvas
+      await page.click('#resetZoomBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom]
+      // '+' -> 1.50
+      let res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // '=' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // NumpadAdd -> 2.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'NumpadAdd' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.50');
+
+      // '-' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'Minus' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // '_' -> 1.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '_', code: 'Minus', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // NumpadSubtract -> 1.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'NumpadSubtract' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with '0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Digit0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with 'Numpad0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Numpad0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // 3. Modifier keys (Ctrl/Meta/Alt) are not hijacked even when #drawCanvas is focused
+      for (const modSpec of [
+        { key: '+', code: 'Equal', ctrlKey: true },
+        { key: '=', code: 'Equal', metaKey: true },
+        { key: '-', code: 'Minus', altKey: true },
+        { key: '0', code: 'Digit0', ctrlKey: true },
+      ]) {
+        const modRes = await dispatchKeyOnFocused('#drawCanvas', modSpec);
+        expect(modRes.defaultPrevented).toBe(false);
+        expect(modRes.zoom).toBe('1.00');
+      }
     } finally {
       await server.close();
     }
