@@ -941,15 +941,25 @@ def verify_layout(screenshot_dir: str | None = None):
                     const pillR = statusPill.getBoundingClientRect();
                     const zoomBar = document.querySelector('.draw-zoom-bar');
                     const controls = document.querySelector('.draw-controls');
+                    const presetRow = document.querySelector('.preset-row');
                     const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
                         const r = b.getBoundingClientRect();
-                        return { label: b.textContent.trim(), w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
+                        return {
+                            label: b.textContent.trim(),
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            bottom: r.bottom,
+                            w: r.width,
+                            h: r.height,
+                            cy: (r.top + r.bottom) / 2,
+                        };
                     });
                     const drawControls = Array.from(document.querySelectorAll('.draw-controls .btn')).map(b => {
                         const r = b.getBoundingClientRect();
                         return { id: b.id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
                     });
-                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn'];
+                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
                     const buttons = {};
                     for (const id of ids) {
                         const el = document.getElementById(id);
@@ -957,6 +967,8 @@ def verify_layout(screenshot_dir: str | None = None):
                         buttons[id] = {
                             width: r.width,
                             height: r.height,
+                            left: r.left,
+                            right: r.right,
                             top: r.top,
                             bottom: r.bottom,
                             cy: r.top + r.height / 2,
@@ -968,6 +980,7 @@ def verify_layout(screenshot_dir: str | None = None):
                     const zRect = zoomBar.getBoundingClientRect();
                     const cRect = controls.getBoundingClientRect();
                     return {
+                        viewportW: window.innerWidth,
                         resetInHud: Boolean(hud && hud.querySelector('#resetZoomBtn')),
                         statusTruncated: statusText.scrollWidth > statusText.clientWidth + 1,
                         statusPillOverflow: statusPill.scrollWidth > statusPill.clientWidth + 1,
@@ -975,6 +988,7 @@ def verify_layout(screenshot_dir: str | None = None):
                         pillPointerEvents: getComputedStyle(statusPill).pointerEvents,
                         zoomBarBottom: zRect.bottom,
                         controlsTop: cRect.top,
+                        presetRowOverflow: presetRow.scrollWidth > presetRow.clientWidth + 1,
                         buttons,
                         presets,
                         drawControls,
@@ -994,6 +1008,10 @@ def verify_layout(screenshot_dir: str | None = None):
                     f".draw-zoom-bar should sit above .draw-controls "
                     f"({draw_layout['zoomBarBottom']} > {draw_layout['controlsTop']})"
                 )
+                assert not draw_layout["presetRowOverflow"], (
+                    ".preset-row should fit all four presets without horizontal overflow at 390x844"
+                )
+                assert len(draw_layout["presets"]) == 4, f"Expected 4 preset buttons, got {len(draw_layout['presets'])}"
                 for btn_id, metrics in draw_layout["buttons"].items():
                     assert metrics["width"] >= 44 and metrics["height"] >= 44, (
                         f"#{btn_id} below 44x44 hit target: {metrics['width']:.1f}x{metrics['height']:.1f}"
@@ -1003,6 +1021,12 @@ def verify_layout(screenshot_dir: str | None = None):
                     )
                 for pr in draw_layout["presets"]:
                     assert pr["cy"] >= 380 and pr["w"] >= 44 and pr["h"] >= 44, f"Preset invalid: {pr}"
+                    assert pr["left"] >= 0 and pr["right"] <= draw_layout["viewportW"] + 1, (
+                        f"Preset {pr['label']!r} clips outside 390x844 viewport: {pr}"
+                    )
+                    assert abs(pr["top"] - draw_layout["presets"][0]["top"]) <= 2, (
+                        f"Preset {pr['label']!r} wrapped onto a second row at 390x844: {draw_layout['presets']}"
+                    )
                 for dc in draw_layout["drawControls"]:
                     assert dc["cy"] >= 380 and dc["w"] >= 44 and dc["h"] >= 44, f"Draw control invalid: {dc}"
                 assert draw_layout["buttons"]["zoomOutBtn"]["disabled"] is True
@@ -1018,6 +1042,101 @@ def verify_layout(screenshot_dir: str | None = None):
                         for k, v in draw_layout["buttons"].items()
                     )
                 )
+
+                # Verify portrait 360x640 preset row fits all four F1 presets without horizontal overflow
+                draw_page.set_viewport_size({"width": 360, "height": 640})
+                draw_page.wait_for_timeout(100)
+                portrait_360 = draw_page.evaluate("""() => {
+                    const presetRow = document.querySelector('.preset-row');
+                    const presets = Array.from(document.querySelectorAll('.preset-track-btn')).map(b => {
+                        const r = b.getBoundingClientRect();
+                        return {
+                            label: b.textContent.trim(),
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            w: r.width,
+                            h: r.height,
+                        };
+                    });
+                    return {
+                        viewportW: window.innerWidth,
+                        presetRowOverflow: presetRow.scrollWidth > presetRow.clientWidth + 1,
+                        presets,
+                    };
+                }""")
+                assert not portrait_360["presetRowOverflow"], (
+                    ".preset-row should fit all four presets without horizontal overflow at 360x640"
+                )
+                assert len(portrait_360["presets"]) == 4
+                for pr in portrait_360["presets"]:
+                    assert pr["w"] >= 44 and pr["h"] >= 44, f"Preset below 44x44 at 360x640: {pr}"
+                    assert pr["left"] >= 0 and pr["right"] <= portrait_360["viewportW"] + 1, (
+                        f"Preset {pr['label']!r} clips outside 360x640 viewport: {pr}"
+                    )
+                    assert abs(pr["top"] - portrait_360["presets"][0]["top"]) <= 2, (
+                        f"Preset {pr['label']!r} wrapped onto a second row at 360x640: {portrait_360['presets']}"
+                    )
+                if screenshot_dir:
+                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-360x640.png"))
+                print("PASS drawScreen portrait 360x640: all 4 presets fit on one row without overflow")
+
+                # Verify landscape 844x390 zoom bar groups all three zoom controls on row 1 and mode/direction on row 2
+                draw_page.set_viewport_size({"width": 844, "height": 390})
+                draw_page.wait_for_timeout(100)
+                landscape_844 = draw_page.evaluate("""() => {
+                    const bar = document.querySelector('.draw-side-rail .draw-zoom-bar');
+                    const barRect = bar.getBoundingClientRect();
+                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
+                    const buttons = {};
+                    for (const id of ids) {
+                        const el = document.getElementById(id);
+                        const r = el.getBoundingClientRect();
+                        buttons[id] = {
+                            left: r.left,
+                            right: r.right,
+                            top: r.top,
+                            bottom: r.bottom,
+                            w: r.width,
+                            h: r.height,
+                        };
+                    }
+                    return {
+                        barOverflow: bar.scrollWidth > bar.clientWidth + 1,
+                        barRight: barRect.right,
+                        viewportW: window.innerWidth,
+                        buttons,
+                    };
+                }""")
+                assert not landscape_844["barOverflow"], ".draw-zoom-bar overflowed horizontally at 844x390"
+                assert landscape_844["barRight"] <= landscape_844["viewportW"] + 1
+                lb = landscape_844["buttons"]
+                for btn_id, m in lb.items():
+                    assert m["w"] >= 44 and m["h"] >= 44, (
+                        f"Landscape #{btn_id} below 44x44 at 844x390: {m['w']:.1f}x{m['h']:.1f}"
+                    )
+                    assert m["right"] <= landscape_844["viewportW"] + 1, (
+                        f"Landscape #{btn_id} clips outside 844x390 viewport: {m}"
+                    )
+                assert abs(lb["zoomOutBtn"]["top"] - lb["resetZoomBtn"]["top"]) <= 2, (
+                    f"Expected #zoomOutBtn and #resetZoomBtn on row 1 at 844x390: {lb}"
+                )
+                assert abs(lb["zoomOutBtn"]["top"] - lb["zoomInBtn"]["top"]) <= 2, (
+                    f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 1 at 844x390: {lb}"
+                )
+                assert lb["drawPanModeBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
+                    f"Expected #drawPanModeBtn on row 2 below zoom controls at 844x390: {lb}"
+                )
+                assert abs(lb["drawPanModeBtn"]["top"] - lb["reverseTrackBtn"]["top"]) <= 2, (
+                    f"Expected #drawPanModeBtn and #reverseTrackBtn to share row 2 at 844x390: {lb}"
+                )
+                if screenshot_dir:
+                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-844x390.png"))
+                print("PASS drawScreen landscape 844x390: zoom controls share row 1, mode+direction share row 2")
+
+                # Restore 390x844 for subsequent zoom stepping and pan tests
+                draw_page.set_viewport_size({"width": 390, "height": 844})
+                draw_page.wait_for_timeout(100)
 
                 # Test discrete zoom stepping: 1.0 -> 1.5 -> 2.0 -> 2.5 -> 3.0 -> back to 1.0
                 expected_up = ["1,5×", "2,0×", "2,5×", "3,0×"]
