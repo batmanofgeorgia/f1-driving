@@ -2738,20 +2738,28 @@ function negotiateJsonEncoding(req) {
   return 'identity';
 }
 
+const DEFAULT_JSON_MIN_COMPRESS_BYTES = 1024;
+
 function sendJson(req, res, status, obj, options = {}) {
+  if (res.writableEnded || res.destroyed) return Promise.resolve();
   const isError = status >= 400;
   const cacheControl = !isError && typeof options.cacheControl === 'string' && options.cacheControl
     ? options.cacheControl
     : 'no-store';
   const useEtag = !isError && Boolean(options.etag);
   const allowCompress = options.compress !== false;
-  const encoding = allowCompress ? negotiateJsonEncoding(req) : 'identity';
+  const minCompressBytes = Number.isFinite(options.minCompressBytes) && options.minCompressBytes >= 0
+    ? options.minCompressBytes
+    : DEFAULT_JSON_MIN_COMPRESS_BYTES;
   const rawBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+  const shouldCompress = allowCompress && rawBuf.length >= minCompressBytes;
+  const encoding = shouldCompress ? negotiateJsonEncoding(req) : 'identity';
   const vary = 'Accept-Encoding';
 
+  let digest = null;
   let etag = null;
   if (useEtag) {
-    const digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
+    digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
     etag = `"${digest}-${encoding}"`;
     if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
       res.writeHead(304, withSecurityHeaders(req, {
@@ -2760,31 +2768,60 @@ function sendJson(req, res, status, obj, options = {}) {
         Vary: vary
       }));
       res.end();
-      return;
+      return Promise.resolve();
     }
   }
 
-  let body = rawBuf;
-  const headers = {
+  const baseHeaders = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': cacheControl,
     Vary: vary
   };
-  if (etag) headers.ETag = etag;
-  if (encoding === 'br') {
-    body = zlib.brotliCompressSync(rawBuf, {
-      params: {
-        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
-        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
-      }
-    });
-    headers['Content-Encoding'] = 'br';
-  } else if (encoding === 'gzip') {
-    body = zlib.gzipSync(rawBuf, { level: 6 });
-    headers['Content-Encoding'] = 'gzip';
+
+  if (encoding === 'identity') {
+    const headers = etag ? { ...baseHeaders, ETag: etag } : baseHeaders;
+    res.writeHead(status, withSecurityHeaders(req, headers));
+    res.end(rawBuf);
+    return Promise.resolve();
   }
-  res.writeHead(status, withSecurityHeaders(req, headers));
-  res.end(body);
+
+  return new Promise((resolve) => {
+    const onCompressed = (err, compressed) => {
+      if (res.writableEnded || res.destroyed) {
+        resolve();
+        return;
+      }
+      if (err) {
+        const fallbackHeaders = digest !== null
+          ? { ...baseHeaders, ETag: `"${digest}-identity"` }
+          : baseHeaders;
+        res.writeHead(status, withSecurityHeaders(req, fallbackHeaders));
+        res.end(rawBuf);
+        resolve();
+        return;
+      }
+      const headers = { ...baseHeaders, 'Content-Encoding': encoding };
+      if (etag) headers.ETag = etag;
+      res.writeHead(status, withSecurityHeaders(req, headers));
+      res.end(compressed);
+      resolve();
+    };
+
+    try {
+      if (encoding === 'br') {
+        zlib.brotliCompress(rawBuf, {
+          params: {
+            [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+            [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+          }
+        }, onCompressed);
+      } else {
+        zlib.gzip(rawBuf, { level: 6 }, onCompressed);
+      }
+    } catch (err) {
+      onCompressed(err);
+    }
+  });
 }
 
 function createPublicTrackDetailCacheEntry(track) {
@@ -3497,7 +3534,24 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const server = http.createServer((req, res) => {
     const u = req.url || '/', q = u.indexOf('?'), urlPath = q === -1 ? u : u.slice(0, q);
     if (urlPath.startsWith('/api/')) {
-      handleApi(req, res, urlPath);
+      Promise.resolve(handleApi(req, res, urlPath)).catch((err) => {
+        console.error('Unhandled API error:', {
+          method: req && req.method,
+          path: urlPath,
+          message: err && err.message
+        });
+        if (!res.writableEnded && !res.destroyed) {
+          if (!res.headersSent) {
+            res.writeHead(500, withSecurityHeaders(req, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store'
+            }));
+            res.end(JSON.stringify({ error: 'Chyba serveru.' }));
+          } else {
+            res.end();
+          }
+        }
+      });
       return;
     }
     const asset = staticAssets[urlPath];
@@ -3654,5 +3708,7 @@ module.exports = {
   PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp,
+  DEFAULT_JSON_MIN_COMPRESS_BYTES, sendJson,
+  createGameEngine, createSupabaseClient, createAppServer
 };
