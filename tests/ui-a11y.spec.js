@@ -190,6 +190,55 @@ async function runContrastAudit(page, stateName, rootSelector) {
         return [baseWithSelfBg];
       }
 
+      function resolveParentSurfaces(el) {
+        const chain = [];
+        let cur = el.parentElement;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let surfaces = [{ r: 11, g: 15, b: 25, a: 1 }]; // #0b0f19 page backdrop
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const bg = parseRgba(cs.backgroundColor);
+          const grads = extractGradientColors(cs.backgroundImage);
+          if (grads.length > 0) {
+            const next = [];
+            for (const base of surfaces) {
+              const withBg = bg && bg.a > 0 ? composite(bg, base) : base;
+              for (const stop of grads) {
+                next.push(composite(stop, withBg));
+              }
+            }
+            surfaces = next;
+          } else if (bg && bg.a > 0) {
+            surfaces = surfaces.map((base) => composite(bg, base));
+          }
+        }
+
+        // Floating controls positioned over a sibling <canvas> (e.g. #drawZoomResetChip / .draw-pan-btn over #drawCanvas #163a1e)
+        const elRect = el.getBoundingClientRect();
+        const canvasWrap = el.closest('.draw-canvas-wrap');
+        if (canvasWrap) {
+          const canvas = canvasWrap.querySelector('canvas');
+          if (canvas && canvas !== el && isVisible(canvas)) {
+            const cRect = canvas.getBoundingClientRect();
+            const overlaps =
+              elRect.right > cRect.left &&
+              elRect.left < cRect.right &&
+              elRect.bottom > cRect.top &&
+              elRect.top < cRect.bottom;
+            if (overlaps) {
+              const cBg = parseRgba(getComputedStyle(canvas).backgroundColor);
+              if (cBg && cBg.a > 0) {
+                surfaces = surfaces.map((base) => composite(cBg, base));
+              }
+            }
+          }
+        }
+        return surfaces;
+      }
+
       const root = document.querySelector(rootSel);
       if (!root) return { checked: [], failures: [] };
 
@@ -257,6 +306,7 @@ async function runContrastAudit(page, stateName, rootSelector) {
 
         const entry = {
           key: `contrast::${state}::${selector}`,
+          kind: 'text',
           state,
           selector,
           text: text.slice(0, 60),
@@ -325,6 +375,116 @@ async function runContrastAudit(page, stateName, rootSelector) {
             }
           }
         }
+      }
+
+      // Live WCAG 2.2 SC 1.4.11 non-text boundary contrast pass for active interactive controls
+      const boundarySelector = [
+        'button',
+        'input[type="text"]',
+        'a[href]',
+        '[role="tab"]',
+        'details.settings-details',
+      ].join(', ');
+      const boundaryNodes = Array.from(root.querySelectorAll(boundarySelector));
+      const boundarySeen = new Set();
+
+      for (const el of boundaryNodes) {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        if (!isVisible(el)) continue;
+
+        const selector = getStableSelector(el);
+        if (boundarySeen.has(selector)) continue;
+        boundarySeen.add(selector);
+
+        const cs = getComputedStyle(el);
+        const opacity = parseFloat(cs.opacity || '1');
+
+        const borderSides = [
+          { style: cs.borderTopStyle, width: parseFloat(cs.borderTopWidth) || 0, color: parseRgba(cs.borderTopColor) },
+          { style: cs.borderRightStyle, width: parseFloat(cs.borderRightWidth) || 0, color: parseRgba(cs.borderRightColor) },
+          { style: cs.borderBottomStyle, width: parseFloat(cs.borderBottomWidth) || 0, color: parseRgba(cs.borderBottomColor) },
+          { style: cs.borderLeftStyle, width: parseFloat(cs.borderLeftWidth) || 0, color: parseRgba(cs.borderLeftColor) },
+        ].filter((side) => side.style !== 'none' && side.width >= 1 && side.color && side.color.a > 0);
+
+        const selfBg = parseRgba(cs.backgroundColor);
+        const selfGrads = extractGradientColors(cs.backgroundImage);
+        const hasVisibleFill = Boolean((selfBg && selfBg.a > 0) || selfGrads.length > 0);
+
+        // Borderless, transparent-fill controls (e.g. inactive text tabs or inline links) have no box boundary
+        if (borderSides.length === 0 && !hasVisibleFill) continue;
+
+        const parentSurfaces = resolveParentSurfaces(el);
+        let worstEffectiveRatio = Infinity;
+        let worstBorderRatio = 0;
+        let worstFillRatio = 0;
+        let worstBg = parentSurfaces[0];
+        let worstFg = parentSurfaces[0];
+
+        for (const parentBg of parentSurfaces) {
+          let bestBorderOnSurf = 0;
+          let bestBorderColor = null;
+          for (const side of borderSides) {
+            const effBorder = composite({ ...side.color, a: side.color.a * opacity }, parentBg);
+            const r = contrastRatio(effBorder, parentBg);
+            if (r > bestBorderOnSurf) {
+              bestBorderOnSurf = r;
+              bestBorderColor = effBorder;
+            }
+          }
+
+          let worstFillOnSurf = 0;
+          let worstFillColor = null;
+          if (hasVisibleFill) {
+            const baseWithSelfBg = selfBg && selfBg.a > 0
+              ? composite({ ...selfBg, a: selfBg.a * opacity }, parentBg)
+              : parentBg;
+            const fillCandidates = selfGrads.length > 0
+              ? selfGrads.map((stop) => composite({ ...stop, a: stop.a * opacity }, baseWithSelfBg))
+              : [baseWithSelfBg];
+            worstFillOnSurf = Infinity;
+            for (const fc of fillCandidates) {
+              const r = contrastRatio(fc, parentBg);
+              if (r < worstFillOnSurf) {
+                worstFillOnSurf = r;
+                worstFillColor = fc;
+              }
+            }
+          }
+
+          const effective = Math.max(bestBorderOnSurf, worstFillOnSurf);
+          if (effective < worstEffectiveRatio) {
+            worstEffectiveRatio = effective;
+            worstBorderRatio = bestBorderOnSurf;
+            worstFillRatio = worstFillOnSurf;
+            worstBg = parentBg;
+            worstFg = bestBorderOnSurf >= worstFillOnSurf && bestBorderColor ? bestBorderColor : (worstFillColor || parentBg);
+          }
+        }
+
+        const required = 3.0;
+        const roundedRatio = Math.round(worstEffectiveRatio * 100) / 100;
+        const pass = worstEffectiveRatio >= required;
+        const labelText = (el.tagName === 'INPUT' ? el.value || el.placeholder : el.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
+
+        const entry = {
+          key: `contrast::boundary::${state}::${selector}`,
+          kind: 'boundary',
+          state,
+          selector,
+          text: labelText,
+          ratio: roundedRatio,
+          borderRatio: Math.round(worstBorderRatio * 100) / 100,
+          fillRatio: Math.round(worstFillRatio * 100) / 100,
+          required,
+          fg: fmtColor(worstFg),
+          bg: fmtColor(worstBg),
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
       }
 
       return { checked, failures };
@@ -890,14 +1050,11 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'lobby_tracks', '#tracksGoogleLoginBtn'),
     ]);
 
-    // 6. track_editor
+    // 6. track_editor (verify default zoom label, then zoom in so #drawZoomResetChip is visible and audited)
     await page.click('#openDrawBtn');
     await expect(page.locator('#drawScreen.active')).toBeVisible();
     await expect(page.locator('#drawCanvas')).toBeVisible();
-    await auditState('track_editor', '#drawScreen.active', [
-      () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
-      () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
-    ]);
+    const drawScreenInitialFocus = await checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen');
 
     // Verify #resetZoomBtn aria-label contains its visible textContent at default, zoomed, and reset states (WCAG 2.5.3)
     const resetZoomBtn = page.locator('#resetZoomBtn');
@@ -907,11 +1064,17 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     expect(defaultZoomAria).toContain(defaultZoomText);
 
     await page.click('#zoomInBtn');
+    await expect(page.locator('#drawZoomResetChip')).toBeVisible();
     await expect(resetZoomBtn).toBeEnabled();
     const zoomedText = (await resetZoomBtn.textContent()).trim();
     const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
     expect(zoomedText).not.toBe('1,0×');
     expect(zoomedAria).toContain(zoomedText);
+
+    await auditState('track_editor', '#drawScreen.active', [
+      () => drawScreenInitialFocus,
+      () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
+    ]);
 
     await resetZoomBtn.click();
     await expect(resetZoomBtn).toBeDisabled();
@@ -943,9 +1106,21 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
     ]);
 
-    // Explicitly verify #gasPedal was included in race_hud contrast check
-    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal');
+    // Explicitly verify #gasPedal text contrast and SC 1.4.11 boundary contrast on #personalPrefsDetails & #drawZoomResetChip
+    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal' && c.kind !== 'boundary');
     expect(gasContrast, '#gasPedal must be evaluated by race_hud contrast audit').toBeTruthy();
+
+    const prefsBoundary = report.states.lobby_settings.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::lobby_settings::#personalPrefsDetails'
+    );
+    expect(prefsBoundary, '#personalPrefsDetails must be evaluated by lobby_settings boundary contrast audit').toBeTruthy();
+    expect(prefsBoundary.ratio).toBeGreaterThanOrEqual(5.71);
+
+    const zoomChipBoundary = report.states.track_editor.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::track_editor::#drawZoomResetChip'
+    );
+    expect(zoomChipBoundary, '#drawZoomResetChip must be evaluated by track_editor boundary contrast audit').toBeTruthy();
+    expect(zoomChipBoundary.ratio).toBeGreaterThanOrEqual(4.94);
 
     if (UPDATE_BASELINE) {
       saveBaseline(allFindings);
@@ -998,6 +1173,9 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
             return `[axe] [${r.state}] rule=${r.rule} (${r.impact}) selector="${r.selector}": ${r.help}`;
           }
           if (r.category === 'contrast') {
+            if (r.kind === 'boundary') {
+              return `[contrast:boundary] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (border=${r.borderRatio}:1, fill=${r.fillRatio}:1, fg=${r.fg}, parentBg=${r.bg})`;
+            }
             return `[contrast] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (fg=${r.fg}, bg=${r.bg}, text="${r.text}")`;
           }
           return `[keyboard] [${r.state}] check=${r.check} selector="${r.selector}": ${JSON.stringify(r.details)}`;
@@ -1108,14 +1286,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
         await page.evaluate(() => {
           window.__srAnnouncements = [];
-          const el = document.getElementById('srActionAnnouncer');
-          if (el) {
-            window.__srObserver = new MutationObserver(() => {
+          window.__srObservers = [];
+          document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+            const obs = new MutationObserver(() => {
               const t = (el.textContent || '').trim();
               if (t) window.__srAnnouncements.push(t);
             });
-            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-          }
+            obs.observe(el, { childList: true, characterData: true, subtree: true });
+            window.__srObservers.push(obs);
+          });
         });
         await autoGasBtn.focus();
         await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
@@ -1300,14 +1479,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       await page.evaluate(() => {
         window.__srAnnouncements = [];
-        const el = document.getElementById('srActionAnnouncer');
-        if (el) {
-          window.__srObserver = new MutationObserver(() => {
+        window.__srObservers = [];
+        document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+          const obs = new MutationObserver(() => {
             const t = (el.textContent || '').trim();
             if (t) window.__srAnnouncements.push(t);
           });
-          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-        }
+          obs.observe(el, { childList: true, characterData: true, subtree: true });
+          window.__srObservers.push(obs);
+        });
       });
 
       const soundBtn = page.locator('#soundToggleBtn');
@@ -1376,7 +1556,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
       await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
       await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
-      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /Jemné|Jemná/.test(t)))).toBe(true);
       const hapticsLightStyle = await readStyleSig(hapticsBtn);
 
       await hapticsBtn.click();
@@ -1694,6 +1874,173 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       expect(landscape.dockBottom).toBeLessThanOrEqual(landscape.viewportHeight + 1);
       expect(landscape.dockLeft).toBeGreaterThanOrEqual(landscape.scrollRight - 1);
       expect(landscape.hasHorizontalOverflow).toBe(false);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('stacks saved track rows on narrow screens and preserves readability under WCAG 2.2 SC 1.4.12 text spacing', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const myTracks = [
+        { id: 't-priv', name: 'Moje Monza GP', map_size: 'standard', biome: 'europe', length: 1420, is_public: false, owner_name: 'Tester' },
+        { id: 't-pub', name: 'Monako Večerní', map_size: 'large', biome: 'monaco', length: 1980, is_public: true, owner_name: 'Tester' },
+        { id: 't-long', name: 'SuperDlouhyNazevTrateBezMezer1', map_size: 'standard', biome: 'desert', length: 2340, is_public: false, owner_name: 'Tester' },
+      ];
+      const publicTracks = [
+        { id: 't-gal', name: 'Silverstone Sprint', map_size: 'standard', biome: 'europe', length: 1650, is_public: true, owner_name: 'Karel' },
+      ];
+
+      await page.addInitScript(() => {
+        try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+      });
+      await page.route('**/api/config', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ authEnabled: true }),
+        });
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks, publicTracks }),
+        });
+      });
+
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ReflowHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(3);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(1);
+
+      const measureRows = async () => page.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const rows = Array.from(document.querySelectorAll('#myTracksList .track-row, #publicTracksList .track-row')).map((row) => {
+          const rowRect = row.getBoundingClientRect();
+          const rowStyle = getComputedStyle(row);
+          const padX = parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight);
+          const borderX = parseFloat(rowStyle.borderLeftWidth) + parseFloat(rowStyle.borderRightWidth);
+          const innerWidth = rowRect.width - padX - borderX;
+          const info = row.querySelector('.track-row-info');
+          const name = row.querySelector('.track-row-name');
+          const actions = row.querySelector('.track-row-actions');
+          const infoRect = info.getBoundingClientRect();
+          const actionsRect = actions.getBoundingClientRect();
+          const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+            const r = btn.getBoundingClientRect();
+            return {
+              text: btn.textContent.trim(),
+              width: r.width,
+              height: r.height,
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+            };
+          });
+          return {
+            nameText: name.textContent.trim(),
+            rowLeft: rowRect.left,
+            rowRight: rowRect.right,
+            rowInnerWidth: innerWidth,
+            infoWidth: infoRect.width,
+            infoBottom: infoRect.bottom,
+            actionsTop: actionsRect.top,
+            nameScrollWidth: name.scrollWidth,
+            nameClientWidth: name.clientWidth,
+            buttons,
+          };
+        });
+        return {
+          pageOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          scrollBodyOverflow: scrollBody.scrollWidth > scrollBody.clientWidth + 1,
+          rows,
+        };
+      });
+
+      const applyTextSpacing = async (enabled) => {
+        await page.evaluate((on) => {
+          const sheet = document.styleSheets[0];
+          const prevCount = window.__wcagTextSpacingRuleCount || 0;
+          if (prevCount > 0) {
+            for (let i = 0; i < prevCount; i++) {
+              sheet.deleteRule(sheet.cssRules.length - 1);
+            }
+            window.__wcagTextSpacingRuleCount = 0;
+          }
+          if (!on) return;
+          const rules = [
+            '* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }',
+            'p { margin-bottom: 2em !important; }',
+          ];
+          for (const rule of rules) {
+            sheet.insertRule(rule, sheet.cssRules.length);
+          }
+          window.__wcagTextSpacingRuleCount = rules.length;
+        }, enabled);
+      };
+
+      for (const vp of [
+        { width: 320, height: 568 },
+        { width: 375, height: 667 },
+      ]) {
+        await page.setViewportSize(vp);
+        for (const textSpacing of [false, true]) {
+          await applyTextSpacing(textSpacing);
+          if (textSpacing) {
+            const letterSpacingPx = await page.evaluate(() => {
+              const el = document.querySelector('#myTracksList .track-row-name');
+              return parseFloat(getComputedStyle(el).letterSpacing) || 0;
+            });
+            expect(letterSpacingPx, 'WCAG 1.4.12 letter-spacing must be active').toBeGreaterThan(1);
+          }
+          const metrics = await measureRows();
+          expect(metrics.pageOverflow, `page overflow at ${vp.width}x${vp.height} textSpacing=${textSpacing}`).toBe(false);
+          expect(metrics.scrollBodyOverflow, `scrollBody overflow at ${vp.width}x${vp.height} textSpacing=${textSpacing}`).toBe(false);
+          expect(metrics.rows.length).toBe(4);
+          for (const row of metrics.rows) {
+            expect(row.actionsTop, `${row.nameText} actions stacked below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+            expect(row.infoWidth, `${row.nameText} full readable width`).toBeGreaterThanOrEqual(row.rowInnerWidth - 2);
+            expect(row.nameScrollWidth, `${row.nameText} no horizontal clipping`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+            expect(row.buttons.length).toBeGreaterThanOrEqual(1);
+            for (const btn of row.buttons) {
+              expect(btn.width, `${row.nameText} button ${btn.text} width >= 44`).toBeGreaterThanOrEqual(44);
+              expect(btn.height, `${row.nameText} button ${btn.text} height >= 44`).toBeGreaterThanOrEqual(44);
+              expect(btn.left, `${row.nameText} button ${btn.text} within row left`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+              expect(btn.right, `${row.nameText} button ${btn.text} within row right`).toBeLessThanOrEqual(row.rowRight + 1);
+            }
+          }
+        }
+        await applyTextSpacing(false);
+      }
+
+      // Desktop layout keeps rows readable with 44x44px touch targets and zero overflow
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const desktop = await measureRows();
+      expect(desktop.pageOverflow).toBe(false);
+      expect(desktop.scrollBodyOverflow).toBe(false);
+      for (const row of desktop.rows) {
+        expect(row.infoWidth).toBeGreaterThanOrEqual(160);
+        expect(row.nameScrollWidth).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        for (const btn of row.buttons) {
+          expect(btn.width).toBeGreaterThanOrEqual(44);
+          expect(btn.height).toBeGreaterThanOrEqual(44);
+          expect(btn.left).toBeGreaterThanOrEqual(row.rowLeft - 1);
+          expect(btn.right).toBeLessThanOrEqual(row.rowRight + 1);
+        }
+      }
     } finally {
       await server.close();
     }
@@ -2540,7 +2887,7 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
         });
       });
 
-      await page.route('**/api/tracks/track-err', async (route) => {
+      await page.route('**/api/tracks/track-err/load', async (route) => {
         failFetchCount++;
         await new Promise((r) => { resolveFailFetch = r; });
         await route.fulfill({
@@ -2550,14 +2897,15 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
         });
       });
 
-      await page.route('**/api/tracks/track-ok', async (route) => {
+      await page.route('**/api/tracks/track-ok/load', async (route) => {
         okFetchCount++;
         await new Promise((r) => { resolveOkFetch = r; });
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', points: samplePoints },
+            ok: true,
+            track: { id: 'track-ok', name: 'Cloud Monza', map_size: 'standard', biome: 'europe', length: 2400 },
           }),
         });
       });
@@ -3263,6 +3611,19 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       const req = route.request();
       const url = new URL(req.url());
       const method = req.method();
+      const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+      if (loadMatch && method === 'POST') {
+        const id = decodeURIComponent(loadMatch[1]);
+        apiCalls.getTrack.push(id);
+        const found = myTracks.find((t) => t.id === id);
+        await route.fulfill({
+          status: found ? 200 : 404,
+          contentType: 'application/json',
+          body: JSON.stringify(found ? { ok: true, track: found } : { error: 'Trať nenalezena.' }),
+        });
+        return;
+      }
+
       const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
 
       if (!match && method === 'GET') {
@@ -4083,6 +4444,671 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
       expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
     } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
+  test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    let myTracks = [
+      { id: 'reflow-1', name: 'Monza GP Custom Edition', map_size: 'standard', biome: 'europe', length: 3054, is_public: false, owner_name: 'Tester' },
+      { id: 'reflow-2', name: 'SilverstoneVeryLongUnbroken30C', map_size: 'large', biome: 'europe', length: 4120, is_public: true, owner_name: 'Tester' },
+    ];
+    const extraPublicTracks = [
+      { id: 'reflow-pub-1', name: 'Suzuka Technical Figure Eight', map_size: 'large', biome: 'europe', length: 4650, is_public: true, owner_name: 'RacerMaxSuperLongAuthorName' },
+    ];
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...extraPublicTracks, ...myTracks.filter((t) => t.is_public)],
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const assertNoTrackRowClipping = async (modeLabel) => {
+      const metrics = await page.evaluate(() => {
+        const scrollBody = document.querySelector('#lobbyScreen .lobby-scroll-body');
+        const lists = ['#myTracksList', '#publicTracksList'];
+        const rows = [];
+        for (const listSel of lists) {
+          const rowEls = Array.from(document.querySelectorAll(`${listSel} .track-row`));
+          for (const row of rowEls) {
+            const rowRect = row.getBoundingClientRect();
+            const info = row.querySelector('.track-row-info');
+            const name = row.querySelector('.track-row-name');
+            const sub = row.querySelector('.track-row-sub');
+            const actions = row.querySelector('.track-row-actions');
+            const infoRect = info.getBoundingClientRect();
+            const actionsRect = actions.getBoundingClientRect();
+            const nameCs = getComputedStyle(name);
+            const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+              const r = btn.getBoundingClientRect();
+              return {
+                text: btn.textContent.trim(),
+                width: r.width,
+                height: r.height,
+                left: r.left,
+                right: r.right,
+              };
+            });
+            rows.push({
+              listSel,
+              nameText: name.textContent.trim(),
+              rowWidth: rowRect.width,
+              rowLeft: rowRect.left,
+              rowRight: rowRect.right,
+              infoWidth: infoRect.width,
+              infoBottom: infoRect.bottom,
+              actionsTop: actionsRect.top,
+              actionsWidth: actionsRect.width,
+              nameWhiteSpace: nameCs.whiteSpace,
+              nameTextOverflow: nameCs.textOverflow,
+              nameScrollWidth: name.scrollWidth,
+              nameClientWidth: name.clientWidth,
+              subScrollWidth: sub.scrollWidth,
+              subClientWidth: sub.clientWidth,
+              buttons,
+            });
+          }
+        }
+        return {
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+          bodyScrollWidth: scrollBody ? scrollBody.scrollWidth : 0,
+          bodyClientWidth: scrollBody ? scrollBody.clientWidth : 0,
+          rows,
+        };
+      });
+
+      expect(metrics.docScrollWidth, `${modeLabel}: document horizontal overflow`).toBeLessThanOrEqual(metrics.docClientWidth + 1);
+      expect(metrics.bodyScrollWidth, `${modeLabel}: lobby scroll body horizontal overflow`).toBeLessThanOrEqual(metrics.bodyClientWidth + 1);
+      expect(metrics.rows.length, `${modeLabel}: expected rendered track rows`).toBeGreaterThanOrEqual(4);
+
+      for (const row of metrics.rows) {
+        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowWidth - 24);
+        expect(row.nameWhiteSpace, `${modeLabel} ${row.listSel} "${row.nameText}": title must wrap`).not.toBe('nowrap');
+        expect(row.nameTextOverflow, `${modeLabel} ${row.listSel} "${row.nameText}": title must not use ellipsis`).not.toBe('ellipsis');
+        expect(row.nameScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": title horizontal clip`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        expect(row.subScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": metadata horizontal clip`).toBeLessThanOrEqual(row.subClientWidth + 1);
+        expect(row.actionsTop, `${modeLabel} ${row.listSel} "${row.nameText}": actions must sit below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+        expect(row.buttons.length, `${modeLabel} ${row.listSel} "${row.nameText}": action buttons present`).toBeGreaterThanOrEqual(1);
+        for (const btn of row.buttons) {
+          expect(btn.width, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" width >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.height, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" height >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.right, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeLessThanOrEqual(row.rowRight + 1);
+          expect(btn.left, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+        }
+      }
+    };
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(2);
+
+      // 1. Default 320x568 viewport
+      await assertNoTrackRowClipping('default-320x568');
+
+      // 2. WCAG 1.4.12 Text Spacing overrides at 320x568 (served same-origin to satisfy strict CSP)
+      await page.route('**/__test-wcag-text-spacing.css', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/css',
+          body: `
+            * {
+              line-height: 1.5 !important;
+              letter-spacing: 0.12em !important;
+              word-spacing: 0.16em !important;
+            }
+            p {
+              margin-bottom: 2em !important;
+            }
+          `,
+        });
+      });
+      await page.addStyleTag({ url: `${baseUrl}/__test-wcag-text-spacing.css` });
+      await assertNoTrackRowClipping('wcag-1.4.12-320x568');
+
+      // 3. Focus restoration after toggle-public and delete at 320x568
+      const pubBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="toggle-public"]');
+      await pubBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(pubBtn).toHaveText('Skrýt');
+      await expect(pubBtn).toBeFocused();
+
+      const delBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="delete"]');
+      await delBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      const nextDelBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-2"][data-action="delete"]');
+      await expect(nextDelBtn).toBeFocused();
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
+test.describe('Error banner 44px touch targets & responsive layout', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      await new Promise((r) => app.wss.close(() => r()));
+      await new Promise((r) => app.server.close(() => r()));
+      await new Promise((r) => mockSb.close(() => r()));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function measureBannerGeometry(page, bannerSelector) {
+    return page.evaluate((sel) => {
+      const banner = document.querySelector(sel);
+      if (!banner) return null;
+      const bRect = banner.getBoundingClientRect();
+      const bStyle = getComputedStyle(banner);
+      const borderTop = parseFloat(bStyle.borderTopWidth) || 0;
+      const borderRight = parseFloat(bStyle.borderRightWidth) || 0;
+      const borderBottom = parseFloat(bStyle.borderBottomWidth) || 0;
+      const borderLeft = parseFloat(bStyle.borderLeftWidth) || 0;
+      const inner = {
+        top: bRect.top + borderTop,
+        right: bRect.right - borderRight,
+        bottom: bRect.bottom - borderBottom,
+        left: bRect.left + borderLeft,
+      };
+      const inspectBtn = (btn) => {
+        if (!btn) return null;
+        const r = btn.getBoundingClientRect();
+        return {
+          width: r.width,
+          height: r.height,
+          top: r.top,
+          right: r.right,
+          bottom: r.bottom,
+          left: r.left,
+          clippedTop: r.top < inner.top - 0.5,
+          clippedRight: r.right > inner.right + 0.5,
+          clippedBottom: r.bottom > inner.bottom + 0.5,
+          clippedLeft: r.left < inner.left - 0.5,
+        };
+      };
+      const msgEl = banner.querySelector('.error-banner-msg');
+      const mRect = msgEl ? msgEl.getBoundingClientRect() : null;
+      return {
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+        bannerRect: { width: bRect.width, height: bRect.height, left: bRect.left, right: bRect.right },
+        bannerOverflowX: banner.scrollWidth > banner.clientWidth + 1,
+        docOverflowX: document.documentElement.scrollWidth > window.innerWidth + 1,
+        close: inspectBtn(banner.querySelector('.error-banner-close')),
+        action: inspectBtn(banner.querySelector('.error-banner-action')),
+        msgRect: mRect ? { top: mRect.top, bottom: mRect.bottom, height: mRect.height } : null,
+      };
+    }, bannerSelector);
+  }
+
+  test('enforces >= 44x44px touch targets with zero clipping across mobile portrait and landscape viewports', async ({ page }) => {
+    const viewports = [
+      { name: 'mobile-portrait-390', width: 390, height: 844 },
+      { name: 'mobile-portrait-360', width: 360, height: 640 },
+      { name: 'mobile-landscape-844', width: 844, height: 390 },
+      { name: 'mobile-landscape-640', width: 640, height: 360 },
+    ];
+
+    const server = await startFreshServer();
+    try {
+      let rejectWsOnce = true;
+      await page.routeWebSocket(/^wss?:\/\//, (ws) => {
+        if (rejectWsOnce) {
+          ws.close({ code: 1013, reason: 'server_full' });
+          return;
+        }
+        const upstream = ws.connectToServer();
+        ws.onMessage((msg) => upstream.send(msg));
+        upstream.onMessage((msg) => ws.send(msg));
+        ws.onClose((code, reason) => upstream.close({ code, reason }));
+        upstream.onClose((code, reason) => ws.close({ code, reason }));
+      });
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        rejectWsOnce = true;
+        await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+        await page.fill('#playerNameInput', 'TouchTester');
+        await page.click('#joinBtn');
+
+        // 1. #joinError with both dismiss and retry buttons
+        const joinError = page.locator('#joinError');
+        await expect(joinError).toBeVisible({ timeout: 5000 });
+        await expect(joinError.locator('.error-banner-close')).toBeVisible();
+        await expect(joinError.locator('.error-banner-action')).toBeVisible();
+
+        const joinGeo = await measureBannerGeometry(page, '#joinError');
+        expect(joinGeo.bannerOverflowX, `${vp.name} #joinError horizontal overflow`).toBe(false);
+        expect(joinGeo.close.width, `${vp.name} #joinError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.close.height, `${vp.name} #joinError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.close.clippedTop, `${vp.name} #joinError close clippedTop`).toBe(false);
+        expect(joinGeo.close.clippedRight, `${vp.name} #joinError close clippedRight`).toBe(false);
+        expect(joinGeo.close.clippedBottom, `${vp.name} #joinError close clippedBottom`).toBe(false);
+        expect(joinGeo.close.clippedLeft, `${vp.name} #joinError close clippedLeft`).toBe(false);
+
+        expect(joinGeo.action.width, `${vp.name} #joinError action width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.action.height, `${vp.name} #joinError action height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(joinGeo.action.clippedTop, `${vp.name} #joinError action clippedTop`).toBe(false);
+        expect(joinGeo.action.clippedRight, `${vp.name} #joinError action clippedRight`).toBe(false);
+        expect(joinGeo.action.clippedBottom, `${vp.name} #joinError action clippedBottom`).toBe(false);
+        expect(joinGeo.action.clippedLeft, `${vp.name} #joinError action clippedLeft`).toBe(false);
+
+        // Long action label wraps cleanly without overflowing narrow viewports
+        if (vp.width <= 360) {
+          await page.evaluate(() => {
+            const btn = document.querySelector('#joinError .error-banner-action');
+            if (btn) btn.textContent = 'Zkusit znovu obnovit připojení k hernímu serveru';
+          });
+          const wrappedGeo = await measureBannerGeometry(page, '#joinError');
+          expect(wrappedGeo.bannerOverflowX, `${vp.name} wrapped action overflow`).toBe(false);
+          expect(wrappedGeo.action.clippedRight, `${vp.name} wrapped action clippedRight`).toBe(false);
+          expect(wrappedGeo.action.height, `${vp.name} wrapped action height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        }
+
+        // Dismiss button hides #joinError
+        await joinError.locator('.error-banner-close').click();
+        await expect(joinError).toBeHidden();
+
+        // Trigger again and verify retry button connects into #lobbyScreen
+        await page.click('#joinBtn');
+        await expect(joinError).toBeVisible({ timeout: 5000 });
+        rejectWsOnce = false;
+        await joinError.locator('.error-banner-action').click();
+        await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+        // 2. #lobbyError short single-line message alignment & touch target
+        const sendServerError = (message) => {
+          for (const ws of server.app.wss.clients) {
+            if (ws.readyState === 1) {
+              ws.send(JSON.stringify({ type: 'error', message }));
+            }
+          }
+        };
+        sendServerError('Chyba připojení.');
+        const lobbyError = page.locator('#lobbyError');
+        await expect(lobbyError).toBeVisible({ timeout: 5000 });
+        const lobbyShortGeo = await measureBannerGeometry(page, '#lobbyError');
+        expect(lobbyShortGeo.bannerOverflowX, `${vp.name} #lobbyError short overflow`).toBe(false);
+        expect(lobbyShortGeo.close.width, `${vp.name} #lobbyError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(lobbyShortGeo.close.height, `${vp.name} #lobbyError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(lobbyShortGeo.close.clippedTop || lobbyShortGeo.close.clippedRight || lobbyShortGeo.close.clippedBottom || lobbyShortGeo.close.clippedLeft,
+          `${vp.name} #lobbyError close not clipped`).toBe(false);
+        const msgCenterY = (lobbyShortGeo.msgRect.top + lobbyShortGeo.msgRect.bottom) / 2;
+        const closeCenterY = (lobbyShortGeo.close.top + lobbyShortGeo.close.bottom) / 2;
+        expect(Math.abs(msgCenterY - closeCenterY), `${vp.name} short single-line message centered next to close button`).toBeLessThanOrEqual(4);
+
+        // Long multi-line #lobbyError keeps #lobbyScrollBody visible and scrollable
+        sendServerError('Nepodařilo se uložit konfiguraci závodu, protože server dočasně odmítl požadavek. Zkontroluj připojení a zkus operaci zopakovat.');
+        await expect(lobbyError).toContainText('Nepodařilo se uložit konfiguraci závodu');
+        const lobbyLongState = await page.evaluate(() => {
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          return {
+            clientHeight: scrollBody ? scrollBody.clientHeight : 0,
+            scrollHeight: scrollBody ? scrollBody.scrollHeight : 0,
+            overflowY: scrollBody ? getComputedStyle(scrollBody).overflowY : '',
+          };
+        });
+        expect(lobbyLongState.clientHeight, `${vp.name} #lobbyScrollBody remains visible`).toBeGreaterThan(40);
+        expect(['auto', 'scroll']).toContain(lobbyLongState.overflowY);
+
+        await lobbyError.locator('.error-banner-close').click();
+        await expect(lobbyError).toBeHidden();
+
+        // 3. #drawError in track editor portrait & landscape
+        await page.click('#openDrawBtn');
+        await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+        sendServerError('Trať se kříží nebo je příliš krátká — uprav tvar smyčky a zkus ji uložit znovu.');
+        const drawError = page.locator('#drawError');
+        await expect(drawError).toBeVisible({ timeout: 5000 });
+
+        const drawGeo = await measureBannerGeometry(page, '#drawError');
+        expect(drawGeo.bannerOverflowX, `${vp.name} #drawError horizontal overflow`).toBe(false);
+        expect(drawGeo.close.width, `${vp.name} #drawError close width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(drawGeo.close.height, `${vp.name} #drawError close height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(drawGeo.close.clippedTop, `${vp.name} #drawError close clippedTop`).toBe(false);
+        expect(drawGeo.close.clippedRight, `${vp.name} #drawError close clippedRight`).toBe(false);
+        expect(drawGeo.close.clippedBottom, `${vp.name} #drawError close clippedBottom`).toBe(false);
+        expect(drawGeo.close.clippedLeft, `${vp.name} #drawError close clippedLeft`).toBe(false);
+
+        const canvasBox = await page.locator('#drawCanvas').boundingBox();
+        expect(canvasBox, `${vp.name} #drawCanvas remains visible`).toBeTruthy();
+        expect(canvasBox.width, `${vp.name} #drawCanvas width > 100`).toBeGreaterThan(100);
+        expect(canvasBox.height, `${vp.name} #drawCanvas height > 60`).toBeGreaterThan(60);
+
+        await drawError.locator('.error-banner-close').click();
+        await expect(drawError).toBeHidden();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('WCAG 2.2 SC 2.4.7 Settings disclosure focus ring clipping regression', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function tabToSelector(targetPage, selector, maxTabs = 60) {
+    await targetPage.evaluate(() => {
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+    });
+    for (let i = 0; i < maxTabs; i++) {
+      await targetPage.keyboard.press('Tab');
+      const isTarget = await targetPage.evaluate(
+        (sel) => document.activeElement === document.querySelector(sel),
+        selector
+      );
+      if (isTarget) return true;
+    }
+    return false;
+  }
+
+  async function inspectFocusOutlineClipping(targetPage, summarySelector) {
+    return targetPage.evaluate((sel) => {
+      const summary = document.querySelector(sel);
+      if (!summary) return { found: false };
+      const details = summary.closest('details');
+      const cs = getComputedStyle(summary);
+      const outlineWidth = parseFloat(cs.outlineWidth) || 0;
+      const outlineOffset = parseFloat(cs.outlineOffset) || 0;
+      const reach = outlineWidth + outlineOffset;
+      const rect = summary.getBoundingClientRect();
+      const outlineBox = {
+        top: rect.top - reach,
+        right: rect.right + reach,
+        bottom: rect.bottom + reach,
+        left: rect.left - reach,
+      };
+
+      const clippingOverflow = new Set(['hidden', 'clip', 'scroll', 'auto']);
+      const clippedAncestors = [];
+      let cur = summary.parentElement;
+      while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+        const acs = getComputedStyle(cur);
+        const aRect = cur.getBoundingClientRect();
+        const bLeft = parseFloat(acs.borderLeftWidth) || 0;
+        const bTop = parseFloat(acs.borderTopWidth) || 0;
+        const clipLeft = aRect.left + bLeft;
+        const clipRight = clipLeft + cur.clientWidth;
+        const clipTop = aRect.top + bTop;
+        const clipBottom = clipTop + cur.clientHeight;
+
+        const clipsX = clippingOverflow.has(acs.overflowX);
+        const clipsY = clippingOverflow.has(acs.overflowY);
+        const clippedEdges = [];
+
+        if (clipsX) {
+          if (outlineBox.left < clipLeft - 0.5) clippedEdges.push(`left(${(clipLeft - outlineBox.left).toFixed(1)}px)`);
+          if (outlineBox.right > clipRight + 0.5) clippedEdges.push(`right(${(outlineBox.right - clipRight).toFixed(1)}px)`);
+        }
+        if (clipsY) {
+          if (outlineBox.top < clipTop - 0.5) clippedEdges.push(`top(${(clipTop - outlineBox.top).toFixed(1)}px)`);
+          if (outlineBox.bottom > clipBottom + 0.5) clippedEdges.push(`bottom(${(outlineBox.bottom - clipBottom).toFixed(1)}px)`);
+        }
+        if (acs.clipPath && acs.clipPath !== 'none') {
+          clippedEdges.push(`clip-path(${acs.clipPath})`);
+        }
+
+        if (clippedEdges.length > 0) {
+          const desc = `${cur.tagName.toLowerCase()}${cur.id ? '#' + cur.id : ''}${cur.className && typeof cur.className === 'string' ? '.' + cur.className.trim().split(/\s+/).join('.') : ''}`;
+          clippedAncestors.push({
+            ancestor: desc,
+            overflowX: acs.overflowX,
+            overflowY: acs.overflowY,
+            clippedEdges,
+          });
+        }
+        cur = cur.parentElement;
+      }
+
+      const detailsCs = details ? getComputedStyle(details) : null;
+      const heading = summary.querySelector('.settings-details-heading');
+      const sub = summary.querySelector('.settings-details-sub');
+
+      return {
+        found: true,
+        isActive: document.activeElement === summary,
+        matchesFocusVisible: summary.matches(':focus-visible'),
+        isOpen: Boolean(details && details.open),
+        outlineStyle: cs.outlineStyle,
+        outlineWidth,
+        outlineOffset,
+        outlineColor: cs.outlineColor,
+        borderTopLeftRadius: cs.borderTopLeftRadius,
+        borderTopRightRadius: cs.borderTopRightRadius,
+        borderBottomLeftRadius: cs.borderBottomLeftRadius,
+        borderBottomRightRadius: cs.borderBottomRightRadius,
+        detailsOverflowX: detailsCs ? detailsCs.overflowX : null,
+        detailsOverflowY: detailsCs ? detailsCs.overflowY : null,
+        clippedAncestors,
+        headingOverflowX: heading ? heading.scrollWidth - heading.clientWidth : 0,
+        subOverflowX: sub ? sub.scrollWidth - sub.clientWidth : 0,
+      };
+    }, summarySelector);
+  }
+
+  async function assertDisclosureFocusUnclipped(targetPage, detailsSelector, label) {
+    const summarySelector = `${detailsSelector} > summary`;
+    const details = targetPage.locator(detailsSelector);
+    const summary = targetPage.locator(summarySelector);
+    await expect(details).toBeVisible();
+    await expect(summary).toBeVisible();
+
+    for (const forcedColors of ['none', 'active']) {
+      await targetPage.emulateMedia({ forcedColors });
+
+      // Ensure collapsed first
+      const initiallyOpen = await details.evaluate((el) => el.open);
+      if (initiallyOpen) {
+        await details.evaluate((el) => { el.open = false; });
+      }
+
+      // 1. Collapsed state via Tab
+      const reachedCollapsed = await tabToSelector(targetPage, summarySelector);
+      expect(reachedCollapsed, `${label} (${forcedColors}, collapsed): expected Tab to reach ${summarySelector}`).toBe(true);
+      const collapsed = await inspectFocusOutlineClipping(targetPage, summarySelector);
+      expect(collapsed.matchesFocusVisible, `${label} (${forcedColors}, collapsed): expected :focus-visible`).toBe(true);
+      expect(collapsed.isOpen).toBe(false);
+      expect(collapsed.outlineStyle).toBe('solid');
+      expect(collapsed.outlineWidth).toBeGreaterThanOrEqual(3);
+      expect(collapsed.outlineOffset).toBeGreaterThanOrEqual(2);
+      expect(collapsed.detailsOverflowX).toBe('visible');
+      expect(collapsed.detailsOverflowY).toBe('visible');
+      expect(collapsed.borderTopLeftRadius).toBe('13px');
+      expect(collapsed.borderTopRightRadius).toBe('13px');
+      expect(collapsed.borderBottomLeftRadius).toBe('13px');
+      expect(collapsed.borderBottomRightRadius).toBe('13px');
+      expect(collapsed.clippedAncestors, `${label} (${forcedColors}, collapsed): outline clipped by ancestors: ${JSON.stringify(collapsed.clippedAncestors)}`).toEqual([]);
+      expect(collapsed.headingOverflowX).toBeLessThanOrEqual(1);
+      expect(collapsed.subOverflowX).toBeLessThanOrEqual(1);
+
+      // 2. Expanded state via keyboard Enter (retaining focus-visible on summary)
+      await targetPage.keyboard.press('Enter');
+      await expect(details).toHaveAttribute('open', '');
+      const expanded = await inspectFocusOutlineClipping(targetPage, summarySelector);
+      expect(expanded.isActive, `${label} (${forcedColors}, expanded): expected focus to remain on summary`).toBe(true);
+      expect(expanded.matchesFocusVisible, `${label} (${forcedColors}, expanded): expected :focus-visible`).toBe(true);
+      expect(expanded.isOpen).toBe(true);
+      expect(expanded.outlineStyle).toBe('solid');
+      expect(expanded.outlineWidth).toBeGreaterThanOrEqual(3);
+      expect(expanded.outlineOffset).toBeGreaterThanOrEqual(2);
+      expect(expanded.detailsOverflowX).toBe('visible');
+      expect(expanded.detailsOverflowY).toBe('visible');
+      expect(expanded.borderTopLeftRadius).toBe('13px');
+      expect(expanded.borderTopRightRadius).toBe('13px');
+      expect(expanded.borderBottomLeftRadius).toBe('0px');
+      expect(expanded.borderBottomRightRadius).toBe('0px');
+      expect(expanded.clippedAncestors, `${label} (${forcedColors}, expanded): outline clipped by ancestors: ${JSON.stringify(expanded.clippedAncestors)}`).toEqual([]);
+    }
+
+    await targetPage.emulateMedia({ forcedColors: 'none' });
+  }
+
+  test('renders unclipped focus ring on Host Settings and Guest Lobby disclosures across collapsed, expanded, and forced-colors states', async ({ page, browser }, testInfo) => {
+    const server = await startFreshServer();
+    let guestContext = null;
+    try {
+      // 1. Host Lobby -> Settings tab -> #personalPrefsDetails > summary
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'FocusRingHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+
+      await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', `Host Settings (${testInfo.project.name})`);
+
+      // 2. Guest Lobby -> #guestPersonalPrefsDetails > summary
+      const viewport = page.viewportSize() || { width: 1280, height: 800 };
+      guestContext = await browser.newContext({ viewport });
+      const guestPage = await guestContext.newPage();
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'FocusRingGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
+
+      await assertDisclosureFocusUnclipped(guestPage, '#guestPersonalPrefsDetails', `Guest Lobby (${testInfo.project.name})`);
+    } finally {
+      if (guestContext) await guestContext.close();
       await server.close();
     }
   });
