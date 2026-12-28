@@ -10829,7 +10829,7 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
 test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives at the top of .lobby-bottom-dock, not inline inside #tabRace
+  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives inside .lobby-bottom-dock between #hostTabsBar and #hostLobbyControls, not inline inside #tabRace
   const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
   assert.ok(tabRaceMatch, '#tabRace must exist');
   assert.ok(
@@ -10839,8 +10839,8 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
   assert.ok(dockMatch, '.lobby-bottom-dock must exist');
   assert.ok(
-    /<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<div id="hostTabsBar"/.test(dockMatch[1]),
-    '.lobby-bottom-dock must place #lobbyInviteDock (.invite-row + #inviteStatus) above #hostTabsBar'
+    /<div id="hostTabsBar"[\s\S]*?<\/div>\s*<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<footer id="hostLobbyControls"/.test(dockMatch[1]),
+    '.lobby-bottom-dock must place #hostTabsBar, #lobbyInviteDock (.invite-row + #inviteStatus), and #hostLobbyControls in visual top-to-bottom DOM order'
   );
   assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
 
@@ -10857,6 +10857,10 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
   assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must stack #lobbyInviteDock and host controls cleanly');
   assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*0 0 auto/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must keep intrinsic height without compressing or overflowing the dock');
+  assert.ok(
+    !/\.lobby-bottom-dock[^{]*\{[^}]*\border\s*:/.test(landscapeDockMatch[1]),
+    'Landscape .lobby-bottom-dock children must not use CSS order overrides that diverge from DOM focus order'
+  );
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
   assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>Závodní lobby<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1" and text Závodní lobby');
