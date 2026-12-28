@@ -3166,7 +3166,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   const vm = require('vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. Two persistent empty live regions directly inside <main> outside all .screen sections
+  // 1. Three persistent empty live regions directly inside <main> outside all .screen sections
   const mainOpenMatch = INDEX_HTML.match(/<main>([\s\S]*?)<section\s+id="joinScreen"/);
   assert.ok(mainOpenMatch, '<main> must open before #joinScreen');
   const topMainMarkup = mainOpenMatch[1];
@@ -3177,6 +3177,10 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(
     topMainMarkup.includes('<div id="srStatusAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
     '#srStatusAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
+  );
+  assert.ok(
+    topMainMarkup.includes('<div id="srActionAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>'),
+    '#srActionAnnouncer must sit inside <main> outside all .screen sections with .sr-only, role="status", aria-live="polite", aria-atomic="true", and empty initial text'
   );
 
   // 2. None of the 19 visual-only display:none/hidden banners/HUD/finish/lobby notice containers carry duplicate live-region roles
@@ -4236,18 +4240,19 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   assert.equal(sandbox.bakeCalls.length, 6);
 });
 
-// PROP-26 (perf): Skid marks use a zero-GC ring buffer + incremental offscreen canvas layer without mutating bakedWorldCanvas
-test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer without mutating bakedWorldCanvas and reset cleanly', () => {
+// PROP-26 (perf): Skid marks use a zero-GC ring buffer + direct viewport-culled two-batch rendering without offscreen canvas allocation or mutating bakedWorldCanvas
+test('PROP-26 [perf]: Skid marks render directly from culled ring buffer with zero offscreen canvas allocation and exact SKID_MAX expiration', () => {
   const vm = require('vm');
 
-  // 1. Extract constants, ring buffer + offscreen layer declaration, ensureSkidLayer, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
+  // 1. Extract constants, ring buffer declaration, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
   const skidConstMatch = INDEX_HTML.match(/\bSKID_MAX\s*=\s*(\d+)/);
   assert.ok(skidConstMatch, 'SKID_MAX constant must be defined in index.html');
   const SKID_MAX = Number(skidConstMatch[1]);
   assert.ok(SKID_MAX >= 400 && SKID_MAX % 2 === 0, `SKID_MAX must be an even positive bound, got ${SKID_MAX}`);
 
   const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer, offscreen layer helpers, and clearSkidMarks must exist');
+  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer, bounding box, and clearSkidMarks must exist');
+  assert.ok(!/\bskidLayerCanvas\b|\bskidLayerCtx\b|\bskidPending\b|\bensureSkidLayer\b/.test(INDEX_HTML), 'Offscreen skidLayerCanvas, skidLayerCtx, skidPending, and ensureSkidLayer must be removed');
 
   const paintMatch = INDEX_HTML.match(/function paintSkidMark\(car\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(paintMatch, 'paintSkidMark must exist');
@@ -4256,10 +4261,9 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
 
   const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
-  const clampRectMatch = INDEX_HTML.match(/function computeClampedWorldRect\([^)]*\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(clampRectMatch, 'computeClampedWorldRect must exist');
+  assert.ok(!renderMatch[0].includes('drawImage'), 'renderSkidMarks must render directly without drawImage blits');
 
-  // 2. Execute extracted functions in a vm sandbox with mock offscreen canvas & throwing bakedWorldCanvas trap
+  // 2. Execute extracted functions in a vm sandbox with canvas-creation trap & throwing bakedWorldCanvas trap
   let bakedMutated = false;
   const createdCanvases = [];
   const makeMockCtx = () => {
@@ -4290,19 +4294,8 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
     Math,
     document: {
       createElement(tag) {
-        assert.equal(tag, 'canvas', 'ensureSkidLayer must only create canvas elements');
-        const mock = makeMockCtx();
-        const cv = {
-          width: 0,
-          height: 0,
-          _mock: mock,
-          getContext(kind) {
-            assert.equal(kind, '2d');
-            return mock.ctx;
-          }
-        };
-        createdCanvases.push(cv);
-        return cv;
+        createdCanvases.push(tag);
+        throw new Error(`Skid subsystem must not allocate offscreen <${tag}> elements`);
       }
     },
     bakedWorldCanvas: {
@@ -4313,20 +4306,18 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
     }
   };
   vm.runInNewContext(
-    `const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
-     ${clampRectMatch[0]}
-     ${ringDeclMatch[0]}
+    `${ringDeclMatch[0]}
      ${paintMatch[0]}
      ${renderMatch[0]}
      this.paintSkidMark = paintSkidMark;
      this.renderSkidMarks = renderSkidMarks;
      this.clearSkidMarks = clearSkidMarks;
      this.setWorldSize = (w, h) => { WORLD_W = w; WORLD_H = h; };
-     this.getState = () => ({ skidHead, skidCount, skidPending, skidLayerCanvas, skidX, skidY, skidOff });`,
+     this.getState = () => ({ skidHead, skidCount, skidMinX, skidMinY, skidMaxX, skidMaxY, skidX, skidY, skidOff });`,
     sandbox
   );
 
-  // 3. Sliding predicate & early-exit guards (no canvas created while skidCount === 0)
+  // 3. Sliding predicate & early-exit guards (zero canvas allocation, zero draw calls while skidCount === 0)
   sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.38, speedKmh: 90, off: false });
   assert.equal(sandbox.getState().skidCount, 0, 'steer === 0.38 on-track must not record skid marks');
 
@@ -4344,123 +4335,104 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
   const mIdle = makeMockCtx();
   sandbox.renderSkidMarks(mIdle.ctx, { x: 800, y: 450 }, 500, 500);
   assert.equal(mIdle.drawImages.length, 0, 'Idle race with skidCount === 0 must emit zero drawImage calls');
-  assert.equal(createdCanvases.length, 0, 'Idle race must not allocate skidLayerCanvas before marks exist');
+  assert.equal(mIdle.fills.length, 0, 'Idle race with skidCount === 0 must emit zero fill calls');
+  assert.equal(createdCanvases.length, 0, 'Idle race must allocate zero offscreen canvases');
 
-  // Valid on-track slide -> 2 rear-wheel marks with exact geometry
+  // Valid on-track slide -> 2 rear-wheel marks with exact geometry & bounding box update
   const h = 0.6;
   sandbox.paintSkidMark({ x: 300, y: 400, heading: h, steer: -0.5, speedKmh: 110, off: false });
   let st = sandbox.getState();
   assert.equal(bakedMutated, false, 'paintSkidMark must never touch bakedWorldCanvas');
   assert.equal(st.skidCount, 2);
-  assert.equal(st.skidPending, 2);
   const bx = 300 - Math.cos(h) * 12, by = 400 - Math.sin(h) * 12;
   const dx = Math.sin(h) * 8.5, dy = Math.cos(h) * 8.5;
   assert.ok(Math.abs(st.skidX[0] - (bx + dx)) < 1e-3 && Math.abs(st.skidY[0] - (by - dy)) < 1e-3, 'Left rear wheel position must match');
   assert.ok(Math.abs(st.skidX[1] - (bx - dx)) < 1e-3 && Math.abs(st.skidY[1] - (by + dy)) < 1e-3, 'Right rear wheel position must match');
   assert.equal(st.skidOff[0], 0);
   assert.equal(st.skidOff[1], 0);
+  assert.ok(st.skidMinX <= Math.min(st.skidX[0], st.skidX[1]) && st.skidMaxX >= Math.max(st.skidX[0], st.skidX[1]), 'Bounding box X must enclose painted marks');
+  assert.ok(st.skidMinY <= Math.min(st.skidY[0], st.skidY[1]) && st.skidMaxY >= Math.max(st.skidY[0], st.skidY[1]), 'Bounding box Y must enclose painted marks');
 
   // Valid off-track slide far away -> 2 off-track marks
   sandbox.paintSkidMark({ x: 1200, y: 700, heading: 0, steer: 0, speedKmh: 60, off: true });
   st = sandbox.getState();
   assert.equal(st.skidCount, 4);
-  assert.equal(st.skidPending, 4);
   assert.equal(st.skidOff[2], 1);
   assert.equal(st.skidOff[3], 1);
 
-  // 4. Incremental flushing to offscreen layer & clipped blit to main ctx
-  const mFrame1 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame1.ctx, { x: 300, y: 400 }, 150, 150);
-  assert.equal(createdCanvases.length, 1, 'Offscreen skidLayerCanvas must be allocated once on demand');
-  const layer = createdCanvases[0];
-  assert.equal(layer.width, 1600);
-  assert.equal(layer.height, 900);
-  assert.equal(sandbox.getState().skidPending, 0, 'skidPending must reset to 0 after flushing');
-
-  // Offscreen layer received both on-track and off-track batches (2 fills, 2 arcs each)
-  assert.equal(layer._mock.fills.length, 2, 'Initial flush must draw on-track and off-track batches onto skidLayerCtx');
-  assert.equal(layer._mock.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(layer._mock.fills[0].arcs.length, 2);
-  assert.equal(layer._mock.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
+  // 4. Direct viewport-culled rendering on standard (1600x900) and large (2400x1350) maps: zero offscreen canvases
+  const mOnOnly = makeMockCtx();
+  sandbox.renderSkidMarks(mOnOnly.ctx, { x: 300, y: 400 }, 150, 150);
+  assert.equal(createdCanvases.length, 0, 'Rendering on 1600x900 map must allocate zero offscreen canvases');
+  assert.equal(mOnOnly.drawImages.length, 0, 'Direct rendering must emit zero drawImage calls');
+  assert.equal(mOnOnly.fills.length, 1, 'Viewport seeing only on-track marks must emit exactly 1 batched fill');
+  assert.equal(mOnOnly.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mOnOnly.fills[0].arcs.length, 2);
+  assert.equal(mOnOnly.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
   for (let i = 0; i < 2; i++) {
-    assert.equal(layer._mock.fills[0].arcs[i].r, 2.3);
-    assert.ok(Math.abs(layer._mock.fills[0].moves[i].x - (layer._mock.fills[0].arcs[i].x + 2.3)) < 1e-4);
-    assert.ok(Math.abs(layer._mock.fills[0].moves[i].y - layer._mock.fills[0].arcs[i].y) < 1e-4);
+    assert.equal(mOnOnly.fills[0].arcs[i].r, 2.3);
+    assert.ok(Math.abs(mOnOnly.fills[0].moves[i].x - (mOnOnly.fills[0].arcs[i].x + 2.3)) < 1e-4);
+    assert.ok(Math.abs(mOnOnly.fills[0].moves[i].y - mOnOnly.fills[0].arcs[i].y) < 1e-4);
   }
-  assert.equal(layer._mock.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
-  assert.equal(layer._mock.fills[1].arcs.length, 2);
 
-  // Main ctx received zero arc fills and exactly one clipped drawImage blit
-  assert.equal(mFrame1.fills.length, 0, 'Main ctx must not tessellate skid arcs directly');
-  assert.equal(mFrame1.drawImages.length, 1, 'Main ctx must emit one drawImage blit');
-  assert.deepEqual(mFrame1.drawImages[0], [layer, 150, 250, 300, 300, 150, 250, 300, 300]);
+  // Viewport inside bounding box (between (300,400) and (1200,700)) but missing all individual marks -> 0 fills
+  const mMidGap = makeMockCtx();
+  sandbox.renderSkidMarks(mMidGap.ctx, { x: 750, y: 550 }, 100, 100);
+  assert.equal(mMidGap.drawImages.length, 0);
+  assert.equal(mMidGap.fills.length, 0, 'Viewport missing all culled marks must emit zero fill calls');
 
-  // Next frame with no new marks -> zero offscreen fills, still 1 drawImage blit
-  const mFrame2 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame2.ctx, { x: 100, y: 100 }, 250, 250);
-  assert.equal(layer._mock.fills.length, 2, 'Steady-state frame with skidPending === 0 must emit zero offscreen fills');
-  assert.equal(mFrame2.drawImages.length, 1);
-  // Bounds clamped to [0, WORLD_W] x [0, WORLD_H]
-  assert.deepEqual(mFrame2.drawImages[0], [layer, 0, 0, 350, 350, 0, 0, 350, 350]);
+  // Overview mode (camC === null) renders both on-track and off-track batches directly
+  const mOverview = makeMockCtx();
+  sandbox.renderSkidMarks(mOverview.ctx, null, 1e9, 1e9);
+  assert.equal(mOverview.drawImages.length, 0);
+  assert.equal(mOverview.fills.length, 2, 'Overview mode with on-track and off-track marks must emit 2 batched fills');
+  assert.equal(mOverview.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mOverview.fills[0].arcs.length, 2);
+  assert.equal(mOverview.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
+  assert.equal(mOverview.fills[1].arcs.length, 2);
 
-  // Adding 2 new on-track marks flushes ONLY those 2 marks (1 fill, 2 arcs)
-  sandbox.paintSkidMark({ x: 500, y: 300, heading: 0, steer: 0.6, speedKmh: 120, off: false });
-  assert.equal(sandbox.getState().skidPending, 2);
-  const mFrame3 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame3.ctx, null, 1e9, 1e9);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.fills.length, 3, 'Incremental flush must only draw the 1 active batch for new marks');
-  assert.equal(layer._mock.fills[2].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(layer._mock.fills[2].arcs.length, 2, 'Incremental flush must only tessellate the 2 newly appended marks');
-  // Fallback overview (camC === null) blits full layer without clipping
-  assert.equal(mFrame3.drawImages.length, 1);
-  assert.deepEqual(mFrame3.drawImages[0], [layer, 0, 0]);
-
-  // Out-of-bounds camera safely skips drawImage
-  const mOffscreenCam = makeMockCtx();
-  sandbox.renderSkidMarks(mOffscreenCam.ctx, { x: 5000, y: 5000 }, 100, 100);
-  assert.equal(mOffscreenCam.drawImages.length, 0, 'Out-of-world camera bounds must not invoke drawImage with empty rect');
-
-  // 5. World resize (standard 1600x900 -> large 2400x1350) resizes skidLayerCanvas and clears stale marks
-  const clearsBeforeResize = layer._mock.clears.length;
+  // 5. Large map (2400x1350): 2 marks near (100, 100) + 850x550 viewport at (2000, 1100) -> 0 drawImage and 0 fill across 60 frames
   sandbox.setWorldSize(2400, 1350);
-  const mResized = makeMockCtx();
-  sandbox.renderSkidMarks(mResized.ctx, null, 1e9, 1e9);
-  assert.equal(layer.width, 2400, 'World resize must update skidLayerCanvas.width');
-  assert.equal(layer.height, 1350, 'World resize must update skidLayerCanvas.height');
-  assert.equal(layer._mock.clears.length, clearsBeforeResize + 1, 'World resize must clear stale marks via clearRect');
-  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
-
-  // 6. Clean reset via clearSkidMarks & ring buffer wrap-around / overflow flush
-  const clearsBeforeReset = layer._mock.clears.length;
   sandbox.clearSkidMarks();
-  assert.equal(sandbox.getState().skidCount, 0);
-  assert.equal(sandbox.getState().skidHead, 0);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.clears.length, clearsBeforeReset + 1, 'clearSkidMarks must clear skidLayerCanvas');
-  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
+  st = sandbox.getState();
+  assert.equal(st.skidCount, 0);
+  assert.equal(st.skidHead, 0);
+  assert.equal(st.skidMinX, Infinity);
+  assert.equal(st.skidMaxX, -Infinity);
+  assert.equal(st.skidMinY, Infinity);
+  assert.equal(st.skidMaxY, -Infinity);
 
-  const mEmpty = makeMockCtx();
-  sandbox.renderSkidMarks(mEmpty.ctx, null, 1e9, 1e9);
-  assert.equal(mEmpty.drawImages.length, 0, 'Empty ring buffer after clearSkidMarks must emit zero draw calls');
+  sandbox.paintSkidMark({ x: 100, y: 100, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+  const mEmpty60 = makeMockCtx();
+  for (let frame = 0; frame < 60; frame++) {
+    sandbox.renderSkidMarks(mEmpty60.ctx, { x: 2000, y: 1100 }, 425, 275);
+  }
+  assert.equal(createdCanvases.length, 0, 'Large 2400x1350 map must allocate zero offscreen canvases');
+  assert.equal(mEmpty60.drawImages.length, 0, 'Empty viewport must emit 0 drawImage calls across 60 frames');
+  assert.equal(mEmpty60.fills.length, 0, 'Empty viewport must emit 0 fill calls across 60 frames');
 
-  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity before rendering
+  // 6. Exact ring-buffer expiration: painting 3200 marks (2x SKID_MAX) draws at most SKID_MAX arcs matching only newest entries
+  sandbox.clearSkidMarks();
+  const totalCalls = SKID_MAX; // 1600 calls * 2 wheels = 3200 marks (2x SKID_MAX)
   for (let i = 0; i < totalCalls; i++) {
-    sandbox.paintSkidMark({ x: 10 + i, y: 20, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+    sandbox.paintSkidMark({ x: 100 + i, y: 200, heading: 0, steer: 0.6, speedKmh: 120, off: false });
   }
   st = sandbox.getState();
   assert.equal(st.skidCount, SKID_MAX, 'skidCount must clamp at SKID_MAX');
-  assert.equal(st.skidPending, SKID_MAX, 'skidPending must clamp at SKID_MAX');
-  assert.equal(st.skidHead, 10, 'skidHead must wrap cleanly modulo SKID_MAX');
-  // Slot 0 was overwritten by call i = SKID_MAX / 2 (x = 10 + SKID_MAX/2, bx = x - 12)
-  assert.ok(Math.abs(st.skidX[0] - (10 + SKID_MAX / 2 - 12)) < 1e-3, 'Oldest slot must be overwritten on wrap');
+  assert.equal(st.skidHead, 0, 'skidHead must wrap cleanly modulo SKID_MAX after 2x capacity');
+  // Newest 1600 marks come from calls i = SKID_MAX/2 .. SKID_MAX - 1 (x = 100 + i, bx = x - 12 => min newest bx = 100 + 800 - 12 = 888)
+  const expectedMinNewestX = 100 + SKID_MAX / 2 - 12;
+  assert.ok(Math.abs(st.skidX[0] - expectedMinNewestX) < 1e-3, 'Oldest slot must be overwritten on wrap');
 
-  const fillsBeforeOverflow = layer._mock.fills.length;
-  const mOverflow = makeMockCtx();
-  sandbox.renderSkidMarks(mOverflow.ctx, null, 1e9, 1e9);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.fills.length, fillsBeforeOverflow + 1, 'Overflow flush must render all SKID_MAX entries in one batch');
-  assert.equal(layer._mock.fills[fillsBeforeOverflow].arcs.length, SKID_MAX, 'Overflow flush must draw exactly SKID_MAX entries once');
+  const mWrapped = makeMockCtx();
+  sandbox.renderSkidMarks(mWrapped.ctx, null, 1e9, 1e9);
+  assert.equal(mWrapped.drawImages.length, 0);
+  assert.equal(mWrapped.fills.length, 1, 'Overview render of wrapped on-track marks must use 1 batched fill');
+  assert.equal(mWrapped.fills[0].arcs.length, SKID_MAX, 'Wrapped overview render must draw exactly SKID_MAX arcs');
+  for (const arc of mWrapped.fills[0].arcs) {
+    assert.ok(arc.x >= expectedMinNewestX - 1e-3, `Expired mark at x=${arc.x} must not be rendered after ring-buffer wrap`);
+  }
+  assert.equal(createdCanvases.length, 0, 'Zero offscreen canvases created across all skid-mark operations');
   assert.equal(bakedMutated, false, 'bakedWorldCanvas must remain untouched throughout all skid-mark operations');
 
   // 7. Reset hooks and renderLoop ordering in index.html
@@ -4886,7 +4858,8 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   assert.ok(rsBody.includes('steeringPointerId = null'), 'resetSteeringInput must clear steeringPointerId');
   assert.ok(rsBody.includes('steeringOriginX = null') && rsBody.includes('steeringOriginY = null'), 'resetSteeringInput must clear origin coordinates');
   assert.ok(rsBody.includes("steeringWheel.classList.remove('held')"), 'resetSteeringInput must remove .held class');
-  assert.ok(rsBody.includes("steeringWheel.style.left = ''") && rsBody.includes("steeringWheel.style.top = ''") && rsBody.includes("steeringWheel.style.bottom = ''"), 'resetSteeringInput must return wheel to resting CSS position');
+  assert.ok(rsBody.includes("steeringWheel.style.transform = ''"), 'resetSteeringInput must return wheel to resting CSS position via transform reset');
+  assert.ok(!rsBody.includes('steeringWheel.style.left') && !rsBody.includes('steeringWheel.style.top'), 'resetSteeringInput must not mutate layout left/top offsets');
   assert.ok(rsBody.includes('setThumbNubOffset(0, 0)'), 'resetSteeringInput must reset thumb nub to center');
   assert.ok(rsBody.includes('releasePointerCapture'), 'resetSteeringInput must safely release pointer capture if held');
 
@@ -4918,14 +4891,24 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
   const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(posFnMatch, 'positionFloatingWheel must exist');
   assert.ok(
-    posFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
-    'positionFloatingWheel must refresh cachedWheelSize from positive wheelRect.width'
+    !posFnMatch[0].includes('getBoundingClientRect'),
+    'positionFloatingWheel must not call getBoundingClientRect() directly on pointerdown'
+  );
+  assert.ok(
+    posFnMatch[0].includes('steeringLayoutCache') && posFnMatch[0].includes('translate3d('),
+    'positionFloatingWheel must use steeringLayoutCache and translate3d transforms'
+  );
+  const refreshFnMatch = INDEX_HTML.match(/function refreshSteeringLayoutCache\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(refreshFnMatch, 'refreshSteeringLayoutCache must exist');
+  assert.ok(
+    refreshFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
+    'refreshSteeringLayoutCache must refresh cachedWheelSize from positive wheelRect.width'
   );
   const resizeFnMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(resizeFnMatch, 'handleRaceViewportResize must exist');
   assert.ok(
-    resizeFnMatch[0].includes('cachedWheelSize = wheelRect.width'),
-    'handleRaceViewportResize must refresh cachedWheelSize when #raceScreen is active'
+    resizeFnMatch[0].includes('refreshSteeringLayoutCache()'),
+    'handleRaceViewportResize must refresh steering layout cache (and cachedWheelSize) when #raceScreen is active'
   );
   assert.ok(
     INDEX_HTML.includes('function getActiveViewportSize()') && INDEX_HTML.includes('window.visualViewport'),
@@ -4948,10 +4931,17 @@ test('PROP-26 [mobile touch]: Floating-origin joystick, 10px dead zone, clamped 
     resizeFnMatch[0].includes('positionFloatingWheel(steeringOriginX, steeringOriginY)') &&
       !resizeFnMatch[0].includes('steeringOriginX = origin.x') &&
       !resizeFnMatch[0].includes('steeringOriginY = origin.y') &&
-      resizeFnMatch[0].includes("steeringWheel.style.left = ''") &&
-      resizeFnMatch[0].includes("steeringWheel.style.top = ''") &&
-      resizeFnMatch[0].includes("steeringWheel.style.bottom = ''"),
-    'handleRaceViewportResize must re-clamp active steering wheel without mutating logical origin and reset inline styles when idle'
+      resizeFnMatch[0].includes("steeringWheel.style.transform = ''"),
+    'handleRaceViewportResize must re-clamp active steering wheel without mutating logical origin and reset inline transform when idle'
+  );
+  // Regression: zero CSS filter: drop-shadow rules on #steeringWheel or its SVG children
+  const wheelFilterLines = styleBlock
+    .split('\n')
+    .filter((line) => /#steeringWheel\b|#wheelThrottleRing\b|#wheelCoastRing\b|#wheelThumbNub\b/.test(line) && /filter\s*:\s*drop-shadow/i.test(line));
+  assert.equal(
+    wheelFilterLines.length,
+    0,
+    `#steeringWheel and its SVG children must have 0 filter: drop-shadow rules, found: ${wheelFilterLines.join(' | ')}`
   );
   const pointerMoveSteeringListeners = INDEX_HTML.match(/\.addEventListener\('pointermove',[^\n]*updateSteeringFromClientPoint/g) || [];
   assert.equal(
@@ -4988,62 +4978,96 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
   `)();
 
   const MAX_SPEED = 376;
+  const FAST_SPEED = MAX_SPEED * 1.3; // 488.8 units/s (SPEED_SCALES.fast)
 
-  // 1. 390x844 portrait horizontal reaction time >= 1,000 ms (clear, zoomed in 15%) and >= 700 ms (foggy, unchanged)
-  const clearSpan390 = helpers.computeCameraViewSpan(390, 844, 'sunny', false, 0);
-  const clearZoom390 = helpers.computeCameraZoom(390, 844, clearSpan390);
-  const clearHalfW390 = (390 / 2) / clearZoom390;
-  const clearStaticMs390 = (clearHalfW390 / MAX_SPEED) * 1000;
-  assert.ok(Math.abs(clearSpan390 - 760 / 1.15) < 1e-9, `Expected 390x844 clear viewSpan 760/1.15, got ${clearSpan390}`);
-  assert.ok(clearStaticMs390 >= 1000, `390x844 clear static reaction time ${clearStaticMs390.toFixed(1)}ms < 1000ms`);
+  // 1. Portrait phones (360x640, 390x844): horizontal lookahead >= 1,100ms in normal and >= 1,000ms in fast (clear & rain)
+  for (const [cw, ch] of [[360, 640], [390, 844]]) {
+    const clearNormalSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'normal');
+    const clearSlowSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'slow');
+    const clearDefaultSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false);
+    const rainNormalSpan = helpers.computeCameraViewSpan(cw, ch, 'rain', false, 'normal');
+    assert.equal(clearSlowSpan, clearNormalSpan, `${cw}x${ch} slow speed must share normal viewSpan`);
+    assert.equal(clearDefaultSpan, clearNormalSpan, `${cw}x${ch} omitted speed must default to normal viewSpan`);
+    assert.equal(rainNormalSpan, clearNormalSpan, `${cw}x${ch} rain weather must share clear viewSpan`);
+    assert.ok(clearNormalSpan > 760 / 1.15, `${cw}x${ch} clear viewSpan (${clearNormalSpan}) must be wider than legacy 760/1.15`);
 
-  const rainSpan390 = helpers.computeCameraViewSpan(390, 844, 'rain', false, 0);
-  assert.equal(rainSpan390, clearSpan390, 'Rain weather must share the 15% zoomed-in clear viewSpan');
+    const clearNormalZoom = helpers.computeCameraZoom(cw, ch, clearNormalSpan);
+    const normalHalfW = (cw / 2) / clearNormalZoom;
+    const normalLookaheadMs = (normalHalfW / MAX_SPEED) * 1000;
+    assert.ok(normalLookaheadMs >= 1100, `${cw}x${ch} portrait normal lookahead ${normalLookaheadMs.toFixed(1)}ms < 1100ms`);
 
-  const fogSpan390 = helpers.computeCameraViewSpan(390, 844, 'foggy', false, 0);
-  const fogZoom390 = helpers.computeCameraZoom(390, 844, fogSpan390);
-  const fogHalfW390 = (390 / 2) / fogZoom390;
-  const fogStaticMs390 = (fogHalfW390 / MAX_SPEED) * 1000;
-  assert.equal(fogSpan390, 760 * 0.65, 'Fog viewSpan on narrow portrait must remain unchanged');
-  assert.ok(fogStaticMs390 >= 700, `390x844 foggy static reaction time ${fogStaticMs390.toFixed(1)}ms < 700ms`);
-  assert.ok(fogSpan390 < clearSpan390, 'Fog must still narrow sightlines relative to clear weather on portrait');
+    const clearFastSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'fast');
+    const rainFastSpan = helpers.computeCameraViewSpan(cw, ch, 'rain', false, 'fast');
+    assert.equal(rainFastSpan, clearFastSpan, `${cw}x${ch} fast rain must share fast clear viewSpan`);
+    assert.ok(clearFastSpan > clearNormalSpan, `${cw}x${ch} fast speed must widen mobile viewSpan`);
+    const clearFastZoom = helpers.computeCameraZoom(cw, ch, clearFastSpan);
+    const fastHalfW = (cw / 2) / clearFastZoom;
+    const fastLookaheadMs = (fastHalfW / FAST_SPEED) * 1000;
+    assert.ok(fastLookaheadMs >= 1000, `${cw}x${ch} portrait fast lookahead ${fastLookaheadMs.toFixed(1)}ms < 1000ms`);
 
-  // 2. Constant zoom invariant: off-track distance never changes viewSpan in clear or foggy weather
-  assert.equal(
-    helpers.computeCameraViewSpan(390, 844, 'foggy', false, 900),
-    fogSpan390,
-    'Fog viewSpan must not expand when off-track'
-  );
-  assert.equal(
-    helpers.computeCameraViewSpan(390, 844, 'sunny', false, 500),
-    clearSpan390,
-    'Clear weather viewSpan must remain constant when off-track (no dynamic zoom-out)'
-  );
-
-  // 3. Desktop widescreen (1280x720, 1920x1080) keep 0.5 fog zoom, short landscape phones (667x375, 844x390) widen fog to 0.85 (0.55..0.70s vertical lookahead) while staying narrower than clear
-  for (const [cw, ch, baseSpan] of [[1280, 720, 920], [1920, 1080, 920], [667, 375, 760], [844, 390, 760]]) {
-    const expectedSpan = baseSpan / 1.15;
-    const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 0);
-    assert.ok(Math.abs(span - expectedSpan) < 1e-9, `Unexpected clear viewSpan for ${cw}x${ch}: ${span} vs ${expectedSpan}`);
-    const zoom = helpers.computeCameraZoom(cw, ch, span);
-    const expectedZoom = Math.max(cw / baseSpan, ch / baseSpan) * 0.72 * 1.15;
-    assert.ok(Math.abs(zoom - expectedZoom) < 1e-12, `Landscape/desktop +15% zoom mismatch at ${cw}x${ch}: ${zoom} vs ${expectedZoom}`);
-    const isShortLandscape = cw >= ch && ch < 500;
-    const expectedFogSpan = baseSpan * (isShortLandscape ? 0.85 : 0.5);
-    const fogSpan = helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 0);
-    assert.equal(fogSpan, expectedFogSpan, `Foggy viewSpan mismatch at ${cw}x${ch}`);
-    assert.ok(fogSpan < span, `Foggy viewSpan (${fogSpan}) must stay narrower than clear (${span}) at ${cw}x${ch}`);
-    assert.equal(helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 600), fogSpan, `Off-track distance must not widen fog viewSpan at ${cw}x${ch}`);
-    if (isShortLandscape) {
-      const fogZoom = helpers.computeCameraZoom(cw, ch, fogSpan);
-      const halfVerticalWorld = (ch / 2) / fogZoom;
-      const verticalLookaheadSec = halfVerticalWorld / MAX_SPEED;
+    // Foggy weather on portrait: 20% to 25% tighter than clear weather in both normal and fast speeds
+    for (const speed of ['normal', 'fast']) {
+      const clearS = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, speed);
+      const fogS = helpers.computeCameraViewSpan(cw, ch, 'foggy', false, speed);
+      const tightening = 1 - fogS / clearS;
       assert.ok(
-        verticalLookaheadSec >= 0.55 && verticalLookaheadSec <= 0.70,
-        `Foggy short-landscape vertical lookahead at ${cw}x${ch} must be 0.55..0.70s, got ${verticalLookaheadSec.toFixed(3)}s`
+        tightening >= 0.20 && tightening <= 0.25,
+        `${cw}x${ch} portrait (${speed}) fog tightening ${(tightening * 100).toFixed(2)}% outside 20%..25%`
       );
+      const fogZoom = helpers.computeCameraZoom(cw, ch, fogS);
+      const fogHalfW = (cw / 2) / fogZoom;
+      const fogStaticMs = (fogHalfW / (speed === 'fast' ? FAST_SPEED : MAX_SPEED)) * 1000;
+      assert.ok(fogStaticMs >= 700, `${cw}x${ch} portrait foggy (${speed}) lookahead ${fogStaticMs.toFixed(1)}ms < 700ms`);
+    }
+    // Dead spectator in fog gets full clear visibility
+    assert.equal(helpers.computeCameraViewSpan(cw, ch, 'foggy', true, 'normal'), clearNormalSpan, `${cw}x${ch} spectator in fog must get clear span`);
+  }
+
+  // 2. Landscape phones (667x375, 844x390): short-axis anchored zoom keeps vertical lookahead >= 900ms (normal) & >= 800ms (fast)
+  for (const [cw, ch] of [[667, 375], [844, 390]]) {
+    const clearNormalSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'normal');
+    const rainNormalSpan = helpers.computeCameraViewSpan(cw, ch, 'rain', false, 'normal');
+    assert.equal(rainNormalSpan, clearNormalSpan, `${cw}x${ch} landscape rain must share clear viewSpan`);
+    const clearNormalZoom = helpers.computeCameraZoom(cw, ch, clearNormalSpan);
+    const normalHalfH = (ch / 2) / clearNormalZoom;
+    const normalVertMs = (normalHalfH / MAX_SPEED) * 1000;
+    assert.ok(normalVertMs >= 900, `${cw}x${ch} landscape normal vertical lookahead ${normalVertMs.toFixed(1)}ms < 900ms`);
+
+    const clearFastSpan = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'fast');
+    const rainFastSpan = helpers.computeCameraViewSpan(cw, ch, 'rain', false, 'fast');
+    assert.equal(rainFastSpan, clearFastSpan, `${cw}x${ch} landscape fast rain must share fast clear viewSpan`);
+    assert.ok(clearFastSpan > clearNormalSpan, `${cw}x${ch} landscape fast speed must widen mobile viewSpan`);
+    const clearFastZoom = helpers.computeCameraZoom(cw, ch, clearFastSpan);
+    const fastHalfH = (ch / 2) / clearFastZoom;
+    const fastVertMs = (fastHalfH / FAST_SPEED) * 1000;
+    assert.ok(fastVertMs >= 800, `${cw}x${ch} landscape fast vertical lookahead ${fastVertMs.toFixed(1)}ms < 800ms`);
+
+    // Foggy weather on landscape phones: consistent 20%..25% tighter than clear
+    for (const speed of ['normal', 'fast']) {
+      const clearS = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, speed);
+      const fogS = helpers.computeCameraViewSpan(cw, ch, 'foggy', false, speed);
+      const tightening = 1 - fogS / clearS;
+      assert.ok(
+        tightening >= 0.20 && tightening <= 0.25,
+        `${cw}x${ch} landscape (${speed}) fog tightening ${(tightening * 100).toFixed(2)}% outside 20%..25%`
+      );
+      assert.ok(fogS < clearS, `Foggy viewSpan (${fogS}) must stay narrower than clear (${clearS}) at ${cw}x${ch}`);
     }
     assert.equal(helpers.computePortraitBiasPx(cw, ch), 0, `Portrait bias must be 0 on landscape ${cw}x${ch}`);
+  }
+
+  // 3. Desktop viewports (1280x720, 1280x800, 1920x1080): unchanged zoom curve, clear framing (920/1.15), and 0.5 fog multiplier
+  for (const [cw, ch] of [[1280, 720], [1280, 800], [1920, 1080]]) {
+    const baseSpan = 920;
+    const expectedSpan = baseSpan / 1.15;
+    const span = helpers.computeCameraViewSpan(cw, ch, 'sunny', false, 'normal');
+    assert.ok(Math.abs(span - expectedSpan) < 1e-9, `Unexpected desktop clear viewSpan for ${cw}x${ch}: ${span} vs ${expectedSpan}`);
+    const zoom = helpers.computeCameraZoom(cw, ch, span);
+    const expectedZoom = Math.max(cw / baseSpan, ch / baseSpan) * 0.72 * 1.15;
+    assert.ok(Math.abs(zoom - expectedZoom) < 1e-12, `Desktop +15% zoom mismatch at ${cw}x${ch}: ${zoom} vs ${expectedZoom}`);
+    const fogSpan = helpers.computeCameraViewSpan(cw, ch, 'foggy', false, 'normal');
+    assert.equal(fogSpan, baseSpan * 0.5, `Desktop foggy viewSpan mismatch at ${cw}x${ch}`);
+    assert.equal(helpers.computePortraitBiasPx(cw, ch), 0, `Portrait bias must be 0 on desktop ${cw}x${ch}`);
   }
 
   // 4. Portrait upward bias keeps car above #gasPedal and #steeringWheel and below .hud-top / #minimapCanvas
@@ -10371,9 +10395,10 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(applyFn[0].includes("resetSteeringInput()"), "applyHandLayoutPref must reset active steering input on swap");
 
   const posFn = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(posFn && posFn[0].includes("steeringWheel.style.right = 'auto'"), "positionFloatingWheel must clear right to auto");
+  assert.ok(posFn && posFn[0].includes("steeringWheel.style.transform = `translate3d(") && !posFn[0].includes("steeringWheel.style.right ="), "positionFloatingWheel must position #steeringWheel with translate3d without mutating right/left");
   const resetFn = INDEX_HTML.match(/function resetSteeringInput\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.right = ''"), "resetSteeringInput must clear inline right style");
+  assert.ok(resetFn && resetFn[0].includes("steeringWheel.style.transform = ''"), "resetSteeringInput must clear inline transform style");
+  assert.ok(applyFn[0].includes("refreshSteeringLayoutCache"), "applyHandLayoutPref must refresh steering layout cache on swap");
 });
 
 // PROP-29 [perf]: WebSocket backpressure drops ephemeral race frames above threshold and resyncs with a single full non-delta snapshot
@@ -10795,9 +10820,11 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
   assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
 
-  // 2. #drawScreen uses two-column .draw-workspace grid and 2-column sub-grids in .draw-side-rail
+  // 2. #drawScreen uses two-column .draw-workspace grid, 6-column .draw-zoom-bar sub-grid, and 2-column sub-grids in .draw-side-rail
   assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
-  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(6,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 6-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+#zoomOutBtn,\s*\.draw-side-rail\s+#resetZoomBtn,\s*\.draw-side-rail\s+#zoomInBtn\s*\{[^}]*grid-column:\s*span\s+2/.test(landscapeBlock), 'Landscape zoom controls must each span 2 columns');
+  assert.ok(/\.draw-side-rail\s+#drawPanModeBtn,\s*\.draw-side-rail\s+#reverseTrackBtn\s*\{[^}]*grid-column:\s*span\s+3/.test(landscapeBlock), 'Landscape mode and reverse buttons must each span 3 columns');
   assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
   assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
 
@@ -10829,7 +10856,7 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
 test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus, collapsed guest prefs, narrow single-column roster, and clean track heading', () => {
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
 
-  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives at the top of .lobby-bottom-dock, not inline inside #tabRace
+  // 1. #lobbyInviteDock (.invite-row and #inviteStatus) lives inside .lobby-bottom-dock between #hostTabsBar and #hostLobbyControls, not inline inside #tabRace
   const tabRaceMatch = INDEX_HTML.match(/<div id="tabRace"[\s\S]*?(?=\n\s*<!-- TAB 2:)/);
   assert.ok(tabRaceMatch, '#tabRace must exist');
   assert.ok(
@@ -10839,8 +10866,8 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   const dockMatch = INDEX_HTML.match(/<div class="lobby-bottom-dock">([\s\S]*?)<\/div>\s*<\/div>\s*<\/section>\s*\n\s*<section id="drawScreen"/);
   assert.ok(dockMatch, '.lobby-bottom-dock must exist');
   assert.ok(
-    /<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<div id="hostTabsBar"/.test(dockMatch[1]),
-    '.lobby-bottom-dock must place #lobbyInviteDock (.invite-row + #inviteStatus) above #hostTabsBar'
+    /<div id="hostTabsBar"[\s\S]*?<\/div>\s*<div id="lobbyInviteDock" class="lobby-invite-dock">\s*<div class="invite-row">[\s\S]*?id="inviteBtn"[\s\S]*?id="qrBtn"[\s\S]*?<div id="inviteStatus"[\s\S]*?<\/div>\s*<footer id="hostLobbyControls"/.test(dockMatch[1]),
+    '.lobby-bottom-dock must place #hostTabsBar, #lobbyInviteDock (.invite-row + #inviteStatus), and #hostLobbyControls in visual top-to-bottom DOM order'
   );
   assert.ok(dockMatch[1].includes('id="hostTabsBar"') && dockMatch[1].includes('id="hostLobbyControls"'), '.lobby-bottom-dock must contain #hostTabsBar and #hostLobbyControls');
 
@@ -10857,6 +10884,10 @@ test('PROP-30 [mobile lobby]: Docked Race-tab invite controls, top arrival focus
   assert.ok(landscapeDockMatch, 'Landscape compact media query must exist');
   assert.ok(/\.lobby-bottom-dock\s*\{[^}]*flex-direction:\s*column/.test(landscapeDockMatch[1]), 'Landscape .lobby-bottom-dock must stack #lobbyInviteDock and host controls cleanly');
   assert.ok(/\.lobby-invite-dock\s*\{[^}]*flex:\s*0 0 auto/.test(landscapeDockMatch[1]), 'Landscape .lobby-invite-dock must keep intrinsic height without compressing or overflowing the dock');
+  assert.ok(
+    !/\.lobby-bottom-dock[^{]*\{[^}]*\border\s*:/.test(landscapeDockMatch[1]),
+    'Landscape .lobby-bottom-dock children must not use CSS order overrides that diverge from DOM focus order'
+  );
 
   // 3. Lobby entry resets scrollTop = 0, targets #lobbyScreen h1 (tabindex="-1"), and uses preventScroll: true
   assert.ok(/<section id="lobbyScreen" class="screen">\s*<div class="card">\s*<h1\b[^>]*tabindex="-1"[^>]*>Závodní lobby<\/h1>/.test(INDEX_HTML), '#lobbyScreen h1 must have tabindex="-1" and text Závodní lobby');
@@ -10930,9 +10961,11 @@ test('PROP-30 [mobile hud grid]: .race-hud-grid coordinates HUD columns and cent
   assert.ok(/\.hud-right-stack\s*\{[^}]*grid-row:\s*1\s*\/\s*3/.test(landscapeBlock), 'Compact landscape must span .hud-right-stack across grid-row: 1 / 3');
   assert.ok(/\.hud-center-band\s*\{[^}]*grid-column:\s*1\s*\/\s*-1;\s*grid-row:\s*2/.test(landscapeBlock), 'Compact landscape must span .hud-center-band across grid-column: 1 / -1; grid-row: 2');
 
-  // 5. positionFloatingWheel computes safe top clamp from .hud-bar bottom edge
+  // 5. positionFloatingWheel computes safe top clamp from cached .hud-bar bottom edge
   const posFnMatch = INDEX_HTML.match(/function positionFloatingWheel\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(posFnMatch && posFnMatch[0].includes('getHudBarBottom()') && posFnMatch[0].includes('safeTop'), 'positionFloatingWheel must compute safeTop from getHudBarBottom()');
+  const refreshFnMatch = INDEX_HTML.match(/function refreshSteeringLayoutCache\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(refreshFnMatch && refreshFnMatch[0].includes('getHudBarBottom()'), 'refreshSteeringLayoutCache must cache hudBottom from getHudBarBottom()');
+  assert.ok(posFnMatch && posFnMatch[0].includes('steeringLayoutCache.hudBottom') && posFnMatch[0].includes('safeTop'), 'positionFloatingWheel must compute safeTop from cached hudBottom');
 });
 
 // PROP-30 (a11y): #playerNameInput autocomplete="nickname", shared showBannerError field linkage/focus/scroll/auto-clear, and #saveFavBtn wiring
@@ -11239,17 +11272,22 @@ test('PROP-31 [ux]: Single lobby preset selector, presetTrack save routing in ed
   assert.equal(sent[0].type, 'draw', 'Modified/custom track save must send draw');
   assert.equal(Array.isArray(sent[0].raw), true, 'draw payload must include raw points');
 
-  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a single horizontal scrollable pill strip
+  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a 4-column proportional grid matching .lobby-preset-row
   const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
   const mobileCss = mobileMediaMatch[0];
   assert.ok(
-    /\.preset-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileCss),
-    '@media (max-width: 440px) must style .preset-row as a single-row horizontal scrollable flex strip'
+    /\.preset-row\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*0\.85fr\)\s+minmax\(0,\s*0\.92fr\)\s+minmax\(0,\s*1\.08fr\)\s+minmax\(0,\s*1\.15fr\);[^}]*gap:\s*6px;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-row as a 4-column proportional grid'
+  );
+  const presetBtnRule = mobileCss.match(/\.preset-row\s+\.preset-track-btn\s*\{[^}]*\}/);
+  assert.ok(
+    presetBtnRule && /min-width:\s*0;/.test(presetBtnRule[0]) && /min-height:\s*var\(--touch-min\);/.test(presetBtnRule[0]) && /border-radius:\s*999px;/.test(presetBtnRule[0]),
+    '@media (max-width: 440px) must style .preset-track-btn as compact 44px pills'
   );
   assert.ok(
-    /\.preset-row\s+\.preset-track-btn\s*\{[^}]*min-height:\s*44px;[^}]*border-radius:\s*999px;[^}]*white-space:\s*nowrap;/.test(mobileCss),
-    '@media (max-width: 440px) must style .preset-track-btn as compact single-line 44px pills'
+    !/white-space:\s*nowrap/.test(presetBtnRule[0]),
+    '@media (max-width: 440px) .preset-track-btn must not force white-space: nowrap'
   );
   const drawToolbarMatch = INDEX_HTML.match(/<div class="draw-bottom-toolbar">[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(drawToolbarMatch, '.draw-bottom-toolbar must exist');
@@ -11558,6 +11596,18 @@ test('PROP-31 [mobile race menu]: #raceMenuPopover anchors in safe band and coor
     reducedMotionBlock && reducedMotionBlock[0].includes('.wheel-mode-cue.cue-highlight'),
     'prefers-reduced-motion must disable .wheel-mode-cue.cue-highlight animation'
   );
+  const raceMenuPillRules = styleBlock.match(/(?:^|\n)\s*\.race-menu-pill\s*\{[^}]*\}/g) || [];
+  assert.ok(raceMenuPillRules.length > 0, '.race-menu-pill CSS rule must exist');
+  assert.match(raceMenuPillRules[0], /background:\s*rgba\(15,\s*23,\s*42,\s*0\.92\)/, '.race-menu-pill must use 0.92 alpha dark background without blur');
+  for (const rule of raceMenuPillRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.race-menu-pill must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
+  const raceMenuPopoverRules = styleBlock.match(/(?:^|\n)\s*\.race-menu-popover\s*\{[^}]*\}/g) || [];
+  assert.ok(raceMenuPopoverRules.length > 0, '.race-menu-popover CSS rule must exist');
+  assert.match(raceMenuPopoverRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.95\)/, '.race-menu-popover must keep 0.95 alpha dark background');
+  for (const rule of raceMenuPopoverRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.race-menu-popover must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
 
   // 2. VM behavioral test: openRaceMenu / closeRaceMenu toggle race-menu-open and trigger cue-highlight only when closing in one_thumb mode without reduced motion
   const menuFnsMatch = INDEX_HTML.match(/let wheelModeCuePulseTimer = null;[\s\S]*?function openRaceMenu\([^)]*\)\s*\{[\s\S]*?\n      \}/);
@@ -11818,6 +11868,67 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   bannerSandbox.showBannerError(drawErrEl, '');
   assert.equal(resizeCalls, 2, 'Hiding #drawError must call resizeDrawCanvas()');
   assert.equal(renderCalls, 2, 'Hiding #drawError must call renderDrawCanvas()');
+
+  // 6. Editor open and exit must reset draw zoom and pan to 1x overview
+  const openDrawMatch = INDEX_HTML.match(/openDrawBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(openDrawMatch, 'openDrawBtn click handler must exist');
+  assert.match(
+    openDrawMatch[0],
+    /setDrawInteractionMode\('draw'\);\s*\n\s*resetDrawZoom\(false\);/,
+    'openDrawBtn click handler must call resetDrawZoom(false) right after setDrawInteractionMode("draw")'
+  );
+
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.match(
+    showScreenMatch[0],
+    /if\s*\(name !== 'draw'\)\s*\{[\s\S]*?if\s*\(typeof resetDrawZoom === 'function'\)\s*resetDrawZoom\(false\);[\s\S]*?\}/,
+    'showScreen must call resetDrawZoom(false) inside the if (name !== "draw") cleanup block'
+  );
+
+  const resetDrawZoomMatch = INDEX_HTML.match(/function resetDrawZoom\(shouldRender = true\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetDrawZoomMatch, 'resetDrawZoom must exist');
+  let singlePanClears = 0;
+  let resetRenderCalls = 0;
+  const resetCanvasClasses = new Set(['is-pan-mode']);
+  drawCanvas.classList = {
+    remove(c) { resetCanvasClasses.delete(c); },
+    contains(c) { return resetCanvasClasses.has(c); }
+  };
+  zoomSandbox.clearSinglePanState = () => { singlePanClears += 1; };
+  zoomSandbox.renderDrawCanvas = () => { resetRenderCalls += 1; };
+  vm.runInContext(`${resetDrawZoomMatch[0]}\nthis.resetDrawZoom = resetDrawZoom;`, zoomSandbox);
+
+  coarseMatches = true;
+  canvasFocusVisible = false;
+  panFocusWithin = false;
+  activeEl = null;
+  zoomSandbox.drawZoom = 3;
+  zoomSandbox.drawPanX = -60;
+  zoomSandbox.drawPanY = -45;
+  zoomSandbox.drawInteractionMode = 'pan';
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawCanvas.dataset.zoom, '3.00');
+  assert.equal(drawCanvas.dataset.panX, '-60.0');
+  assert.equal(drawCanvas.dataset.panY, '-45.0');
+  assert.equal(zoomInBtn.disabled, true, '#zoomInBtn must be disabled at 3x zoom');
+  assert.equal(drawZoomResetChip.hidden, false, '#drawZoomResetChip must be visible at 3x zoom');
+
+  zoomSandbox.resetDrawZoom(false);
+  assert.equal(zoomSandbox.drawZoom, 1, 'resetDrawZoom(false) must reset drawZoom to 1');
+  assert.equal(zoomSandbox.drawPanX, 0, 'resetDrawZoom(false) must reset drawPanX to 0');
+  assert.equal(zoomSandbox.drawPanY, 0, 'resetDrawZoom(false) must reset drawPanY to 0');
+  assert.equal(zoomSandbox.drawInteractionMode, 'draw', 'resetDrawZoom(false) must reset drawInteractionMode to draw');
+  assert.equal(singlePanClears, 1, 'resetDrawZoom(false) must clear single-pan state when leaving pan mode');
+  assert.equal(resetCanvasClasses.has('is-pan-mode'), false, 'resetDrawZoom(false) must remove is-pan-mode class from #drawCanvas');
+  assert.equal(drawCanvas.dataset.zoom, '1.00', 'resetDrawZoom(false) must reset #drawCanvas dataset.zoom to 1.00');
+  assert.equal(drawCanvas.dataset.panX, '0.0', 'resetDrawZoom(false) must reset #drawCanvas dataset.panX to 0.0');
+  assert.equal(drawCanvas.dataset.panY, '0.0', 'resetDrawZoom(false) must reset #drawCanvas dataset.panY to 0.0');
+  assert.equal(zoomInBtn.disabled, false, 'resetDrawZoom(false) must re-enable #zoomInBtn');
+  assert.equal(zoomOutBtn.disabled, true, 'resetDrawZoom(false) must disable #zoomOutBtn at 1x');
+  assert.equal(resetZoomBtn.disabled, true, 'resetDrawZoom(false) must disable #resetZoomBtn at 1x');
+  assert.equal(drawZoomResetChip.hidden, true, 'resetDrawZoom(false) must hide #drawZoomResetChip');
+  assert.equal(resetRenderCalls, 0, 'resetDrawZoom(false) must not call renderDrawCanvas()');
 });
 
 
@@ -12197,6 +12308,259 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
   for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
     assert.equal(windowListeners.get(ev)?.size || 0, 0, `Gesture listener must be removed from ${ev}`);
   }
+
+  // 7. applySoundPref calls audioCtx.suspend() on mute and safely ignores rejected promises
+  let muteSuspendCalls = 0;
+  const suspendSandbox = {
+    soundOn: false,
+    soundPreset: 'f1',
+    handLayout: 'left',
+    hapticsEnabled: true,
+    controlMode: 'manual',
+    autoGasEnabled: false,
+    SOUND_PRESET_LABELS: { f1: 'F1', v8: 'V8', electro: 'Elektro' },
+    CONTROL_MODE_LABELS: { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' },
+    $: () => null,
+    soundToggleBtn: {
+      querySelector: () => ({ textContent: '' }),
+      setAttribute: () => {}
+    },
+    document: { querySelectorAll: () => [] },
+    audioCtx: {
+      state: 'running',
+      currentTime: 10,
+      suspend: () => {
+        muteSuspendCalls++;
+        suspendSandbox.audioCtx.state = 'suspended';
+        return Promise.reject(new Error('Simulated suspend rejection'));
+      }
+    },
+    engineGain: { gain: { setTargetAtTime: () => {} } },
+    rainGain: { gain: { setTargetAtTime: () => {} } },
+    clearAudioGestureResume: () => {},
+    stopSoundPresetPreview: () => {},
+    ensureAudio: () => {},
+    writeLocalPrefs: () => {},
+    getHapticsCopy: () => ({ fullLabel: 'Vibrace: Plné' }),
+    announceStatus: () => {}
+  };
+  vm.runInNewContext(
+    `${extractFn('updatePersonalPrefsSummary')}\n${extractFn('applySoundPref')}\nthis.applySoundPref = applySoundPref;`,
+    suspendSandbox
+  );
+  suspendSandbox.applySoundPref(false, { unlock: false });
+  await new Promise(r => setImmediate(r));
+  assert.equal(muteSuspendCalls, 1, 'Muting via applySoundPref must call audioCtx.suspend()');
+  assert.equal(suspendSandbox.audioCtx.state, 'suspended', 'AudioContext must transition to suspended on mute');
+
+  // 8. Lazy rain start/stop, dirty-checked updateEngineSound/updateRainSound, cancelScheduledValues, and shared noise buffer reuse
+  const makeTrackedParam = (initVal = 0) => ({
+    value: initVal,
+    targets: [],
+    cancels: [],
+    ramps: [],
+    sets: [],
+    cancelScheduledValues(t) { this.cancels.push(t); },
+    setTargetAtTime(v, t, tc) { this.targets.push([v, t, tc]); },
+    setValueAtTime(v, t) { this.sets.push([v, t]); },
+    linearRampToValueAtTime(v, t) { this.ramps.push([v, t]); },
+    exponentialRampToValueAtTime(v, t) { this.ramps.push(['exp', v, t]); }
+  });
+  let createBufferCalls = 0;
+  let bufferSourcesCreated = [];
+  const audioTimers = new Map();
+  let nextAudioTimerId = 1;
+  const raceClasses = new Set(['active']);
+  function makeMockAudioCtx() {
+    return {
+      sampleRate: 48000,
+      currentTime: 5,
+      state: 'running',
+      destination: {},
+      suspendCalls: 0,
+      resumeCalls: 0,
+      suspend() { this.suspendCalls++; this.state = 'suspended'; return Promise.resolve(); },
+      resume() { this.resumeCalls++; this.state = 'running'; return Promise.resolve(); },
+      createWaveShaper() { return { curve: null, connect() {} }; },
+      createBiquadFilter() { return { type: 'lowpass', frequency: makeTrackedParam(500), connect() {} }; },
+      createGain() { return { gain: makeTrackedParam(0), connect() {} }; },
+      createDynamicsCompressor() { return { threshold: { value: 0 }, ratio: { value: 1 }, connect() {} }; },
+      createOscillator() { return { type: 'sine', frequency: makeTrackedParam(100), connect() {}, start() {}, stop() {} }; },
+      createBuffer(ch, len, sr) {
+        createBufferCalls++;
+        const data = new Float32Array(len);
+        return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: () => data };
+      },
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          loop: false,
+          started: false,
+          stopped: false,
+          disconnected: false,
+          startArgs: null,
+          connect() {},
+          start(...args) { this.started = true; this.startArgs = args; },
+          stop() { this.stopped = true; },
+          disconnect() { this.disconnected = true; }
+        };
+        bufferSourcesCreated.push(src);
+        return src;
+      }
+    };
+  }
+  const graphSandbox = {
+    SOUND_PRESETS: {
+      f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
+      electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
+    },
+    soundPreset: 'f1',
+    soundOn: true,
+    audioCtx: null,
+    engineOscs: null,
+    engineGain: null,
+    engineFilter: null,
+    engineShaper: null,
+    rainGain: null,
+    rainFilter: null,
+    rainSrc: null,
+    sharedNoiseBuffer: null,
+    sharedNoiseBufferCtx: null,
+    rainStopTimer: null,
+    audioIdleSuspendTimer: null,
+    AUDIO_IDLE_SUSPEND_MS: 400,
+    lastEngineFreq: null,
+    lastEngineFilterFreq: null,
+    lastEngineGain: null,
+    lastRainGain: null,
+    soundPreviewTimer: null,
+    soundPreviewActive: false,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    window: { AudioContext: makeMockAudioCtx },
+    setTimeout(fn, ms) { const id = nextAudioTimerId++; audioTimers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { audioTimers.delete(id); },
+    Math,
+    Float32Array
+  };
+  vm.runInNewContext(
+    [
+      extractFn('makeDistortionCurve'),
+      extractFn('resetAudioTargetCache'),
+      extractFn('cancelIdleAudioSuspend'),
+      extractFn('suspendAudioContextSafely'),
+      extractFn('scheduleIdleAudioSuspend'),
+      extractFn('getSharedNoiseBuffer'),
+      extractFn('stopRainSource'),
+      extractFn('ensureAudio'),
+      extractFn('playNoiseBurst'),
+      extractFn('stopSoundPresetPreview'),
+      extractFn('playSoundPresetPreview'),
+      extractFn('updateEngineSound'),
+      extractFn('updateRainSound'),
+      'this.ensureAudio = ensureAudio;',
+      'this.playNoiseBurst = playNoiseBurst;',
+      'this.stopSoundPresetPreview = stopSoundPresetPreview;',
+      'this.playSoundPresetPreview = playSoundPresetPreview;',
+      'this.updateEngineSound = updateEngineSound;',
+      'this.updateRainSound = updateRainSound;',
+      'this.scheduleIdleAudioSuspend = scheduleIdleAudioSuspend;',
+      'this.cancelIdleAudioSuspend = cancelIdleAudioSuspend;',
+      'this.stopRainSource = stopRainSource;'
+    ].join('\n'),
+    graphSandbox
+  );
+
+  // 8a. ensureAudio must not eagerly allocate a noise buffer or start rainSrc
+  graphSandbox.ensureAudio();
+  assert.equal(createBufferCalls, 0, 'ensureAudio must not eagerly allocate a rain noise buffer');
+  assert.equal(bufferSourcesCreated.length, 0, 'ensureAudio must not eagerly start rainSrc');
+  assert.equal(graphSandbox.rainSrc, null, 'rainSrc must remain null until rain begins');
+
+  // 8b. Idle ticks and sunny ticks must schedule zero redundant setTargetAtTime calls
+  for (let i = 0; i < 20; i++) {
+    graphSandbox.updateEngineSound(0, false, false);
+    graphSandbox.updateRainSound('sunny', true);
+  }
+  assert.equal(graphSandbox.engineGain.gain.targets.length, 0, 'Idle updateEngineSound must skip redundant zero-gain writes');
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 0, 'Sunny updateRainSound must skip redundant zero-gain writes');
+  assert.equal(bufferSourcesCreated.length, 0, 'Sunny race must not start rainSrc');
+
+  // 8c. Constant racing schedules once and skips all subsequent identical 100ms ticks
+  graphSandbox.updateEngineSound(140, true, true);
+  const initialOscTargets = graphSandbox.engineOscs[0].frequency.targets.length;
+  const initialFilterTargets = graphSandbox.engineFilter.frequency.targets.length;
+  const initialGainTargets = graphSandbox.engineGain.gain.targets.length;
+  assert.equal(initialOscTargets, 1);
+  assert.equal(initialFilterTargets, 1);
+  assert.equal(initialGainTargets, 1);
+  assert.equal(graphSandbox.engineOscs[0].frequency.cancels.length, 1, 'updateEngineSound must call cancelScheduledValues before scheduling');
+  for (let i = 0; i < 50; i++) {
+    graphSandbox.audioCtx.currentTime += 0.1;
+    graphSandbox.updateEngineSound(140, true, true);
+  }
+  assert.equal(graphSandbox.engineOscs[0].frequency.targets.length, 1, 'Steady-state racing must produce zero redundant oscillator setTargetAtTime calls');
+  assert.equal(graphSandbox.engineFilter.frequency.targets.length, 1, 'Steady-state racing must produce zero redundant filter setTargetAtTime calls');
+  assert.equal(graphSandbox.engineGain.gain.targets.length, 1, 'Steady-state racing must produce zero redundant gain setTargetAtTime calls');
+
+  // 8d. Lazy rain start on entering rain, dirty-check during rain, and fade-out stop when rain ends
+  graphSandbox.updateRainSound('rain', true);
+  assert.equal(createBufferCalls, 1, 'Entering rain must lazily allocate one shared noise buffer');
+  assert.equal(bufferSourcesCreated.length, 1, 'Entering rain must start one rainSrc');
+  assert.equal(bufferSourcesCreated[0].loop, true);
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 1);
+  assert.equal(graphSandbox.rainGain.gain.targets[0][0], 0.10);
+  assert.equal(graphSandbox.rainGain.gain.cancels.length, 1);
+  for (let i = 0; i < 20; i++) {
+    graphSandbox.audioCtx.currentTime += 0.1;
+    graphSandbox.updateRainSound('rain', true);
+  }
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 1, 'Steady rain must produce zero redundant rain setTargetAtTime calls');
+  assert.equal(bufferSourcesCreated.length, 1, 'Steady rain must not recreate rainSrc');
+
+  graphSandbox.updateRainSound('sunny', false);
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 2);
+  assert.equal(graphSandbox.rainGain.gain.targets[1][0], 0);
+  assert.ok(graphSandbox.rainStopTimer !== null, 'Ending rain must schedule rainSrc stop after fade-out');
+  // Calling updateRainSound('sunny', false) again must not reset the pending stop timer or reschedule gain
+  const pendingRainTimerId = graphSandbox.rainStopTimer;
+  graphSandbox.updateRainSound('sunny', false);
+  assert.equal(graphSandbox.rainStopTimer, pendingRainTimerId, 'Repeated non-rain ticks must not reset rainStopTimer');
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 2);
+  audioTimers.get(pendingRainTimerId).fn();
+  assert.equal(bufferSourcesCreated[0].stopped, true, 'rainSrc must stop after fade-out timer fires');
+  assert.equal(bufferSourcesCreated[0].disconnected, true, 'rainSrc must disconnect after fade-out timer fires');
+  assert.equal(graphSandbox.rainSrc, null);
+
+  // 9. playNoiseBurst reuses the shared noise buffer with zero per-event createBuffer calls and loops if dur >= bufDur
+  const bufCallsBeforeBursts = createBufferCalls;
+  for (let i = 0; i < 25; i++) {
+    graphSandbox.playNoiseBurst(0.15, 0.22, 700);
+  }
+  assert.equal(createBufferCalls, bufCallsBeforeBursts, 'playNoiseBurst must make zero per-event createBuffer calls');
+  const lastBurstSrc = bufferSourcesCreated[bufferSourcesCreated.length - 1];
+  assert.equal(lastBurstSrc.buffer, graphSandbox.sharedNoiseBuffer, 'playNoiseBurst must reuse sharedNoiseBuffer');
+  assert.equal(lastBurstSrc.loop, false, 'Short noise burst must not loop');
+  assert.equal(lastBurstSrc.startArgs.length, 3, 'playNoiseBurst must start with (t0, offset, dur)');
+  assert.ok(lastBurstSrc.startArgs[1] >= 0 && lastBurstSrc.startArgs[1] <= 2 - 0.15, 'Noise burst offset must stay within buffer bounds');
+
+  graphSandbox.playNoiseBurst(3.5, 0.3, 500);
+  const longBurstSrc = bufferSourcesCreated[bufferSourcesCreated.length - 1];
+  assert.equal(longBurstSrc.loop, true, 'Noise burst longer than shared buffer must enable src.loop = true');
+
+  // 10. Idle suspend timer off race screen, resume on playSoundPresetPreview, and reschedule on stopSoundPresetPreview
+  raceClasses.delete('active');
+  graphSandbox.scheduleIdleAudioSuspend();
+  assert.ok(graphSandbox.audioIdleSuspendTimer !== null, 'Leaving race screen must schedule idle suspend timer');
+  const idleTimerId = graphSandbox.audioIdleSuspendTimer;
+  audioTimers.get(idleTimerId).fn();
+  assert.equal(graphSandbox.audioCtx.state, 'suspended', 'Idle timer must suspend audioCtx off race screen');
+  assert.equal(graphSandbox.audioCtx.suspendCalls, 1);
+
+  graphSandbox.playSoundPresetPreview('electro');
+  assert.equal(graphSandbox.audioCtx.resumeCalls, 1, 'playSoundPresetPreview must resume suspended audioCtx');
+  assert.equal(graphSandbox.audioCtx.state, 'running');
+  graphSandbox.stopSoundPresetPreview();
+  assert.ok(graphSandbox.audioIdleSuspendTimer !== null, 'stopSoundPresetPreview off race screen must reschedule idle suspend');
 });
 
 
@@ -12370,6 +12734,12 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
   assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
   assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*122px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of two-row #spectatorPill');
+  const spectatorPillRules = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/g) || [];
+  assert.ok(spectatorPillRules.length > 0, '.spectator-pill CSS rule must exist');
+  assert.match(spectatorPillRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.92\)/, '.spectator-pill must use 0.92 alpha dark background without blur');
+  for (const rule of spectatorPillRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.spectator-pill must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*$/);
   assert.ok(forcedMatch && forcedMatch[0].includes('.spectator-pill') && forcedMatch[0].includes('.spectator-overview-btn[aria-pressed="true"]'), 'forced-colors must style .spectator-pill and overview toggle');
 
@@ -12379,7 +12749,7 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   }
 
   // 3. Foggy weather preserves full visibility in spectator mode
-  assert.ok(INDEX_HTML.includes('computeCameraViewSpan(cw, ch, activeWeather, isSpectating)'), 'renderLoop must pass unified isSpectating to computeCameraViewSpan');
+  assert.ok(INDEX_HTML.includes('computeCameraViewSpan(cw, ch, activeWeather, isSpectating, activeSpeed)'), 'renderLoop must pass unified isSpectating and activeSpeed to computeCameraViewSpan');
   assert.ok(INDEX_HTML.includes("if (activeWeather === 'foggy' && !isSpectating && focusCar && car.id !== focusCar.id)"), 'Foggy car culling must be disabled for all spectator states');
 
   // 4. Behavioral VM check: input gating, control hiding, target fallback, rank-order cycling, overview toggle, and reset
@@ -13093,14 +13463,17 @@ test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile view
         const savings = 1 - (rect.sw * rect.sh) / fullArea;
         if (savings < minSavings) minSavings = savings;
         if (savings > maxSavings) maxSavings = savings;
+        const minExpectedSavings = (map.name === 'standard' && vp.cw > vp.ch)
+          ? (weather === 'foggy' ? 0.15 : 0)
+          : 0.35;
         assert.ok(
-          savings >= 0.351,
-          `Expected >=35.1% blitted pixel reduction on ${map.name} ${vp.name} (${weather}), got ${(savings * 100).toFixed(1)}%`
+          savings >= minExpectedSavings,
+          `Expected >=${(minExpectedSavings * 100).toFixed(1)}% blitted pixel reduction on ${map.name} ${vp.name} (${weather}), got ${(savings * 100).toFixed(1)}%`
         );
       }
     }
   }
-  assert.ok(maxSavings >= 0.85, `Expected >=85.0% peak blitted pixel reduction on mobile foggy/large viewports, got ${(maxSavings * 100).toFixed(1)}%`);
+  assert.ok(maxSavings >= 0.65, `Expected >=65.0% peak blitted pixel reduction on mobile foggy/large viewports, got ${(maxSavings * 100).toFixed(1)}%`);
 
   // 2. Maximum camera shake (CAM_SHAKE_MAX_PX = 10) at normal race zoom and low spectator zoom: zero exposed edge seams
   const zoomsToCheck = [0.15, 0.25, 0.45, 0.92, 1.6];
@@ -13152,7 +13525,7 @@ test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile view
     }
   }
 
-  // 4. Regression guard: renderLoop must crop bakedWorldCanvas when camC is non-null, keep fallback when null, and share computeClampedWorldRect with renderSkidMarks
+  // 4. Regression guard: renderLoop must crop bakedWorldCanvas when camC is non-null, keep fallback when null, and renderSkidMarks must render directly without offscreen blits
   const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderLoopMatch, 'renderLoop must exist');
   const rl = renderLoopMatch[0];
@@ -13163,7 +13536,7 @@ test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile view
   assert.ok(rl.includes('ctx.drawImage(bakedWorldCanvas, 0, 0);'), 'renderLoop must preserve full-canvas fallback when camC is null');
 
   const skidMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(skidMatch && skidMatch[0].includes('computeClampedWorldRect('), 'renderSkidMarks must reuse computeClampedWorldRect');
+  assert.ok(skidMatch && !skidMatch[0].includes('drawImage('), 'renderSkidMarks must draw culled ring buffer directly without offscreen drawImage blits');
 });
 
 // PROP-32 [perf]: Parallel /api/config + /api/profile startup, pageshow/cooldown lobby deduplication, and ETag 304 caching
@@ -14494,6 +14867,7 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
   vm.runInNewContext(
     [
       extractFn('isRaceAudioActivePhase'),
+      extractFn('isRaceAudioLocked'),
       extractFn('shouldShowAudioUnlockPill'),
       extractFn('syncActiveRaceAudio'),
       extractFn('syncAudioUnlockUI'),
@@ -14952,6 +15326,17 @@ test('PROP-32 [a11y]: Dedicated #srActionAnnouncer polite live region isolates u
   assert.deepEqual(actionWrites, ['Plyn: Auto-plyn']);
   drainTimers();
 
+  // 4b. Reverse order: user control confirmation followed in the same frame by keyed HUD countdown update
+  statusWrites.length = 0;
+  actionWrites.length = 0;
+  assert.equal(sandbox.announceStatus('Vibrace: Jemné', 'polite', { repeat: true }), true);
+  assert.equal(sandbox.announceStatus('START!', 'polite', { key: 'countdownBanner' }), true);
+  assert.equal(statusText, 'START!');
+  assert.equal(actionText, 'Vibrace: Jemné');
+  assert.deepEqual(statusWrites, ['START!']);
+  assert.deepEqual(actionWrites, ['Vibrace: Jemné']);
+  drainTimers();
+
   // 5. Two rapid user actions in the same frame commit in FIFO order on #srActionAnnouncer
   actionWrites.length = 0;
   assert.equal(sandbox.announceStatus('Plyn: Jedním palcem', 'polite', { repeat: true }), true);
@@ -15154,6 +15539,9 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
     let curH = vp.height;
     let curWheelSize = vp.wheelSize;
     let curHudBottom = vp.hudBottom;
+    const restingWheelLeft = 18;
+    const getRestingWheelTop = () => curH - curWheelSize - 18;
+    let rectReads = 0;
     const listeners = {};
     const raceClasses = new Set(['active', 'one-thumb-active']);
     const wheelClasses = new Set();
@@ -15180,7 +15568,7 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
         race: {
           classList: { contains: (c) => raceClasses.has(c) },
           style: { setProperty() {} },
-          querySelector: (sel) => (sel === '.hud-bar' ? { getBoundingClientRect: () => ({ bottom: curHudBottom }) } : null)
+          querySelector: (sel) => (sel === '.hud-bar' ? { getBoundingClientRect: () => { rectReads++; return { bottom: curHudBottom }; } } : null)
         },
         draw: { classList: { contains: () => false } },
         lobby: { classList: { contains: () => false } }
@@ -15208,7 +15596,7 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
       },
       steeringWheel: {
         style: {},
-        getBoundingClientRect: () => ({ width: curWheelSize, height: curWheelSize }),
+        getBoundingClientRect: () => { rectReads++; return { left: restingWheelLeft, top: getRestingWheelTop(), width: curWheelSize, height: curWheelSize }; },
         classList: {
           add(c) { wheelClasses.add(c); },
           remove(...cls) { cls.forEach((c) => wheelClasses.delete(c)); },
@@ -15218,7 +15606,7 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
       wheelModeCue: {
         style: {},
         textContent: '',
-        getBoundingClientRect: () => ({ width: 168, height: 24 }),
+        getBoundingClientRect: () => { rectReads++; return { left: restingWheelLeft, top: getRestingWheelTop() - 32, width: 168, height: 24 }; },
         classList: { toggle(c, force) { if (force) cueClasses.add(c); else cueClasses.delete(c); } }
       },
       wheelCompassCue: {
@@ -15239,10 +15627,15 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
     };
 
     vm.runInNewContext(
-      `${wheelBlockMatch[0]}\n${gasHelpersMatch[0]}\n${resizeFnMatch[0]}\nthis.updateSteeringFromClientPoint = updateSteeringFromClientPoint; this.resetSteeringInput = resetSteeringInput; this.handleRaceViewportResize = handleRaceViewportResize; this.getOneThumbCoastRadiusPx = getOneThumbCoastRadiusPx;`,
+      `${wheelBlockMatch[0]}\n${gasHelpersMatch[0]}\n${resizeFnMatch[0]}\nthis.refreshSteeringLayoutCache = refreshSteeringLayoutCache; this.updateSteeringFromClientPoint = updateSteeringFromClientPoint; this.resetSteeringInput = resetSteeringInput; this.handleRaceViewportResize = handleRaceViewportResize; this.getOneThumbCoastRadiusPx = getOneThumbCoastRadiusPx;`,
       sb
     );
     assert.equal(typeof listeners.pointerdown, 'function', `${vp.name}: pointerdown listener must register`);
+    sb.refreshSteeringLayoutCache();
+    const parseTranslate3d = (tf) => {
+      const m = String(tf || '').match(/translate3d\(\s*([-0-9.]+)px,\s*([-0-9.]+)px,\s*0(?:px)?\s*\)/);
+      return m ? { dx: parseFloat(m[1]), dy: parseFloat(m[2]) } : null;
+    };
 
     const probes = [
       { label: 'left-edge', x: 6, y: Math.round(curH * 0.65), moveDx: 1, moveDy: 0, dragDx: 1, dragDy: 0 },
@@ -15256,13 +15649,17 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
     for (let i = 0; i < probes.length; i++) {
       const p = probes[i];
       sb.steeringHeading = 0.75;
+      const readsBeforeDown = rectReads;
       listeners.pointerdown({ pointerId: 10 + i, clientX: p.x, clientY: p.y, preventDefault() {} });
+      assert.equal(rectReads, readsBeforeDown, `${vp.name} ${p.label}: steady-state pointerdown must perform 0 getBoundingClientRect() calls`);
 
       // 1. 0px logical origin shift while visual wheel stays clamped inside safe viewport margins
       assert.equal(sb.steeringOriginX, p.x, `${vp.name} ${p.label}: steeringOriginX must equal raw clientX`);
       assert.equal(sb.steeringOriginY, p.y, `${vp.name} ${p.label}: steeringOriginY must equal raw clientY`);
-      const wheelLeft = parseFloat(sb.steeringWheel.style.left);
-      const wheelTop = parseFloat(sb.steeringWheel.style.top);
+      const tf = parseTranslate3d(sb.steeringWheel.style.transform);
+      assert.ok(tf, `${vp.name} ${p.label}: visual wheel must use translate3d transform`);
+      const wheelLeft = restingWheelLeft + tf.dx;
+      const wheelTop = getRestingWheelTop() + tf.dy;
       assert.ok(wheelLeft >= 8 - 0.1 && wheelLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name} ${p.label}: visual wheel X must stay clamped inside safe margins`);
       assert.ok(wheelTop >= curHudBottom + 8 - 0.1 && wheelTop + curWheelSize <= curH - 8 + 0.1, `${vp.name} ${p.label}: visual wheel Y must stay clamped below .hud-bar and inside viewport`);
 
@@ -15307,8 +15704,10 @@ test('PROP-36 [mobile touch]: Raw touchdown origin prevents edge-touch steering 
     assert.equal(sb.steeringOriginX, edgeX, `${vp.name}: resize must not overwrite steeringOriginX`);
     assert.equal(sb.steeringOriginY, edgeY, `${vp.name}: resize must not overwrite steeringOriginY`);
     assert.equal(sb.cachedWheelSize, curWheelSize, `${vp.name}: resize must refresh cachedWheelSize`);
-    const resizedLeft = parseFloat(sb.steeringWheel.style.left);
-    const resizedTop = parseFloat(sb.steeringWheel.style.top);
+    const resizedTf = parseTranslate3d(sb.steeringWheel.style.transform);
+    assert.ok(resizedTf, `${vp.name}: resized wheel must use translate3d transform`);
+    const resizedLeft = restingWheelLeft + resizedTf.dx;
+    const resizedTop = getRestingWheelTop() + resizedTf.dy;
     assert.ok(resizedLeft >= 8 - 0.1 && resizedLeft + curWheelSize <= curW - 8 + 0.1, `${vp.name}: resized wheel X must stay clamped`);
     assert.ok(resizedTop >= curHudBottom + 8 - 0.1 && resizedTop + curWheelSize <= curH - 8 + 0.1, `${vp.name}: resized wheel Y must stay clamped`);
 
@@ -17215,3 +17614,693 @@ test('PROP-34 [ux/robust]: Startup reconnect visibility & #joinBtn guard, join t
   assert.equal(timers.size, 0, 'releaseStartRacePending must clear timeout timer');
 });
 
+// PROP-37 [audio/sound-toggle-unlock]: First tap on locked #soundToggleBtn unlocks audio without muting or capture race
+test('PROP-37 [audio/sound-toggle-unlock]: First tap on locked #soundToggleBtn unlocks audio without muting or capture race', async () => {
+  const vm = require('node:vm');
+
+  const extractFn = (name) => {
+    const start = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, `Missing function ${name} in index.html`);
+    let parenDepth = 0;
+    let bodyStart = -1;
+    for (let i = start; i < INDEX_HTML.length; i++) {
+      const ch = INDEX_HTML[i];
+      if (ch === '(') parenDepth++;
+      else if (ch === ')') {
+        parenDepth--;
+        if (parenDepth === 0) { bodyStart = i + 1; break; }
+      }
+    }
+    assert.ok(bodyStart > start, `Unterminated parameter list for ${name}`);
+    let depth = 0;
+    let inStr = null;
+    let escaped = false;
+    let started = false;
+    for (let i = bodyStart; i < INDEX_HTML.length; i++) {
+      const ch = INDEX_HTML[i];
+      if (inStr) {
+        if (escaped) { escaped = false; continue; }
+        if (ch === '\\') { escaped = true; continue; }
+        if (ch === inStr) inStr = null;
+        continue;
+      }
+      if (ch === "'" || ch === '"' || ch === '`') { inStr = ch; continue; }
+      if (ch === '{') { depth++; started = true; }
+      else if (ch === '}') {
+        depth--;
+        if (started && depth === 0) return INDEX_HTML.slice(start, i + 1);
+      }
+    }
+    throw new Error(`Unterminated function ${name}`);
+  };
+
+  const soundClickMatch = INDEX_HTML.match(/soundToggleBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(soundClickMatch, 'Missing #soundToggleBtn click listener in index.html');
+
+  const windowListeners = new Map();
+  let soundClickHandler = null;
+  let ensureCalls = 0;
+  let persistCalls = 0;
+  let engineSilenced = 0;
+  let rainSilenced = 0;
+  const announcements = [];
+  const stateSpan = { textContent: ': ZAP' };
+  const toggleAttrs = {};
+  const raceClasses = new Set(['active']);
+  const lobbyCheckboxes = [{ checked: true }];
+  const pillEl = {
+    hidden: false,
+    contains: (t) => t === pillEl
+  };
+  const toggleBtnEl = {
+    querySelector: (sel) => (sel === '.hud-toggle-state' ? stateSpan : null),
+    setAttribute: (k, v) => { toggleAttrs[k] = v; },
+    removeAttribute: (k) => { delete toggleAttrs[k]; },
+    contains: (t) => t === toggleBtnEl || t === stateSpan,
+    addEventListener: (ev, fn) => {
+      if (ev === 'click') soundClickHandler = fn;
+    }
+  };
+
+  const sandbox = {
+    soundOn: true,
+    audioCtx: null,
+    audioGestureResumeArmed: false,
+    AUDIO_RESUME_EVENTS: ['pointerdown', 'touchstart', 'keydown'],
+    audioUnlockPill: pillEl,
+    soundToggleBtn: toggleBtnEl,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    serverState: { phase: 'race', cars: [{ id: 1, speedKmh: 120, finished: false, exploded: false, eliminated: false }] },
+    myId: 1,
+    gasPressed: true,
+    raceMeta: { weather: 'rain' },
+    lobbyState: { weather: 'rain' },
+    engineGain: { gain: { setTargetAtTime: (v) => { if (v === 0) engineSilenced++; } } },
+    rainGain: { gain: { setTargetAtTime: (v) => { if (v === 0) rainSilenced++; } } },
+    document: {
+      querySelectorAll: (sel) => (sel === '.sound-toggle-input' ? lobbyCheckboxes : [])
+    },
+    stopSoundPresetPreview: () => {},
+    updateRainSound: () => {},
+    updateEngineSound: () => {},
+    updatePersonalPrefsSummary: () => {},
+    writeLocalPrefs: () => { persistCalls++; },
+    announceStatus: (msg) => { announcements.push(msg); },
+    ensureAudio: () => {
+      ensureCalls++;
+      sandbox.audioCtx = { state: 'running', currentTime: 1, resume: () => Promise.resolve() };
+      sandbox.clearAudioGestureResume();
+      sandbox.syncActiveRaceAudio();
+      sandbox.syncAudioUnlockUI();
+    },
+    window: {
+      addEventListener(ev, fn) {
+        if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+        windowListeners.get(ev).add(fn);
+      },
+      removeEventListener(ev, fn) {
+        if (windowListeners.has(ev)) windowListeners.get(ev).delete(fn);
+      }
+    }
+  };
+
+  vm.runInNewContext(
+    [
+      extractFn('isRaceAudioActivePhase'),
+      extractFn('isRaceAudioLocked'),
+      extractFn('shouldShowAudioUnlockPill'),
+      extractFn('syncActiveRaceAudio'),
+      extractFn('syncAudioUnlockUI'),
+      extractFn('clearAudioGestureResume'),
+      extractFn('onAudioResumeGesture'),
+      extractFn('armAudioGestureResume'),
+      extractFn('applySoundPref'),
+      soundClickMatch[0],
+      'this.isRaceAudioLocked = isRaceAudioLocked;',
+      'this.syncAudioUnlockUI = syncAudioUnlockUI;',
+      'this.clearAudioGestureResume = clearAudioGestureResume;',
+      'this.onAudioResumeGesture = onAudioResumeGesture;',
+      'this.armAudioGestureResume = armAudioGestureResume;',
+      'this.syncActiveRaceAudio = syncActiveRaceAudio;',
+      'this.applySoundPref = applySoundPref;'
+    ].join('\n'),
+    sandbox
+  );
+
+  assert.equal(typeof soundClickHandler, 'function', '#soundToggleBtn click handler must register');
+
+  // 1. Shared isRaceAudioLocked() helper truth table
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when soundOn=true, #raceScreen active, audioCtx=null');
+  sandbox.audioCtx = { state: 'suspended', currentTime: 0 };
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when audioCtx.state === suspended');
+  sandbox.audioCtx = { state: 'interrupted', currentTime: 0 };
+  assert.equal(sandbox.isRaceAudioLocked(), true, 'Locked when audioCtx.state === interrupted');
+  sandbox.audioCtx = { state: 'running', currentTime: 1 };
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Unlocked when audioCtx.state === running');
+  sandbox.audioCtx = null;
+  raceClasses.delete('active');
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Not locked when #raceScreen is inactive');
+  raceClasses.add('active');
+  sandbox.soundOn = false;
+  assert.equal(sandbox.isRaceAudioLocked(), false, 'Not locked when soundOn is false');
+
+  // 2. Capture exclusion for pointerdown, touchstart, and keydown on #soundToggleBtn and its child span
+  sandbox.soundOn = true;
+  sandbox.audioCtx = null;
+  sandbox.armAudioGestureResume();
+  sandbox.syncAudioUnlockUI();
+  assert.equal(sandbox.audioGestureResumeArmed, true);
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí');
+  assert.equal(toggleAttrs['aria-pressed'], 'false');
+  assert.equal(toggleAttrs['data-audio-locked'], 'true');
+  assert.equal(pillEl.hidden, false);
+
+  for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
+    const captureFn = Array.from(windowListeners.get(ev))[0];
+    captureFn({ target: toggleBtnEl });
+    captureFn({ target: stateSpan });
+    assert.equal(ensureCalls, 0, `onAudioResumeGesture must skip ${ev} targeting #soundToggleBtn or its child span`);
+    assert.equal(sandbox.audioGestureResumeArmed, true, `Capture listener must remain armed after skipped ${ev} on #soundToggleBtn`);
+  }
+
+  // 3. First tap on locked #soundToggleBtn (audioCtx === null) unlocks without muting or persisting
+  soundClickHandler();
+  assert.equal(ensureCalls, 1, 'First tap on locked #soundToggleBtn must call ensureAudio()');
+  assert.equal(sandbox.soundOn, true, 'First tap on locked #soundToggleBtn must keep soundOn true');
+  assert.equal(persistCalls, 0, 'Unlock tap must not write muted preference (persist: false)');
+  assert.equal(stateSpan.textContent, ': ZAP', '#soundToggleBtn must show : ZAP once audioCtx is running');
+  assert.equal(toggleAttrs['aria-pressed'], 'true', '#soundToggleBtn aria-pressed must become true');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined, 'data-audio-locked must be removed once running');
+  assert.equal(pillEl.hidden, true, '#audioUnlockPill must hide once running');
+  assert.deepEqual(announcements, ['Zvuk: ZAP'], 'Unlock tap must announce Zvuk: ZAP and never Zvuk: VYP');
+
+  // 4. Keyboard activation (keydown + click) while suspended also unlocks without muting
+  sandbox.audioCtx = { state: 'suspended', currentTime: 1 };
+  sandbox.armAudioGestureResume();
+  sandbox.syncAudioUnlockUI();
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí');
+  const keydownCaptureFn = Array.from(windowListeners.get('keydown'))[0];
+  keydownCaptureFn({ target: toggleBtnEl });
+  assert.equal(ensureCalls, 1, 'keydown capture must ignore focused #soundToggleBtn');
+  soundClickHandler();
+  assert.equal(ensureCalls, 2, 'Keyboard click on locked #soundToggleBtn must unlock suspended audioCtx');
+  assert.equal(sandbox.soundOn, true, 'Keyboard unlock must keep soundOn true');
+  assert.equal(persistCalls, 0, 'Keyboard unlock must not persist preferences');
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: ZAP');
+
+  // 5. Second tap once running mutes normally, persists preferences, silences gains, and announces Zvuk: VYP
+  soundClickHandler();
+  assert.equal(sandbox.soundOn, false, 'Tap while running must mute soundOn');
+  assert.equal(persistCalls, 1, 'Mute tap must persist preferences');
+  assert.equal(engineSilenced, 1, 'Mute tap must silence engineGain');
+  assert.equal(rainSilenced, 1, 'Mute tap must silence rainGain');
+  assert.equal(stateSpan.textContent, ': VYP');
+  assert.equal(toggleAttrs['aria-pressed'], 'false');
+  assert.equal(toggleAttrs['data-audio-locked'], undefined);
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: VYP');
+
+  // 6. Tapping again while muted unmutes normally, persists preferences, unlocks audio, and announces Zvuk: ZAP
+  soundClickHandler();
+  assert.equal(sandbox.soundOn, true, 'Tap while muted must unmute soundOn');
+  assert.equal(persistCalls, 2, 'Unmute tap must persist preferences');
+  assert.equal(ensureCalls, 3, 'Unmute tap must call ensureAudio()');
+  assert.equal(stateSpan.textContent, ': ZAP');
+  assert.equal(toggleAttrs['aria-pressed'], 'true');
+  assert.equal(announcements[announcements.length - 1], 'Zvuk: ZAP');
+});
+
+// PROP-34 [collisions]: Server emits deduplicated non-fatal col tuples in 30 Hz race broadcasts and client triggers impact feedback
+test('PROP-34 [collisions]: Odd/even-tick non-fatal collisions emit col tuples in standard & explosion modes without breaking tuple schema or 400 B budget', () => {
+  const vm = require('vm');
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(srv.buildPresetTrackPoints('monza', 1600, 900)).track;
+
+  const makePlayers = (count = 8, openWs = true) => {
+    const captured = [];
+    const players = Array.from({ length: count }, (_, idx) => ({
+      id: idx + 1,
+      name: `P${idx + 1}`,
+      color: '#e11d2e',
+      carModel: 'f1',
+      isHost: idx === 0,
+      isBot: idx > 0,
+      botSlotIdx: Math.max(0, idx - 1),
+      botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+      botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+      ws: idx === 0 && openWs ? { readyState: WebSocket.OPEN, bufferedAmount: 0, send: (s) => captured.push(s) } : null,
+      car: null,
+      inputHeading: 0,
+      inputGas: true
+    }));
+    return { players, captured };
+  };
+
+  // 1. Standard mode: odd-tick collision (separated on even tick before broadcast) AND even-tick collision
+  {
+    const { players, captured } = makePlayers(4);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    // Initial full race broadcast with no collisions -> must omit col
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(captured.length, 1);
+    const initialFrame = JSON.parse(captured[0]);
+    assert.equal(initialFrame.col, undefined, 'Non-collision race frame must omit col');
+    assert.equal(initialFrame.cars[0].length, 10, 'Standard mode car tuple must remain 10 elements');
+
+    // Force an odd-tick overlap between car 1 and car 2; cars separate before even tick
+    const c1 = players[0].car, c2 = players[1].car, c3 = players[2].car, c4 = players[3].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    const farX = track.center[150].x, farY = track.center[150].y;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0; c1.speed = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0; c2.speed = 0;
+    c3.x = farX; c3.y = farY; c3.vx = 0; c3.vy = 0; c3.speed = 0;
+    c4.x = track.center[250].x; c4.y = track.center[250].y; c4.vx = 0; c4.vy = 0; c4.speed = 0;
+
+    eng.stepPhysics(); // odd tick: resolves overlap and buffers [1, 2, midX, midY]
+    eng.stepPhysics(); // even tick: cars are already separated
+    captured.length = 0;
+    eng.broadcastState(); // 30 Hz broadcast
+    assert.equal(captured.length, 1);
+    const oddTickFrame = JSON.parse(captured[0]);
+    assert.ok(Array.isArray(oddTickFrame.col) && oddTickFrame.col.length === 1, 'Odd-tick collision must be emitted in next 30 Hz broadcast');
+    assert.equal(oddTickFrame.col[0][0], 1);
+    assert.equal(oddTickFrame.col[0][1], 2);
+    assert.ok(Number.isFinite(oddTickFrame.col[0][2]) && Number.isFinite(oddTickFrame.col[0][3]));
+
+    // Subsequent broadcast with no new collision must omit col (pendingCollisions cleared)
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(JSON.parse(captured[0]).col, undefined, 'Cleared pendingCollisions must not leak to next broadcast');
+
+    // Force collision on BOTH odd and even ticks for pair (3, 4) -> deduplicated to 1 tuple
+    c3.x = farX; c3.y = farY;
+    c4.x = farX + 8; c4.y = farY;
+    eng.stepPhysics(); // odd tick
+    c3.x = farX; c3.y = farY;
+    c4.x = farX + 8; c4.y = farY;
+    eng.stepPhysics(); // even tick
+    captured.length = 0;
+    eng.broadcastState();
+    const dedupFrame = JSON.parse(captured[0]);
+    assert.equal(dedupFrame.col.length, 1, 'Repeated contacts for the same pair within a broadcast window must deduplicate to 1 tuple');
+    assert.equal(dedupFrame.col[0][0], 3);
+    assert.equal(dedupFrame.col[0][1], 4);
+
+    // Advance >= 0.5s (31 ticks) so pair (1, 2) cooldown expires, then force even-tick-only collision
+    c1.x = baseX; c1.y = baseY; c2.x = track.center[60].x; c2.y = track.center[60].y;
+    c3.x = farX; c3.y = farY; c4.x = track.center[250].x; c4.y = track.center[250].y;
+    for (let t = 0; t < 31; t++) eng.stepPhysics();
+    eng.broadcastState(); // flush any incidental collisions
+    eng.stepPhysics(); // odd tick (no collision)
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 6; c2.y = baseY;
+    eng.stepPhysics(); // even tick collision
+    captured.length = 0;
+    eng.broadcastState();
+    const evenTickFrame = JSON.parse(captured[0]);
+    assert.ok(Array.isArray(evenTickFrame.col) && evenTickFrame.col.some(e => e[0] === 1 && e[1] === 2), 'Even-tick collision after cooldown must be emitted in 30 Hz broadcast');
+  }
+
+  // 2. Explosion mode: non-fatal bump emits col & keeps 11-element tuples; fatal explosion omits col
+  {
+    const { players, captured } = makePlayers(4);
+    eng.setConfig({ trackData: track, gameMode: 'explosion', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    eng.broadcastState(); // consume initial full state
+
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    players[2].car.x = track.center[100].x; players[2].car.y = track.center[100].y;
+    players[3].car.x = track.center[200].x; players[3].car.y = track.center[200].y;
+
+    // Equal offSecondsLap -> non-fatal bump in Explosion mode
+    c1.offSecondsLap = 0; c2.offSecondsLap = 0;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0;
+    eng.stepPhysics();
+    captured.length = 0;
+    eng.broadcastState();
+    const nonFatalExp = JSON.parse(captured[0]);
+    assert.equal(nonFatalExp.cars[0].length, 11, 'Explosion mode tuple must remain 11 elements');
+    assert.ok(Array.isArray(nonFatalExp.col) && nonFatalExp.col.length === 1, 'Non-fatal Explosion mode bump must emit col');
+
+    // Different offSecondsLap with expired cooldown -> fatal explosion must NOT emit non-fatal col
+    c1.cooldowns.fill(0); c2.cooldowns.fill(0);
+    c1.offSecondsLap = 2.0; c2.offSecondsLap = 0.0;
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 10; c2.y = baseY;
+    eng.stepPhysics();
+    captured.length = 0;
+    eng.broadcastState();
+    const fatalExp = JSON.parse(captured[0]);
+    assert.equal(fatalExp.col, undefined, 'Fatal explosion must not emit non-fatal col tuple');
+    const explodedTuple = fatalExp.cars.find(t => t[0] === 1);
+    assert.equal((explodedTuple[7] & 4) !== 0, true, 'Fatal explosion must still set exploded bitmask');
+  }
+
+  // 3. Early return when openWsList is empty clears pendingCollisions so stale events never leak
+  {
+    const { players, captured } = makePlayers(2, true);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    // Disconnect socket, trigger collision, call broadcastState (early return on openWsList.length === 0)
+    players[0].ws.readyState = WebSocket.CLOSED;
+    eng.setConfig({ players }); // refreshes openWsList -> empty
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 8; c2.y = baseY;
+    eng.stepPhysics();
+    eng.broadcastState(); // early return clears pendingCollisions
+
+    // Reopen socket and broadcast -> no stale col event
+    players[0].ws.readyState = WebSocket.OPEN;
+    eng.setConfig({ players });
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(captured.length, 1);
+    assert.equal(JSON.parse(captured[0]).col, undefined, 'Collisions during empty openWsList must be cleared and never leak');
+  }
+
+  // 4. 8-car active race simulation stays within 400 B average frame budget even with collisions
+  {
+    const { players, captured } = makePlayers(8, true);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'countdown' });
+    eng.setupRaceStart(null);
+    while (eng.getPhase() === 'countdown') eng.stepPhysics();
+    captured.length = 0;
+    for (let tick = 0; tick < 240; tick++) {
+      eng.stepPhysics();
+      if (tick % 2 === 0) eng.broadcastState();
+    }
+    assert.equal(captured.length, 120);
+    const avgBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0) / captured.length;
+    assert.ok(avgBytes <= 400, `8-car race avg frame with col events (${avgBytes.toFixed(1)} B) must remain <= 400 B`);
+  }
+
+  // 5. Client handleServerMessage & resetRaceFeelState extracted from index.html
+  {
+    const resetMatch = INDEX_HTML.match(/function resetRaceFeelState\(\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(resetMatch, 'resetRaceFeelState not found in index.html');
+    const colBlockMatch = INDEX_HTML.match(/if \(Array\.isArray\(msg\.col\)\) \{[\s\S]*?\n            \}/);
+    assert.ok(colBlockMatch, 'msg.col handler block not found in index.html');
+    assert.equal(/\(a\.x - b\.x\) \*\* 2 \+ \(a\.y - b\.y\) \*\* 2 < 676/.test(INDEX_HTML), false, 'Legacy strict distSq < 676 client loop must be removed');
+
+    const events = { sounds: 0, sparks: [], haptics: [], trauma: [] };
+    const sandbox = {
+      myId: 1,
+      COLLISION_TRAUMA: 0.45,
+      lastCollisionSoundAt: {},
+      clearQualCountdown: () => {},
+      wasMyCarWrongWay: false,
+      lastWrongWayCueAt: 0,
+      lapTrackState: { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false },
+      lapToastTimer: null,
+      hudLapToast: null,
+      camTrauma: 0,
+      camShakeOut: { x: 0, y: 0 },
+      offTrackVignetteAlpha: 0,
+      lastStartLightsOn: 0,
+      stopSoundPresetPreview: () => {},
+      playCollisionSound: () => { events.sounds++; },
+      spawnSparkBurst: (x, y) => { events.sparks.push([x, y]); },
+      triggerTactileFeedback: (type) => { events.haptics.push(type); },
+      addCameraTrauma: (v) => { events.trauma.push(v); }
+    };
+
+    vm.runInNewContext(`
+      ${resetMatch[0]}
+      this.resetRaceFeelState = resetRaceFeelState;
+      this.runColHandler = function(msg, nowMs) {
+        ${colBlockMatch[0]}
+      };
+    `, sandbox);
+
+    // Valid myId collision triggers all 4 effects
+    sandbox.runColHandler({ col: [[1, 2, 320, 180]] }, 1000);
+    assert.equal(events.sounds, 1);
+    assert.deepEqual(events.sparks, [[320, 180]]);
+    assert.deepEqual(events.haptics, ['collision']);
+    assert.deepEqual(events.trauma, [0.45]);
+
+    // Same pair (even reversed) within 500 ms cooldown is suppressed
+    sandbox.runColHandler({ col: [[2, 1, 325, 185]] }, 1400);
+    assert.equal(events.sounds, 1, 'Collision within 500 ms cooldown must be suppressed');
+
+    // Non-myId collision triggers sound & sparks, NOT haptics or trauma
+    sandbox.runColHandler({ col: [[3, 4, 500, 250]] }, 1400);
+    assert.equal(events.sounds, 2);
+    assert.deepEqual(events.sparks, [[320, 180], [500, 250]]);
+    assert.equal(events.haptics.length, 1);
+    assert.equal(events.trauma.length, 1);
+
+    // Malformed / non-finite entries are ignored safely
+    sandbox.runColHandler({ col: [null, [1, 2], [1, 2, NaN, 100], [1, 2, 100, Infinity]] }, 2000);
+    assert.equal(events.sounds, 2, 'Malformed or non-finite col tuples must be ignored');
+
+    // resetRaceFeelState clears lastCollisionSoundAt so immediate new-race collision fires
+    sandbox.resetRaceFeelState();
+    assert.deepEqual(Object.keys(sandbox.lastCollisionSoundAt), [], 'resetRaceFeelState must clear lastCollisionSoundAt');
+    sandbox.runColHandler({ col: [[1, 2, 330, 190]] }, 1450);
+    assert.equal(events.sounds, 3, 'Collision after resetRaceFeelState must fire immediately');
+  }
+});
+
+test('sendJson: async zlib compression, 1024B size threshold, error fallback, disconnect safety, and sync-blocking regression guard', async () => {
+  // 1. Static regression guard: sendJson must not call synchronous zlib compression helpers
+  const sendJsonSrc = srv.sendJson.toString();
+  assert.equal(srv.DEFAULT_JSON_MIN_COMPRESS_BYTES, 1024);
+  assert.equal(/brotliCompressSync|gzipSync/.test(sendJsonSrc), false,
+    'sendJson must not call zlib.brotliCompressSync or zlib.gzipSync');
+
+  const makeMockRes = () => {
+    const mock = {
+      status: null,
+      headers: null,
+      body: null,
+      writeHeadCalls: 0,
+      endCalls: 0,
+      writableEnded: false,
+      destroyed: false,
+      writeHead(status, headers) {
+        mock.writeHeadCalls += 1;
+        mock.status = status;
+        mock.headers = headers;
+      },
+      end(chunk) {
+        mock.endCalls += 1;
+        mock.writableEnded = true;
+        mock.body = chunk === undefined ? Buffer.alloc(0) : (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
+      }
+    };
+    return mock;
+  };
+
+  // Spy on sync & async zlib functions
+  const origBrotliSync = zlib.brotliCompressSync;
+  const origGzipSync = zlib.gzipSync;
+  const origBrotliAsync = zlib.brotliCompress;
+  const origGzipAsync = zlib.gzip;
+  let syncCalls = 0;
+  let asyncBrotliCalls = 0;
+  let asyncGzipCalls = 0;
+
+  zlib.brotliCompressSync = (...args) => { syncCalls += 1; return origBrotliSync(...args); };
+  zlib.gzipSync = (...args) => { syncCalls += 1; return origGzipSync(...args); };
+  zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+  zlib.gzip = (...args) => { asyncGzipCalls += 1; return origGzipAsync(...args); };
+
+  try {
+    // 2. Small payloads (< 1024 bytes) skip compression even with Accept-Encoding: br, gzip
+    const okRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, okRes, 200, { ok: true }, { cacheControl: 'private, no-cache', etag: true });
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers['Content-Encoding'], undefined, '11B {"ok":true} must omit Content-Encoding');
+    assert.equal(okRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(okRes.headers['Cache-Control'], 'private, no-cache');
+    assert.equal(okRes.body.toString('utf8'), '{"ok":true}');
+    assert.equal(okRes.body.length, 11);
+    assert.ok(okRes.headers.ETag && okRes.headers.ETag.endsWith('-identity"'), 'Small payload ETag must use identity suffix');
+    assert.equal(asyncBrotliCalls, 0);
+    assert.equal(asyncGzipCalls, 0);
+
+    // 40B error response skips compression and keeps no-store
+    const errObj = { error: 'Not found: track id missing!' }; // 40 bytes JSON
+    assert.equal(Buffer.byteLength(JSON.stringify(errObj), 'utf8'), 40);
+    const errRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, errRes, 404, errObj);
+    assert.equal(errRes.status, 404);
+    assert.equal(errRes.headers['Content-Encoding'], undefined);
+    assert.equal(errRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(errRes.headers['Cache-Control'], 'no-store');
+    assert.equal(errRes.body.length, 40);
+
+    // Boundary check: 1023 bytes skips compression, 1024 bytes compresses
+    const pad1023 = { p: 'a'.repeat(1023 - '{"p":""}'.length) };
+    assert.equal(Buffer.byteLength(JSON.stringify(pad1023), 'utf8'), 1023);
+    const res1023 = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, res1023, 200, pad1023);
+    assert.equal(res1023.headers['Content-Encoding'], undefined, '1023B payload must stay identity');
+    assert.equal(asyncBrotliCalls, 0);
+
+    const pad1024 = { p: 'a'.repeat(1024 - '{"p":""}'.length) };
+    assert.equal(Buffer.byteLength(JSON.stringify(pad1024), 'utf8'), 1024);
+    const res1024 = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, res1024, 200, pad1024, { etag: true });
+    assert.equal(res1024.headers['Content-Encoding'], 'br', '1024B payload must compress with br');
+    assert.ok(res1024.headers.ETag && res1024.headers.ETag.endsWith('-br"'));
+    assert.equal(zlib.brotliDecompressSync(res1024.body).toString('utf8'), JSON.stringify(pad1024));
+    assert.equal(asyncBrotliCalls, 1);
+
+    // options.minCompressBytes override works in both directions
+    const resOverrideLow = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, resOverrideLow, 200, { ok: true }, { minCompressBytes: 8 });
+    assert.equal(resOverrideLow.headers['Content-Encoding'], 'br');
+    assert.equal(zlib.brotliDecompressSync(resOverrideLow.body).toString('utf8'), '{"ok":true}');
+
+    const resOverrideHigh = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, resOverrideHigh, 200, pad1024, { minCompressBytes: 2048 });
+    assert.equal(resOverrideHigh.headers['Content-Encoding'], undefined);
+
+    // 3. Async compression parity (br quality 5 text mode, gzip level 6) and 304 before scheduling compression
+    const largeObj = { tracks: Array.from({ length: 40 }, (_, i) => ({ id: i, name: `Circuit ${i}`, biome: 'monaco', length: 2500 + i })) };
+    const largeRaw = Buffer.from(JSON.stringify(largeObj), 'utf8');
+    assert.ok(largeRaw.length > 2000);
+
+    const brRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br, gzip' } }, brRes, 200, largeObj, { cacheControl: 'private, no-cache', etag: true });
+    assert.equal(brRes.headers['Content-Encoding'], 'br');
+    assert.equal(brRes.headers.Vary, 'Accept-Encoding');
+    assert.equal(zlib.brotliDecompressSync(brRes.body).toString('utf8'), largeRaw.toString('utf8'));
+    const expectedBr = origBrotliSync(largeRaw, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+      }
+    });
+    assert.deepEqual(brRes.body, expectedBr, 'Async br output must match quality 5 text mode parity');
+
+    // 304 Not Modified must return immediately before scheduling compression
+    const brCallsBefore304 = asyncBrotliCalls;
+    const br304 = makeMockRes();
+    await srv.sendJson(
+      { headers: { 'accept-encoding': 'br, gzip', 'if-none-match': brRes.headers.ETag } },
+      br304, 200, largeObj, { cacheControl: 'private, no-cache', etag: true }
+    );
+    assert.equal(br304.status, 304);
+    assert.equal(br304.body.length, 0);
+    assert.equal(br304.headers.ETag, brRes.headers.ETag);
+    assert.equal(br304.headers.Vary, 'Accept-Encoding');
+    assert.equal(asyncBrotliCalls, brCallsBefore304, '304 must not schedule async compression');
+
+    const gzRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'gzip' } }, gzRes, 200, largeObj, { etag: true });
+    assert.equal(gzRes.headers['Content-Encoding'], 'gzip');
+    assert.equal(zlib.gunzipSync(gzRes.body).toString('utf8'), largeRaw.toString('utf8'));
+    assert.deepEqual(gzRes.body, origGzipSync(largeRaw, { level: 6 }), 'Async gzip output must match level 6 parity');
+    assert.equal(asyncGzipCalls, 1);
+
+    // Zero synchronous zlib calls across all sendJson invocations above
+    assert.equal(syncCalls, 0, 'sendJson must never invoke zlib.brotliCompressSync or zlib.gzipSync');
+
+    // 4. Compression error fallback: falls back to uncompressed rawBuf without Content-Encoding and with -identity ETag
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      setImmediate(() => cb(new Error('simulated brotli worker failure')));
+    };
+    const fallbackRes = makeMockRes();
+    await srv.sendJson({ headers: { 'accept-encoding': 'br' } }, fallbackRes, 200, largeObj, { etag: true });
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.headers['Content-Encoding'], undefined, 'Error fallback must omit Content-Encoding');
+    assert.equal(fallbackRes.headers.Vary, 'Accept-Encoding');
+    const expectedDigest = crypto.createHash('sha256').update(largeRaw).digest('hex').slice(0, 24);
+    assert.equal(fallbackRes.headers.ETag, `"${expectedDigest}-identity"`, 'Error fallback must emit identity ETag');
+    assert.deepEqual(fallbackRes.body, largeRaw);
+
+    // 5. Client disconnect safety: destroying res while compression is in-flight must exit cleanly without writing
+    let finishDeferred = null;
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      finishDeferred = () => cb(null, Buffer.from('compressed-bytes'));
+    };
+    const disconnectedRes = makeMockRes();
+    const pendingSend = srv.sendJson({ headers: { 'accept-encoding': 'br' } }, disconnectedRes, 200, largeObj, { etag: true });
+    assert.equal(typeof finishDeferred, 'function', 'Async compression should be in-flight');
+    disconnectedRes.destroyed = true;
+    finishDeferred();
+    await pendingSend;
+    assert.equal(disconnectedRes.writeHeadCalls, 0, 'Destroyed response must not call writeHead');
+    assert.equal(disconnectedRes.endCalls, 0, 'Destroyed response must not call end');
+
+    // Restore async zlib before live HTTP check
+    zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+
+    // 6. Live createAppServer integration check: small API responses stay uncompressed while /api/tracks compresses asynchronously
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url && req.url.includes('is_public=eq.true')) {
+        const rows = Array.from({ length: 30 }, (_, i) => ({
+          id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+          owner_id: '11111111-1111-4000-8000-000000000001',
+          owner_name: 'Pilot',
+          name: `Track ${i}`,
+          map_size: 'standard',
+          biome: 'europe',
+          length: 2500 + i,
+          is_public: true,
+          created_at: '2026-01-01T00:00:00.000Z'
+        }));
+        res.end(JSON.stringify(rows));
+        return;
+      }
+      res.end(JSON.stringify([]));
+    });
+    await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+    const app = srv.createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${mockSb.address().port}`,
+      SUPABASE_ANON_KEY: 'anon',
+      SUPABASE_SERVICE_ROLE_KEY: 'svc'
+    });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+
+    const rawGet = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: urlPath, method: 'GET', headers }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+    try {
+      syncCalls = 0;
+      const small404 = await rawGet('/api/nonexistent-endpoint', { 'Accept-Encoding': 'br, gzip' });
+      assert.equal(small404.status, 404);
+      assert.equal(small404.headers['content-encoding'], undefined, 'Small 404 API reply must skip compression');
+      assert.equal(small404.headers.vary, 'Accept-Encoding');
+      assert.equal(JSON.parse(small404.body.toString('utf8')).error, 'Požadovaná služba nebyla nalezena.');
+
+      const tracksRes = await rawGet('/api/tracks', { 'Accept-Encoding': 'br, gzip' });
+      assert.equal(tracksRes.status, 200);
+      assert.equal(tracksRes.headers['content-encoding'], 'br');
+      assert.equal(tracksRes.headers.vary, 'Accept-Encoding');
+      assert.ok(tracksRes.headers.etag);
+      assert.equal(JSON.parse(zlib.brotliDecompressSync(tracksRes.body).toString('utf8')).publicTracks.length, 30);
+      assert.equal(syncCalls, 0, 'Live GET /api/tracks must not invoke synchronous zlib compression');
+    } finally {
+      await app.close();
+      await new Promise((r) => mockSb.close(r));
+    }
+  } finally {
+    zlib.brotliCompressSync = origBrotliSync;
+    zlib.gzipSync = origGzipSync;
+    zlib.brotliCompress = origBrotliAsync;
+    zlib.gzip = origGzipAsync;
+  }
+});

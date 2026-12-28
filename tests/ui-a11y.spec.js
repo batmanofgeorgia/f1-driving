@@ -1063,14 +1063,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
         await page.evaluate(() => {
           window.__srAnnouncements = [];
-          const el = document.getElementById('srActionAnnouncer');
-          if (el) {
-            window.__srObserver = new MutationObserver(() => {
+          window.__srObservers = [];
+          document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+            const obs = new MutationObserver(() => {
               const t = (el.textContent || '').trim();
               if (t) window.__srAnnouncements.push(t);
             });
-            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-          }
+            obs.observe(el, { childList: true, characterData: true, subtree: true });
+            window.__srObservers.push(obs);
+          });
         });
         await autoGasBtn.focus();
         await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
@@ -1255,14 +1256,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       await page.evaluate(() => {
         window.__srAnnouncements = [];
-        const el = document.getElementById('srActionAnnouncer');
-        if (el) {
-          window.__srObserver = new MutationObserver(() => {
+        window.__srObservers = [];
+        document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+          const obs = new MutationObserver(() => {
             const t = (el.textContent || '').trim();
             if (t) window.__srAnnouncements.push(t);
           });
-          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-        }
+          obs.observe(el, { childList: true, characterData: true, subtree: true });
+          window.__srObservers.push(obs);
+        });
       });
 
       const soundBtn = page.locator('#soundToggleBtn');
@@ -1331,7 +1333,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
       await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
       await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
-      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /Jemné|Jemná/.test(t)))).toBe(true);
       const hapticsLightStyle = await readStyleSig(hapticsBtn);
 
       await hapticsBtn.click();
@@ -1718,13 +1720,57 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and host opens track editor
+      // Guest joins so host #startRaceBtn is enabled, then verify monotonic downward Tab order in landscape dock
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'BannerGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
 
+      if (await hostPage.locator('#startRaceBtn').isDisabled()) {
+        await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
+
+      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      for (const vp of [
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.locator('#tabBtnRace').focus();
+        const tabTrace = [];
+        for (let step = 0; step < expectedDockOrder.length; step++) {
+          const active = await hostPage.evaluate(() => {
+            const el = document.activeElement;
+            const rect = el ? el.getBoundingClientRect() : null;
+            return {
+              id: el ? el.id : null,
+              top: rect ? rect.top : null,
+              bottom: rect ? rect.bottom : null,
+            };
+          });
+          tabTrace.push(active);
+          if (step < expectedDockOrder.length - 1) {
+            await hostPage.keyboard.press('Tab');
+          }
+        }
+        expect(
+          tabTrace.map((item) => item.id),
+          `landscape host dock Tab order at ${vp.width}x${vp.height}`
+        ).toEqual(expectedDockOrder);
+        for (let i = 1; i < tabTrace.length; i++) {
+          expect(
+            tabTrace[i].top,
+            `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
+          ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
+        }
+        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
+        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+      }
+
+      // Host opens track editor
       await hostPage.click('#openDrawBtn');
       await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
@@ -1890,6 +1936,152 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       }
     } finally {
       if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+
+  test('mirrors landscape host lobby action rail to left column under right-hand steering while keeping guest full-width stacking', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'HandHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Default left-hand steering keeps host dock on the right column
+      const defaultOrder = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return {
+          hand: document.body.dataset.hand,
+          dockRightOfScroll: dockRect.left >= scrollRect.right - 1,
+        };
+      });
+      expect(defaultOrder.hand).toBe('left');
+      expect(defaultOrder.dockRightOfScroll).toBe(true);
+
+      // Toggle Volant vpravo in host settings
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails summary');
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'right');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+
+      // Verify mirrored host layout across 844x390 and 640x360 and across all lobby tabs
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        let baselineDockWidth = null;
+
+        for (const tabBtnSel of ['#tabBtnRace', '#tabBtnSettings', '#tabBtnTracks']) {
+          const tabBtn = hostPage.locator(tabBtnSel);
+          if (!(await tabBtn.isVisible())) continue;
+          await tabBtn.click();
+
+          const metrics = await hostPage.evaluate(() => {
+            const card = document.querySelector('#lobbyScreen > .card');
+            const title = document.getElementById('lobbyTitle');
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const openDrawBtn = document.getElementById('openDrawBtn');
+            const startRaceBtn = document.getElementById('startRaceBtn');
+            const cardRect = card.getBoundingClientRect();
+            const titleRect = title.getBoundingClientRect();
+            const scrollRect = scrollBody.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+            const drawRect = openDrawBtn.getBoundingClientRect();
+            const startRect = startRaceBtn.getBoundingClientRect();
+            const scrollStyle = getComputedStyle(scrollBody);
+            return {
+              dockWidth: Math.round(dockRect.width),
+              dockLeftOfScroll: dockRect.right <= scrollRect.left + 1,
+              dockWithinViewport: dockRect.left >= 0 && dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+              scrollWithinViewport: scrollRect.right <= window.innerWidth + 1,
+              titleSpansCard: titleRect.width >= cardRect.width - 32,
+              scrollPaddingLeft: parseFloat(scrollStyle.paddingLeft) || 0,
+              scrollPaddingRight: parseFloat(scrollStyle.paddingRight) || 0,
+              openDrawClipped: openDrawBtn.scrollWidth > openDrawBtn.clientWidth + 1 || drawRect.right > dockRect.right + 1 || drawRect.bottom > window.innerHeight + 1,
+              startRaceClipped: startRaceBtn.scrollWidth > startRaceBtn.clientWidth + 1 || startRect.right > dockRect.right + 1 || startRect.bottom > window.innerHeight + 1,
+              hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+
+          expect(metrics.dockLeftOfScroll, `dock left of scroll at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.dockWithinViewport, `dock within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollWithinViewport, `scroll within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.titleSpansCard, `title spans card at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollPaddingLeft, `mirrored scroll left padding at ${vp.width}x${vp.height}`).toBe(4);
+          expect(metrics.scrollPaddingRight, `mirrored scroll right padding at ${vp.width}x${vp.height}`).toBe(0);
+          expect(metrics.openDrawClipped, `#openDrawBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.startRaceClipped, `#startRaceBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.hasHorizontalOverflow, `no horizontal overflow at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+
+          if (baselineDockWidth === null) {
+            baselineDockWidth = metrics.dockWidth;
+          } else {
+            expect(Math.abs(metrics.dockWidth - baselineDockWidth), `dock width stable across tabs at ${vp.width}x${vp.height} (${tabBtnSel})`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+
+      // Guest joins and enables Volant vpravo -> guest lobby keeps full-width vertical stacking
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'HandGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#lobbyScreen')).not.toHaveClass(/is-host/);
+      await guestPage.click('#guestPersonalPrefsDetails summary');
+      await guestPage.click('#guestPersonalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(guestPage.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const card = document.querySelector('#lobbyScreen > .card');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const cardRect = card.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          return {
+            dockBelowScroll: scrollRect.bottom <= dockRect.top + 1,
+            scrollFullWidth: scrollRect.width >= cardRect.width - 40,
+            dockFullWidth: dockRect.width >= cardRect.width - 2,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.dockBelowScroll, `guest dock below scroll at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollFullWidth, `guest scroll full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockFullWidth, `guest dock full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Switching host back to Volant vlevo restores dock to right column
+      await hostPage.setViewportSize({ width: 844, height: 390 });
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="left"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'left');
+      const restoredRight = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return dockRect.left >= scrollRect.right - 1;
+      });
+      expect(restoredRight).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
       await server.close();
     }
   });
@@ -2224,6 +2416,60 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'RaceFocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      const setSoloOnRaceTab = async () => {
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        await page.click('.bot-count-btn[data-bots="0"]');
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+        await expect(page.locator('#soloNote')).toBeVisible();
+        await expect(page.locator('#soloAddBotBtn')).toBeVisible();
+      };
+
+      // 1. Activating #soloAddBotBtn with Enter hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('inviteBtn');
+
+      // 2. Activating #soloAddBotBtn with Space hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('inviteBtn');
+
+      // 3. Background hide while focus is on #tabBtnRace must not steal focus
+      await setSoloOnRaceTab();
+      await page.locator('#tabBtnRace').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
     const server = await startMockedServer();
     try {
@@ -2433,6 +2679,147 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       const afterUndoToEmpty = await readActiveElement(page);
       expect(afterUndoToEmpty.tagName).not.toBe('BODY');
       expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndoToEmpty.id);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track Editor zoom shortcuts (+, =, -, _, 0, Numpad) are scoped to #drawCanvas focus (WCAG 2.2 SC 2.1.4)', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ZoomScopeHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      const drawCanvas = page.locator('#drawCanvas');
+      await expect(drawCanvas).toBeVisible();
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      const zoomInKeys = [
+        { key: '+', code: 'Equal', shiftKey: true },
+        { key: '=', code: 'Equal', shiftKey: false },
+        { key: '+', code: 'NumpadAdd', shiftKey: false },
+      ];
+      const zoomOutAndResetKeys = [
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: '_', code: 'Minus', shiftKey: true },
+        { key: '-', code: 'NumpadSubtract', shiftKey: false },
+        { key: '0', code: 'Digit0', shiftKey: false },
+        { key: '0', code: 'Numpad0', shiftKey: false },
+      ];
+
+      const dispatchKeyOnFocused = (selector, spec) =>
+        page.evaluate(({ sel, s }) => {
+          const el = document.querySelector(sel);
+          el.focus();
+          const ev = new KeyboardEvent('keydown', {
+            key: s.key,
+            code: s.code,
+            shiftKey: Boolean(s.shiftKey),
+            ctrlKey: Boolean(s.ctrlKey),
+            metaKey: Boolean(s.metaKey),
+            altKey: Boolean(s.altKey),
+            bubbles: true,
+            cancelable: true,
+          });
+          el.dispatchEvent(ev);
+          return {
+            defaultPrevented: ev.defaultPrevented,
+            zoom: document.getElementById('drawCanvas').dataset.zoom,
+            activeId: document.activeElement ? document.activeElement.id : '',
+          };
+        }, { sel: selector, s: spec });
+
+      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom-in keys do not change data-zoom
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomInKeys, ...zoomOutAndResetKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.00');
+        }
+      }
+
+      // Zoom in via toolbar button to 1.50, then verify zoom-out/reset/in keys still do nothing on #cancelDrawBtn and #zoomInBtn
+      await page.click('#zoomInBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomOutAndResetKeys, ...zoomInKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.50');
+        }
+      }
+
+      // Arrow panning on window still works when zoomed and focus is outside #drawCanvas
+      const panBefore = await drawCanvas.getAttribute('data-pan-x');
+      await page.locator('#cancelDrawBtn').focus();
+      await page.keyboard.press('ArrowRight');
+      const panAfter = await drawCanvas.getAttribute('data-pan-x');
+      expect(panAfter).not.toBe(panBefore);
+
+      // Reset zoom back to 1.00 via toolbar button before testing focused #drawCanvas
+      await page.click('#resetZoomBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom]
+      // '+' -> 1.50
+      let res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // '=' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // NumpadAdd -> 2.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'NumpadAdd' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.50');
+
+      // '-' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'Minus' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // '_' -> 1.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '_', code: 'Minus', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // NumpadSubtract -> 1.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'NumpadSubtract' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with '0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Digit0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with 'Numpad0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Numpad0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // 3. Modifier keys (Ctrl/Meta/Alt) are not hijacked even when #drawCanvas is focused
+      for (const modSpec of [
+        { key: '+', code: 'Equal', ctrlKey: true },
+        { key: '=', code: 'Equal', metaKey: true },
+        { key: '-', code: 'Minus', altKey: true },
+        { key: '0', code: 'Digit0', ctrlKey: true },
+      ]) {
+        const modRes = await dispatchKeyOnFocused('#drawCanvas', modSpec);
+        expect(modRes.defaultPrevented).toBe(false);
+        expect(modRes.zoom).toBe('1.00');
+      }
     } finally {
       await server.close();
     }
@@ -2904,7 +3291,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
 
-      // 1. Publish private track -> polite status announcement & focus preserved
+      // 1. Publish private track -> polite action announcement & focus preserved
       const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
@@ -2914,7 +3301,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
 
-      // 2. Hide public track -> polite status announcement
+      // 2. Hide public track -> polite action announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
       await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
@@ -2980,6 +3367,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeVisible();
       await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
@@ -3473,3 +3861,407 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 });
+
+test.describe('Track Editor landscape DOM order & focus order with handedness', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  async function collectWorkspaceTabOrder(page) {
+    // Reset Chromium's sequential focus starting point to the header before .draw-workspace
+    await page.click('#drawScreen .draw-title');
+    const visited = [];
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab');
+      const info = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return { outside: true };
+        const workspace = document.querySelector('#drawScreen .draw-workspace');
+        if (!workspace || !workspace.contains(el)) return { outside: true, id: el.id || '' };
+        const inSideRail = Boolean(el.closest('.draw-side-rail'));
+        const inMain = Boolean(el.closest('.draw-main'));
+        const rect = el.getBoundingClientRect();
+        return {
+          outside: false,
+          id: el.id || el.dataset?.preset || el.textContent?.trim() || el.tagName,
+          panel: inSideRail ? 'side-rail' : (inMain ? 'main' : 'other'),
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+        };
+      });
+      if (info.outside) {
+        if (visited.length > 0) break;
+        continue;
+      }
+      const key = `${info.panel}:${info.id}`;
+      if (seen.has(key)) break;
+      seen.add(key);
+      visited.push(info);
+    }
+    return visited;
+  }
+
+  async function getWorkspaceLayoutState(page) {
+    return page.evaluate(() => {
+      const workspace = document.querySelector('#drawScreen .draw-workspace');
+      const children = Array.from(workspace.children).map((el) => el.className.trim());
+      const mainRect = workspace.querySelector('.draw-main').getBoundingClientRect();
+      const sideRailRect = workspace.querySelector('.draw-side-rail').getBoundingClientRect();
+      return {
+        hand: document.body.dataset.hand,
+        children,
+        mainRect: { x: mainRect.x, y: mainRect.y, width: mainRect.width, height: mainRect.height },
+        sideRailRect: { x: sideRailRect.x, y: sideRailRect.y, width: sideRailRect.width, height: sideRailRect.height },
+        activeId: document.activeElement?.id || '',
+      };
+    });
+  }
+
+  function assertLeftToRightPanelTabOrder(visited, expectedFirstPanel, expectedSecondPanel) {
+    const firstItems = visited.filter((v) => v.panel === expectedFirstPanel);
+    const secondItems = visited.filter((v) => v.panel === expectedSecondPanel);
+    expect(firstItems.length).toBeGreaterThan(0);
+    expect(secondItems.length).toBeGreaterThan(0);
+
+    const lastFirstIdx = visited.map((v) => v.panel).lastIndexOf(expectedFirstPanel);
+    const firstSecondIdx = visited.findIndex((v) => v.panel === expectedSecondPanel);
+    expect(lastFirstIdx).toBeLessThan(firstSecondIdx);
+
+    const maxFirstX = Math.max(...firstItems.map((v) => v.x));
+    const minSecondX = Math.min(...secondItems.map((v) => v.x));
+    expect(maxFirstX).toBeLessThan(minSecondX);
+  }
+
+  test('syncs .draw-workspace DOM and Tab order with handedness at 844x390 (1.0x & zoomed) and portrait transitions while preserving focus', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HandTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Switch to right-handed mode via Settings UI before opening Track Editor
+      await page.click('#tabBtnSettings');
+      await page.click('#personalPrefsDetails > summary');
+      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="right"]');
+      await expect(page.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      // 1. Right-handed landscape at 1.0x zoom: .draw-side-rail is first in DOM and visually on the left
+      const right1xState = await getWorkspaceLayoutState(page);
+      expect(right1xState.hand).toBe('right');
+      expect(right1xState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(right1xState.sideRailRect.x + right1xState.sideRailRect.width).toBeLessThanOrEqual(right1xState.mainRect.x + 1);
+
+      const right1xTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(right1xTab, 'side-rail', 'main');
+
+      // 2. Right-handed landscape at zoomed (>1.0x) state: #drawZoomResetChip and #drawPanPad buttons appear in .draw-main,
+      //    yet Tab still visits .draw-side-rail (left) completely before .draw-main (right)
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeVisible();
+      await expect(page.locator('#zoomOutBtn')).toBeEnabled();
+
+      const rightZoomTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(rightZoomTab, 'side-rail', 'main');
+      expect(rightZoomTab.some((v) => v.id === 'drawZoomResetChip')).toBe(true);
+      expect(rightZoomTab.some((v) => v.id === 'drawCanvas')).toBe(true);
+      expect(rightZoomTab.some((v) => v.id === 'zoomOutBtn')).toBe(true);
+
+      // 3. Toggle handedness to left while focus is inside .draw-workspace (#zoomInBtn) -> DOM reorders and focus is preserved
+      await page.locator('#zoomInBtn').focus();
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await page.evaluate(() => {
+        document.querySelector('#tabSettings .hand-layout-btn[data-hand-layout="left"]').click();
+      });
+
+      const leftZoomState = await getWorkspaceLayoutState(page);
+      expect(leftZoomState.hand).toBe('left');
+      expect(leftZoomState.children).toEqual(['draw-main', 'draw-side-rail']);
+      expect(leftZoomState.mainRect.x + leftZoomState.mainRect.width).toBeLessThanOrEqual(leftZoomState.sideRailRect.x + 1);
+      expect(leftZoomState.activeId).toBe('zoomInBtn');
+
+      // 4. Left-handed landscape at zoomed (>1.0x) state: Tab visits .draw-main (left) before .draw-side-rail (right)
+      const leftZoomTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(leftZoomTab, 'main', 'side-rail');
+
+      // 5. Left-handed landscape at 1.0x zoom
+      await page.click('#resetZoomBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeHidden();
+      const left1xTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(left1xTab, 'main', 'side-rail');
+
+      // 6. Toggle back to right-handed while #drawCanvas is focused -> focus is preserved
+      await page.locator('#drawCanvas').focus();
+      await expect(page.locator('#drawCanvas')).toBeFocused();
+      await page.evaluate(() => {
+        document.querySelector('#tabSettings .hand-layout-btn[data-hand-layout="right"]').click();
+      });
+      const backToRightState = await getWorkspaceLayoutState(page);
+      expect(backToRightState.hand).toBe('right');
+      expect(backToRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(backToRightState.activeId).toBe('drawCanvas');
+
+      // 7. Portrait viewport transition (390x844) in right-handed mode: reverts to default DOM order (.draw-main first, stacked above .draw-side-rail) and preserves focus
+      await page.locator('#zoomInBtn').focus();
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(async () => (await getWorkspaceLayoutState(page)).children).toEqual(['draw-main', 'draw-side-rail']);
+
+      const portraitRightState = await getWorkspaceLayoutState(page);
+      expect(portraitRightState.hand).toBe('right');
+      expect(portraitRightState.mainRect.y).toBeLessThan(portraitRightState.sideRailRect.y);
+      expect(portraitRightState.activeId).toBe('zoomInBtn');
+
+      // 8. Rotate back to landscape (844x390) in right-handed mode: restores .draw-side-rail first and preserves focus
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect.poll(async () => (await getWorkspaceLayoutState(page)).children).toEqual(['draw-side-rail', 'draw-main']);
+      const rotatedLandscapeState = await getWorkspaceLayoutState(page);
+      expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
+      expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
+  test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    let myTracks = [
+      { id: 'reflow-1', name: 'Monza GP Custom Edition', map_size: 'standard', biome: 'europe', length: 3054, is_public: false, owner_name: 'Tester' },
+      { id: 'reflow-2', name: 'SilverstoneVeryLongUnbroken30C', map_size: 'large', biome: 'europe', length: 4120, is_public: true, owner_name: 'Tester' },
+    ];
+    const extraPublicTracks = [
+      { id: 'reflow-pub-1', name: 'Suzuka Technical Figure Eight', map_size: 'large', biome: 'europe', length: 4650, is_public: true, owner_name: 'RacerMaxSuperLongAuthorName' },
+    ];
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...extraPublicTracks, ...myTracks.filter((t) => t.is_public)],
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const assertNoTrackRowClipping = async (modeLabel) => {
+      const metrics = await page.evaluate(() => {
+        const scrollBody = document.querySelector('#lobbyScreen .lobby-scroll-body');
+        const lists = ['#myTracksList', '#publicTracksList'];
+        const rows = [];
+        for (const listSel of lists) {
+          const rowEls = Array.from(document.querySelectorAll(`${listSel} .track-row`));
+          for (const row of rowEls) {
+            const rowRect = row.getBoundingClientRect();
+            const info = row.querySelector('.track-row-info');
+            const name = row.querySelector('.track-row-name');
+            const sub = row.querySelector('.track-row-sub');
+            const actions = row.querySelector('.track-row-actions');
+            const infoRect = info.getBoundingClientRect();
+            const actionsRect = actions.getBoundingClientRect();
+            const nameCs = getComputedStyle(name);
+            const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+              const r = btn.getBoundingClientRect();
+              return {
+                text: btn.textContent.trim(),
+                width: r.width,
+                height: r.height,
+                left: r.left,
+                right: r.right,
+              };
+            });
+            rows.push({
+              listSel,
+              nameText: name.textContent.trim(),
+              rowWidth: rowRect.width,
+              rowLeft: rowRect.left,
+              rowRight: rowRect.right,
+              infoWidth: infoRect.width,
+              infoBottom: infoRect.bottom,
+              actionsTop: actionsRect.top,
+              actionsWidth: actionsRect.width,
+              nameWhiteSpace: nameCs.whiteSpace,
+              nameTextOverflow: nameCs.textOverflow,
+              nameScrollWidth: name.scrollWidth,
+              nameClientWidth: name.clientWidth,
+              subScrollWidth: sub.scrollWidth,
+              subClientWidth: sub.clientWidth,
+              buttons,
+            });
+          }
+        }
+        return {
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+          bodyScrollWidth: scrollBody ? scrollBody.scrollWidth : 0,
+          bodyClientWidth: scrollBody ? scrollBody.clientWidth : 0,
+          rows,
+        };
+      });
+
+      expect(metrics.docScrollWidth, `${modeLabel}: document horizontal overflow`).toBeLessThanOrEqual(metrics.docClientWidth + 1);
+      expect(metrics.bodyScrollWidth, `${modeLabel}: lobby scroll body horizontal overflow`).toBeLessThanOrEqual(metrics.bodyClientWidth + 1);
+      expect(metrics.rows.length, `${modeLabel}: expected rendered track rows`).toBeGreaterThanOrEqual(4);
+
+      for (const row of metrics.rows) {
+        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowWidth - 24);
+        expect(row.nameWhiteSpace, `${modeLabel} ${row.listSel} "${row.nameText}": title must wrap`).not.toBe('nowrap');
+        expect(row.nameTextOverflow, `${modeLabel} ${row.listSel} "${row.nameText}": title must not use ellipsis`).not.toBe('ellipsis');
+        expect(row.nameScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": title horizontal clip`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        expect(row.subScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": metadata horizontal clip`).toBeLessThanOrEqual(row.subClientWidth + 1);
+        expect(row.actionsTop, `${modeLabel} ${row.listSel} "${row.nameText}": actions must sit below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+        expect(row.buttons.length, `${modeLabel} ${row.listSel} "${row.nameText}": action buttons present`).toBeGreaterThanOrEqual(1);
+        for (const btn of row.buttons) {
+          expect(btn.width, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" width >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.height, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" height >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.right, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeLessThanOrEqual(row.rowRight + 1);
+          expect(btn.left, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+        }
+      }
+    };
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(2);
+
+      // 1. Default 320x568 viewport
+      await assertNoTrackRowClipping('default-320x568');
+
+      // 2. WCAG 1.4.12 Text Spacing overrides at 320x568 (served same-origin to satisfy strict CSP)
+      await page.route('**/__test-wcag-text-spacing.css', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/css',
+          body: `
+            * {
+              line-height: 1.5 !important;
+              letter-spacing: 0.12em !important;
+              word-spacing: 0.16em !important;
+            }
+            p {
+              margin-bottom: 2em !important;
+            }
+          `,
+        });
+      });
+      await page.addStyleTag({ url: `${baseUrl}/__test-wcag-text-spacing.css` });
+      await assertNoTrackRowClipping('wcag-1.4.12-320x568');
+
+      // 3. Focus restoration after toggle-public and delete at 320x568
+      const pubBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="toggle-public"]');
+      await pubBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(pubBtn).toHaveText('Skrýt');
+      await expect(pubBtn).toBeFocused();
+
+      const delBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="delete"]');
+      await delBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      const nextDelBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-2"][data-action="delete"]');
+      await expect(nextDelBtn).toBeFocused();
+    } finally {
+      await closeServer();
+    }
+  });
+});
+
