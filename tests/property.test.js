@@ -11562,6 +11562,18 @@ test('PROP-31 [mobile race menu]: #raceMenuPopover anchors in safe band and coor
     reducedMotionBlock && reducedMotionBlock[0].includes('.wheel-mode-cue.cue-highlight'),
     'prefers-reduced-motion must disable .wheel-mode-cue.cue-highlight animation'
   );
+  const raceMenuPillRules = styleBlock.match(/(?:^|\n)\s*\.race-menu-pill\s*\{[^}]*\}/g) || [];
+  assert.ok(raceMenuPillRules.length > 0, '.race-menu-pill CSS rule must exist');
+  assert.match(raceMenuPillRules[0], /background:\s*rgba\(15,\s*23,\s*42,\s*0\.92\)/, '.race-menu-pill must use 0.92 alpha dark background without blur');
+  for (const rule of raceMenuPillRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.race-menu-pill must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
+  const raceMenuPopoverRules = styleBlock.match(/(?:^|\n)\s*\.race-menu-popover\s*\{[^}]*\}/g) || [];
+  assert.ok(raceMenuPopoverRules.length > 0, '.race-menu-popover CSS rule must exist');
+  assert.match(raceMenuPopoverRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.95\)/, '.race-menu-popover must keep 0.95 alpha dark background');
+  for (const rule of raceMenuPopoverRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.race-menu-popover must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
 
   // 2. VM behavioral test: openRaceMenu / closeRaceMenu toggle race-menu-open and trigger cue-highlight only when closing in one_thumb mode without reduced motion
   const menuFnsMatch = INDEX_HTML.match(/let wheelModeCuePulseTimer = null;[\s\S]*?function openRaceMenu\([^)]*\)\s*\{[\s\S]*?\n      \}/);
@@ -12435,6 +12447,12 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
   assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
   assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*122px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of two-row #spectatorPill');
+  const spectatorPillRules = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/g) || [];
+  assert.ok(spectatorPillRules.length > 0, '.spectator-pill CSS rule must exist');
+  assert.match(spectatorPillRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.92\)/, '.spectator-pill must use 0.92 alpha dark background without blur');
+  for (const rule of spectatorPillRules) {
+    assert.doesNotMatch(rule, /backdrop-filter\s*:/i, '.spectator-pill must omit backdrop-filter to avoid per-frame canvas blur readbacks');
+  }
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*$/);
   assert.ok(forcedMatch && forcedMatch[0].includes('.spectator-pill') && forcedMatch[0].includes('.spectator-overview-btn[aria-pressed="true"]'), 'forced-colors must style .spectator-pill and overview toggle');
 
