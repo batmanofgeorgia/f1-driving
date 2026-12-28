@@ -3106,6 +3106,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row1Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Moje Monza'],
+      ['Přejmenovat', 'Přejmenovat trať Moje Monza'],
       ['Skrýt', 'Skrýt trať Moje Monza'],
       ['Smazat', 'Smazat trať Moje Monza']
     ]
@@ -3116,6 +3117,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row2Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať Spa & <Monako>'],
+      ['Přejmenovat', 'Přejmenovat trať Spa & <Monako>'],
       ['Zveřejnit', 'Zveřejnit trať Spa & <Monako>'],
       ['Smazat', 'Smazat trať Spa & <Monako>']
     ]
@@ -3127,6 +3129,7 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row3Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Zveřejnit', 'Zveřejnit trať'],
       ['Smazat', 'Smazat trať']
     ]
@@ -3137,13 +3140,14 @@ test('PROP-23b [a11y]: Saved track lists use labeled <ul>/<li> semantics and tra
     row4Btns.map((b) => [b.textContent, b.getAttribute('aria-label')]),
     [
       ['Načíst', 'Načíst trať'],
+      ['Přejmenovat', 'Přejmenovat trať'],
       ['Skrýt', 'Skrýt trať'],
       ['Smazat', 'Smazat trať']
     ]
   );
 
   // Focus restoration continues to work with li.track-row items
-  row2Btns[1].focus();
+  row2Btns[2].focus();
   sandbox.renderTrackList(myTracksListEl, ownerTracks, true);
   assert.equal(sandbox.document.activeElement.dataset.trackId, '2');
   assert.equal(sandbox.document.activeElement.dataset.action, 'toggle-public');
@@ -6509,7 +6513,7 @@ test('PROP-27 [security]: Non-object JSON bodies return 400 and API responses sa
       assert.equal(okData.ok, true);
     }
 
-    const oversizedBody = JSON.stringify({ name: 'A'.repeat(9 * 1024) });
+    const oversizedBody = JSON.stringify({ name: 'A'.repeat(260 * 1024) });
     const tooLargeRes = await fetch(`${baseUrl}/api/tracks/${TRACK_ID}`, {
       method: 'PATCH',
       headers: authHeaders,
@@ -12941,7 +12945,7 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.ok(/#raceScreen\.spectator-mode\s+#steeringZone\s*\{[^}]*pointer-events:\s*none/.test(styleBlock), 'spectator-mode must disable pointer-events on #steeringZone');
   assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
   assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
-  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*122px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of two-row #spectatorPill');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*72px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of single-row #spectatorPill');
   const spectatorPillRules = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/g) || [];
   assert.ok(spectatorPillRules.length > 0, '.spectator-pill CSS rule must exist');
   assert.match(spectatorPillRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.92\)/, '.spectator-pill must use 0.92 alpha dark background without blur');
@@ -13152,7 +13156,7 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
   assert.ok(/#raceScreen\.spectator-mode\s+#autoGasBtn,\s*#raceScreen\.spectator-mode\s+#hapticsToggleBtn,\s*#raceScreen\.spectator-mode\s+#handLayoutBtn\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode CSS must hide driving-only quick-menu toggles');
   assert.ok(styleBlock.includes('.hud-bar.spectator-telemetry'), 'CSS must style .hud-bar.spectator-telemetry');
   assert.ok(styleBlock.includes('.hud-bar.spectator-overview'), 'CSS must style .hud-bar.spectator-overview');
-  assert.ok(INDEX_HTML.includes('class="spectator-nav-row"') && INDEX_HTML.includes('class="spectator-actions-row"'), 'spectatorPill must use compact two-row markup');
+  assert.ok(!INDEX_HTML.includes('class="spectator-sep"'), 'single-row spectatorPill must not include .spectator-sep divider');
 
   function extractFn(name) {
     const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
@@ -13217,7 +13221,7 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
     hudLap: { textContent: '' },
     hudLapTime: { textContent: '' },
     hudSpeed: { textContent: '' },
-    hudSpeedFill: { style: { transform: 'scaleX(0)' } },
+    hudSpeedFill: { style: { width: '0%' } },
     hudOffLap: { style: { display: 'none' }, textContent: '' },
     hudOffWarn: { style: { display: 'none' }, textContent: '' },
     hudWrongWay: { style: { display: 'none' }, textContent: 'ŠPATNÝ SMĚR' },
@@ -13319,9 +13323,12 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
   sb.toggleSpectatorOverview();
   assert.equal(hudBarCL.contains('spectator-overview'), true);
   assert.equal(hudBarCL.contains('spectator-telemetry'), false);
-  assert.equal(sb.hudSpectatorTag.hidden, true);
-  assert.equal(sb.hudPos.textContent, 'Celá trať');
+  assert.equal(sb.hudSpectatorTag.hidden, false);
+  assert.equal(sb.hudPos.hidden, true);
+  assert.equal(sb.hudPos.textContent, '');
   assert.equal(sb.hudLap.textContent, 'Aktivní: 2/3');
+  assert.equal(sb.spectatorLabel.textContent, 'Přehled (2)');
+  assert.equal(sb.hudExplodedWarn.textContent, 'VYŘAZEN');
   assert.equal(sb.hudSpeed.textContent, '—');
   assert.equal(sb.hudOffLap.style.display, 'none');
 
@@ -15741,10 +15748,7 @@ test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure
   const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
   assert.match(spectatorPillRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.spectator-pill must use 1.5px solid var(--hud-control-border)');
   assert.doesNotMatch(spectatorPillRule, /border:\s*[^;]*rgba\(/, '.spectator-pill must not use a translucent border');
-
-  const spectatorSepRule = styleBlock.match(/(?:^|\n)\s*\.spectator-sep\s*\{[^}]*\}/)[0];
-  assert.match(spectatorSepRule, /background:\s*var\(--divider-border\);/, '.spectator-sep must use background: var(--divider-border)');
-  assert.doesNotMatch(spectatorSepRule, /background:\s*[^;]*rgba\(/, '.spectator-sep must not use a translucent background');
+  assert.doesNotMatch(styleBlock, /(?:^|\n)\s*\.spectator-sep\s*\{/, '.spectator-sep rule must be removed for single-row spectator pill');
 
   // Existing :focus-visible selectors remain intact
   assert.ok(styleBlock.includes('.settings-details-summary:focus-visible'), '.settings-details-summary:focus-visible must be preserved');
@@ -17023,8 +17027,8 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
   // 5. Cross-map-size loadBtn calls POST /api/tracks/:id/load with sessionToken and sends zero WS messages
   assert.equal(INDEX_HTML.includes('setTimeout(doDraw'), false, 'Blind setTimeout(doDraw, 350) must be removed');
   const row1Btns = myList.children[0].querySelectorAll('button[data-track-id]');
-  const loadBtn = row1Btns[0];
-  const delBtn = row1Btns[2];
+  const loadBtn = row1Btns.find((b) => b.dataset.action === 'load');
+  const delBtn = row1Btns.find((b) => b.dataset.action === 'delete');
   loadBtn.dispatch('click');
   await new Promise((r) => setImmediate(r));
   assert.equal(sentMsgs.length, 0, 'Cloud track load must not upload points or send biome/mapSize over WS');
@@ -17365,13 +17369,13 @@ test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/40
   assert.equal(FORBIDDEN_JARGON_RE.test(errSb.formatApiErrorMessage(new Error('HTTP 503'))), false);
   assert.equal(errSb.formatApiErrorMessage(new Error('Trať neobsahuje platnou geometrii.')), 'Trať neobsahuje platnou geometrii.');
 
-  // 2. All 5 cloud-track handlers route errors through formatApiErrorMessage
+  // 2. All 6 cloud-track handlers route errors through formatApiErrorMessage
   const cloudBlockMatch = INDEX_HTML.match(/\/\/ Cloud tracks \(myTracks \+ publicTracks gallery\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/);
   assert.ok(cloudBlockMatch, 'Cloud tracks block must exist in index.html');
   assert.equal(
     (cloudBlockMatch[0].match(/formatApiErrorMessage\(/g) || []).length,
-    5,
-    'All 5 cloud-track handlers (fetchCloudTracks, loadBtn, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
+    6,
+    'All 6 cloud-track handlers (fetchCloudTracks, loadBtn, renameForm, pubBtn, delBtn, saveFavBtn) must route errors through formatApiErrorMessage()'
   );
 
   // 3. Server API responses on 503 (cloud disabled) and 404 (unknown route) use plain Czech without 'Supabase' or 'API endpoint'
@@ -17592,162 +17596,101 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
   }
 });
 
-// PROP-34 [perf]: .hud-speed-fill uses compositor scaleX transition, updateHUD uses hudCache dirty checks and cached lookups, counters reserve ch min-width, and ResizeObserver guards height-only changes
-test('PROP-34 [perf]: .hud-speed-fill uses scaleX compositor transition, updateHUD dirty-checks DOM writes, counters reserve min-width, and ResizeObserver guards block-size', () => {
+// PROP-37 [spectator-camera-dock]: Full-circuit overview camera bounds, single-row spectator pill, visible portrait SLEDUJEŠ tag, and deduplicated alerts
+test('PROP-37 [spectator-camera-dock]: Overview camera frames full circuit inside safe viewport without zoom ceiling, and spectator chrome deduplicates status labels', () => {
   const vm = require('node:vm');
-  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
 
-  // 1. Static CSS checks: .hud-speed-fill transitions transform (not width) with width: 100%, transform-origin, scaleX(0)
-  const speedFillRule = styleBlock.match(/\.hud-speed-fill\s*\{[^}]*\}/)[0];
-  assert.ok(speedFillRule.includes('width: 100%'), '.hud-speed-fill must set width: 100%');
-  assert.ok(speedFillRule.includes('transform-origin: left center'), '.hud-speed-fill must set transform-origin: left center');
-  assert.ok(speedFillRule.includes('transform: scaleX(0)'), '.hud-speed-fill must initialize transform: scaleX(0)');
-  assert.ok(/transition:\s*transform\s+0\.08s\s+linear/.test(speedFillRule), '.hud-speed-fill must transition transform 0.08s linear');
-  assert.ok(!/transition:[^;]*\bwidth\b/.test(speedFillRule), '.hud-speed-fill must NOT transition layout-inducing width');
-
-  // 2. Counter min-width stabilization on #hudSpeed and #hudLapTime
-  const hudSpeedRule = styleBlock.match(/#hudSpeed\s*\{[^}]*\}/);
-  const hudLapTimeRule = styleBlock.match(/#hudLapTime\s*\{[^}]*\}/);
-  assert.ok(hudSpeedRule && /min-width:\s*\d+ch/.test(hudSpeedRule[0]), '#hudSpeed must reserve min-width in ch units');
-  assert.ok(hudLapTimeRule && /min-width:\s*\d+ch/.test(hudLapTimeRule[0]), '#hudLapTime must reserve min-width in ch units');
-
-  // 3. Cached node lookups outside updateHUD, hudCache dirty checks, and resetHudAnnouncements cache clear
-  assert.ok(/hudQual\s*=\s*\$\('hudQual'\)/.test(INDEX_HTML), 'hudQual must be cached once outside updateHUD');
-  assert.ok(/hudSlipBadge\s*=\s*\$\('hudSlipBadge'\)/.test(INDEX_HTML), 'hudSlipBadge must be cached once outside updateHUD');
-  assert.ok(/const startLightNodes\s*=/.test(INDEX_HTML), 'startLightNodes must be cached once outside updateHUD');
-
-  const updateHudMatch = INDEX_HTML.match(/function updateHUD\(force = false\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(updateHudMatch, 'updateHUD function must exist');
-  const updateHudBody = updateHudMatch[0];
-  assert.ok(updateHudBody.includes('hudCache'), 'updateHUD must use hudCache for dirty checking');
-  assert.ok(updateHudBody.includes('hudSpeedFill.style.transform = `scaleX('), 'updateHUD must update hudSpeedFill.style.transform via scaleX(...)');
-  assert.ok(!updateHudBody.includes('hudSpeedFill.style.width'), 'updateHUD must not write hudSpeedFill.style.width');
-
-  const resetAnnMatch = INDEX_HTML.match(/function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(resetAnnMatch && resetAnnMatch[0].includes('hudCache'), 'resetHudAnnouncements must clear hudCache');
-
-  // 4. Guarded syncSteeringZoneTop and height-only hudBarResizeObserver
-  const syncTopMatch = INDEX_HTML.match(/let lastSteeringZoneTopPx[\s\S]*?function syncSteeringZoneTop\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(syncTopMatch && syncTopMatch[0].includes('nextTopPx !== lastSteeringZoneTopPx'), 'syncSteeringZoneTop must skip unchanged --steering-zone-top writes');
-  const roMatch = INDEX_HTML.match(/const hudBarResizeObserver = new ResizeObserver\(\(entries\)[\s\S]*?\}\);/);
-  assert.ok(roMatch && roMatch[0].includes('blockSize') && roMatch[0].includes('lastHudBarBlockSize'), 'hudBarResizeObserver must guard on blockSize height changes');
-
-  // 5. VM runtime check: repeated updateHUD calls with unchanged state produce 0 redundant DOM writes; resetHudAnnouncements forces fresh write
-  const counts = { pos: 0, lap: 0, lapTime: 0, speed: 0, speedTransform: 0, wrongWayDisplay: 0, announce: 0 };
-  function trackedTextEl(counterKey, initial = '') {
-    let val = initial;
-    return {
-      get textContent() { return val; },
-      set textContent(v) { counts[counterKey]++; val = v; }
-    };
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
   }
-  let fillTransform = 'scaleX(0)';
-  let wrongWayDisplay = 'none';
-  let nowMs = 500;
-  const hudBarCL = { remove() {}, toggle() {} };
-  const explodedCL = { remove() {}, toggle() {} };
-  const sb = {
-    performance: { now: () => nowMs },
-    myId: 'p1',
-    raceMeta: { lapsTarget: 3, mode: 'time', weather: 'sunny' },
-    lobbyState: { mode: 'time', weather: 'sunny' },
-    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null },
-    hudCache: {},
-    HUD_ANNOUNCE_KEYS: ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'],
-    srAnnounceState: new Map(),
-    hudBar: { classList: hudBarCL },
-    hudSpectatorTag: { hidden: true },
-    hudPos: trackedTextEl('pos'),
-    hudLap: trackedTextEl('lap'),
-    hudLapTime: trackedTextEl('lapTime'),
-    hudSpeed: trackedTextEl('speed'),
-    hudSpeedFill: {
-      style: {
-        get transform() { return fillTransform; },
-        set transform(v) { counts.speedTransform++; fillTransform = v; }
-      }
-    },
-    hudQual: { style: { display: 'none' }, textContent: 'KVALIFIKACE – 1 kolo' },
-    hudSlipBadge: { style: { display: 'none' }, textContent: 'ZÁVĚTŘÍ +7%' },
-    hudOffLap: { style: { display: 'none' }, textContent: '', classList: { remove() {}, toggle() {} }, dataset: {} },
-    hudOffWarn: { style: { display: 'none' }, textContent: 'MIMO TRAŤ' },
-    hudWrongWay: {
-      textContent: 'ŠPATNÝ SMĚR',
-      style: {
-        get display() { return wrongWayDisplay; },
-        set display(v) { counts.wrongWayDisplay++; wrongWayDisplay = v; }
-      }
-    },
-    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
-    startLightsEl: { style: { display: 'none' }, removeAttribute() {}, setAttribute() {} },
-    startLightNodes: [],
-    startLightsLabel: { textContent: '' },
-    countdownBanner: { style: { display: 'none' }, textContent: '' },
-    goBannerUntil: 0,
-    lastHudUpdate: 0,
-    lastStartLightsOn: 0,
-    lastCountdownNum: -1,
-    lastWrongWayCueAt: 0,
-    WRONG_WAY_CUE_INTERVAL_MS: 2000,
-    wasMyCarWrongWay: false,
-    wasMyCarSlip: false,
-    wasMyCarOff: false,
-    offTrackNearest: null,
-    gasPressed: true,
-    getLocalSpectatorReason: () => null,
-    announceStatus: () => { counts.announce++; },
-    playTone: () => {},
-    triggerTactileFeedback: () => {},
-    updateLeaderboard: () => {},
-    updateEngineSound: () => {},
-    updateRainSound: () => {},
-    serverState: {
-      phase: 'race',
-      isQualifying: false,
-      cars: [{ id: 'p1', rank: 1, lap: 1, lapTime: 12.3, speedKmh: 150, offSecondsLap: 0, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false }]
-    }
-  };
-  const fmtMatch = INDEX_HTML.match(/function formatRaceTime\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+
+  // 1. CSS checks: .hud-spectator-tag is not hidden in narrow/portrait media queries, single-row pill, shared landscape dock
+  const narrowBlock = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(narrowBlock, 'Expected @media (max-width: 440px) block');
+  assert.doesNotMatch(narrowBlock[0], /\.hud-spectator-tag\s*\{[^}]*display:\s*none/, '.hud-spectator-tag must stay visible at max-width: 440px');
+
+  const portraitHudBlocks = styleBlock.match(/@media\s*\(max-width:\s*600px\)\s*and\s*\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g) || [];
+  assert.ok(portraitHudBlocks.length > 0, 'Expected portrait media query');
+  for (const block of portraitHudBlocks) {
+    assert.doesNotMatch(block, /\.hud-spectator-tag\s*\{[^}]*display:\s*none/, '.hud-spectator-tag must stay visible in portrait media queries');
+  }
+
+  const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
+  assert.match(spectatorPillRule, /flex-direction:\s*row;/, '.spectator-pill must be a single horizontal row');
+
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeBlock, 'Expected short-landscape media query');
+  assert.ok(landscapeBlock[0].includes('#raceScreen.spectator-mode .race-bottom-dock'), 'Short landscape must place spectator dock in a shared horizontal row');
+  assert.ok(landscapeBlock[0].includes('#raceScreen.spectator-mode .race-menu-popover'), 'Short landscape must anchor spectator popover above shared bottom bar');
+
+  // 2. Behavioral VM check for computeOverviewCamera across portrait & landscape viewports + fallback when trackData.center is missing
+  const sb = {};
   vm.runInNewContext(`
-    ${fmtMatch[0]}
-    ${resetAnnMatch[0]}
-    ${updateHudBody}
-    this.updateHUD = updateHUD;
-    this.resetHudAnnouncements = resetHudAnnouncements;
+    ${extractFn('computeCameraViewSpan')}
+    ${extractFn('computeCameraZoom')}
+    ${extractFn('computeOverviewCamera')}
+    this.computeCameraViewSpan = computeCameraViewSpan;
+    this.computeCameraZoom = computeCameraZoom;
+    this.computeOverviewCamera = computeOverviewCamera;
   `, sb);
 
-  // First tick writes initial state
-  sb.updateHUD(true);
-  assert.equal(fillTransform, 'scaleX(0.75)');
-  const firstCounts = { ...counts };
-  assert.equal(firstCounts.pos, 1);
-  assert.equal(firstCounts.speedTransform, 1);
+  const ovalTrack = [];
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    ovalTrack.push({ x: 800 + Math.cos(a) * 600, y: 450 + Math.sin(a) * 310 });
+  }
+  const roadHalf = 58;
+  for (const [cw, ch] of [[360, 640], [390, 844], [844, 390], [1280, 720]]) {
+    const ov = sb.computeOverviewCamera(ovalTrack, cw, ch, 1600, 900, roadHalf);
+    assert.ok(ov.zoom > 0 && Number.isFinite(ov.zoom), `Valid zoom for ${cw}x${ch}`);
+    for (const pt of ovalTrack) {
+      for (const [dx, dy] of [[-roadHalf, 0], [roadHalf, 0], [0, -roadHalf], [0, roadHalf]]) {
+        const sx = cw / 2 + (pt.x + dx - ov.x) * ov.zoom;
+        const sy = ch / 2 + (pt.y + dy - ov.y) * ov.zoom;
+        assert.ok(sx >= 0 && sx <= cw && sy >= 0 && sy <= ch, `Track edge (${pt.x + dx},${pt.y + dy}) clipped on ${cw}x${ch}: (${sx.toFixed(1)},${sy.toFixed(1)})`);
+      }
+    }
+    // Fallback when trackData.center is missing must frame [0..1600] x [0..900]
+    const fb = sb.computeOverviewCamera(null, cw, ch, 1600, 900, roadHalf);
+    assert.ok(fb.zoom > 0 && Number.isFinite(fb.zoom));
+    for (const [wx, wy] of [[0, 0], [1600, 0], [0, 900], [1600, 900]]) {
+      const sx = cw / 2 + (wx - fb.x) * fb.zoom;
+      const sy = ch / 2 + (wy - fb.y) * fb.zoom;
+      assert.ok(sx >= -0.01 && sx <= cw + 0.01 && sy >= -0.01 && sy <= ch + 0.01, `World corner (${wx},${wy}) clipped on ${cw}x${ch}: (${sx.toFixed(1)},${sy.toFixed(1)})`);
+    }
+  }
 
-  // Second and third ticks with identical state must perform zero redundant DOM writes
-  nowMs += 150;
-  sb.updateHUD(false);
-  nowMs += 150;
-  sb.updateHUD(false);
-  assert.deepEqual(counts, firstCounts, 'Unchanged HUD ticks must perform 0 redundant DOM writes or announceStatus calls');
+  // Verify driving zoom ceiling is NOT applied on large circuits (overviewZoom < drivingZoom)
+  const drivingSpan = sb.computeCameraViewSpan(390, 844, 'sunny', true);
+  const drivingZoom = sb.computeCameraZoom(390, 844, drivingSpan);
+  const portraitOv = sb.computeOverviewCamera(ovalTrack, 390, 844, 1600, 900, roadHalf);
+  assert.ok(portraitOv.zoom < drivingZoom, `Overview zoom (${portraitOv.zoom}) must zoom out past driving zoom (${drivingZoom}) to fit circuit`);
 
-  // Changing only speedKmh updates speed text and speedFill transform, leaving pos/lap/lapTime untouched
-  sb.serverState.cars[0].speedKmh = 180;
-  nowMs += 150;
-  sb.updateHUD(false);
-  assert.equal(fillTransform, 'scaleX(0.9)');
-  assert.equal(counts.speed, 2);
-  assert.equal(counts.speedTransform, 2);
-  assert.equal(counts.pos, 1);
-  assert.equal(counts.lap, 1);
-  assert.equal(counts.lapTime, 1);
-
-  // resetHudAnnouncements clears hudCache so next race renders fresh HUD state
-  sb.resetHudAnnouncements();
-  assert.equal(Object.keys(sb.hudCache).length, 0, 'resetHudAnnouncements must clear hudCache');
-  nowMs += 150;
-  sb.updateHUD(false);
-  assert.equal(counts.pos, 2, 'After resetHudAnnouncements, updateHUD must write fresh HUD state');
-  assert.equal(counts.speedTransform, 3);
+  // 3. Verify showLapToast suppresses elimination toast when #hudExplodedWarn is visible
+  const toastClasses = new Set();
+  const toastSb = {
+    hudLapToast: {
+      textContent: '',
+      classList: {
+        add(...cs) { cs.forEach(c => toastClasses.add(c)); },
+        remove(...cs) { cs.forEach(c => toastClasses.delete(c)); },
+        contains(c) { return toastClasses.has(c); }
+      }
+    },
+    hudExplodedWarn: { style: { display: 'block' } },
+    lapToastTimer: null,
+    LAP_TOAST_DURATION_MS: 2200,
+    announceStatus: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(`${extractFn('showLapToast')}\nthis.showLapToast = showLapToast;`, toastSb);
+  toastSb.showLapToast('VYŘAZEN Z KOLA!', 'elimination');
+  assert.equal(toastClasses.has('visible'), false, 'Elimination toast must be suppressed when #hudExplodedWarn is visible');
+  assert.equal(toastSb.hudLapToast.textContent, '');
 });
 
 // PROP-34: Server-side atomic cloud track loading via POST /api/tracks/:id/load
@@ -19865,4 +19808,784 @@ test('PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointe
   assert.equal(setAttrCalls, initialAttrs, 'Repeated unchanged updateZoomPillUI calls must perform 0 setAttribute calls');
   assert.equal(matchMediaCalls, 0, 'Repeated updateZoomPillUI calls must perform 0 matchMedia calls');
   assert.equal(matchesCalls, 0, 'Repeated 1x updateZoomPillUI calls must perform 0 selector matches calls');
+});
+
+// PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery
+test('PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery', async () => {
+  const vm = require('node:vm');
+
+  const authAndCloudMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/
+  );
+  assert.ok(authAndCloudMatch, 'Auth + Cloud tracks block must exist in index.html');
+
+  function makeEl(tag = 'div', className = '', text = '') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className,
+      textContent: text,
+      value: '',
+      checked: false,
+      hidden: false,
+      disabled: false,
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        _set: new Set(String(className).split(/\s+/).filter(Boolean)),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, ev = {}) {
+        const list = listeners.get(type) || [];
+        let last;
+        for (const fn of list) last = await fn(ev);
+        return last;
+      },
+      querySelectorAll() { return []; },
+      contains() { return false; },
+      closest() { return null; },
+      focus() {}
+    };
+    return el;
+  }
+
+  function createAuthTracksHarness({
+    initialUrl = 'http://127.0.0.1/',
+    localInit = {},
+    sessionInit = {},
+    appConfigInit = { authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' },
+    authTokenInit = null,
+    authUserInit = null,
+    fetchImpl
+  }) {
+    const lsMap = new Map(Object.entries(localInit));
+    const ssMap = new Map(Object.entries(sessionInit));
+    const windowListeners = new Map();
+    const bannerCalls = [];
+    let currentUrl = new URL(initialUrl);
+
+    const elements = {
+      googleLoginBtn: makeEl('button'),
+      tracksGoogleLoginBtn: makeEl('button'),
+      logoutBtn: makeEl('button'),
+      authStatusRow: makeEl('div'),
+      authStatusText: makeEl('span'),
+      tabBtnTracks: makeEl('button'),
+      tabTracks: makeEl('div'),
+      cloudTracksSection: makeEl('div'),
+      cloudTracksOfflineNote: makeEl('div'),
+      tracksSignInCard: makeEl('section'),
+      cloudTrackSaveBlock: makeEl('div'),
+      myTracksBlock: makeEl('div'),
+      playerNameInput: makeEl('input'),
+      favTrackName: makeEl('input'),
+      favTrackPublic: makeEl('input'),
+      joinError: makeEl('div'),
+      lobbyError: makeEl('div')
+    };
+    elements.playerNameInput.value = 'HostDriver';
+    elements.favTrackName.value = 'Monza Draft';
+    elements.favTrackPublic.checked = true;
+    const myTracksListEl = makeEl('ul');
+    const publicTracksListEl = makeEl('ul');
+    const saveFavBtn = makeEl('button');
+
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: (k) => { lsMap.delete(k); }
+      },
+      sessionStorage: {
+        getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+        setItem: (k, v) => { ssMap.set(String(k), String(v)); },
+        removeItem: (k) => { ssMap.delete(k); }
+      },
+      window: {
+        location: {
+          get origin() { return currentUrl.origin; },
+          get pathname() { return currentUrl.pathname; },
+          get search() { return currentUrl.search; },
+          get hash() { return currentUrl.hash; },
+          get href() { return currentUrl.href; },
+          set href(v) { currentUrl = new URL(v, 'http://127.0.0.1/'); }
+        },
+        history: { replaceState(_s, _t, u) { currentUrl = new URL(u, 'http://127.0.0.1/'); } },
+        crypto: globalThis.crypto,
+        addEventListener(type, fn) {
+          if (!windowListeners.has(type)) windowListeners.set(type, []);
+          windowListeners.get(type).push(fn);
+        },
+        dispatchEvent(ev) {
+          const list = windowListeners.get(ev.type) || [];
+          for (const fn of list) fn(ev);
+        }
+      },
+      document: { activeElement: null },
+      navigator: { onLine: true },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elements[id] || makeEl('div'),
+      mkEl: (tag, cls, txt) => makeEl(tag, cls, txt),
+      appConfig: { ...appConfigInit },
+      authToken: authTokenInit,
+      authUser: authUserInit,
+      isHost: true,
+      lobbyState: { biome: 'europe', mapSize: 'standard' },
+      trackData: {
+        center: [
+          { x: 10, y: 20 }, { x: 30, y: 40 }, { x: 50, y: 60 },
+          { x: 70, y: 80 }, { x: 90, y: 100 }, { x: 110, y: 120 }
+        ]
+      },
+      playerNameInput: elements.playerNameInput,
+      favTrackNameEl: elements.favTrackName,
+      favTrackPublicEl: elements.favTrackPublic,
+      joinError: elements.joinError,
+      lobbyError: elements.lobbyError,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, gt3: { id: 'gt3' } },
+      SOUND_PRESETS: { f1: {}, v8: {} },
+      MAP_NAMES: { standard: 'Standard' },
+      BIOME_NAMES: { europe: 'Evropa' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      applySoundPreset() {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
+      showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
+      showLobbyInfo() {},
+      announceStatus() {},
+      isElementFocusable: () => false,
+      sendMsg() {},
+      activateLobbyTab() {},
+      fetch: fetchImpl
+    };
+
+    vm.runInNewContext(
+      `${authAndCloudMatch[0]}
+      this.__api = {
+        handleOAuthCallback,
+        refreshAuthSession,
+        handleExpiredAuthSession,
+        apiFetch,
+        initConfigAndAuth,
+        updateAuthUI,
+        fetchCloudTracks,
+        renderTrackList,
+        startGoogleOAuthLogin,
+        getState: () => ({
+          authToken,
+          authRefreshToken,
+          authExpiresAt,
+          authUser,
+          cloudMyTracks,
+          cloudPublicTracks
+        })
+      };`,
+      sandbox
+    );
+
+    return {
+      api: sandbox.__api,
+      sandbox,
+      lsMap,
+      ssMap,
+      elements,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      bannerCalls,
+      getCurrentUrl: () => currentUrl.href
+    };
+  }
+
+  // 1. PKCE callback persists access_token, refresh_token, and expiry metadata
+  const hPkce = createAuthTracksHarness({
+    initialUrl: 'http://127.0.0.1/?code=pkce-code-1&state=st-1',
+    sessionInit: {
+      f1DrivingOAuthStateV11: 'st-1',
+      f1DrivingOAuthPkceVerifierV11: 'ver-1'
+    },
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://sb.test/auth/v1/token?grant_type=pkce');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'acc-1',
+          refresh_token: 'ref-1',
+          expires_in: 3600
+        })
+      };
+    }
+  });
+  const pkceStatus = await hPkce.api.handleOAuthCallback();
+  assert.equal(pkceStatus, 'exchanged');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthTokenV11'), 'acc-1');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-1');
+  assert.ok(Number(hPkce.lsMap.get('f1DrivingAuthExpiresAtV11')) > Date.now(), 'Expiry metadata must be persisted in localStorage');
+
+  // 2. Single-flight refreshAuthSession deduplicates concurrent 401s and retries mutations once to succeed
+  let refreshCalls = 0;
+  let resolveRefresh;
+  const trackCalls = [];
+  const hRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-acc',
+      f1DrivingAuthRefreshTokenV11: 'ref-old'
+    },
+    authTokenInit: 'expired-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: (url, opts = {}) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        refreshCalls++;
+        assert.equal(opts.headers.apikey, 'anon-key-123');
+        assert.deepEqual(JSON.parse(opts.body), { refresh_token: 'ref-old' });
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      trackCalls.push({ url, auth: opts.headers && opts.headers.Authorization });
+      if (opts.headers && opts.headers.Authorization === 'Bearer expired-acc') {
+        return Promise.resolve({ ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) });
+      }
+      if (opts.headers && opts.headers.Authorization === 'Bearer rotated-acc') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, url }) });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  const reqA = hRefresh.api.apiFetch('/api/tracks', { method: 'POST', body: '{}' });
+  const reqB = hRefresh.api.apiFetch('/api/tracks/t1', { method: 'PATCH', body: '{}' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(refreshCalls, 1, 'Concurrent 401s must share one single-flight refresh request');
+  resolveRefresh({
+    ok: true,
+    status: 200,
+    json: async () => ({ access_token: 'rotated-acc', refresh_token: 'ref-new', expires_in: 3600 })
+  });
+  const [resA, resB] = await Promise.all([reqA, reqB]);
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  assert.equal(refreshCalls, 1, 'No second refresh request should be sent for concurrent 401s');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'rotated-acc');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-new');
+  assert.equal(trackCalls.length, 4, 'Each of the 2 requests should be sent once with expired token and retried once with rotated token');
+
+  // 3. Cross-tab sync: pre-refresh localStorage re-read adopts another tab's rotated token + storage event logout
+  let crossTabRefreshCalls = 0;
+  const hCrossTab = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'tab2-rotated-acc',
+      f1DrivingAuthRefreshTokenV11: 'tab2-rotated-ref'
+    },
+    authTokenInit: 'tab1-stale-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => {
+      crossTabRefreshCalls++;
+      return { ok: false, status: 400, json: async () => ({}) };
+    }
+  });
+  const adopted = await hCrossTab.api.refreshAuthSession('tab1-stale-acc');
+  assert.equal(adopted, true, 'Must adopt rotated token written by another tab');
+  assert.equal(crossTabRefreshCalls, 0, 'Must not send duplicate refresh request when localStorage already has rotated token');
+  assert.equal(hCrossTab.api.getState().authToken, 'tab2-rotated-acc');
+  // Simulate logout from another tab via storage event
+  hCrossTab.lsMap.delete('f1DrivingAuthTokenV11');
+  hCrossTab.lsMap.delete('f1DrivingAuthRefreshTokenV11');
+  hCrossTab.sandbox.window.dispatchEvent({ type: 'storage', key: 'f1DrivingAuthTokenV11' });
+  assert.equal(hCrossTab.api.getState().authToken, null);
+  assert.equal(hCrossTab.api.getState().authUser, null);
+  assert.equal(hCrossTab.elements.tracksSignInCard.hidden, false);
+
+  // 4. initConfigAndAuth preserves tokens on status 0 (network error) and HTTP 503, refreshes on 401
+  for (const mode of ['offline', '503']) {
+    const hTransient = createAuthTracksHarness({
+      localInit: {
+        f1DrivingAuthTokenV11: 'valid-acc',
+        f1DrivingAuthRefreshTokenV11: 'valid-ref'
+      },
+      fetchImpl: async (url) => {
+        if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+        if (url === '/api/profile') {
+          if (mode === 'offline') throw new TypeError('Failed to fetch');
+          return { ok: false, status: 503, json: async () => ({ error: 'Service Unavailable' }) };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+    });
+    await hTransient.api.initConfigAndAuth();
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthTokenV11'), 'valid-acc', `Access token must remain stored on ${mode} startup error`);
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'valid-ref', `Refresh token must remain stored on ${mode} startup error`);
+  }
+
+  // 4b. initConfigAndAuth refreshes on 401 and loads profile with rotated token
+  let startupProfileAttempts = 0;
+  const hStartupRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-startup-acc',
+      f1DrivingAuthRefreshTokenV11: 'startup-ref-1'
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fresh-startup-acc', refresh_token: 'startup-ref-2', expires_in: 3600 }) };
+      }
+      if (url === '/api/profile') {
+        startupProfileAttempts++;
+        if (opts.headers && opts.headers.Authorization === 'Bearer expired-startup-acc') {
+          return { ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) };
+        }
+        if (opts.headers && opts.headers.Authorization === 'Bearer fresh-startup-acc') {
+          return { ok: true, status: 200, json: async () => ({ id: 'u7', display_name: 'RefreshedHost', car_model: 'gt3', sound_preset: 'v8' }) };
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  await hStartupRefresh.api.initConfigAndAuth();
+  assert.equal(startupProfileAttempts, 2);
+  assert.equal(hStartupRefresh.api.getState().authUser.display_name, 'RefreshedHost');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'fresh-startup-acc');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'startup-ref-2');
+
+  // 5. Unrecoverable 401 on POST /api/tracks, PATCH /api/tracks/:id, DELETE /api/tracks/:id, and GET /api/tracks
+  //    clears authUser + tokens, reveals #tracksSignInCard, hides #cloudTrackSaveBlock, and shows #lobbyError with re-sign-in action
+  const hLobby401 = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'dead-acc',
+      f1DrivingAuthRefreshTokenV11: 'revoked-ref'
+    },
+    authTokenInit: 'dead-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async (url) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) };
+      }
+      return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+    }
+  });
+  hLobby401.api.updateAuthUI();
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, true);
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, false);
+
+  await hLobby401.saveFavBtn.trigger('click');
+  assert.equal(hLobby401.api.getState().authUser, null, 'authUser must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.api.getState().authToken, null, 'authToken must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthTokenV11'), false, 'access token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, 'refresh token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, false, '#tracksSignInCard must be revealed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, true, '#cloudTrackSaveBlock must be hidden on unrecoverable 401');
+  assert.equal(hLobby401.elements.myTracksBlock.hidden, true, '#myTracksBlock must be hidden on unrecoverable 401');
+
+  const lastBanner = hLobby401.bannerCalls.filter((c) => c.msg).pop();
+  assert.ok(lastBanner, '#lobbyError banner must be shown on unrecoverable 401');
+  assert.equal(lastBanner.el, hLobby401.elements.lobbyError);
+  assert.equal(lastBanner.opts && lastBanner.opts.actionLabel, 'Přihlásit se přes Google');
+  assert.equal(typeof (lastBanner.opts && lastBanner.opts.onAction), 'function');
+
+  // Clicking the inline re-sign-in action saves the track draft and starts PKCE OAuth
+  await lastBanner.opts.onAction();
+  const savedDraft = JSON.parse(hLobby401.ssMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Monza Draft');
+  assert.equal(savedDraft.isPublic, true);
+  assert.ok(savedDraft.track && savedDraft.track.points.length === 6);
+  assert.match(hLobby401.getCurrentUrl(), /^https:\/\/sb\.test\/auth\/v1\/authorize\?/);
+
+  // Also verify PATCH, DELETE, and GET /api/tracks surface the inline re-sign-in action on 401
+  for (const actionKind of ['toggle-public', 'delete', 'fetch']) {
+    const hMut = createAuthTracksHarness({
+      localInit: { f1DrivingAuthTokenV11: 'dead-acc', f1DrivingAuthRefreshTokenV11: 'revoked-ref' },
+      authTokenInit: 'dead-acc',
+      authUserInit: { id: 'u1', display_name: 'HostDriver' },
+      fetchImpl: async (url) => {
+        if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+          return { ok: false, status: 401, json: async () => ({ error: 'invalid_grant' }) };
+        }
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+      }
+    });
+    if (actionKind === 'fetch') {
+      await hMut.api.fetchCloudTracks();
+    } else {
+      hMut.api.renderTrackList(hMut.myTracksListEl, [{ id: 'tr-1', name: 'Test Track', map_size: 'standard', biome: 'europe', length: 1200, is_public: false }], true);
+      const row = hMut.myTracksListEl.children[0];
+      const findActionBtn = (node) => {
+        for (const c of (node && node.children) || []) {
+          if (c.dataset && c.dataset.action === actionKind) return c;
+          const nested = findActionBtn(c);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      const btn = findActionBtn(row);
+      assert.ok(btn, `Expected ${actionKind} button in owner track row`);
+      await btn.trigger('click');
+    }
+    assert.equal(hMut.api.getState().authUser, null, `${actionKind}: authUser must be cleared on 401`);
+    assert.equal(hMut.elements.tracksSignInCard.hidden, false, `${actionKind}: #tracksSignInCard must appear on 401`);
+    assert.equal(hMut.elements.cloudTrackSaveBlock.hidden, true, `${actionKind}: #cloudTrackSaveBlock must hide on 401`);
+    const b = hMut.bannerCalls.filter((c) => c.msg).pop();
+    assert.equal(b && b.opts && b.opts.actionLabel, 'Přihlásit se přes Google', `${actionKind}: #lobbyError must include re-sign-in action`);
+  }
+
+  // 6. Clicking #logoutBtn removes both access and refresh tokens (and expiry metadata) from localStorage
+  const hLogout = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'acc-logout',
+      f1DrivingAuthRefreshTokenV11: 'ref-logout',
+      f1DrivingAuthExpiresAtV11: String(Date.now() + 3600_000)
+    },
+    authTokenInit: 'acc-logout',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) })
+  });
+  await hLogout.elements.logoutBtn.trigger('click');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthTokenV11'), false, '#logoutBtn must clear access token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, '#logoutBtn must clear refresh token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthExpiresAtV11'), false, '#logoutBtn must clear expiry metadata');
+  assert.equal(hLogout.api.getState().authToken, null);
+  assert.equal(hLogout.api.getState().authRefreshToken, null);
+  assert.equal(hLogout.api.getState().authUser, null);
+});
+
+// PROP-37 [track-library]: Compact SVG preview paths, PATCH geometry overwrite, on-demand preview endpoint, and activeTrack metadata sync
+test('PROP-37 [track-library]: buildTrackPreviewPath, PATCH geometry overwrite, /preview endpoint, and activeTrack lobby metadata', async () => {
+  // 1. buildTrackPreviewPath downsamples 360 points into compact 28-point 64x64 SVG path
+  const monzaPts = srv.buildPresetTrackPoints('monza', 1600, 900);
+  const built = srv.buildAndValidateTrackForWorld(monzaPts, 1600, 900);
+  assert.equal(built.ok, true);
+  const previewPath = srv.buildTrackPreviewPath(built.track.center);
+  assert.ok(previewPath.startsWith('M') && previewPath.endsWith('Z'), 'Preview path must be a closed SVG path');
+  const coordMatches = previewPath.match(/[ML]\d+ \d+/g) || [];
+  assert.ok(coordMatches.length >= 24 && coordMatches.length <= 36, `Preview path must have 24..36 points, got ${coordMatches.length}`);
+  assert.ok(Buffer.byteLength(previewPath, 'utf8') < 250, 'Preview path must stay compact (<250 B)');
+  for (const token of coordMatches) {
+    const [, sx, sy] = token.match(/[ML](\d+) (\d+)/);
+    assert.ok(Number(sx) >= 8 && Number(sx) <= 56, `Preview X out of padded bounds: ${sx}`);
+    assert.ok(Number(sy) >= 8 && Number(sy) <= 56, `Preview Y out of padded bounds: ${sy}`);
+  }
+
+  // 2. Engine broadcasts activeTrack metadata for presets, custom draws, cloud loads, and trackMeta updates
+  const eng = srv.createGameEngine();
+  const host = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Hostik' });
+  const initialLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(initialLobby.activeTrack, { id: null, name: 'Monza', ownerName: 'F1 Okruh', presetKey: 'monza' });
+
+  host.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  const monacoLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(monacoLobby.activeTrack, { id: null, name: 'Monako', ownerName: 'F1 Okruh', presetKey: 'monaco' });
+
+  const trackUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  host.clientSend({
+    type: 'draw',
+    raw: monzaPts,
+    mapSize: 'standard',
+    trackMeta: { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik' }
+  });
+  const cloudLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(cloudLobby.activeTrack, { id: trackUuid, name: 'Moje Monza', ownerName: 'Hostik', presetKey: null });
+
+  host.clientSend({
+    type: 'trackMeta',
+    trackMeta: { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik' }
+  });
+  const renamedLobby = host.inbox.filter((m) => m.type === 'lobby').pop();
+  assert.deepEqual(renamedLobby.activeTrack, { id: trackUuid, name: 'Moje Monza v2', ownerName: 'Hostik', presetKey: null });
+  host.clientSend({ type: 'leave' });
+
+  // 3. HTTP API: PATCH /api/tracks/:id geometry overwrite + GET /api/tracks/:id/preview
+  const http = require('http');
+  const USER_A = '11111111-1111-4111-8111-111111111111';
+  const TRACK_1 = '22222222-2222-4222-8222-222222222222';
+  const TRACK_PRIV_B = '33333333-3333-4333-8333-333333333333';
+  const store = new Map([
+    [TRACK_1, { id: TRACK_1, owner_id: USER_A, owner_name: 'Hostik', name: 'Old Track', map_size: 'standard', biome: 'europe', length: 2400, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }],
+    [TRACK_PRIV_B, { id: TRACK_PRIV_B, owner_id: '99999999-9999-4999-8999-999999999999', owner_name: 'Other', name: 'Secret', map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, created_at: '2026-01-01T00:00:00Z', points: built.track.center }]
+  ]);
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname === '/auth/v1/user') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ id: USER_A, email: 'a@test.local', user_metadata: { full_name: 'Hostik' } }));
+      return;
+    }
+    if (u.pathname === '/rest/v1/tracks') {
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '');
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.method === 'PATCH') {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = store.get(idParam);
+          if (!existing || existing.owner_id !== USER_A) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('[]');
+            return;
+          }
+          const next = { ...existing, ...patch };
+          store.set(idParam, next);
+          const { points: _pts, ...meta } = next;
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([meta]));
+          return;
+        }
+        if (req.method === 'GET' && idParam) {
+          const row = store.get(idParam);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(row ? [row] : []));
+          return;
+        }
+        const rows = Array.from(store.values())
+          .filter((r) => r.owner_id === USER_A || r.is_public)
+          .map(({ points: _p, ...m }) => m);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(rows));
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, { publicTracksCacheTtlMs: 0 });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    // Invalid biome rejected with 400
+    const badBiomeRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ biome: 'mars' })
+    });
+    assert.equal(badBiomeRes.status, 400);
+
+    // Invalid points rejected with 400
+    const badPtsRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map_size: 'standard', points: [{ x: 10, y: 10 }] })
+    });
+    assert.equal(badPtsRes.status, 400);
+
+    // Valid geometry + biome + map_size overwrite succeeds and returns preview_path without points
+    const largeSilverstone = srv.buildPresetTrackPoints('silverstone', 2400, 1350);
+    const patchRes = await fetch(`${base}/api/tracks/${TRACK_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Updated Silverstone',
+        map_size: 'large',
+        biome: 'desert',
+        is_public: true,
+        points: largeSilverstone
+      })
+    });
+    assert.equal(patchRes.status, 200);
+    const patched = await patchRes.json();
+    assert.equal(patched.track.name, 'Updated Silverstone');
+    assert.equal(patched.track.map_size, 'large');
+    assert.equal(patched.track.biome, 'desert');
+    assert.equal('points' in patched.track, false);
+    assert.ok(typeof patched.track.preview_path === 'string' && patched.track.preview_path.startsWith('M'));
+
+    // GET /api/tracks/:id/preview returns cached preview for owner/public and 404 for another user's private track
+    const prevRes = await fetch(`${base}/api/tracks/${TRACK_1}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(prevRes.status, 200);
+    const prevJson = await prevRes.json();
+    assert.equal(prevJson.id, TRACK_1);
+    assert.ok(prevJson.preview_path.startsWith('M') && prevJson.preview_path.endsWith('Z'));
+
+    const privPrevRes = await fetch(`${base}/api/tracks/${TRACK_PRIV_B}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(privPrevRes.status, 404);
+  } finally {
+    await app.close();
+    await new Promise((r) => mockSb.close(r));
+  }
+});
+
+// PROP-34 [perf]: .hud-speed-fill uses compositor scaleX transition, updateHUD uses hudCache dirty checks and cached lookups, counters reserve ch min-width, and ResizeObserver guards height-only changes
+test('PROP-34 [perf]: .hud-speed-fill uses scaleX compositor transition, updateHUD dirty-checks DOM writes, counters reserve min-width, and ResizeObserver guards block-size', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/i)[1];
+
+  // 1. Static CSS checks: .hud-speed-fill transitions transform (not width) with width: 100%, transform-origin, scaleX(0)
+  const speedFillRule = styleBlock.match(/\.hud-speed-fill\s*\{[^}]*\}/)[0];
+  assert.ok(speedFillRule.includes('width: 100%'), '.hud-speed-fill must set width: 100%');
+  assert.ok(speedFillRule.includes('transform-origin: left center'), '.hud-speed-fill must set transform-origin: left center');
+  assert.ok(speedFillRule.includes('transform: scaleX(0)'), '.hud-speed-fill must initialize transform: scaleX(0)');
+  assert.ok(/transition:\s*transform\s+0\.08s\s+linear/.test(speedFillRule), '.hud-speed-fill must transition transform 0.08s linear');
+  assert.ok(!/transition:[^;]*\bwidth\b/.test(speedFillRule), '.hud-speed-fill must NOT transition layout-inducing width');
+
+  // 2. Counter min-width stabilization on #hudSpeed and #hudLapTime
+  const hudSpeedRule = styleBlock.match(/#hudSpeed\s*\{[^}]*\}/);
+  const hudLapTimeRule = styleBlock.match(/#hudLapTime\s*\{[^}]*\}/);
+  assert.ok(hudSpeedRule && /min-width:\s*\d+ch/.test(hudSpeedRule[0]), '#hudSpeed must reserve min-width in ch units');
+  assert.ok(hudLapTimeRule && /min-width:\s*\d+ch/.test(hudLapTimeRule[0]), '#hudLapTime must reserve min-width in ch units');
+
+  // 3. Cached node lookups outside updateHUD, hudCache dirty checks, and resetHudAnnouncements cache clear
+  assert.ok(/hudQual\s*=\s*\$\('hudQual'\)/.test(INDEX_HTML), 'hudQual must be cached once outside updateHUD');
+  assert.ok(/hudSlipBadge\s*=\s*\$\('hudSlipBadge'\)/.test(INDEX_HTML), 'hudSlipBadge must be cached once outside updateHUD');
+  assert.ok(/const startLightNodes\s*=/.test(INDEX_HTML), 'startLightNodes must be cached once outside updateHUD');
+
+  const updateHudMatch = INDEX_HTML.match(/function updateHUD\(force = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(updateHudMatch, 'updateHUD function must exist');
+  const updateHudBody = updateHudMatch[0];
+  assert.ok(updateHudBody.includes('hudCache'), 'updateHUD must use hudCache for dirty checking');
+  assert.ok(updateHudBody.includes('hudSpeedFill.style.transform = `scaleX('), 'updateHUD must update hudSpeedFill.style.transform via scaleX(...)');
+  assert.ok(!updateHudBody.includes('hudSpeedFill.style.width'), 'updateHUD must not write hudSpeedFill.style.width');
+
+  const resetAnnMatch = INDEX_HTML.match(/function resetHudAnnouncements\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetAnnMatch && resetAnnMatch[0].includes('hudCache'), 'resetHudAnnouncements must clear hudCache');
+
+  // 4. Guarded syncSteeringZoneTop and height-only hudBarResizeObserver
+  const syncTopMatch = INDEX_HTML.match(/let lastSteeringZoneTopPx[\s\S]*?function syncSteeringZoneTop\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(syncTopMatch && syncTopMatch[0].includes('nextTopPx !== lastSteeringZoneTopPx'), 'syncSteeringZoneTop must skip unchanged --steering-zone-top writes');
+  const roMatch = INDEX_HTML.match(/const hudBarResizeObserver = new ResizeObserver\(\(entries\)[\s\S]*?\}\);/);
+  assert.ok(roMatch && roMatch[0].includes('blockSize') && roMatch[0].includes('lastHudBarBlockSize'), 'hudBarResizeObserver must guard on blockSize height changes');
+
+  // 5. VM runtime check: repeated updateHUD calls with unchanged state produce 0 redundant DOM writes; resetHudAnnouncements forces fresh write
+  const counts = { pos: 0, lap: 0, lapTime: 0, speed: 0, speedTransform: 0, wrongWayDisplay: 0, announce: 0 };
+  function trackedTextEl(counterKey, initial = '') {
+    let val = initial;
+    return {
+      get textContent() { return val; },
+      set textContent(v) { counts[counterKey]++; val = v; }
+    };
+  }
+  let fillTransform = 'scaleX(0)';
+  let wrongWayDisplay = 'none';
+  let nowMs = 500;
+  const hudBarCL = { remove() {}, toggle() {} };
+  const explodedCL = { remove() {}, toggle() {} };
+  const sb = {
+    performance: { now: () => nowMs },
+    myId: 'p1',
+    raceMeta: { lapsTarget: 3, mode: 'time', weather: 'sunny' },
+    lobbyState: { mode: 'time', weather: 'sunny' },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null },
+    hudCache: {},
+    HUD_ANNOUNCE_KEYS: ['hudWrongWay', 'hudQual', 'hudSlipBadge', 'hudOffWarn', 'hudOffLapThreat', 'hudElimStatus', 'hudExplodedWarn', 'hudReconnect', 'startLights', 'countdownBanner', 'spectatorTarget'],
+    srAnnounceState: new Map(),
+    hudBar: { classList: hudBarCL },
+    hudSpectatorTag: { hidden: true },
+    hudPos: trackedTextEl('pos'),
+    hudLap: trackedTextEl('lap'),
+    hudLapTime: trackedTextEl('lapTime'),
+    hudSpeed: trackedTextEl('speed'),
+    hudSpeedFill: {
+      style: {
+        get transform() { return fillTransform; },
+        set transform(v) { counts.speedTransform++; fillTransform = v; }
+      }
+    },
+    hudQual: { style: { display: 'none' }, textContent: 'KVALIFIKACE – 1 kolo' },
+    hudSlipBadge: { style: { display: 'none' }, textContent: 'ZÁVĚTŘÍ +7%' },
+    hudOffLap: { style: { display: 'none' }, textContent: '', classList: { remove() {}, toggle() {} }, dataset: {} },
+    hudOffWarn: { style: { display: 'none' }, textContent: 'MIMO TRAŤ' },
+    hudWrongWay: {
+      textContent: 'ŠPATNÝ SMĚR',
+      style: {
+        get display() { return wrongWayDisplay; },
+        set display(v) { counts.wrongWayDisplay++; wrongWayDisplay = v; }
+      }
+    },
+    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
+    startLightsEl: { style: { display: 'none' }, removeAttribute() {}, setAttribute() {} },
+    startLightNodes: [],
+    startLightsLabel: { textContent: '' },
+    countdownBanner: { style: { display: 'none' }, textContent: '' },
+    goBannerUntil: 0,
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastCountdownNum: -1,
+    lastWrongWayCueAt: 0,
+    WRONG_WAY_CUE_INTERVAL_MS: 2000,
+    wasMyCarWrongWay: false,
+    wasMyCarSlip: false,
+    wasMyCarOff: false,
+    offTrackNearest: null,
+    gasPressed: true,
+    getLocalSpectatorReason: () => null,
+    announceStatus: () => { counts.announce++; },
+    playTone: () => {},
+    triggerTactileFeedback: () => {},
+    updateLeaderboard: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    serverState: {
+      phase: 'race',
+      isQualifying: false,
+      cars: [{ id: 'p1', rank: 1, lap: 1, lapTime: 12.3, speedKmh: 150, offSecondsLap: 0, wrongWay: false, slip: false, off: false, eliminated: false, exploded: false, finished: false }]
+    }
+  };
+  const fmtMatch = INDEX_HTML.match(/function formatRaceTime\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  vm.runInNewContext(`
+    ${fmtMatch[0]}
+    ${resetAnnMatch[0]}
+    ${updateHudBody}
+    this.updateHUD = updateHUD;
+    this.resetHudAnnouncements = resetHudAnnouncements;
+  `, sb);
+
+  // First tick writes initial state
+  sb.updateHUD(true);
+  assert.equal(fillTransform, 'scaleX(0.75)');
+  const firstCounts = { ...counts };
+  assert.equal(firstCounts.pos, 1);
+  assert.equal(firstCounts.speedTransform, 1);
+
+  // Second and third ticks with identical state must perform zero redundant DOM writes
+  nowMs += 150;
+  sb.updateHUD(false);
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.deepEqual(counts, firstCounts, 'Unchanged HUD ticks must perform 0 redundant DOM writes or announceStatus calls');
+
+  // Changing only speedKmh updates speed text and speedFill transform, leaving pos/lap/lapTime untouched
+  sb.serverState.cars[0].speedKmh = 180;
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.equal(fillTransform, 'scaleX(0.9)');
+  assert.equal(counts.speed, 2);
+  assert.equal(counts.speedTransform, 2);
+  assert.equal(counts.pos, 1);
+  assert.equal(counts.lap, 1);
+  assert.equal(counts.lapTime, 1);
+
+  // resetHudAnnouncements clears hudCache so next race renders fresh HUD state
+  sb.resetHudAnnouncements();
+  assert.equal(Object.keys(sb.hudCache).length, 0, 'resetHudAnnouncements must clear hudCache');
+  nowMs += 150;
+  sb.updateHUD(false);
+  assert.equal(counts.pos, 2, 'After resetHudAnnouncements, updateHUD must write fresh HUD state');
+  assert.equal(counts.speedTransform, 3);
 });
