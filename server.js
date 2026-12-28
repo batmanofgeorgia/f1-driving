@@ -852,6 +852,8 @@ function createGameEngine(options) {
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
   const frozenBroadcastIds = new Set();
+  const pendingCollisions = new Map();
+  const lastCollisionEmitAt = new Map();
 
   function resetBroadcastTracking() {
     lastBroadcastPhase = null;
@@ -860,6 +862,8 @@ function createGameEngine(options) {
     lastCountdownCeil = -1;
     forceFullStateBroadcast = false;
     frozenBroadcastIds.clear();
+    pendingCollisions.clear();
+    lastCollisionEmitAt.clear();
     for (let i = 0; i < players.length; i++) {
       if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
     }
@@ -1592,6 +1596,19 @@ function createGameEngine(options) {
           updateCarTrackPosition(survivorCar, sp);
           clampCarBoundsAndSpeed(survivorCar, maxRoadSpeed, maxOffSpeed);
         } else {
+          const minId = a.id < b.id ? a.id : b.id;
+          const maxId = a.id < b.id ? b.id : a.id;
+          const colKey = `${minId}-${maxId}`;
+          const lastEmitAt = lastCollisionEmitAt.get(colKey);
+          if (!pendingCollisions.has(colKey) && (lastEmitAt === undefined || raceTime - lastEmitAt >= 0.5)) {
+            lastCollisionEmitAt.set(colKey, raceTime);
+            pendingCollisions.set(colKey, [
+              minId,
+              maxId,
+              Math.round((a.x + b.x) * 0.5),
+              Math.round((a.y + b.y) * 0.5)
+            ]);
+          }
           const half = overlap * 0.5;
           a.x -= nx * half; a.y -= ny * half; b.x += nx * half; b.y += ny * half;
           const relN = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
@@ -1621,6 +1638,16 @@ function createGameEngine(options) {
     return `${base},${offL}]`;
   }
 
+  function serializePendingCollisionsJson() {
+    if (gamePhase !== 'race' || pendingCollisions.size === 0) return '';
+    let out = '';
+    for (const c of pendingCollisions.values()) {
+      if (out) out += ',';
+      out += `[${c[0]},${c[1]},${c[2]},${c[3]}]`;
+    }
+    return `,"col":[${out}]`;
+  }
+
   function buildFullStateJson() {
     const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
@@ -1634,17 +1661,24 @@ function createGameEngine(options) {
       const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
       return `{"type":"state","phase":"countdown","cd":${cd},"cars":[${carsJson}]}`;
     }
-    return `{"type":"state","phase":"${gamePhase}","cars":[${carsJson}]}`;
+    return `{"type":"state","phase":"${gamePhase}","cars":[${carsJson}]${serializePendingCollisionsJson()}}`;
   }
 
   function broadcastState() {
-    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') return;
-    if (openWsList.length === 0) return;
+    if (gamePhase !== 'countdown' && gamePhase !== 'race' && gamePhase !== 'finish') {
+      pendingCollisions.clear();
+      return;
+    }
+    if (openWsList.length === 0) {
+      pendingCollisions.clear();
+      return;
+    }
 
     const phaseChanged = lastBroadcastPhase !== gamePhase;
     const sendFull = phaseChanged || forceFullStateBroadcast;
 
     if (gamePhase === 'countdown') {
+      pendingCollisions.clear();
       const cd = countdownT > 0 ? Math.round(countdownT * 100) / 100 : 0;
       const lightsOn = Math.min(5, Math.floor(Math.max(0, COUNTDOWN_DURATION - cd) / 0.64) + 1);
       const cdNum = Math.ceil(cd);
@@ -1676,6 +1710,7 @@ function createGameEngine(options) {
       lastBroadcastPhase = gamePhase;
       forceFullStateBroadcast = false;
       broadcastFullStateRaw(json);
+      pendingCollisions.clear();
       return;
     }
 
@@ -1695,10 +1730,12 @@ function createGameEngine(options) {
       includedCars++;
       if (isFrozen) frozenBroadcastIds.add(c.id);
     }
+    const colJson = serializePendingCollisionsJson();
     const tickJson = includedCars < totalCars
-      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]}`
-      : `{"type":"state","phase":"race","cars":[${carsJson}]}`;
+      ? `{"type":"state","phase":"race","delta":true,"cars":[${carsJson}]${colJson}}`
+      : `{"type":"state","phase":"race","cars":[${carsJson}]${colJson}}`;
     broadcastRaceState(tickJson);
+    pendingCollisions.clear();
   }
 
   function isConnectedHuman(p) {
@@ -2772,20 +2809,28 @@ function negotiateJsonEncoding(req) {
   return 'identity';
 }
 
+const DEFAULT_JSON_MIN_COMPRESS_BYTES = 1024;
+
 function sendJson(req, res, status, obj, options = {}) {
+  if (res.writableEnded || res.destroyed) return Promise.resolve();
   const isError = status >= 400;
   const cacheControl = !isError && typeof options.cacheControl === 'string' && options.cacheControl
     ? options.cacheControl
     : 'no-store';
   const useEtag = !isError && Boolean(options.etag);
   const allowCompress = options.compress !== false;
-  const encoding = allowCompress ? negotiateJsonEncoding(req) : 'identity';
+  const minCompressBytes = Number.isFinite(options.minCompressBytes) && options.minCompressBytes >= 0
+    ? options.minCompressBytes
+    : DEFAULT_JSON_MIN_COMPRESS_BYTES;
   const rawBuf = Buffer.from(JSON.stringify(obj), 'utf8');
+  const shouldCompress = allowCompress && rawBuf.length >= minCompressBytes;
+  const encoding = shouldCompress ? negotiateJsonEncoding(req) : 'identity';
   const vary = 'Accept-Encoding';
 
+  let digest = null;
   let etag = null;
   if (useEtag) {
-    const digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
+    digest = crypto.createHash('sha256').update(rawBuf).digest('hex').slice(0, 24);
     etag = `"${digest}-${encoding}"`;
     if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
       res.writeHead(304, withSecurityHeaders(req, {
@@ -2794,31 +2839,60 @@ function sendJson(req, res, status, obj, options = {}) {
         Vary: vary
       }));
       res.end();
-      return;
+      return Promise.resolve();
     }
   }
 
-  let body = rawBuf;
-  const headers = {
+  const baseHeaders = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': cacheControl,
     Vary: vary
   };
-  if (etag) headers.ETag = etag;
-  if (encoding === 'br') {
-    body = zlib.brotliCompressSync(rawBuf, {
-      params: {
-        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
-        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
-      }
-    });
-    headers['Content-Encoding'] = 'br';
-  } else if (encoding === 'gzip') {
-    body = zlib.gzipSync(rawBuf, { level: 6 });
-    headers['Content-Encoding'] = 'gzip';
+
+  if (encoding === 'identity') {
+    const headers = etag ? { ...baseHeaders, ETag: etag } : baseHeaders;
+    res.writeHead(status, withSecurityHeaders(req, headers));
+    res.end(rawBuf);
+    return Promise.resolve();
   }
-  res.writeHead(status, withSecurityHeaders(req, headers));
-  res.end(body);
+
+  return new Promise((resolve) => {
+    const onCompressed = (err, compressed) => {
+      if (res.writableEnded || res.destroyed) {
+        resolve();
+        return;
+      }
+      if (err) {
+        const fallbackHeaders = digest !== null
+          ? { ...baseHeaders, ETag: `"${digest}-identity"` }
+          : baseHeaders;
+        res.writeHead(status, withSecurityHeaders(req, fallbackHeaders));
+        res.end(rawBuf);
+        resolve();
+        return;
+      }
+      const headers = { ...baseHeaders, 'Content-Encoding': encoding };
+      if (etag) headers.ETag = etag;
+      res.writeHead(status, withSecurityHeaders(req, headers));
+      res.end(compressed);
+      resolve();
+    };
+
+    try {
+      if (encoding === 'br') {
+        zlib.brotliCompress(rawBuf, {
+          params: {
+            [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+            [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+          }
+        }, onCompressed);
+      } else {
+        zlib.gzip(rawBuf, { level: 6 }, onCompressed);
+      }
+    } catch (err) {
+      onCompressed(err);
+    }
+  });
 }
 
 function createPublicTrackDetailCacheEntry(track) {
@@ -3579,7 +3653,24 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const server = http.createServer((req, res) => {
     const u = req.url || '/', q = u.indexOf('?'), urlPath = q === -1 ? u : u.slice(0, q);
     if (urlPath.startsWith('/api/')) {
-      handleApi(req, res, urlPath);
+      Promise.resolve(handleApi(req, res, urlPath)).catch((err) => {
+        console.error('Unhandled API error:', {
+          method: req && req.method,
+          path: urlPath,
+          message: err && err.message
+        });
+        if (!res.writableEnded && !res.destroyed) {
+          if (!res.headersSent) {
+            res.writeHead(500, withSecurityHeaders(req, {
+              'Content-Type': 'application/json; charset=utf-8',
+              'Cache-Control': 'no-store'
+            }));
+            res.end(JSON.stringify({ error: 'Chyba serveru.' }));
+          } else {
+            res.end();
+          }
+        }
+      });
       return;
     }
     const asset = staticAssets[urlPath];
@@ -3736,5 +3827,7 @@ module.exports = {
   PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
-  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp, createGameEngine, createSupabaseClient, createAppServer
+  getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp,
+  DEFAULT_JSON_MIN_COMPRESS_BYTES, sendJson,
+  createGameEngine, createSupabaseClient, createAppServer
 };
