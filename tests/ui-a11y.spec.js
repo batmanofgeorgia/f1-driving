@@ -190,6 +190,55 @@ async function runContrastAudit(page, stateName, rootSelector) {
         return [baseWithSelfBg];
       }
 
+      function resolveParentSurfaces(el) {
+        const chain = [];
+        let cur = el.parentElement;
+        while (cur && cur.nodeType === 1) {
+          chain.unshift(cur);
+          cur = cur.parentElement;
+        }
+        let surfaces = [{ r: 11, g: 15, b: 25, a: 1 }]; // #0b0f19 page backdrop
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const bg = parseRgba(cs.backgroundColor);
+          const grads = extractGradientColors(cs.backgroundImage);
+          if (grads.length > 0) {
+            const next = [];
+            for (const base of surfaces) {
+              const withBg = bg && bg.a > 0 ? composite(bg, base) : base;
+              for (const stop of grads) {
+                next.push(composite(stop, withBg));
+              }
+            }
+            surfaces = next;
+          } else if (bg && bg.a > 0) {
+            surfaces = surfaces.map((base) => composite(bg, base));
+          }
+        }
+
+        // Floating controls positioned over a sibling <canvas> (e.g. #drawZoomResetChip / .draw-pan-btn over #drawCanvas #163a1e)
+        const elRect = el.getBoundingClientRect();
+        const canvasWrap = el.closest('.draw-canvas-wrap');
+        if (canvasWrap) {
+          const canvas = canvasWrap.querySelector('canvas');
+          if (canvas && canvas !== el && isVisible(canvas)) {
+            const cRect = canvas.getBoundingClientRect();
+            const overlaps =
+              elRect.right > cRect.left &&
+              elRect.left < cRect.right &&
+              elRect.bottom > cRect.top &&
+              elRect.top < cRect.bottom;
+            if (overlaps) {
+              const cBg = parseRgba(getComputedStyle(canvas).backgroundColor);
+              if (cBg && cBg.a > 0) {
+                surfaces = surfaces.map((base) => composite(cBg, base));
+              }
+            }
+          }
+        }
+        return surfaces;
+      }
+
       const root = document.querySelector(rootSel);
       if (!root) return { checked: [], failures: [] };
 
@@ -257,6 +306,7 @@ async function runContrastAudit(page, stateName, rootSelector) {
 
         const entry = {
           key: `contrast::${state}::${selector}`,
+          kind: 'text',
           state,
           selector,
           text: text.slice(0, 60),
@@ -325,6 +375,116 @@ async function runContrastAudit(page, stateName, rootSelector) {
             }
           }
         }
+      }
+
+      // Live WCAG 2.2 SC 1.4.11 non-text boundary contrast pass for active interactive controls
+      const boundarySelector = [
+        'button',
+        'input[type="text"]',
+        'a[href]',
+        '[role="tab"]',
+        'details.settings-details',
+      ].join(', ');
+      const boundaryNodes = Array.from(root.querySelectorAll(boundarySelector));
+      const boundarySeen = new Set();
+
+      for (const el of boundaryNodes) {
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        if (!isVisible(el)) continue;
+
+        const selector = getStableSelector(el);
+        if (boundarySeen.has(selector)) continue;
+        boundarySeen.add(selector);
+
+        const cs = getComputedStyle(el);
+        const opacity = parseFloat(cs.opacity || '1');
+
+        const borderSides = [
+          { style: cs.borderTopStyle, width: parseFloat(cs.borderTopWidth) || 0, color: parseRgba(cs.borderTopColor) },
+          { style: cs.borderRightStyle, width: parseFloat(cs.borderRightWidth) || 0, color: parseRgba(cs.borderRightColor) },
+          { style: cs.borderBottomStyle, width: parseFloat(cs.borderBottomWidth) || 0, color: parseRgba(cs.borderBottomColor) },
+          { style: cs.borderLeftStyle, width: parseFloat(cs.borderLeftWidth) || 0, color: parseRgba(cs.borderLeftColor) },
+        ].filter((side) => side.style !== 'none' && side.width >= 1 && side.color && side.color.a > 0);
+
+        const selfBg = parseRgba(cs.backgroundColor);
+        const selfGrads = extractGradientColors(cs.backgroundImage);
+        const hasVisibleFill = Boolean((selfBg && selfBg.a > 0) || selfGrads.length > 0);
+
+        // Borderless, transparent-fill controls (e.g. inactive text tabs or inline links) have no box boundary
+        if (borderSides.length === 0 && !hasVisibleFill) continue;
+
+        const parentSurfaces = resolveParentSurfaces(el);
+        let worstEffectiveRatio = Infinity;
+        let worstBorderRatio = 0;
+        let worstFillRatio = 0;
+        let worstBg = parentSurfaces[0];
+        let worstFg = parentSurfaces[0];
+
+        for (const parentBg of parentSurfaces) {
+          let bestBorderOnSurf = 0;
+          let bestBorderColor = null;
+          for (const side of borderSides) {
+            const effBorder = composite({ ...side.color, a: side.color.a * opacity }, parentBg);
+            const r = contrastRatio(effBorder, parentBg);
+            if (r > bestBorderOnSurf) {
+              bestBorderOnSurf = r;
+              bestBorderColor = effBorder;
+            }
+          }
+
+          let worstFillOnSurf = 0;
+          let worstFillColor = null;
+          if (hasVisibleFill) {
+            const baseWithSelfBg = selfBg && selfBg.a > 0
+              ? composite({ ...selfBg, a: selfBg.a * opacity }, parentBg)
+              : parentBg;
+            const fillCandidates = selfGrads.length > 0
+              ? selfGrads.map((stop) => composite({ ...stop, a: stop.a * opacity }, baseWithSelfBg))
+              : [baseWithSelfBg];
+            worstFillOnSurf = Infinity;
+            for (const fc of fillCandidates) {
+              const r = contrastRatio(fc, parentBg);
+              if (r < worstFillOnSurf) {
+                worstFillOnSurf = r;
+                worstFillColor = fc;
+              }
+            }
+          }
+
+          const effective = Math.max(bestBorderOnSurf, worstFillOnSurf);
+          if (effective < worstEffectiveRatio) {
+            worstEffectiveRatio = effective;
+            worstBorderRatio = bestBorderOnSurf;
+            worstFillRatio = worstFillOnSurf;
+            worstBg = parentBg;
+            worstFg = bestBorderOnSurf >= worstFillOnSurf && bestBorderColor ? bestBorderColor : (worstFillColor || parentBg);
+          }
+        }
+
+        const required = 3.0;
+        const roundedRatio = Math.round(worstEffectiveRatio * 100) / 100;
+        const pass = worstEffectiveRatio >= required;
+        const labelText = (el.tagName === 'INPUT' ? el.value || el.placeholder : el.textContent || '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
+
+        const entry = {
+          key: `contrast::boundary::${state}::${selector}`,
+          kind: 'boundary',
+          state,
+          selector,
+          text: labelText,
+          ratio: roundedRatio,
+          borderRatio: Math.round(worstBorderRatio * 100) / 100,
+          fillRatio: Math.round(worstFillRatio * 100) / 100,
+          required,
+          fg: fmtColor(worstFg),
+          bg: fmtColor(worstBg),
+          pass,
+        };
+        checked.push(entry);
+        if (!pass) failures.push(entry);
       }
 
       return { checked, failures };
@@ -845,14 +1005,11 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'lobby_tracks', '#tracksGoogleLoginBtn'),
     ]);
 
-    // 6. track_editor
+    // 6. track_editor (verify default zoom label, then zoom in so #drawZoomResetChip is visible and audited)
     await page.click('#openDrawBtn');
     await expect(page.locator('#drawScreen.active')).toBeVisible();
     await expect(page.locator('#drawCanvas')).toBeVisible();
-    await auditState('track_editor', '#drawScreen.active', [
-      () => checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen'),
-      () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
-    ]);
+    const drawScreenInitialFocus = await checkFocusInsideContainer(page, 'track_editor', 'screen-transition-focus', '#drawScreen');
 
     // Verify #resetZoomBtn aria-label contains its visible textContent at default, zoomed, and reset states (WCAG 2.5.3)
     const resetZoomBtn = page.locator('#resetZoomBtn');
@@ -862,11 +1019,17 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
     expect(defaultZoomAria).toContain(defaultZoomText);
 
     await page.click('#zoomInBtn');
+    await expect(page.locator('#drawZoomResetChip')).toBeVisible();
     await expect(resetZoomBtn).toBeEnabled();
     const zoomedText = (await resetZoomBtn.textContent()).trim();
     const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
     expect(zoomedText).not.toBe('1,0×');
     expect(zoomedAria).toContain(zoomedText);
+
+    await auditState('track_editor', '#drawScreen.active', [
+      () => drawScreenInitialFocus,
+      () => checkFocusVisible(page, 'track_editor', '.preset-track-btn[data-preset="monza"]'),
+    ]);
 
     await resetZoomBtn.click();
     await expect(resetZoomBtn).toBeDisabled();
@@ -898,9 +1061,21 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
       () => checkFocusVisible(page, 'race_hud', '#gasPedal'),
     ]);
 
-    // Explicitly verify #gasPedal was included in race_hud contrast check
-    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal');
+    // Explicitly verify #gasPedal text contrast and SC 1.4.11 boundary contrast on #personalPrefsDetails & #drawZoomResetChip
+    const gasContrast = report.states.race_hud.contrast.checked.find((c) => c.selector === '#gasPedal' && c.kind !== 'boundary');
     expect(gasContrast, '#gasPedal must be evaluated by race_hud contrast audit').toBeTruthy();
+
+    const prefsBoundary = report.states.lobby_settings.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::lobby_settings::#personalPrefsDetails'
+    );
+    expect(prefsBoundary, '#personalPrefsDetails must be evaluated by lobby_settings boundary contrast audit').toBeTruthy();
+    expect(prefsBoundary.ratio).toBeGreaterThanOrEqual(5.71);
+
+    const zoomChipBoundary = report.states.track_editor.contrast.checked.find(
+      (c) => c.key === 'contrast::boundary::track_editor::#drawZoomResetChip'
+    );
+    expect(zoomChipBoundary, '#drawZoomResetChip must be evaluated by track_editor boundary contrast audit').toBeTruthy();
+    expect(zoomChipBoundary.ratio).toBeGreaterThanOrEqual(4.94);
 
     if (UPDATE_BASELINE) {
       saveBaseline(allFindings);
@@ -953,6 +1128,9 @@ test.describe('F1 Driving UI & Accessibility Gate (7 live states)', () => {
             return `[axe] [${r.state}] rule=${r.rule} (${r.impact}) selector="${r.selector}": ${r.help}`;
           }
           if (r.category === 'contrast') {
+            if (r.kind === 'boundary') {
+              return `[contrast:boundary] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (border=${r.borderRatio}:1, fill=${r.fillRatio}:1, fg=${r.fg}, parentBg=${r.bg})`;
+            }
             return `[contrast] [${r.state}] selector="${r.selector}" ratio=${r.ratio}:1 < ${r.required}:1 (fg=${r.fg}, bg=${r.bg}, text="${r.text}")`;
           }
           return `[keyboard] [${r.state}] check=${r.check} selector="${r.selector}": ${JSON.stringify(r.details)}`;
@@ -1063,14 +1241,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
         //    without binary aria-pressed, while announcing each switch politely in #srActionAnnouncer
         await page.evaluate(() => {
           window.__srAnnouncements = [];
-          const el = document.getElementById('srActionAnnouncer');
-          if (el) {
-            window.__srObserver = new MutationObserver(() => {
+          window.__srObservers = [];
+          document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+            const obs = new MutationObserver(() => {
               const t = (el.textContent || '').trim();
               if (t) window.__srAnnouncements.push(t);
             });
-            window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-          }
+            obs.observe(el, { childList: true, characterData: true, subtree: true });
+            window.__srObservers.push(obs);
+          });
         });
         await autoGasBtn.focus();
         await expect(autoGasBtn).not.toHaveAttribute('aria-pressed');
@@ -1255,14 +1434,15 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       await page.evaluate(() => {
         window.__srAnnouncements = [];
-        const el = document.getElementById('srActionAnnouncer');
-        if (el) {
-          window.__srObserver = new MutationObserver(() => {
+        window.__srObservers = [];
+        document.querySelectorAll('[role="status"][aria-live="polite"]').forEach((el) => {
+          const obs = new MutationObserver(() => {
             const t = (el.textContent || '').trim();
             if (t) window.__srAnnouncements.push(t);
           });
-          window.__srObserver.observe(el, { childList: true, characterData: true, subtree: true });
-        }
+          obs.observe(el, { childList: true, characterData: true, subtree: true });
+          window.__srObservers.push(obs);
+        });
       });
 
       const soundBtn = page.locator('#soundToggleBtn');
@@ -1331,7 +1511,7 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
       await expect(hapticsBtn).toHaveAttribute('data-state', 'light');
       await expect(hapticsBtn).toHaveAttribute('data-haptics-mode', 'light');
       await expect(hapticsBtn).toHaveAttribute('aria-label', /Jemné|Jemná/);
-      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => t.includes('Jemné')))).toBe(true);
+      await expect.poll(() => page.evaluate(() => window.__srAnnouncements.some(t => /Jemné|Jemná/.test(t)))).toBe(true);
       const hapticsLightStyle = await readStyleSig(hapticsBtn);
 
       await hapticsBtn.click();
@@ -4039,6 +4219,226 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
     } finally {
       await server.close();
+    }
+  });
+});
+
+test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
+  test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    let myTracks = [
+      { id: 'reflow-1', name: 'Monza GP Custom Edition', map_size: 'standard', biome: 'europe', length: 3054, is_public: false, owner_name: 'Tester' },
+      { id: 'reflow-2', name: 'SilverstoneVeryLongUnbroken30C', map_size: 'large', biome: 'europe', length: 4120, is_public: true, owner_name: 'Tester' },
+    ];
+    const extraPublicTracks = [
+      { id: 'reflow-pub-1', name: 'Suzuka Technical Figure Eight', map_size: 'large', biome: 'europe', length: 4650, is_public: true, owner_name: 'RacerMaxSuperLongAuthorName' },
+    ];
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-reflow-token'); } catch {}
+    });
+
+    await page.route('**/api/config', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      });
+    });
+
+    await page.route('**/api/profile', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-reflow', display_name: 'Tester' }),
+      });
+    });
+
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+
+      if (!match && method === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...extraPublicTracks, ...myTracks.filter((t) => t.is_public)],
+          }),
+        });
+        return;
+      }
+
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          myTracks = myTracks.map((t) => (t.id === id ? { ...t, is_public: Boolean(body.is_public) } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ track: updated }),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          myTracks = myTracks.filter((t) => t.id !== id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true }),
+          });
+          return;
+        }
+      }
+      await route.continue();
+    });
+
+    const assertNoTrackRowClipping = async (modeLabel) => {
+      const metrics = await page.evaluate(() => {
+        const scrollBody = document.querySelector('#lobbyScreen .lobby-scroll-body');
+        const lists = ['#myTracksList', '#publicTracksList'];
+        const rows = [];
+        for (const listSel of lists) {
+          const rowEls = Array.from(document.querySelectorAll(`${listSel} .track-row`));
+          for (const row of rowEls) {
+            const rowRect = row.getBoundingClientRect();
+            const info = row.querySelector('.track-row-info');
+            const name = row.querySelector('.track-row-name');
+            const sub = row.querySelector('.track-row-sub');
+            const actions = row.querySelector('.track-row-actions');
+            const infoRect = info.getBoundingClientRect();
+            const actionsRect = actions.getBoundingClientRect();
+            const nameCs = getComputedStyle(name);
+            const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
+              const r = btn.getBoundingClientRect();
+              return {
+                text: btn.textContent.trim(),
+                width: r.width,
+                height: r.height,
+                left: r.left,
+                right: r.right,
+              };
+            });
+            rows.push({
+              listSel,
+              nameText: name.textContent.trim(),
+              rowWidth: rowRect.width,
+              rowLeft: rowRect.left,
+              rowRight: rowRect.right,
+              infoWidth: infoRect.width,
+              infoBottom: infoRect.bottom,
+              actionsTop: actionsRect.top,
+              actionsWidth: actionsRect.width,
+              nameWhiteSpace: nameCs.whiteSpace,
+              nameTextOverflow: nameCs.textOverflow,
+              nameScrollWidth: name.scrollWidth,
+              nameClientWidth: name.clientWidth,
+              subScrollWidth: sub.scrollWidth,
+              subClientWidth: sub.clientWidth,
+              buttons,
+            });
+          }
+        }
+        return {
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+          bodyScrollWidth: scrollBody ? scrollBody.scrollWidth : 0,
+          bodyClientWidth: scrollBody ? scrollBody.clientWidth : 0,
+          rows,
+        };
+      });
+
+      expect(metrics.docScrollWidth, `${modeLabel}: document horizontal overflow`).toBeLessThanOrEqual(metrics.docClientWidth + 1);
+      expect(metrics.bodyScrollWidth, `${modeLabel}: lobby scroll body horizontal overflow`).toBeLessThanOrEqual(metrics.bodyClientWidth + 1);
+      expect(metrics.rows.length, `${modeLabel}: expected rendered track rows`).toBeGreaterThanOrEqual(4);
+
+      for (const row of metrics.rows) {
+        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowWidth - 24);
+        expect(row.nameWhiteSpace, `${modeLabel} ${row.listSel} "${row.nameText}": title must wrap`).not.toBe('nowrap');
+        expect(row.nameTextOverflow, `${modeLabel} ${row.listSel} "${row.nameText}": title must not use ellipsis`).not.toBe('ellipsis');
+        expect(row.nameScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": title horizontal clip`).toBeLessThanOrEqual(row.nameClientWidth + 1);
+        expect(row.subScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": metadata horizontal clip`).toBeLessThanOrEqual(row.subClientWidth + 1);
+        expect(row.actionsTop, `${modeLabel} ${row.listSel} "${row.nameText}": actions must sit below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
+        expect(row.buttons.length, `${modeLabel} ${row.listSel} "${row.nameText}": action buttons present`).toBeGreaterThanOrEqual(1);
+        for (const btn of row.buttons) {
+          expect(btn.width, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" width >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.height, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" height >= 44px`).toBeGreaterThanOrEqual(44);
+          expect(btn.right, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeLessThanOrEqual(row.rowRight + 1);
+          expect(btn.left, `${modeLabel} ${row.listSel} "${row.nameText}" button "${btn.text}" inside row`).toBeGreaterThanOrEqual(row.rowLeft - 1);
+        }
+      }
+    };
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Tester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#publicTracksList .track-row')).toHaveCount(2);
+
+      // 1. Default 320x568 viewport
+      await assertNoTrackRowClipping('default-320x568');
+
+      // 2. WCAG 1.4.12 Text Spacing overrides at 320x568 (served same-origin to satisfy strict CSP)
+      await page.route('**/__test-wcag-text-spacing.css', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/css',
+          body: `
+            * {
+              line-height: 1.5 !important;
+              letter-spacing: 0.12em !important;
+              word-spacing: 0.16em !important;
+            }
+            p {
+              margin-bottom: 2em !important;
+            }
+          `,
+        });
+      });
+      await page.addStyleTag({ url: `${baseUrl}/__test-wcag-text-spacing.css` });
+      await assertNoTrackRowClipping('wcag-1.4.12-320x568');
+
+      // 3. Focus restoration after toggle-public and delete at 320x568
+      const pubBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="toggle-public"]');
+      await pubBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(pubBtn).toHaveText('Skrýt');
+      await expect(pubBtn).toBeFocused();
+
+      const delBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="delete"]');
+      await delBtn.focus();
+      await page.keyboard.press('Enter');
+      await expect(delBtn).toHaveText('Potvrdit?');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      const nextDelBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-2"][data-action="delete"]');
+      await expect(nextDelBtn).toBeFocused();
+    } finally {
+      await closeServer();
     }
   });
 });
