@@ -2647,6 +2647,7 @@
 
         function stop() {
           const wasActive = activeUntil > 0;
+          lastTriggerAt = -Infinity;
           activeUntil = 0;
           activePriority = 0;
           if (wasActive && isSupported()) {
@@ -2743,30 +2744,28 @@
           const soundEnabled = Boolean(getSoundOn());
           const skipLightFallbackVisual = !hasNativeVibrate && mode === 'light' && (eventKind === 'kerb' || eventKind === 'slipstream');
           const shouldEmitVisual = (!hasNativeVibrate || reducedMotion || !soundEnabled) && !skipLightFallbackVisual;
-          let vibrated = false;
-          let motorBlocked = false;
+          const audioCapable = eventKind === 'kerb' || eventKind === 'slipstream' || (eventKind === 'finish' && !(options && options.reconnected));
+          const shouldEmitAudio = Boolean(getAudioActive() && onAudio && audioCapable);
 
-          if (motorAllowed) {
-            const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
-            const isMotorBusy = now < activeUntil;
-            if ((inGlobalWindow || isMotorBusy) && spec.priority <= activePriority) {
-              motorBlocked = true;
-            } else {
-              const pat = scalePattern(spec.pattern, mode);
-              try {
-                nav.vibrate(pat);
-                vibrated = true;
-                lastTriggerAt = now;
-                activePriority = spec.priority;
-                activeUntil = now + patternDuration(pat);
-              } catch {
-                vibrated = false;
-              }
-            }
+          if (!motorAllowed && !shouldEmitVisual && !shouldEmitAudio) {
+            return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
-          if (motorBlocked && !shouldEmitVisual) {
+          const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
+          const isActiveWindow = now < activeUntil;
+          if ((inGlobalWindow || isActiveWindow) && spec.priority <= activePriority) {
             return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          const pat = scalePattern(spec.pattern, mode);
+          let vibrated = false;
+          if (motorAllowed) {
+            try {
+              nav.vibrate(pat);
+              vibrated = true;
+            } catch {
+              vibrated = false;
+            }
           }
 
           let visual = false;
@@ -2776,7 +2775,7 @@
           }
 
           let audio = false;
-          if (getAudioActive() && onAudio) {
+          if (shouldEmitAudio) {
             audio = Boolean(onAudio(eventKind, options, mode));
           }
 
@@ -2784,6 +2783,15 @@
             return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
+          const patDuration = patternDuration(pat);
+          const visualScale = mode === 'light' ? LIGHT_SCALE : 1;
+          const scaledVisualDuration = Math.round((reducedMotion ? Math.max(spec.durationMs, 360) : spec.durationMs) * visualScale);
+          const activeHoldMs = vibrated
+            ? patDuration
+            : (visual ? Math.min(scaledVisualDuration, patDuration) : GLOBAL_MIN_SPACING_MS);
+          lastTriggerAt = now;
+          activePriority = spec.priority;
+          activeUntil = now + activeHoldMs;
           lastEventAt[eventKind] = now;
 
           return { fired: true, event: eventKind, vibrated, visual, audio, reducedMotion };
