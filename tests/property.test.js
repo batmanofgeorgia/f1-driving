@@ -17002,6 +17002,249 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
   }
 });
 
+// PROP-34 [collisions]: Server emits deduplicated non-fatal col tuples in 30 Hz race broadcasts and client triggers impact feedback
+test('PROP-34 [collisions]: Odd/even-tick non-fatal collisions emit col tuples in standard & explosion modes without breaking tuple schema or 400 B budget', () => {
+  const vm = require('vm');
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(srv.buildPresetTrackPoints('monza', 1600, 900)).track;
+
+  const makePlayers = (count = 8, openWs = true) => {
+    const captured = [];
+    const players = Array.from({ length: count }, (_, idx) => ({
+      id: idx + 1,
+      name: `P${idx + 1}`,
+      color: '#e11d2e',
+      carModel: 'f1',
+      isHost: idx === 0,
+      isBot: idx > 0,
+      botSlotIdx: Math.max(0, idx - 1),
+      botProfile: srv.BOT_DIFFICULTY_PROFILES.medium,
+      botLaneOffset: (idx % 2 === 0 ? -1 : 1) * 10,
+      ws: idx === 0 && openWs ? { readyState: WebSocket.OPEN, bufferedAmount: 0, send: (s) => captured.push(s) } : null,
+      car: null,
+      inputHeading: 0,
+      inputGas: true
+    }));
+    return { players, captured };
+  };
+
+  // 1. Standard mode: odd-tick collision (separated on even tick before broadcast) AND even-tick collision
+  {
+    const { players, captured } = makePlayers(4);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    // Initial full race broadcast with no collisions -> must omit col
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(captured.length, 1);
+    const initialFrame = JSON.parse(captured[0]);
+    assert.equal(initialFrame.col, undefined, 'Non-collision race frame must omit col');
+    assert.equal(initialFrame.cars[0].length, 10, 'Standard mode car tuple must remain 10 elements');
+
+    // Force an odd-tick overlap between car 1 and car 2; cars separate before even tick
+    const c1 = players[0].car, c2 = players[1].car, c3 = players[2].car, c4 = players[3].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    const farX = track.center[150].x, farY = track.center[150].y;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0; c1.speed = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0; c2.speed = 0;
+    c3.x = farX; c3.y = farY; c3.vx = 0; c3.vy = 0; c3.speed = 0;
+    c4.x = track.center[250].x; c4.y = track.center[250].y; c4.vx = 0; c4.vy = 0; c4.speed = 0;
+
+    eng.stepPhysics(); // odd tick: resolves overlap and buffers [1, 2, midX, midY]
+    eng.stepPhysics(); // even tick: cars are already separated
+    captured.length = 0;
+    eng.broadcastState(); // 30 Hz broadcast
+    assert.equal(captured.length, 1);
+    const oddTickFrame = JSON.parse(captured[0]);
+    assert.ok(Array.isArray(oddTickFrame.col) && oddTickFrame.col.length === 1, 'Odd-tick collision must be emitted in next 30 Hz broadcast');
+    assert.equal(oddTickFrame.col[0][0], 1);
+    assert.equal(oddTickFrame.col[0][1], 2);
+    assert.ok(Number.isFinite(oddTickFrame.col[0][2]) && Number.isFinite(oddTickFrame.col[0][3]));
+
+    // Subsequent broadcast with no new collision must omit col (pendingCollisions cleared)
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(JSON.parse(captured[0]).col, undefined, 'Cleared pendingCollisions must not leak to next broadcast');
+
+    // Force collision on BOTH odd and even ticks for pair (3, 4) -> deduplicated to 1 tuple
+    c3.x = farX; c3.y = farY;
+    c4.x = farX + 8; c4.y = farY;
+    eng.stepPhysics(); // odd tick
+    c3.x = farX; c3.y = farY;
+    c4.x = farX + 8; c4.y = farY;
+    eng.stepPhysics(); // even tick
+    captured.length = 0;
+    eng.broadcastState();
+    const dedupFrame = JSON.parse(captured[0]);
+    assert.equal(dedupFrame.col.length, 1, 'Repeated contacts for the same pair within a broadcast window must deduplicate to 1 tuple');
+    assert.equal(dedupFrame.col[0][0], 3);
+    assert.equal(dedupFrame.col[0][1], 4);
+
+    // Advance >= 0.5s (31 ticks) so pair (1, 2) cooldown expires, then force even-tick-only collision
+    c1.x = baseX; c1.y = baseY; c2.x = track.center[60].x; c2.y = track.center[60].y;
+    c3.x = farX; c3.y = farY; c4.x = track.center[250].x; c4.y = track.center[250].y;
+    for (let t = 0; t < 31; t++) eng.stepPhysics();
+    eng.broadcastState(); // flush any incidental collisions
+    eng.stepPhysics(); // odd tick (no collision)
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 6; c2.y = baseY;
+    eng.stepPhysics(); // even tick collision
+    captured.length = 0;
+    eng.broadcastState();
+    const evenTickFrame = JSON.parse(captured[0]);
+    assert.ok(Array.isArray(evenTickFrame.col) && evenTickFrame.col.some(e => e[0] === 1 && e[1] === 2), 'Even-tick collision after cooldown must be emitted in 30 Hz broadcast');
+  }
+
+  // 2. Explosion mode: non-fatal bump emits col & keeps 11-element tuples; fatal explosion omits col
+  {
+    const { players, captured } = makePlayers(4);
+    eng.setConfig({ trackData: track, gameMode: 'explosion', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    eng.broadcastState(); // consume initial full state
+
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    players[2].car.x = track.center[100].x; players[2].car.y = track.center[100].y;
+    players[3].car.x = track.center[200].x; players[3].car.y = track.center[200].y;
+
+    // Equal offSecondsLap -> non-fatal bump in Explosion mode
+    c1.offSecondsLap = 0; c2.offSecondsLap = 0;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0;
+    eng.stepPhysics();
+    captured.length = 0;
+    eng.broadcastState();
+    const nonFatalExp = JSON.parse(captured[0]);
+    assert.equal(nonFatalExp.cars[0].length, 11, 'Explosion mode tuple must remain 11 elements');
+    assert.ok(Array.isArray(nonFatalExp.col) && nonFatalExp.col.length === 1, 'Non-fatal Explosion mode bump must emit col');
+
+    // Different offSecondsLap with expired cooldown -> fatal explosion must NOT emit non-fatal col
+    c1.cooldowns.fill(0); c2.cooldowns.fill(0);
+    c1.offSecondsLap = 2.0; c2.offSecondsLap = 0.0;
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 10; c2.y = baseY;
+    eng.stepPhysics();
+    captured.length = 0;
+    eng.broadcastState();
+    const fatalExp = JSON.parse(captured[0]);
+    assert.equal(fatalExp.col, undefined, 'Fatal explosion must not emit non-fatal col tuple');
+    const explodedTuple = fatalExp.cars.find(t => t[0] === 1);
+    assert.equal((explodedTuple[7] & 4) !== 0, true, 'Fatal explosion must still set exploded bitmask');
+  }
+
+  // 3. Early return when openWsList is empty clears pendingCollisions so stale events never leak
+  {
+    const { players, captured } = makePlayers(2, true);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    // Disconnect socket, trigger collision, call broadcastState (early return on openWsList.length === 0)
+    players[0].ws.readyState = WebSocket.CLOSED;
+    eng.setConfig({ players }); // refreshes openWsList -> empty
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[10].x, baseY = track.center[10].y;
+    c1.x = baseX; c1.y = baseY;
+    c2.x = baseX + 8; c2.y = baseY;
+    eng.stepPhysics();
+    eng.broadcastState(); // early return clears pendingCollisions
+
+    // Reopen socket and broadcast -> no stale col event
+    players[0].ws.readyState = WebSocket.OPEN;
+    eng.setConfig({ players });
+    captured.length = 0;
+    eng.broadcastState();
+    assert.equal(captured.length, 1);
+    assert.equal(JSON.parse(captured[0]).col, undefined, 'Collisions during empty openWsList must be cleared and never leak');
+  }
+
+  // 4. 8-car active race simulation stays within 400 B average frame budget even with collisions
+  {
+    const { players, captured } = makePlayers(8, true);
+    eng.setConfig({ trackData: track, gameMode: 'time', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'countdown' });
+    eng.setupRaceStart(null);
+    while (eng.getPhase() === 'countdown') eng.stepPhysics();
+    captured.length = 0;
+    for (let tick = 0; tick < 240; tick++) {
+      eng.stepPhysics();
+      if (tick % 2 === 0) eng.broadcastState();
+    }
+    assert.equal(captured.length, 120);
+    const avgBytes = captured.reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0) / captured.length;
+    assert.ok(avgBytes <= 400, `8-car race avg frame with col events (${avgBytes.toFixed(1)} B) must remain <= 400 B`);
+  }
+
+  // 5. Client handleServerMessage & resetRaceFeelState extracted from index.html
+  {
+    const resetMatch = INDEX_HTML.match(/function resetRaceFeelState\(\)\s*\{[\s\S]*?\n      \}/);
+    assert.ok(resetMatch, 'resetRaceFeelState not found in index.html');
+    const colBlockMatch = INDEX_HTML.match(/if \(Array\.isArray\(msg\.col\)\) \{[\s\S]*?\n            \}/);
+    assert.ok(colBlockMatch, 'msg.col handler block not found in index.html');
+    assert.equal(/\(a\.x - b\.x\) \*\* 2 \+ \(a\.y - b\.y\) \*\* 2 < 676/.test(INDEX_HTML), false, 'Legacy strict distSq < 676 client loop must be removed');
+
+    const events = { sounds: 0, sparks: [], haptics: [], trauma: [] };
+    const sandbox = {
+      myId: 1,
+      COLLISION_TRAUMA: 0.45,
+      lastCollisionSoundAt: {},
+      clearQualCountdown: () => {},
+      wasMyCarWrongWay: false,
+      lastWrongWayCueAt: 0,
+      lapTrackState: { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false },
+      lapToastTimer: null,
+      hudLapToast: null,
+      camTrauma: 0,
+      camShakeOut: { x: 0, y: 0 },
+      offTrackVignetteAlpha: 0,
+      lastStartLightsOn: 0,
+      stopSoundPresetPreview: () => {},
+      playCollisionSound: () => { events.sounds++; },
+      spawnSparkBurst: (x, y) => { events.sparks.push([x, y]); },
+      triggerTactileFeedback: (type) => { events.haptics.push(type); },
+      addCameraTrauma: (v) => { events.trauma.push(v); }
+    };
+
+    vm.runInNewContext(`
+      ${resetMatch[0]}
+      this.resetRaceFeelState = resetRaceFeelState;
+      this.runColHandler = function(msg, nowMs) {
+        ${colBlockMatch[0]}
+      };
+    `, sandbox);
+
+    // Valid myId collision triggers all 4 effects
+    sandbox.runColHandler({ col: [[1, 2, 320, 180]] }, 1000);
+    assert.equal(events.sounds, 1);
+    assert.deepEqual(events.sparks, [[320, 180]]);
+    assert.deepEqual(events.haptics, ['collision']);
+    assert.deepEqual(events.trauma, [0.45]);
+
+    // Same pair (even reversed) within 500 ms cooldown is suppressed
+    sandbox.runColHandler({ col: [[2, 1, 325, 185]] }, 1400);
+    assert.equal(events.sounds, 1, 'Collision within 500 ms cooldown must be suppressed');
+
+    // Non-myId collision triggers sound & sparks, NOT haptics or trauma
+    sandbox.runColHandler({ col: [[3, 4, 500, 250]] }, 1400);
+    assert.equal(events.sounds, 2);
+    assert.deepEqual(events.sparks, [[320, 180], [500, 250]]);
+    assert.equal(events.haptics.length, 1);
+    assert.equal(events.trauma.length, 1);
+
+    // Malformed / non-finite entries are ignored safely
+    sandbox.runColHandler({ col: [null, [1, 2], [1, 2, NaN, 100], [1, 2, 100, Infinity]] }, 2000);
+    assert.equal(events.sounds, 2, 'Malformed or non-finite col tuples must be ignored');
+
+    // resetRaceFeelState clears lastCollisionSoundAt so immediate new-race collision fires
+    sandbox.resetRaceFeelState();
+    assert.deepEqual(Object.keys(sandbox.lastCollisionSoundAt), [], 'resetRaceFeelState must clear lastCollisionSoundAt');
+    sandbox.runColHandler({ col: [[1, 2, 330, 190]] }, 1450);
+    assert.equal(events.sounds, 3, 'Collision after resetRaceFeelState must fire immediately');
+  }
+});
+
 test('sendJson: async zlib compression, 1024B size threshold, error fallback, disconnect safety, and sync-blocking regression guard', async () => {
   // 1. Static regression guard: sendJson must not call synchronous zlib compression helpers
   const sendJsonSrc = srv.sendJson.toString();

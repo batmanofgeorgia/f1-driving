@@ -4732,6 +4732,7 @@
         camShakeOut.y = 0;
         offTrackVignetteAlpha = 0;
         lastStartLightsOn = 0;
+        for (const k in lastCollisionSoundAt) delete lastCollisionSoundAt[k];
         if (typeof Haptics !== 'undefined') Haptics.stop();
         if (typeof resetTactileFeedbackState === 'function') resetTactileFeedbackState();
         stopSoundPresetPreview();
@@ -5704,20 +5705,18 @@
               showLapToast(toastText, 'elimination');
               lastHudUpdate = 0;
             }
-            for (let i = 0; i < cars.length; i++) {
-              const a = cars[i];
-              if (a.exploded || a.eliminated || a.finished) continue;
-              for (let j = i + 1; j < cars.length; j++) {
-                const b = cars[j];
-                if (b.exploded || b.eliminated || b.finished) continue;
-                if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
-                  const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
-                  if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
-                    lastCollisionSoundAt[key] = nowMs;
-                    playCollisionSound();
-                    spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    if (a.id === myId || b.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
-                  }
+            if (Array.isArray(msg.col)) {
+              for (let i = 0; i < msg.col.length; i++) {
+                const ev = msg.col[i];
+                if (!Array.isArray(ev) || ev.length < 4) continue;
+                const idA = ev[0], idB = ev[1], cx = ev[2], cy = ev[3];
+                if (!Number.isFinite(idA) || !Number.isFinite(idB) || !Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+                const key = Math.min(idA, idB) + '-' + Math.max(idA, idB);
+                if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
+                  lastCollisionSoundAt[key] = nowMs;
+                  playCollisionSound();
+                  spawnSparkBurst(cx, cy);
+                  if (idA === myId || idB === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
                 }
               }
             }
