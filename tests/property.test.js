@@ -637,10 +637,13 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
 
   const origSetTimeout = global.setTimeout;
   const capturedGraceTimers = [];
+  const capturedHostGraceTimers = [];
   global.setTimeout = (fn, delay, ...args) => {
     const handle = origSetTimeout(fn, delay, ...args);
     if (delay === srv.LOBBY_RECONNECT_GRACE_MS) {
       capturedGraceTimers.push({ fn: () => fn(...args), handle });
+    } else if (delay === srv.LOBBY_HOST_GRACE_MS) {
+      capturedHostGraceTimers.push({ fn: () => fn(...args), handle });
     }
     return handle;
   };
@@ -656,16 +659,28 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const w2 = await waitFor(c2.msgs, m => m.type === 'welcome');
     assert.equal(w2.isHost, false);
 
-    // HostA disconnects in lobby: GuestB is immediately promoted to host while HostA's seat is reserved for LOBBY_RECONNECT_GRACE_MS
+    // HostA disconnects in lobby: HostA retains isHost for LOBBY_HOST_GRACE_MS (12s) while GuestB sees hostReconnecting
     c1.ws.close();
-    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
-    assert.equal(promoted.name, 'GuestB');
     const graceLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'HostA' && p.disconnected === true));
     const hostAEntry = graceLobby.players.find(p => p.name === 'HostA');
     const guestBEntry = graceLobby.players.find(p => p.name === 'GuestB');
-    assert.equal(hostAEntry.isHost, false, 'HostA must relinquish isHost immediately when another connected human is present');
-    assert.equal(guestBEntry.isHost, true, 'GuestB must immediately hold isHost in lobby state');
+    assert.equal(hostAEntry.isHost, true, 'HostA must retain isHost during 12s host reconnect grace');
+    assert.equal(guestBEntry.isHost, false, 'GuestB must remain guest during 12s host reconnect grace');
+    assert.ok(graceLobby.hostReconnecting && graceLobby.hostReconnecting.hostName === 'HostA', 'Lobby must broadcast hostReconnecting during host grace');
+    assert.ok(capturedHostGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_HOST_GRACE_MS timer');
     assert.ok(capturedGraceTimers.length >= 1, 'HostA disconnect must schedule LOBBY_RECONNECT_GRACE_MS timer');
+
+    // Expire 12s host grace timer -> GuestB is promoted to host
+    const hostGraceEntry = capturedHostGraceTimers.pop();
+    clearTimeout(hostGraceEntry.handle);
+    hostGraceEntry.fn();
+    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
+    assert.equal(promoted.name, 'GuestB');
+    assert.ok(promoted.hostHandoff && promoted.hostHandoff.reason === 'grace_expired');
+    const postHandoffLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'GuestB' && p.isHost === true));
+    assert.equal(postHandoffLobby.players.find(p => p.name === 'HostA').isHost, false, 'HostA must lose isHost after 12s grace expires');
+    assert.equal(postHandoffLobby.hostReconnecting, null, 'hostReconnecting must clear after handoff');
+
     const graceEntry = capturedGraceTimers.pop();
     clearTimeout(graceEntry.handle);
     graceEntry.fn();
@@ -685,6 +700,7 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     await waitFor(c2.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
   } finally {
     for (const t of capturedGraceTimers) clearTimeout(t.handle);
+    for (const t of capturedHostGraceTimers) clearTimeout(t.handle);
     global.setTimeout = origSetTimeout;
     c1.ws.close();
     c2.ws.close();
@@ -5146,6 +5162,122 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     }
   }
 
+  // 5b2. Live HUD exclusion rectangles prevent arrow & label overlap across all 360 degrees on phone viewports
+  const mobileExclusionCases = [
+    {
+      name: '360x640 portrait',
+      cw: 360,
+      ch: 640,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 8, right: 232, bottom: 98 },
+        { name: '#minimapCanvas', left: 240, top: 8, right: 352, bottom: 71 },
+        { name: '#leaderboard', left: 214, top: 77, right: 352, bottom: 268 },
+        { name: '#steeringWheel', left: 16, top: 470, right: 156, bottom: 610 },
+        { name: '#gasPedal', left: 224, top: 470, right: 344, bottom: 610 },
+        { name: '#raceMenuBtn', left: 132, top: 590, right: 228, bottom: 630 },
+      ],
+    },
+    {
+      name: '390x844 portrait',
+      cw: 390,
+      ch: 844,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 8, right: 256, bottom: 98 },
+        { name: '#minimapCanvas', left: 270, top: 8, right: 382, bottom: 71 },
+        { name: '#leaderboard', left: 244, top: 77, right: 382, bottom: 276 },
+        { name: '#steeringWheel', left: 18, top: 656, right: 158, bottom: 796 },
+        { name: '#gasPedal', left: 252, top: 656, right: 372, bottom: 796 },
+        { name: '#raceMenuBtn', left: 147, top: 794, right: 243, bottom: 834 },
+      ],
+    },
+    {
+      name: '667x375 landscape',
+      cw: 667,
+      ch: 375,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 6, right: 410, bottom: 72 },
+        { name: '#minimapCanvas', left: 547, top: 6, right: 659, bottom: 69 },
+        { name: '#leaderboard', left: 521, top: 74, right: 659, bottom: 248 },
+        { name: '#steeringWheel', left: 16, top: 225, right: 146, bottom: 355 },
+        { name: '#gasPedal', left: 531, top: 255, right: 651, bottom: 355 },
+        { name: '#raceMenuBtn', left: 285, top: 327, right: 382, bottom: 367 },
+      ],
+    },
+    {
+      name: '844x390 landscape',
+      cw: 844,
+      ch: 390,
+      exclusions: [
+        { name: '.hud-top', left: 8, top: 6, right: 460, bottom: 72 },
+        { name: '#minimapCanvas', left: 724, top: 6, right: 836, bottom: 69 },
+        { name: '#leaderboard', left: 698, top: 74, right: 836, bottom: 252 },
+        { name: '#steeringWheel', left: 18, top: 236, right: 148, bottom: 366 },
+        { name: '#gasPedal', left: 706, top: 266, right: 826, bottom: 366 },
+        { name: '#raceMenuBtn', left: 374, top: 342, right: 470, bottom: 382 },
+      ],
+    },
+  ];
+  for (const tc of mobileExclusionCases) {
+    const anchorY = tc.ch / 2 - helpers.computePortraitBiasPx(tc.cw, tc.ch);
+    for (const textW of [sampleTextW, 74]) {
+      for (let deg = 0; deg < 360; deg += 3) {
+        const ang = (deg * Math.PI) / 180;
+        const res = helpers.computeClampedOffTrackArrow(tc.cw, tc.ch, anchorY, ang, textW, out, tc.exclusions);
+        assert.equal(res, out, `computeClampedOffTrackArrow with exclusions must reuse out (${tc.name})`);
+        assert.ok(
+          Number.isFinite(res.ax) && Number.isFinite(res.ay) && Number.isFinite(res.labelX) && Number.isFinite(res.labelY),
+          `Excluded arrow coordinates must be finite at ${tc.name} deg=${deg}`
+        );
+        const c = Math.cos(ang), s = Math.sin(ang);
+        for (const [vx, vy] of arrowVerts) {
+          const px = res.ax + vx * c - vy * s;
+          const py = res.ay + vx * s + vy * c;
+          assert.ok(px >= 2 && px <= tc.cw - 2, `Excluded arrow vertex X=${px.toFixed(1)} out of [0,${tc.cw}] at ${tc.name} deg=${deg}`);
+          assert.ok(py >= 2 && py <= tc.ch - 2, `Excluded arrow vertex Y=${py.toFixed(1)} out of [0,${tc.ch}] at ${tc.name} deg=${deg}`);
+          for (const ex of tc.exclusions) {
+            const hitsVert = px >= ex.left && px <= ex.right && py >= ex.top && py <= ex.bottom;
+            assert.ok(!hitsVert, `Arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) overlaps ${ex.name} at ${tc.name} deg=${deg}`);
+          }
+        }
+        const lLeft = res.labelX - textW / 2;
+        const lRight = res.labelX + textW / 2;
+        const lTop = res.labelY - 16;
+        const lBottom = res.labelY + 4;
+        assert.ok(lLeft >= 0 && lRight <= tc.cw, `Excluded label X out of bounds at ${tc.name} deg=${deg}`);
+        assert.ok(lTop >= 0 && lBottom <= tc.ch, `Excluded label Y out of bounds at ${tc.name} deg=${deg}`);
+        for (const ex of tc.exclusions) {
+          const hitsLabel = lRight > ex.left && lLeft < ex.right && lBottom > ex.top && lTop < ex.bottom;
+          assert.ok(!hitsLabel, `Label box [${lLeft.toFixed(1)},${lTop.toFixed(1)},${lRight.toFixed(1)},${lBottom.toFixed(1)}] overlaps ${ex.name} at ${tc.name} deg=${deg}`);
+        }
+      }
+    }
+  }
+
+  // Degenerate viewports where obstacles cover the full ray clamp r to 0 and stay finite within [0, cw] x [0, ch]
+  for (const [cw, ch] of [[200, 150], [160, 120]]) {
+    const fullCover = [{ left: 0, top: 0, right: cw, bottom: ch }];
+    for (let deg = 0; deg < 360; deg += 45) {
+      const res = helpers.computeClampedOffTrackArrow(cw, ch, ch / 2, (deg * Math.PI) / 180, sampleTextW, out, fullCover);
+      assert.equal(res, out, 'Degenerate excluded call must reuse out');
+      assert.ok(Number.isFinite(res.ax) && res.ax >= 0 && res.ax <= cw, `Degenerate excluded ax out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.ay) && res.ay >= 0 && res.ay <= ch, `Degenerate excluded ay out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelX) && res.labelX >= 0 && res.labelX <= cw, `Degenerate excluded labelX out of bounds at ${cw}x${ch}`);
+      assert.ok(Number.isFinite(res.labelY) && res.labelY >= 0 && res.labelY <= ch, `Degenerate excluded labelY out of bounds at ${cw}x${ch}`);
+    }
+  }
+
+  // Wiring: cached HUD obstacle rects refreshed outside renderLoop and passed to both arrow calls
+  assert.ok(INDEX_HTML.includes('const arrowObstacleRects = [];'), 'index.html must declare reusable arrowObstacleRects buffer');
+  assert.ok(INDEX_HTML.includes('function refreshArrowObstacleRects()'), 'index.html must define refreshArrowObstacleRects helper');
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  assert.ok(!renderLoopMatch[0].includes('getBoundingClientRect'), 'renderLoop must not call getBoundingClientRect per frame');
+  const arrowCalls = renderLoopMatch[0].match(/computeClampedOffTrackArrow\([^\n;]+/g) || [];
+  assert.equal(arrowCalls.length, 2, 'renderLoop must have 2 computeClampedOffTrackArrow calls (off-track + wrong-way)');
+  for (const call of arrowCalls) {
+    assert.ok(call.includes('arrowObstacleRects'), `renderLoop arrow call must pass arrowObstacleRects: ${call}`);
+  }
+
   // 5c. clampCameraCenter clamps camera center to world bounds and centers axis when viewport exceeds world span
   const camOut = { x: 0, y: 0 };
   for (const [cw, ch, worldW, worldH] of [
@@ -6145,7 +6277,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
   const captured = [];
   global.setTimeout = (fn, delay, ...args) => {
     const handle = origSetTimeout(fn, delay, ...args);
-    if (delay === srv.RECONNECT_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS) {
+    if (delay === srv.RECONNECT_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS || delay === srv.LOBBY_HOST_GRACE_MS) {
       captured.push({ delay, fn: () => fn(...args), handle });
     }
     return handle;
@@ -6196,7 +6328,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     assert.equal(eng1.getState().players.filter(p => !p.isBot).length, 1, 'Reconnected host must not be removed');
     eng1.clearAllReconnectTimers();
 
-    // 2. Multi-player finish phase disconnect transfers host immediately to oldest connected human while reserving seat for 60s; expired token returns session_expired
+    // 2. Multi-player finish phase disconnect holds host for 12s (LOBBY_HOST_GRACE_MS), then transfers to oldest connected human while reserving seat for 60s
     const eng2 = srv.createGameEngine();
     const h2 = makeMockSocket(eng2);
     const g2 = makeMockSocket(eng2);
@@ -6209,24 +6341,35 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     captured.length = 0;
     g2.inbox.length = 0;
     h2.disconnect();
-    assert.equal(captured.length, 1);
-    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Finish phase disconnect must use 60000 ms grace');
+    const hostGraceTimer2 = captured.find(c => c.delay === srv.LOBBY_HOST_GRACE_MS);
+    const slotGraceTimer2 = captured.find(c => c.delay === srv.LOBBY_RECONNECT_GRACE_MS);
+    assert.ok(hostGraceTimer2, 'Finish phase host disconnect must schedule 12000 ms LOBBY_HOST_GRACE_MS timer');
+    assert.ok(slotGraceTimer2, 'Finish phase disconnect must use 60000 ms slot grace');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not be promoted before 12s host grace expires');
+    const finishWaitLobby = g2.inbox.find(m => m.type === 'lobby');
+    assert.equal(finishWaitLobby.players.find(p => p.id === wh2.id).isHost, true, 'Host keeps isHost during 12s grace');
+    assert.ok(finishWaitLobby.hostReconnecting && finishWaitLobby.hostReconnecting.hostId === wh2.id, 'hostReconnecting must be broadcast during finish grace');
+
+    // Expire 12s host grace timer -> oldest connected guest is promoted
+    g2.inbox.length = 0;
+    clearTimeout(hostGraceTimer2.handle);
+    hostGraceTimer2.fn();
     const promotedG2Idx = g2.inbox.findIndex(m => m.type === 'welcome' && m.isHost === true);
     const finishGraceLobbyIdx = g2.inbox.findIndex(m => m.type === 'lobby');
-    assert.ok(promotedG2Idx >= 0, 'Connected guest must immediately receive welcome with isHost: true on finish disconnect');
+    assert.ok(promotedG2Idx >= 0, 'Connected guest must receive welcome with isHost: true after 12s host grace expires');
     assert.ok(finishGraceLobbyIdx > promotedG2Idx, 'welcome must be sent before broadcastLobby()');
     const promotedG2 = g2.inbox[promotedG2Idx];
-    assert.equal(promotedG2.id, wg2.id, 'Oldest connected guest must become host immediately');
+    assert.equal(promotedG2.id, wg2.id, 'Oldest connected guest must become host after grace');
     const finishGraceLobby = g2.inbox[finishGraceLobbyIdx];
     const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
     const activeGuest = finishGraceLobby.players.find(p => p.id === wg2.id);
-    assert.equal(discHost.isHost, false, 'Disconnected host must immediately yield isHost when another connected human exists');
-    assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during grace');
+    assert.equal(discHost.isHost, false, 'Disconnected host must yield isHost when 12s grace expires');
+    assert.equal(discHost.disconnected, true, 'Disconnected flag must be true during 60s seat grace');
     assert.equal(activeGuest.isHost, true, 'Connected guest must have isHost: true in lobby update');
 
-    // Expire finish grace timer -> disconnected seat removed, old sessionToken is expired, guest remains host
-    clearTimeout(captured[0].handle);
-    captured[0].fn();
+    // Expire finish slot grace timer -> disconnected seat removed, old sessionToken is expired, guest remains host
+    clearTimeout(slotGraceTimer2.handle);
+    slotGraceTimer2.fn();
     assert.equal(eng2.getState().players.find(p => p.id === wg2.id).isHost, true, 'Guest must remain host after former host grace expires');
 
     const expiredSock = makeMockSocket(eng2);
@@ -6235,7 +6378,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired sessionToken must return session_expired error');
     eng2.clearAllReconnectTimers();
 
-    // 2b. Multi-player lobby disconnect hands off to oldest connected human; former host reconnecting within 60s rejoins as guest in preserved seat
+    // 2b. Multi-player lobby disconnect hands off after 12s grace to oldest connected human; former host reconnecting within 60s rejoins as guest in preserved seat
     const eng2b = srv.createGameEngine();
     const mHost = makeMockSocket(eng2b);
     const mGuest1 = makeMockSocket(eng2b);
@@ -6247,19 +6390,26 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     mGuest2.clientSend({ type: 'join', name: 'NewerGuest' });
     const wmGuest2 = mGuest2.inbox.find(m => m.type === 'welcome');
 
+    captured.length = 0;
     mGuest1.inbox.length = 0;
     mGuest2.inbox.length = 0;
     mHost.disconnect();
+    const hostGraceTimer2b = captured.find(c => c.delay === srv.LOBBY_HOST_GRACE_MS);
+    assert.ok(hostGraceTimer2b, 'Lobby host disconnect must schedule 12s host grace timer');
+    assert.equal(mGuest1.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Oldest guest must wait for 12s host grace');
+    clearTimeout(hostGraceTimer2b.handle);
+    hostGraceTimer2b.fn();
     const mGuest1Promoted = mGuest1.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(mGuest1Promoted && mGuest1Promoted.id === wmGuest1.id, 'Oldest connected human must receive immediate host handoff');
+    assert.ok(mGuest1Promoted && mGuest1Promoted.id === wmGuest1.id, 'Oldest connected human must receive host handoff after 12s grace');
     assert.equal(mGuest2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Newer guest must not receive host handoff');
 
-    // Former host reconnects within 60s -> rejoins as guest in preserved seat without reclaiming host
+    // Former host reconnects within 60s -> rejoins as guest in preserved seat with handoff metadata naming the new host
     const mHostRe = makeMockSocket(eng2b);
     mHostRe.clientSend({ type: 'reconnect', sessionToken: wmHost.sessionToken });
     const wmHostRe = mHostRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
     assert.ok(wmHostRe && wmHostRe.id === wmHost.id && wmHostRe.carModel === 'porsche', 'Former host must reclaim preserved seat');
     assert.equal(wmHostRe.isHost, false, 'Former host must rejoin as guest while another connected player holds host');
+    assert.ok(wmHostRe.hostHandoff && wmHostRe.hostHandoff.newHostName === 'OldestGuest', 'Returning former host welcome must include hostHandoff naming current host');
     assert.equal(eng2b.getState().players.find(p => p.id === wmGuest1.id).isHost, true, 'Current connected host must keep host control');
     assert.equal(eng2b.getState().players.find(p => p.id === wmGuest2.id).isHost, false);
     eng2b.clearAllReconnectTimers();
@@ -18780,83 +18930,184 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
   }
 });
 
-// PROP-37 [lobby ux]: Preserve guest #lobbyScrollBody scrollTop on redundant activateLobbyTab('race') and render narrow car strip scroll cues
-test('PROP-37 [lobby ux]: activateLobbyTab skips redundant scroll resets and narrow car strip exposes edge fades, scroll track, and horizontal scrollIntoView', () => {
-  const vm = require('node:vm');
-  const tabMatch = INDEX_HTML.match(/function activateLobbyTab\(tabName, moveFocus = false\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(tabMatch, 'activateLobbyTab must exist');
+// PROP-35: Host reconnect 12s grace window, explicit leave immediate transfer, late-reconnect demotion metadata, and client banners + announceStatus
+test('PROP-35 [host-grace]: 12s lobby/finish host grace window, immediate leave handoff, reconnect restoration, and client handoff alerts', () => {
+  assert.equal(srv.LOBBY_HOST_GRACE_MS, 12000, 'LOBBY_HOST_GRACE_MS must be 12000 ms');
 
-  const makePane = (active) => {
-    const classes = new Set(active ? ['tab-pane', 'active'] : ['tab-pane']);
-    return {
+  const origSetTimeout = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_HOST_GRACE_MS || delay === srv.LOBBY_RECONNECT_GRACE_MS || delay === srv.RECONNECT_GRACE_MS) {
+      captured.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
+    // 1. Host disconnects in lobby and reconnects within 12s -> retains host with zero role churn, guest countdown clears
+    const eng1 = srv.createGameEngine();
+    const h1 = makeMockSocket(eng1);
+    const g1 = makeMockSocket(eng1);
+    h1.clientSend({ type: 'join', name: 'MobilniHost' });
+    const wh1 = h1.inbox.find(m => m.type === 'welcome');
+    g1.clientSend({ type: 'join', name: 'Honza' });
+    assert.equal(wh1.isHost, true);
+
+    captured.length = 0;
+    g1.inbox.length = 0;
+    h1.disconnect();
+    const grace1 = captured.find(c => c.delay === srv.LOBBY_HOST_GRACE_MS);
+    assert.ok(grace1, 'Lobby host disconnect must schedule 12s host grace timer');
+    const lobbyDuringGrace = g1.inbox.find(m => m.type === 'lobby');
+    assert.ok(lobbyDuringGrace && lobbyDuringGrace.hostReconnecting, 'Guest must receive hostReconnecting payload');
+    assert.equal(lobbyDuringGrace.hostReconnecting.hostId, wh1.id);
+    assert.equal(lobbyDuringGrace.hostReconnecting.totalSec, 12);
+    assert.ok(lobbyDuringGrace.hostReconnecting.remainingSec > 0 && lobbyDuringGrace.hostReconnecting.remainingSec <= 12);
+    assert.equal(lobbyDuringGrace.players.find(p => p.id === wh1.id).isHost, true, 'Disconnected host retains isHost during 12s window');
+
+    // A new player joining mid-grace must join as guest and see hostReconnecting
+    const gNew = makeMockSocket(eng1);
+    gNew.clientSend({ type: 'join', name: 'NovyHrac' });
+    const wNew = gNew.inbox.find(m => m.type === 'welcome');
+    assert.equal(wNew.isHost, false, 'New joiner during host grace must not steal host');
+
+    // Host reconnects within 12s
+    g1.inbox.length = 0;
+    const h1Re = makeMockSocket(eng1);
+    h1Re.clientSend({ type: 'reconnect', sessionToken: wh1.sessionToken });
+    const wh1Re = h1Re.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(wh1Re.isHost, true, 'Host reconnecting within 12s must retain host control');
+    assert.equal(wh1Re.hostHandoff, undefined, 'Zero role churn on timely host reconnect');
+    const lobbyAfterReconnect = g1.inbox.find(m => m.type === 'lobby');
+    assert.equal(lobbyAfterReconnect.hostReconnecting, null, 'Guest countdown must clear when host reconnects');
+    // Firing stale 12s timer callback after reconnect must be a no-op
+    clearTimeout(grace1.handle);
+    grace1.fn();
+    assert.equal(eng1.getState().players.find(p => p.id === wh1.id).isHost, true, 'Stale grace timer must not demote reconnected host');
+    eng1.clearAllReconnectTimers();
+
+    // 2. Explicit leave from host transfers immediately with no 12s wait and reason: 'leave'
+    const eng2 = srv.createGameEngine();
+    const h2 = makeMockSocket(eng2);
+    const g2 = makeMockSocket(eng2);
+    h2.clientSend({ type: 'join', name: 'OdchazejiciHost' });
+    g2.clientSend({ type: 'join', name: 'DalsiHost' });
+    captured.length = 0;
+    g2.inbox.length = 0;
+    h2.clientSend({ type: 'leave' });
+    assert.equal(captured.some(c => c.delay === srv.LOBBY_HOST_GRACE_MS), false, 'Explicit leave must not schedule 12s host grace');
+    const promotedLeave = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    assert.ok(promotedLeave, 'Guest must be promoted immediately on explicit host leave');
+    assert.ok(promotedLeave.hostHandoff && promotedLeave.hostHandoff.reason === 'leave', 'Handoff reason must be leave');
+    assert.equal(promotedLeave.hostHandoff.previousHostName, 'OdchazejiciHost');
+    assert.equal(promotedLeave.hostHandoff.newHostName, 'DalsiHost');
+    eng2.clearAllReconnectTimers();
+
+    // 3. Client-side banner & announceStatus verification in VM sandbox
+    const vm = require('node:vm');
+    const helperMatch = INDEX_HTML.match(/function clearHostGraceCountdown\(\)[\s\S]*?function detectAndApplyHostRoleChange\([\s\S]*?\n      \}/);
+    assert.ok(helperMatch, 'Client host grace & handoff helpers must exist in index.html');
+    const makeMockEl = (id) => ({
+      id,
+      style: { display: 'none', width: '' },
+      textContent: '',
+      dataset: {},
       classList: {
-        contains: (c) => classes.has(c),
-        toggle: (c, force) => {
-          const next = force === undefined ? !classes.has(c) : Boolean(force);
-          if (next) classes.add(c);
-          else classes.delete(c);
-          return next;
-        }
-      }
+        _set: new Set(),
+        toggle(cls, force) { if (force) this._set.add(cls); else this._set.delete(cls); },
+        remove(...cls) { for (const c of cls) this._set.delete(c); },
+        contains(cls) { return this._set.has(cls); }
+      },
+      contains: () => false
+    });
+    const els = {
+      lobbyHostReconnectBanner: makeMockEl('lobbyHostReconnectBanner'),
+      lobbyHostReconnectText: makeMockEl('lobbyHostReconnectText'),
+      lobbyHostReconnectFill: makeMockEl('lobbyHostReconnectFill'),
+      finishHostReconnectBanner: makeMockEl('finishHostReconnectBanner'),
+      finishHostReconnectText: makeMockEl('finishHostReconnectText'),
+      finishHostReconnectFill: makeMockEl('finishHostReconnectFill'),
+      lobbyHostHandoffBanner: makeMockEl('lobbyHostHandoffBanner'),
+      lobbyHostHandoffMsg: makeMockEl('lobbyHostHandoffMsg'),
+      finishHostHandoffBanner: makeMockEl('finishHostHandoffBanner'),
+      finishHostHandoffMsg: makeMockEl('finishHostHandoffMsg')
     };
-  };
+    const announced = [];
+    const clientSandbox = {
+      $: (id) => els[id] || null,
+      document: { activeElement: null, querySelector: () => null },
+      Date,
+      setInterval: () => 123,
+      clearInterval: () => {},
+      myId: 2,
+      isHost: false,
+      prevIsHost: false,
+      lobbyState: { players: [{ id: 1, name: 'Hostitel', isHost: true }, { id: 2, name: 'Honza', isHost: false }], hostReconnecting: null },
+      hostGraceDeadlineMs: 0,
+      hostGraceTotalSec: 12,
+      hostGraceTimerId: null,
+      lastAnnouncedHostGraceKey: null,
+      lastHandledHandoffId: 0,
+      hostHandoffBannerState: null,
+      isQualPauseFinishMode: () => false,
+      applyFocusSafeState: (_target, mutate) => { mutate(); },
+      announceStatus: (msg, politeness, opts) => { announced.push({ msg, politeness, opts }); }
+    };
+    vm.runInNewContext(
+      `${helperMatch[0]}; this.syncHostGraceCountdown = syncHostGraceCountdown; this.detectAndApplyHostRoleChange = detectAndApplyHostRoleChange; this.dismissHostHandoffBanner = dismissHostHandoffBanner;`,
+      clientSandbox
+    );
 
-  const scrollBody = { scrollTop: 215 };
-  const inviteDock = { hidden: false };
-  let syncIndicatorsCalls = 0;
-  const panes = { race: makePane(true), settings: makePane(false), tracks: makePane(false) };
-  const sandbox = {
-    appConfig: { authEnabled: false },
-    authUser: null,
-    lobbyTabButtons: [],
-    lobbyTabPanes: panes,
-    screens: { lobby: { classList: { contains: () => true } } },
-    applyFocusSafeState: (_el, fn) => fn(),
-    syncDocumentTitle: () => {},
-    syncCarGridScrollIndicators: () => { syncIndicatorsCalls++; },
-    isElementFocusable: () => false,
-    $: (id) => {
-      if (id === 'lobbyScrollBody') return scrollBody;
-      if (id === 'lobbyInviteDock') return inviteDock;
-      return null;
-    },
-    Object,
-    Boolean,
-    String
-  };
+    // Grace start -> guest sees countdown banner on lobby & finish and hears polite announcement
+    clientSandbox.lobbyState.hostReconnecting = { hostId: 1, hostName: 'Hostitel', remainingSec: 9, totalSec: 12 };
+    clientSandbox.syncHostGraceCountdown(clientSandbox.lobbyState.hostReconnecting);
+    assert.equal(els.lobbyHostReconnectBanner.style.display, 'block');
+    assert.equal(els.finishHostReconnectBanner.style.display, 'block');
+    assert.match(els.lobbyHostReconnectText.textContent, /Hostitel se znovu připojuje.*9 s/);
+    assert.ok(announced.some(a => a.politeness === 'polite' && a.opts && a.opts.key === 'hostGrace'));
 
-  vm.runInNewContext(`${tabMatch[0]}\nthis.activateLobbyTab = activateLobbyTab;`, sandbox);
+    // Promotion -> both lobby & finish handoff banners appear and announceStatus is called
+    announced.length = 0;
+    clientSandbox.detectAndApplyHostRoleChange(true, { id: 7, newHostId: 2, newHostName: 'Honza', previousHostId: 1, previousHostName: 'Hostitel', reason: 'grace_expired' }, { reconnected: false });
+    assert.equal(els.lobbyHostHandoffBanner.style.display, 'block');
+    assert.equal(els.finishHostHandoffBanner.style.display, 'block');
+    assert.equal(els.lobbyHostHandoffBanner.classList.contains('is-promoted'), true);
+    assert.match(els.lobbyHostHandoffMsg.textContent, /Jsi nový hostitel/);
+    assert.ok(announced.some(a => a.politeness === 'polite' && /Jsi nový hostitel/.test(a.msg)));
 
-  // Redundant call for already-active race tab must NOT reset scrollTop
-  sandbox.activateLobbyTab('race');
-  assert.equal(scrollBody.scrollTop, 215, 'Redundant activateLobbyTab("race") must preserve #lobbyScrollBody.scrollTop');
-  assert.equal(syncIndicatorsCalls, 1, 'Activating race tab must sync car-grid scroll indicators');
+    // Dismiss clears both banners
+    clientSandbox.dismissHostHandoffBanner();
+    assert.equal(els.lobbyHostHandoffBanner.style.display, 'none');
+    assert.equal(els.finishHostHandoffBanner.style.display, 'none');
 
-  // Switching to settings tab MUST reset scrollTop to 0
-  sandbox.activateLobbyTab('settings');
-  assert.equal(scrollBody.scrollTop, 0, 'Switching from race to settings must reset #lobbyScrollBody.scrollTop to 0');
-  assert.equal(inviteDock.hidden, true);
-
-  // Scrolling in settings and switching back to race MUST reset scrollTop to 0
-  scrollBody.scrollTop = 180;
-  sandbox.activateLobbyTab('race');
-  assert.equal(scrollBody.scrollTop, 0, 'Switching from settings back to race must reset #lobbyScrollBody.scrollTop to 0');
-  assert.equal(inviteDock.hidden, false);
-
-  // Markup & CSS checks for narrow car strip scroll cues and horizontal alignment
-  assert.ok(INDEX_HTML.includes('id="carModelGridWrap"'), '#carModelGrid must be wrapped in #carModelGridWrap');
-  assert.ok(INDEX_HTML.includes('car-grid-fade-left') && INDEX_HTML.includes('car-grid-fade-right'), 'Left and right car-grid fade cues must exist');
-  assert.ok(INDEX_HTML.includes('id="carModelScrollTrack"') && INDEX_HTML.includes('id="carModelScrollThumb"'), 'Compact horizontal scroll progress track must exist');
-  const carGridFnMatch = INDEX_HTML.match(/function renderCarModelGrid\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(carGridFnMatch, 'renderCarModelGrid must exist');
-  assert.ok(
-    /scrollIntoView\(\{\s*inline:\s*'nearest',\s*block:\s*'nearest'\s*\}\)/.test(carGridFnMatch[0]),
-    'renderCarModelGrid must scroll selected card horizontally with inline: nearest and block: nearest'
-  );
+    // Demotion on reconnect names current host and announces via announceStatus
+    announced.length = 0;
+    clientSandbox.myId = 1;
+    clientSandbox.prevIsHost = true;
+    clientSandbox.isHost = true;
+    clientSandbox.detectAndApplyHostRoleChange(false, { id: 8, newHostId: 2, newHostName: 'Honza', previousHostId: 1, previousHostName: 'Hostitel', reason: 'grace_expired' }, { reconnected: true });
+    assert.equal(els.lobbyHostHandoffBanner.style.display, 'block');
+    assert.equal(els.lobbyHostHandoffBanner.classList.contains('is-demoted'), true);
+    assert.match(els.lobbyHostHandoffMsg.textContent, /Honza/);
+    assert.ok(announced.some(a => a.politeness === 'polite' && /Honza/.test(a.msg)));
+  } finally {
+    for (const c of captured) clearTimeout(c.handle);
+    global.setTimeout = origSetTimeout;
+  }
 });
 
 test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw draft, explicit non-host trackError, and saveTrackBtn busy/timeout lifecycle', async () => {
-  // 1. Server-side: immediate lobby host transfer preserved, new host can save normally, demoted/non-host draw & presetTrack return explicit trackError
+  // 1. Server-side: host transfer after 12s grace preserved, new host can save normally, demoted/non-host draw & presetTrack return explicit trackError
+  const origSetTimeout = global.setTimeout;
+  const hostGraceTimers = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_HOST_GRACE_MS) {
+      hostGraceTimers.push({ fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
   const eng = srv.createGameEngine();
   try {
     const hostWs = makeMockSocket(eng);
@@ -18881,14 +19132,18 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     const guestDrawErr = guestWs.inbox.find(m => m.type === 'trackError');
     assert.ok(guestDrawErr && Array.isArray(guestDrawErr.errors) && guestDrawErr.errors.length > 0, 'Non-host draw must return trackError');
 
-    // Original host starts editing then disconnects -> immediate host transfer to guest
+    // Original host starts editing then disconnects -> clears hostEditingTrack, holds 12s grace, then transfers host to guest
     hostWs.clientSend({ type: 'editingTrack', editing: true });
     assert.equal(eng.getState().hostEditingTrack, true);
     guestWs.inbox.length = 0;
     hostWs.disconnect();
     assert.equal(eng.getState().hostEditingTrack, false, 'hostEditingTrack must clear on host disconnect');
+    assert.ok(hostGraceTimers.length >= 1, 'Host disconnect must schedule LOBBY_HOST_GRACE_MS timer');
+    const hostGraceEntry = hostGraceTimers.pop();
+    clearTimeout(hostGraceEntry.handle);
+    hostGraceEntry.fn();
     const guestPromoted = guestWs.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(guestPromoted, 'Guest must immediately receive host privileges on lobby disconnect');
+    assert.ok(guestPromoted, 'Guest must receive host privileges after 12s host grace expires');
 
     // New host saves a track normally without interference
     guestWs.inbox.length = 0;
@@ -18912,6 +19167,8 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     const demotedPresetErr = reconnectedWs.inbox.find(m => m.type === 'trackError');
     assert.ok(demotedPresetErr && demotedPresetErr.errors.length > 0, 'Demoted host presetTrack must receive explicit trackError');
   } finally {
+    for (const t of hostGraceTimers) clearTimeout(t.handle);
+    global.setTimeout = origSetTimeout;
     eng.clearAllReconnectTimers();
     eng.clearAllUnjoinedTimers();
     eng.clearQualTimer();
@@ -20936,4 +21193,232 @@ test('PROP-34 [late-spectator]: Mid-race join admits read-only spectator with FI
   vm.runInNewContext(`${reasonMatch[0]}; this.getLocalSpectatorReason = getLocalSpectatorReason;`, specSb);
   assert.equal(specSb.getLocalSpectatorReason({ phase: 'countdown', cars: [{ id: 1 }] }, null), 'late_join');
   assert.equal(specSb.getLocalSpectatorReason({ phase: 'race', cars: [{ id: 1 }] }, null), 'late_join');
+});
+
+// PROP-37: Pinned #finishSelfSummary strip, .is-self (ty) highlight, and compact expandable race result rows
+test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, collapsible race rows, and high-contrast/reduced-motion styles', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  // 1. Markup & CSS invariants
+  assert.match(
+    INDEX_HTML,
+    /<div id="qualNote"[\s\S]*?<button id="finishSelfSummary" type="button" class="finish-self-summary" hidden><\/button>[\s\S]*?<ol id="resultsList"/,
+    '#finishSelfSummary must sit between #qualNote and #resultsList inside #finishScreen > .card'
+  );
+  assert.match(styleBlock, /\.finish-self-summary\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.finish-self-summary must enforce 44px min-height');
+  assert.match(styleBlock, /\.result-main\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.result-main must enforce 44px min-height');
+  assert.match(styleBlock, /\.result-row\.is-self\s*\{/, 'Stylesheet must style .result-row.is-self');
+  const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*\}\s*<\/style>/)[0];
+  assert.match(forcedColorsBlock, /\.finish-self-summary\s*\{/, 'forced-colors must style .finish-self-summary');
+  assert.match(forcedColorsBlock, /\.result-row\.is-self\s*\{/, 'forced-colors must style .result-row.is-self');
+
+  // 2. Runtime behavior of renderFinishSelfSummary + renderResultsList
+  const helperBlockMatch = INDEX_HTML.match(/let finishSelfJumpHandler = null;[\s\S]*?function renderResultsList\(results, isQual\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(helperBlockMatch, 'renderFinishSelfSummary + renderResultsList block must exist');
+
+  function makeInteractiveMockEl(tag, cls, txt) {
+    const attrs = {};
+    const listeners = {};
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: txt !== undefined ? String(txt) : '',
+      style: {},
+      hidden: false,
+      children: [],
+      scrolledIntoView: null,
+      classList: {
+        add: (...names) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          for (const n of names) set.add(n);
+          el.className = Array.from(set).join(' ');
+        },
+        toggle: (name, force) => {
+          const set = new Set(el.className.split(/\s+/).filter(Boolean));
+          const shouldAdd = force !== undefined ? Boolean(force) : !set.has(name);
+          if (shouldAdd) set.add(name); else set.delete(name);
+          el.className = Array.from(set).join(' ');
+          return shouldAdd;
+        },
+        contains: (name) => el.className.split(/\s+/).includes(name)
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+      removeEventListener(type, fn) {
+        if (!listeners[type]) return;
+        listeners[type] = listeners[type].filter((f) => f !== fn);
+      },
+      click() { for (const fn of (listeners.click || [])) fn(); },
+      scrollIntoView(opts) { el.scrolledIntoView = opts; },
+      appendChild(child) { this.children.push(child); return child; },
+      append(...nodes) { for (const n of nodes) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      queryAll(clsName) {
+        const out = [];
+        const walk = (node) => {
+          if (node.classList && node.classList.contains(clsName)) out.push(node);
+          for (const c of (node.children || [])) walk(c);
+        };
+        walk(el);
+        return out;
+      }
+    };
+    return el;
+  }
+
+  const resultsListEl = makeInteractiveMockEl('ol', 'results-list');
+  const selfSummaryEl = makeInteractiveMockEl('button', 'finish-self-summary');
+  selfSummaryEl.hidden = true;
+  const sb = {
+    myId: 6,
+    prefersReducedMotion: false,
+    resultsList: resultsListEl,
+    finishSelfSummary: selfSummaryEl,
+    mkEl: makeInteractiveMockEl,
+    mkColorDot: (cls, color) => { const d = makeInteractiveMockEl('span', cls); d.style.background = color; return d; },
+    CAR_MODELS: [{ id: 'f1', name: 'Formula 1' }, { id: 'gt', name: 'GT' }],
+    CAR_MODEL_BY_ID: { f1: { id: 'f1', name: 'Formula 1' }, gt: { id: 'gt', name: 'GT' } },
+    formatRaceTime: (sec) => {
+      const s = Math.max(0, Number(sec) || 0);
+      const mins = Math.floor(s / 60);
+      const rem = (s % 60).toFixed(1);
+      return mins + ':' + (rem < 10 ? '0' + rem : rem);
+    }
+  };
+  vm.runInNewContext(`${helperBlockMatch[0]}; this.renderResultsList = renderResultsList;`, sb);
+
+  const raceResults = [
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', status: 'finished', totalTime: 62.4, bestLap: 20.6, maxSpeedKmh: 298, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [21.0, 20.8, 20.6] },
+    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'finished', totalTime: 71.7, bestLap: 23.7, maxSpeedKmh: 268, offSecondsTotal: 0.9, gapToWinner: 9.3, lapTimes: [24.2, 23.8, 23.7] }
+  ];
+  sb.renderResultsList(raceResults, false);
+
+  assert.equal(selfSummaryEl.hidden, false, '#finishSelfSummary must be visible when myId matches');
+  assert.equal(selfSummaryEl.queryAll('result-rank')[0].textContent, '6.');
+  assert.equal(selfSummaryEl.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.match(selfSummaryEl.queryAll('result-driver-model')[0].textContent, /Mezera \+0:09\.3.*Nej\. kolo 0:23\.7/);
+  assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, '1:11.7');
+
+  const botRow = resultsListEl.children[0];
+  const selfRow = resultsListEl.children[1];
+  assert.equal(botRow.classList.contains('is-self'), false);
+  assert.equal(selfRow.classList.contains('is-self'), true, 'Matching row must have .is-self');
+  assert.equal(selfRow.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+
+  const botToggle = botRow.queryAll('result-toggle')[0];
+  const botDetails = botRow.queryAll('result-details')[0];
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(botToggle.getAttribute('aria-controls'), botDetails.id);
+  assert.equal(botDetails.hidden, true, 'Race row details must start collapsed');
+
+  // Toggle row open and closed
+  botToggle.click();
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(botDetails.hidden, false);
+  assert.equal(botRow.classList.contains('is-expanded'), true);
+  botToggle.click();
+  assert.equal(botToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(botDetails.hidden, true);
+
+  // Clicking #finishSelfSummary scrolls self row into view and expands it
+  const selfToggle = selfRow.queryAll('result-toggle')[0];
+  const selfDetails = selfRow.queryAll('result-details')[0];
+  assert.equal(selfDetails.hidden, true);
+  selfSummaryEl.click();
+  assert.deepEqual({ ...selfRow.scrolledIntoView }, { behavior: 'smooth', block: 'nearest' });
+  assert.equal(selfToggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(selfDetails.hidden, false);
+
+  // Qualifying mode resets expanded state, shows self summary without race metrics, keeps (ty)
+  sb.renderResultsList([
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', totalTime: 21.1 },
+    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', totalTime: null }
+  ], true);
+  assert.equal(selfSummaryEl.hidden, false);
+  assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, 'nedojel');
+  assert.equal(resultsListEl.children[1].classList.contains('is-self'), true);
+  assert.equal(resultsListEl.children[1].queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.equal(resultsListEl.children[1].queryAll('result-details').length, 0);
+
+  // Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+  sb.myId = 999;
+  sb.renderResultsList(raceResults, false);
+  assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide when myId is absent');
+});
+
+// PROP-37 [lobby ux]: Preserve guest #lobbyScrollBody scrollTop on redundant activateLobbyTab('race') and render narrow car strip scroll cues
+test('PROP-37 [lobby ux]: activateLobbyTab skips redundant scroll resets and narrow car strip exposes edge fades, scroll track, and horizontal scrollIntoView', () => {
+  const vm = require('node:vm');
+  const tabMatch = INDEX_HTML.match(/function activateLobbyTab\(tabName, moveFocus = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(tabMatch, 'activateLobbyTab must exist');
+
+  const makePane = (active) => {
+    const classes = new Set(active ? ['tab-pane', 'active'] : ['tab-pane']);
+    return {
+      classList: {
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c);
+          else classes.delete(c);
+          return next;
+        }
+      }
+    };
+  };
+
+  const scrollBody = { scrollTop: 215 };
+  const inviteDock = { hidden: false };
+  let syncIndicatorsCalls = 0;
+  const panes = { race: makePane(true), settings: makePane(false), tracks: makePane(false) };
+  const sandbox = {
+    appConfig: { authEnabled: false },
+    authUser: null,
+    lobbyTabButtons: [],
+    lobbyTabPanes: panes,
+    screens: { lobby: { classList: { contains: () => true } } },
+    applyFocusSafeState: (_el, fn) => fn(),
+    syncDocumentTitle: () => {},
+    syncCarGridScrollIndicators: () => { syncIndicatorsCalls++; },
+    isElementFocusable: () => false,
+    $: (id) => {
+      if (id === 'lobbyScrollBody') return scrollBody;
+      if (id === 'lobbyInviteDock') return inviteDock;
+      return null;
+    },
+    Object,
+    Boolean,
+    String
+  };
+
+  vm.runInNewContext(`${tabMatch[0]}\nthis.activateLobbyTab = activateLobbyTab;`, sandbox);
+
+  // Redundant call for already-active race tab must NOT reset scrollTop
+  sandbox.activateLobbyTab('race');
+  assert.equal(scrollBody.scrollTop, 215, 'Redundant activateLobbyTab("race") must preserve #lobbyScrollBody.scrollTop');
+  assert.equal(syncIndicatorsCalls, 1, 'Activating race tab must sync car-grid scroll indicators');
+
+  // Switching to settings tab MUST reset scrollTop to 0
+  sandbox.activateLobbyTab('settings');
+  assert.equal(scrollBody.scrollTop, 0, 'Switching from race to settings must reset #lobbyScrollBody.scrollTop to 0');
+  assert.equal(inviteDock.hidden, true);
+
+  // Scrolling in settings and switching back to race MUST reset scrollTop to 0
+  scrollBody.scrollTop = 180;
+  sandbox.activateLobbyTab('race');
+  assert.equal(scrollBody.scrollTop, 0, 'Switching from settings back to race must reset #lobbyScrollBody.scrollTop to 0');
+  assert.equal(inviteDock.hidden, false);
+
+  // Markup & CSS checks for narrow car strip scroll cues and horizontal alignment
+  assert.ok(INDEX_HTML.includes('id="carModelGridWrap"'), '#carModelGrid must be wrapped in #carModelGridWrap');
+  assert.ok(INDEX_HTML.includes('car-grid-fade-left') && INDEX_HTML.includes('car-grid-fade-right'), 'Left and right car-grid fade cues must exist');
+  assert.ok(INDEX_HTML.includes('id="carModelScrollTrack"') && INDEX_HTML.includes('id="carModelScrollThumb"'), 'Compact horizontal scroll progress track must exist');
+  const carGridFnMatch = INDEX_HTML.match(/function renderCarModelGrid\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(carGridFnMatch, 'renderCarModelGrid must exist');
+  assert.ok(
+    /scrollIntoView\(\{\s*inline:\s*'nearest',\s*block:\s*'nearest'\s*\}\)/.test(carGridFnMatch[0]),
+    'renderCarModelGrid must scroll selected card horizontally with inline: nearest and block: nearest'
+  );
 });

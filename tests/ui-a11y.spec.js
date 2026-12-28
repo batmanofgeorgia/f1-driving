@@ -5634,6 +5634,171 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
   });
 });
 
+test.describe('Finish screen compact results & pinned self summary', () => {
+  test('Finish screen pinned self summary strip, compact expandable rows, and spectator hiding across mobile viewports', async ({ browser }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    const consoleErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(String(err)));
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Alex');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#playersList')).toContainText('Alex (ty)');
+
+      const broadcastPayload = (payload) => {
+        const raw = JSON.stringify(payload);
+        for (const ws of app.wss.clients) {
+          if (ws.readyState === 1) ws.send(raw);
+        }
+      };
+
+      const makeEightCarRaceResults = (localId) => [
+        { position: 1, id: 101, name: 'Bot 1', color: '#f43f5e', carModel: 'f1', status: 'finished', totalTime: 62.4, bestLap: 20.6, maxSpeedKmh: 298, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [21.0, 20.8, 20.6] },
+        { position: 2, id: 102, name: 'Bot 2', color: '#3b82f6', carModel: 'f1', status: 'finished', totalTime: 64.3, bestLap: 21.2, maxSpeedKmh: 294, offSecondsTotal: 0.4, gapToWinner: 1.9, lapTimes: [21.7, 21.4, 21.2] },
+        { position: 3, id: 103, name: 'Bot 3', color: '#10b981', carModel: 'f1', status: 'finished', totalTime: 66.1, bestLap: 21.8, maxSpeedKmh: 290, offSecondsTotal: 0.8, gapToWinner: 3.7, lapTimes: [22.3, 22.0, 21.8] },
+        { position: 4, id: 104, name: 'Bot 4', color: '#a855f7', carModel: 'f1', status: 'finished', totalTime: 68.2, bestLap: 22.4, maxSpeedKmh: 285, offSecondsTotal: 1.1, gapToWinner: 5.8, lapTimes: [23.0, 22.8, 22.4] },
+        { position: 5, id: 105, name: 'Bot 5', color: '#fb923c', carModel: 'f1', status: 'finished', totalTime: 70.0, bestLap: 23.1, maxSpeedKmh: 281, offSecondsTotal: 0.5, gapToWinner: 7.6, lapTimes: [23.6, 23.3, 23.1] },
+        { position: 6, id: localId, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'finished', totalTime: 71.7, bestLap: 23.7, maxSpeedKmh: 268, offSecondsTotal: 0.9, gapToWinner: 9.3, lapTimes: [24.2, 23.8, 23.7] },
+        { position: 7, id: 107, name: 'Bot 7', color: '#ec4899', carModel: 'f1', status: 'finished', totalTime: 73.5, bestLap: 24.2, maxSpeedKmh: 274, offSecondsTotal: 1.6, gapToWinner: 11.1, lapTimes: [24.8, 24.5, 24.2] },
+        { position: 8, id: 108, name: 'Bot 8', color: '#a3e635', carModel: 'f1', status: 'finished', totalTime: 75.8, bestLap: 24.9, maxSpeedKmh: 269, offSecondsTotal: 2.1, gapToWinner: 13.4, lapTimes: [25.6, 25.3, 24.9] },
+      ];
+
+      const makeEightCarQualResults = (localId) => makeEightCarRaceResults(localId).map((r) => ({
+        position: r.position,
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        carModel: r.carModel,
+        status: 'finished',
+        totalTime: r.bestLap,
+      }));
+
+      // 1. Race finish across 360x640, 390x844, 667x375, and 844x390
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(1) });
+      await expect(page.locator('#finishScreen.active')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+
+      const viewports = [
+        { width: 390, height: 844, minVisibleRows: 6 },
+        { width: 360, height: 640, minVisibleRows: 4 },
+        { width: 667, height: 375, minVisibleRows: 3 },
+        { width: 844, height: 390, minVisibleRows: 3 },
+      ];
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const metrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const summaryRect = summary.getBoundingClientRect();
+          const dock = document.getElementById('finishBottomAction');
+          const dockRect = dock.getBoundingClientRect();
+          const rows = Array.from(document.querySelectorAll('#resultsList .result-row'));
+          const visibleLimit = Math.min(window.innerHeight, dockRect.top + 1);
+          const rowHeights = rows.map((r) => r.getBoundingClientRect().height);
+          const toggleHeights = rows.map((r) => r.querySelector('.result-toggle').getBoundingClientRect().height);
+          const expandedAttrs = rows.map((r) => r.querySelector('.result-toggle').getAttribute('aria-expanded'));
+          const visibleRows = rows.filter((r) => {
+            const rect = r.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= visibleLimit;
+          }).length;
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summaryRect.bottom,
+            summaryHeight: summaryRect.height,
+            summaryText: summary.textContent,
+            maxRowHeight: Math.max(...rowHeights),
+            minToggleHeight: Math.min(...toggleHeights),
+            allCollapsed: expandedAttrs.every((v) => v === 'false'),
+            visibleRows,
+            selfRowName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+          };
+        });
+
+        expect(metrics.summaryBottom).toBeLessThanOrEqual(metrics.innerHeight);
+        expect(metrics.summaryHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.summaryText).toContain('6.');
+        expect(metrics.summaryText).toContain('Alex (ty)');
+        expect(metrics.summaryText).toContain('1:11.7');
+        expect(metrics.allCollapsed).toBe(true);
+        expect(metrics.maxRowHeight).toBeLessThan(64);
+        expect(metrics.minToggleHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.visibleRows).toBeGreaterThanOrEqual(vp.minVisibleRows);
+        expect(metrics.selfRowName).toBe('Alex (ty)');
+      }
+
+      // 2. Expand a race row on 390x844 and verify telemetry + sticky bottom action stability
+      await page.setViewportSize({ width: 390, height: 844 });
+      const dockBefore = await page.locator('#finishBottomAction').boundingBox();
+      const firstToggle = page.locator('#resultsList .result-row').first().locator('.result-toggle');
+      await firstToggle.click();
+      await expect(firstToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-metrics')).toBeVisible();
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-laps')).toBeVisible();
+      const dockAfter = await page.locator('#finishBottomAction').boundingBox();
+      expect(Math.abs(dockAfter.y - dockBefore.y)).toBeLessThanOrEqual(2);
+
+      // 3. Click #finishSelfSummary -> opens .result-row.is-self details
+      const selfRowToggle = page.locator('#resultsList .result-row.is-self .result-toggle');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'false');
+      await page.click('#finishSelfSummary');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row.is-self .result-metrics')).toBeVisible();
+
+      // 4. Axe accessibility check on expanded finish screen
+      const axeAudit = await runAxeAudit(page, 'finish-race-expanded');
+      expect(axeAudit.violations).toEqual([]);
+
+      // 5. Qualifying finish across all 4 viewports resets expanded state and keeps #finishSelfSummary above the fold
+      broadcastPayload({ type: 'qualFinish', pauseMs: 6000, results: makeEightCarQualResults(1) });
+      await expect(page.locator('#finishTitle')).toContainText('Kvalifikace');
+      await expect(page.locator('#qualNote')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const qualMetrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summary.getBoundingClientRect().bottom,
+            summaryText: summary.textContent,
+            selfName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+            detailsCount: document.querySelectorAll('#resultsList .result-details').length,
+          };
+        });
+        expect(qualMetrics.summaryBottom).toBeLessThanOrEqual(qualMetrics.innerHeight);
+        expect(qualMetrics.summaryText).toContain('Alex (ty)');
+        expect(qualMetrics.selfName).toBe('Alex (ty)');
+        expect(qualMetrics.detailsCount).toBe(0);
+      }
+
+      // 6. Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(999) });
+      await expect(page.locator('#finishSelfSummary')).toBeHidden();
+      expect(await page.locator('#resultsList .result-row.is-self').count()).toBe(0);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await ctx.close();
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+});
+
 test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
   test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
     const app = createAppServer(null, { PORT: '0' });
@@ -6666,6 +6831,191 @@ test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () =
       expect(saveMsg).toEqual({ type: 'presetTrack', preset: 'monza' });
     } finally {
       await closeServer();
+    }
+  });
+});
+
+test.describe('Off-track and wrong-way arrow live HUD exclusion on mobile viewports', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const wsUrl = `ws://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, wsUrl, close };
+  }
+
+  test('Zero arrow or label collisions for Trať 120 m and OTOČ SE across 16 compass angles on 4 mobile viewports', async ({ page }) => {
+    const WebSocket = require('ws');
+    const server = await startFreshServer();
+    const botSockets = [];
+    try {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HostDriver');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Join 7 additional racers so #leaderboard renders an 8-car stack
+      for (let i = 0; i < 7; i++) {
+        const ws = new WebSocket(server.wsUrl);
+        botSockets.push(ws);
+        await new Promise((resolve, reject) => {
+          ws.once('open', () => {
+            ws.send(JSON.stringify({ type: 'join', name: `Racer${i + 2}`, color: '#38bdf8', carModel: 'classic' }));
+            resolve();
+          });
+          ws.once('error', reject);
+        });
+      }
+      await expect.poll(async () => page.locator('#playersList .player-item').count()).toBeGreaterThanOrEqual(8);
+
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(8);
+
+      const indexSource = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const extractFn = (name) => {
+        const m = indexSource.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+        if (!m) throw new Error(`Missing ${name} in index.html`);
+        return m[0];
+      };
+      const helpers = new Function(`
+        ${extractFn('computePortraitBiasPx')}
+        ${extractFn('computeClampedOffTrackArrow')}
+        return { computePortraitBiasPx, computeClampedOffTrackArrow };
+      `)();
+
+      const viewports = [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ];
+      const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
+      const labels = ['Trať 120 m', 'OTOČ SE'];
+      const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+
+      const verifyLiveViewport = async (vpLabel) => {
+        const measurement = await page.evaluate((labelTexts) => {
+          const canvas = document.getElementById('raceCanvas');
+          const cRect = canvas.getBoundingClientRect();
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          ctx.font = 'bold 16px sans-serif';
+          const textWidths = {};
+          for (const t of labelTexts) textWidths[t] = ctx.measureText(t).width;
+          ctx.restore();
+
+          const selectors = ['.hud-top', '#minimapCanvas', '#leaderboard', '#raceMenuBtn', '#steeringWheel', '#gasPedal'];
+          const rects = [];
+          for (const sel of selectors) {
+            const el = sel.startsWith('.') ? document.querySelector(`#raceScreen ${sel}`) : document.querySelector(sel);
+            if (!el || el.hidden) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            const r = el.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) continue;
+            const left = Math.max(0, r.left - cRect.left);
+            const top = Math.max(0, r.top - cRect.top);
+            const right = Math.min(cRect.width, r.right - cRect.left);
+            const bottom = Math.min(cRect.height, r.bottom - cRect.top);
+            if (right > left && bottom > top) {
+              rects.push({ name: sel, left, top, right, bottom });
+            }
+          }
+          return { cw: cRect.width, ch: cRect.height, rects, textWidths };
+        }, labels);
+
+        expect(measurement.rects.length, `Expected live HUD rects at ${vpLabel}`).toBeGreaterThanOrEqual(4);
+        const anchorY = measurement.ch / 2 - helpers.computePortraitBiasPx(measurement.cw, measurement.ch);
+
+        for (const labelTxt of labels) {
+          const textW = measurement.textWidths[labelTxt];
+          for (let i = 0; i < 16; i++) {
+            const ang = (i * 2 * Math.PI) / 16;
+            const res = helpers.computeClampedOffTrackArrow(measurement.cw, measurement.ch, anchorY, ang, textW, out, measurement.rects);
+            const c = Math.cos(ang), s = Math.sin(ang);
+            for (const [vx, vy] of arrowVerts) {
+              const px = res.ax + vx * c - vy * s;
+              const py = res.ay + vx * s + vy * c;
+              for (const ex of measurement.rects) {
+                const hitsVert = px >= ex.left && px <= ex.right && py >= ex.top && py <= ex.bottom;
+                expect(hitsVert, `${labelTxt} arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+              }
+            }
+            const lLeft = res.labelX - textW / 2;
+            const lRight = res.labelX + textW / 2;
+            const lTop = res.labelY - 16;
+            const lBottom = res.labelY + 4;
+            for (const ex of measurement.rects) {
+              const hitsLabel = lRight > ex.left && lLeft < ex.right && lBottom > ex.top && lTop < ex.bottom;
+              expect(hitsLabel, `${labelTxt} label hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+            }
+          }
+        }
+        return measurement;
+      };
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(120);
+        await verifyLiveViewport(`${vp.width}x${vp.height}`);
+      }
+
+      // Also verify one-thumb-active (hides #gasPedal) and controls-swapped (swaps #steeringWheel/#gasPedal)
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.waitForTimeout(100);
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('handLayoutBtn').click();
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      await verifyLiveViewport('360x640 controls-swapped');
+
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('autoGasBtn').click(); // manual -> auto_gas
+        document.getElementById('autoGasBtn').click(); // auto_gas -> one_thumb
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/one-thumb-active/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      const oneThumbMeasurement = await verifyLiveViewport('360x640 one-thumb-active');
+      expect(oneThumbMeasurement.rects.some((r) => r.name === '#gasPedal')).toBe(false);
+    } finally {
+      for (const ws of botSockets) {
+        try { ws.terminate(); } catch {}
+      }
+      await server.close();
     }
   });
 });
