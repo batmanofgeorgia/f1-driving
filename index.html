@@ -1632,6 +1632,7 @@
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
+          if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
         }
         if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
           showBannerError(lobbyError, '');
@@ -5935,6 +5936,7 @@
           cancelClearConfirm();
           drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
+          resetDrawZoom(false);
           restoreDrawDraftIfNeeded();
           sendMsg({ type: 'editingTrack', editing: true });
           showScreen('draw');

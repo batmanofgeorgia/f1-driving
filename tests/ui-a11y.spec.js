@@ -3050,7 +3050,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
 
-      // 1. Publish private track -> polite status announcement & focus preserved
+      // 1. Publish private track -> polite action announcement & focus preserved
       const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
@@ -3060,7 +3060,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
 
-      // 2. Hide public track -> polite status announcement
+      // 2. Hide public track -> polite action announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
       await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
@@ -3126,6 +3126,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeVisible();
       await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
