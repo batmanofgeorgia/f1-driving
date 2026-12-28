@@ -55,6 +55,8 @@
     #lobbyScreen > .card > h1,
     #lobbyScreen > .card > .error-banner,
     #lobbyScreen > .card > .info-banner,
+    #lobbyScreen > .card > .host-reconnect-banner,
+    #lobbyScreen > .card > .host-handoff-banner,
     #lobbyScreen > .card > .guest-lobby-notice { flex-shrink: 0; }
     .lobby-scroll-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; margin: 0 -18px; padding: 4px 18px 12px; }
     .lobby-scroll-body::-webkit-scrollbar { width: 4px; }
@@ -88,6 +90,20 @@
     .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
     .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
+    .host-reconnect-banner { position: relative; overflow: hidden; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 12px; padding: 9px 12px 12px; margin-bottom: 10px; display: none; text-align: left; }
+    .host-reconnect-row { display: flex; align-items: center; gap: 8px; color: #fde68a; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+    .host-reconnect-dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; flex-shrink: 0; animation: hostGracePulse 1.5s ease-in-out infinite; }
+    @keyframes hostGracePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .host-reconnect-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(120, 53, 15, 0.72); }
+    .host-reconnect-progress-fill { height: 100%; width: 100%; background: rgba(251, 191, 36, 0.92); border-radius: 0 999px 999px 0; transition: width 0.25s linear; }
+    .host-handoff-banner { border-radius: 12px; padding: 9px 12px; margin-bottom: 10px; display: none; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+    .host-handoff-banner.is-promoted { background: rgba(20, 83, 45, 0.48); border: 1px solid rgba(74, 222, 128, 0.7); color: #dcfce7; }
+    .host-handoff-banner.is-demoted { background: rgba(30, 58, 138, 0.5); border: 1px solid rgba(96, 165, 250, 0.72); color: #dbeafe; }
+    .host-handoff-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .host-handoff-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 12.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+    .host-handoff-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 32px; min-height: 32px; padding: 2px 6px; margin: -4px -4px -4px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: currentColor; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+    .host-handoff-close:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+    .host-handoff-close:focus-visible { outline: 2.5px solid #f5c518; outline-offset: 2px; }
     label { display: block; font-size: 13px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }
     input[type="text"] { width: 100%; min-height: var(--touch-min); padding: 10px 13px; font-size: 16px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #090d16; color: #ffffff; margin-bottom: 12px; user-select: text; -webkit-user-select: text; box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.6); }
     input[type="text"]::placeholder { color: var(--text-placeholder); opacity: 1; }
@@ -592,17 +608,19 @@
         --gas-bottom: calc(clamp(8px, 2.5vmin, 14px) + env(safe-area-inset-bottom, 0px));
       }
       #lobbyScreen.active { overflow-y: hidden; padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
-      #lobbyScreen > .card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; width: 100%; max-width: 820px; height: 100%; max-height: 100%; min-height: 0; margin-bottom: 0; padding: 10px 14px; overflow: hidden; }
-      #lobbyScreen.is-host > .card { grid-template-columns: minmax(0, 1fr) clamp(204px, 33%, 248px); grid-template-rows: auto auto auto auto minmax(0, 1fr); column-gap: 12px; }
+      #lobbyScreen > .card { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto auto auto auto minmax(0, 1fr) auto; width: 100%; max-width: 820px; height: 100%; max-height: 100%; min-height: 0; margin-bottom: 0; padding: 10px 14px; overflow: hidden; }
+      #lobbyScreen.is-host > .card { grid-template-columns: minmax(0, 1fr) clamp(204px, 33%, 248px); grid-template-rows: auto auto auto auto auto auto minmax(0, 1fr); column-gap: 12px; }
       #lobbyScreen > .card > #lobbyTitle { grid-column: 1 / -1; grid-row: 1; font-size: 20px; margin-bottom: 6px; padding: 0 88px; }
       #lobbyScreen .lobby-exit-btn { top: 10px; right: 14px; }
       #lobbyScreen > .card > #lobbyError { grid-column: 1 / -1; grid-row: 2; margin-bottom: 6px; }
-      #lobbyScreen > .card > #lobbyInfo { grid-column: 1 / -1; grid-row: 3; margin-bottom: 6px; }
-      #lobbyScreen > .card > #guestLobbyNotice { grid-column: 1 / -1; grid-row: 4; margin: 0 -14px 6px; padding: 6px 14px; }
-      #lobbyScreen .lobby-scroll-body { grid-column: 1; grid-row: 5; min-width: 0; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 4px 8px 0; }
+      #lobbyScreen > .card > #lobbyHostReconnectBanner { grid-column: 1 / -1; grid-row: 3; margin-bottom: 6px; }
+      #lobbyScreen > .card > #lobbyHostHandoffBanner { grid-column: 1 / -1; grid-row: 4; margin-bottom: 6px; }
+      #lobbyScreen > .card > #lobbyInfo { grid-column: 1 / -1; grid-row: 5; margin-bottom: 6px; }
+      #lobbyScreen > .card > #guestLobbyNotice { grid-column: 1 / -1; grid-row: 6; margin: 0 -14px 6px; padding: 6px 14px; }
+      #lobbyScreen .lobby-scroll-body { grid-column: 1; grid-row: 7; min-width: 0; min-height: 0; overflow-y: auto; margin: 0; padding: 2px 4px 8px 0; }
       #lobbyScreen:not(.is-host) .lobby-scroll-body { grid-column: 1 / -1; padding: 2px 0 8px; }
-      .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 6; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
-      #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 5; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
+      .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 8; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
+      #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 7; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
       body[data-hand="right"] #lobbyScreen.is-host > .card { grid-template-columns: clamp(204px, 33%, 248px) minmax(0, 1fr); }
       body[data-hand="right"] #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 1; }
       body[data-hand="right"] #lobbyScreen.is-host .lobby-scroll-body { grid-column: 2; padding: 2px 0 8px 4px; }
@@ -827,6 +845,14 @@
       .error-banner-action { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .error-banner-close:focus-visible,
       .error-banner-action:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
+      .host-reconnect-banner,
+      .host-handoff-banner { background: Canvas; background-image: none; color: CanvasText; border: 2px solid CanvasText; box-shadow: none; }
+      .host-reconnect-row,
+      .host-handoff-msg { color: CanvasText; }
+      .host-reconnect-dot,
+      .host-reconnect-progress-fill { forced-color-adjust: none; background: Highlight; }
+      .host-handoff-close { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
+      .host-handoff-close:focus-visible { outline: 3px solid Highlight; outline-offset: 2px; box-shadow: none; }
       .spectator-overview-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: HighlightText; }
     }
   </style>
@@ -864,6 +890,21 @@
       <h1 id="lobbyTitle" tabindex="-1">Závodní lobby</h1>
       <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
       <div id="lobbyError" class="error-banner"></div>
+      <div id="lobbyHostReconnectBanner" class="host-reconnect-banner">
+        <div class="host-reconnect-row">
+          <span class="host-reconnect-dot" aria-hidden="true"></span>
+          <span id="lobbyHostReconnectText">Hostitel se znovu připojuje… Role se předá za 12 s</span>
+        </div>
+        <div class="host-reconnect-progress" aria-hidden="true">
+          <div id="lobbyHostReconnectFill" class="host-reconnect-progress-fill"></div>
+        </div>
+      </div>
+      <div id="lobbyHostHandoffBanner" class="host-handoff-banner">
+        <div class="host-handoff-row">
+          <p id="lobbyHostHandoffMsg" class="host-handoff-msg"></p>
+          <button id="lobbyHostHandoffClose" type="button" class="host-handoff-close" aria-label="Zavřít upozornění">×</button>
+        </div>
+      </div>
       <div id="lobbyInfo" class="info-banner"></div>
       <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
@@ -1335,6 +1376,21 @@
       <div class="finish-checkered-divider" aria-hidden="true"></div>
       <div id="qualNote" style="text-align:center; font-size:13px; color:#f5c518; display:none;">Hlavní závod startuje za chvíli se startovním roštem podle kvalifikace…</div>
       <ol id="resultsList" class="results-list" role="list" aria-labelledby="finishTitle"></ol>
+      <div id="finishHostReconnectBanner" class="host-reconnect-banner">
+        <div class="host-reconnect-row">
+          <span class="host-reconnect-dot" aria-hidden="true"></span>
+          <span id="finishHostReconnectText">Hostitel se znovu připojuje… Role se předá za 12 s</span>
+        </div>
+        <div class="host-reconnect-progress" aria-hidden="true">
+          <div id="finishHostReconnectFill" class="host-reconnect-progress-fill"></div>
+        </div>
+      </div>
+      <div id="finishHostHandoffBanner" class="host-handoff-banner">
+        <div class="host-handoff-row">
+          <p id="finishHostHandoffMsg" class="host-handoff-msg"></p>
+          <button id="finishHostHandoffClose" type="button" class="host-handoff-close" aria-label="Zavřít upozornění">×</button>
+        </div>
+      </div>
       <div id="finishBottomAction" class="portrait-bottom-action">
         <div id="finishCancelHint" class="finish-cancel-hint" style="display:none;">Vyžaduje potvrzení dalším stiskem</div>
         <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
@@ -1758,7 +1814,9 @@
 
       let appConfig = { authEnabled: false, supabaseUrl: '', supabaseAnonKey: '' };
       let authToken = null, authUser = null;
-      let ws = null, myId = null, isHost = false, myColor = '#e11d2e', myCarModel = 'f1', hasExplicitCarModel = false, sessionToken = loadSessionToken();
+      let ws = null, myId = null, isHost = false, prevIsHost = null, myColor = '#e11d2e', myCarModel = 'f1', hasExplicitCarModel = false, sessionToken = loadSessionToken();
+      let hostGraceDeadlineMs = 0, hostGraceTotalSec = 12, hostGraceTimerId = null, lastAnnouncedHostGraceKey = null;
+      let lastHandledHandoffId = 0, hostHandoffBannerState = null;
       let reconnectTimer = null, reconnectAttempts = 0, pendingTrackSave = false, intentionalLeave = false;
       let hudExitConfirm = null;
       let lobbyExitConfirm = null;
@@ -2328,6 +2386,181 @@
           setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
         }
       }
+      function clearHostGraceCountdown() {
+        if (hostGraceTimerId !== null) {
+          clearInterval(hostGraceTimerId);
+          hostGraceTimerId = null;
+        }
+        hostGraceDeadlineMs = 0;
+        hostGraceTotalSec = 12;
+        if (lastAnnouncedHostGraceKey !== null) {
+          lastAnnouncedHostGraceKey = null;
+          if (typeof announceStatus === 'function') announceStatus('', 'polite', { key: 'hostGrace' });
+        }
+      }
+      function getHostGraceRemainingSec() {
+        const info = lobbyState && lobbyState.hostReconnecting;
+        if (!info) return 0;
+        if (hostGraceDeadlineMs > 0) {
+          return Math.max(0, Math.ceil((hostGraceDeadlineMs - Date.now()) / 1000));
+        }
+        return Math.max(0, Math.round(Number(info.remainingSec) || 0));
+      }
+      function formatHostGraceBannerText(remainingSec) {
+        const sec = Math.max(0, Math.round(Number(remainingSec) || 0));
+        return `Hostitel se znovu připojuje… Role se předá za ${sec} s`;
+      }
+      function renderHostGraceBanners() {
+        const info = lobbyState && lobbyState.hostReconnecting;
+        const active = Boolean(info && !isHost);
+        const remainingSec = active ? getHostGraceRemainingSec() : 0;
+        const totalSec = Math.max(1, Number(info && info.totalSec) || hostGraceTotalSec || 12);
+        const pct = active
+          ? Math.max(0, Math.min(100, hostGraceDeadlineMs > 0
+              ? ((Math.max(0, hostGraceDeadlineMs - Date.now()) / (totalSec * 1000)) * 100)
+              : ((remainingSec / totalSec) * 100)))
+          : 0;
+        const text = active ? formatHostGraceBannerText(remainingSec) : '';
+        const lobbyBanner = $('lobbyHostReconnectBanner');
+        const lobbyText = $('lobbyHostReconnectText');
+        const lobbyFill = $('lobbyHostReconnectFill');
+        if (lobbyBanner) lobbyBanner.style.display = active ? 'block' : 'none';
+        if (lobbyText && active) lobbyText.textContent = text;
+        if (lobbyFill) lobbyFill.style.width = `${pct.toFixed(1)}%`;
+
+        const isQualPause = typeof isQualPauseFinishMode === 'function' && isQualPauseFinishMode();
+        const showFinishGrace = active && !isQualPause;
+        const finishBanner = $('finishHostReconnectBanner');
+        const finishText = $('finishHostReconnectText');
+        const finishFill = $('finishHostReconnectFill');
+        if (finishBanner) finishBanner.style.display = showFinishGrace ? 'block' : 'none';
+        if (finishText && showFinishGrace) finishText.textContent = text;
+        if (finishFill) finishFill.style.width = `${pct.toFixed(1)}%`;
+
+        const reconnectingSub = (typeof document !== 'undefined' && typeof document.querySelector === 'function')
+          ? document.querySelector('#playersList .player-model[data-host-reconnecting="true"]')
+          : null;
+        if (reconnectingSub && info) {
+          const baseModel = reconnectingSub.dataset.modelName || 'Formula 1';
+          reconnectingSub.textContent = `${baseModel} · připojuje se (${remainingSec} s)`;
+        }
+      }
+      function syncHostGraceCountdown(reconnecting) {
+        if (!reconnecting || isHost) {
+          clearHostGraceCountdown();
+          renderHostGraceBanners();
+          return;
+        }
+        const totalSec = Math.max(1, Math.round(Number(reconnecting.totalSec) || 12));
+        const remainingSec = Math.max(0, Math.round(Number(reconnecting.remainingSec) || 0));
+        hostGraceTotalSec = totalSec;
+        hostGraceDeadlineMs = Date.now() + remainingSec * 1000;
+        const graceKey = `${reconnecting.hostId || 'host'}:${totalSec}`;
+        if (lastAnnouncedHostGraceKey !== graceKey) {
+          lastAnnouncedHostGraceKey = graceKey;
+          if (typeof announceStatus === 'function') {
+            announceStatus(`Hostitel se znovu připojuje. Role se předá za ${remainingSec} s.`, 'polite', { key: 'hostGrace' });
+          }
+        }
+        if (hostGraceTimerId === null) {
+          hostGraceTimerId = setInterval(() => {
+            if (!lobbyState || !lobbyState.hostReconnecting || isHost) {
+              clearHostGraceCountdown();
+              renderHostGraceBanners();
+              return;
+            }
+            renderHostGraceBanners();
+          }, 250);
+        }
+        renderHostGraceBanners();
+      }
+      function buildHostHandoffMessage(kind, handoff) {
+        const prevName = handoff && handoff.previousHostName ? String(handoff.previousHostName) : '';
+        const newName = (handoff && handoff.newHostName ? String(handoff.newHostName) : '')
+          || ((lobbyState && Array.isArray(lobbyState.players) ? lobbyState.players.find(p => p.isHost) : null)?.name || '');
+        if (kind === 'promoted') {
+          if (handoff && handoff.reason === 'leave' && prevName) {
+            return `Jsi nový hostitel (${prevName} odešel). Můžeš upravit závod, odstartovat nebo vrátit hráče do lobby.`;
+          }
+          if (prevName) {
+            return `Jsi nový hostitel — role se předala po odpojení hráče ${prevName}.`;
+          }
+          return 'Jsi nový hostitel. Můžeš upravit závod, odstartovat nebo vrátit hráče do lobby.';
+        }
+        if (newName) {
+          return `Role hostitele byla předána hráči ${newName}. Pokračuješ jako host.`;
+        }
+        return 'Role hostitele byla předána jinému hráči. Pokračuješ jako host.';
+      }
+      function renderHostHandoffBanners() {
+        const state = hostHandoffBannerState;
+        const targets = [
+          { el: $('lobbyHostHandoffBanner'), msg: $('lobbyHostHandoffMsg') },
+          { el: $('finishHostHandoffBanner'), msg: $('finishHostHandoffMsg') }
+        ];
+        for (const t of targets) {
+          if (!t.el) continue;
+          if (!state || !state.message) {
+            t.el.style.display = 'none';
+            t.el.classList.remove('is-promoted', 'is-demoted');
+            if (t.msg) t.msg.textContent = '';
+          } else {
+            t.el.classList.toggle('is-promoted', state.kind === 'promoted');
+            t.el.classList.toggle('is-demoted', state.kind === 'demoted');
+            if (t.msg) t.msg.textContent = state.message;
+            t.el.style.display = 'block';
+          }
+        }
+      }
+      function dismissHostHandoffBanner() {
+        const lobbyBanner = $('lobbyHostHandoffBanner');
+        const finishBanner = $('finishHostHandoffBanner');
+        const activeBanner = (finishBanner && finishBanner.contains(document.activeElement))
+          ? finishBanner
+          : lobbyBanner;
+        applyFocusSafeState(
+          activeBanner,
+          () => {
+            hostHandoffBannerState = null;
+            renderHostHandoffBanners();
+          },
+          [$('backToLobbyBtn'), $('finishTitle'), $('startRaceBtn'), $('lobbyTitle')]
+        );
+      }
+      function detectAndApplyHostRoleChange(nextIsHost, handoff, options = {}) {
+        const normalizedNext = Boolean(nextIsHost);
+        const prior = prevIsHost;
+        const handoffId = handoff && Number.isFinite(Number(handoff.id)) ? Number(handoff.id) : 0;
+        const alreadyHandled = handoffId > 0 && handoffId === lastHandledHandoffId;
+        const reconnectedDemotion = Boolean(
+          options.reconnected
+          && !normalizedNext
+          && handoff
+          && myId !== null
+          && handoff.previousHostId === myId
+        );
+        let kind = null;
+        if (prior === false && normalizedNext === true) {
+          kind = 'promoted';
+        } else if ((prior === true && normalizedNext === false) || (prior === null && reconnectedDemotion)) {
+          kind = 'demoted';
+        }
+        prevIsHost = normalizedNext;
+        isHost = normalizedNext;
+        if (kind && !alreadyHandled) {
+          if (handoffId > 0) lastHandledHandoffId = handoffId;
+          const message = buildHostHandoffMessage(kind, handoff);
+          hostHandoffBannerState = { kind, message };
+          renderHostHandoffBanners();
+          if (typeof announceStatus === 'function') {
+            announceStatus(message, 'polite', { repeat: true });
+          }
+        }
+      }
+      const lobbyHostHandoffCloseBtn = $('lobbyHostHandoffClose');
+      if (lobbyHostHandoffCloseBtn) lobbyHostHandoffCloseBtn.addEventListener('click', dismissHostHandoffBanner);
+      const finishHostHandoffCloseBtn = $('finishHostHandoffClose');
+      if (finishHostHandoffCloseBtn) finishHostHandoffCloseBtn.addEventListener('click', dismissHostHandoffBanner);
       const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
       const HAPTICS_LEGACY_STORAGE_KEY = 'f1DrivingHapticsV11';
       const KERB_CURV_THRESH = 0.11;
@@ -5213,8 +5446,13 @@
         pendingTrackSave = false;
         const oldWs = ws;
         ws = null;
-        myId = null; isHost = false;
+        myId = null; isHost = false; prevIsHost = null;
         lastWelcomeReconnected = false;
+        lastHandledHandoffId = 0;
+        hostHandoffBannerState = null;
+        clearHostGraceCountdown();
+        renderHostGraceBanners();
+        renderHostHandoffBanners();
         hideTrackDraftRecoveryBanner();
         clearSessionToken();
         lobbyState.biome = null; raceMeta.biome = null;
@@ -5450,8 +5688,9 @@
         if (msg.type === 'welcome') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
-          myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
+          myId = msg.id; myColor = msg.color || '#e11d2e';
           lastWelcomeReconnected = Boolean(msg.reconnected);
+          detectAndApplyHostRoleChange(Boolean(msg.isHost), msg.hostHandoff || null, { reconnected: lastWelcomeReconnected });
           if (msg.carModel) myCarModel = msg.carModel;
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
@@ -5526,7 +5765,15 @@
           }
           $('drawDimsLabel').textContent = `Mapa: ${MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard)}`;
           const me = (msg.players || []).find(p => p.id === myId);
-          if (me) { isHost = Boolean(me.isHost); if (me.carModel) myCarModel = me.carModel; if (me.color) myColor = me.color; }
+          if (me) {
+            detectAndApplyHostRoleChange(Boolean(me.isHost), msg.hostHandoff || null, { reconnected: false });
+            if (me.carModel) myCarModel = me.carModel;
+            if (me.color) myColor = me.color;
+          }
+          if (msg.phase === 'countdown' || msg.phase === 'race') {
+            hostHandoffBannerState = null;
+            renderHostHandoffBanners();
+          }
           if ((prevWeather !== lobbyState.weather || prevBiome !== lobbyState.biome) && trackData) {
             if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
             bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false;
@@ -5815,6 +6062,7 @@
         const currentBotCount = typeof lobbyState.botCount === 'number' ? lobbyState.botCount : list.filter(p => p.isBot).length;
         const isSingleCar = list.length === 1;
 
+        const hostReconnecting = lobbyState.hostReconnecting || null;
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
         for (const p of list) {
@@ -5822,7 +6070,15 @@
           const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
           const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
-          const modelEl = mkEl('span', 'player-model', p.disconnected ? `${modelName} · odpojen` : modelName);
+          const isReconnectingHost = Boolean(p.isHost && p.disconnected && hostReconnecting && hostReconnecting.hostId === p.id);
+          const modelText = isReconnectingHost
+            ? `${modelName} · připojuje se (${getHostGraceRemainingSec()} s)`
+            : (p.disconnected ? `${modelName} · odpojen` : modelName);
+          const modelEl = mkEl('span', 'player-model', modelText);
+          if (isReconnectingHost) {
+            modelEl.dataset.hostReconnecting = 'true';
+            modelEl.dataset.modelName = modelName;
+          }
           if (p.disconnected) modelEl.style.color = '#fbbf24';
           meta.append(
             mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
@@ -5887,9 +6143,12 @@
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
         const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
+        const showHostGraceBanner = Boolean(hostReconnecting && !isHost);
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
-        guestLobbyNotice.style.display = isHost ? 'none' : 'block';
+        guestLobbyNotice.style.display = (isHost || showHostGraceBanner) ? 'none' : 'block';
+        syncHostGraceCountdown(hostReconnecting);
+        renderHostHandoffBanners();
         const soloNoteEl = $('soloNote');
         if (soloNoteEl) {
           applyFocusSafeState(
@@ -5926,6 +6185,7 @@
         backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
         if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
         finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
+        if (showHostGraceBanner) finishGuestWait.style.display = 'none';
         if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
         if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
