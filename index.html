@@ -637,13 +637,15 @@
       #lobbyScreen:not(.is-host) .lobby-scroll-body { grid-column: 1 / -1; padding: 2px 0 8px; }
       .lobby-bottom-dock { grid-column: 1 / -1; grid-row: 6; position: static; display: flex; flex-direction: column; align-items: stretch; min-width: 0; gap: 6px; padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 6px -14px -10px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; background: #0f172a; box-shadow: none; }
       #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 2; grid-row: 5; justify-content: space-between; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; margin: 0; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; background: rgba(9, 13, 22, 0.72); }
+      body[data-hand="right"] #lobbyScreen.is-host > .card { grid-template-columns: clamp(204px, 33%, 248px) minmax(0, 1fr); }
+      body[data-hand="right"] #lobbyScreen.is-host .lobby-bottom-dock { grid-column: 1; }
+      body[data-hand="right"] #lobbyScreen.is-host .lobby-scroll-body { grid-column: 2; padding: 2px 0 8px 4px; }
       .lobby-bottom-dock > .lobby-invite-dock { flex: 0 0 auto; min-width: 0; }
-      #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock { order: 2; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .invite-row { gap: 4px; }
       #lobbyScreen.is-host .lobby-bottom-dock > .lobby-invite-dock .btn-sm { padding: 6px 8px; font-size: 11.5px; line-height: 1.15; }
-      .lobby-bottom-dock .lobby-tabs { order: 1; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
+      .lobby-bottom-dock .lobby-tabs { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
       .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
-      .lobby-bottom-dock > .sticky-footer { order: 3; flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
+      .lobby-bottom-dock > .sticky-footer { flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
       .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
       #joinScreen > .card { padding: 10px 14px; }
@@ -1185,17 +1187,17 @@
       </div>
 
       <div class="lobby-bottom-dock">
+        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
+          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
+          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
+          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
+        </div>
         <div id="lobbyInviteDock" class="lobby-invite-dock">
           <div class="invite-row">
             <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
             <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
           </div>
           <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
-        </div>
-        <div id="hostTabsBar" class="lobby-tabs host-only" role="tablist" aria-label="Záložky lobby">
-          <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
-          <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
-          <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
         </div>
         <footer id="hostLobbyControls" class="sticky-footer">
           <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>
@@ -1683,6 +1685,7 @@
           if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
           if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
           if (typeof clearSinglePanState === 'function') clearSinglePanState();
+          if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
         }
         if (name !== 'lobby' && typeof showBannerError === 'function' && typeof lobbyError !== 'undefined') {
           showBannerError(lobbyError, '');
@@ -4813,6 +4816,38 @@
         restoreQrFocus = false;
       });
       qrModal.addEventListener('click', (e) => { if (e.target === qrModal) closeQrModal(true); });
+      const QR_MODAL_FOCUSABLE_SELECTOR = 'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      qrModal.addEventListener('keydown', (e) => {
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!qrModal.open && !qrModal.classList.contains('open')) return;
+        const focusables = Array.from(qrModal.querySelectorAll(QR_MODAL_FOCUSABLE_SELECTOR))
+          .filter((el) => isElementFocusable(el));
+        if (focusables.length === 0) {
+          e.preventDefault();
+          if (document.activeElement !== qrModal) {
+            if (!qrModal.hasAttribute('tabindex')) qrModal.setAttribute('tabindex', '-1');
+            qrModal.focus();
+          }
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (focusables.length === 1) {
+          e.preventDefault();
+          first.focus();
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || !focusables.includes(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !focusables.includes(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      });
 
       // WebAudio synthesizer
       const SOUND_PRESETS = {
@@ -6437,7 +6472,14 @@
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
         guestLobbyNotice.classList.toggle('is-editing-track', isHostEditingTrack);
         guestLobbyNotice.style.display = isHost ? 'none' : 'block';
-        $('soloNote').style.display = (isHost && isSingleCar) ? 'flex' : 'none';
+        const soloNoteEl = $('soloNote');
+        if (soloNoteEl) {
+          applyFocusSafeState(
+            soloNoteEl,
+            () => { soloNoteEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
+            [$('inviteBtn'), $('tabBtnRace'), $('lobbyTitle')]
+          );
+        }
         const soloSettingsBannerEl = $('soloSettingsBanner');
         if (soloSettingsBannerEl) {
           applyFocusSafeState(
@@ -6530,6 +6572,7 @@
           cancelClearConfirm();
           drawBackdropSuppressed = false;
           setDrawInteractionMode('draw');
+          resetDrawZoom(false);
           restoreDrawDraftIfNeeded();
           sendMsg({ type: 'editingTrack', editing: true });
           showScreen('draw');
@@ -7433,6 +7476,26 @@
       drawCanvas.addEventListener('keydown', (e) => {
         if (!screens.draw.classList.contains('active')) return;
         const key = e.key;
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (key === '+' || key === '=' || e.code === 'NumpadAdd') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepDrawZoom(DRAW_ZOOM_STEP, true);
+            return;
+          }
+          if (key === '-' || key === '_' || e.code === 'NumpadSubtract') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepDrawZoom(-DRAW_ZOOM_STEP, true);
+            return;
+          }
+          if (key === '0' || e.code === 'Numpad0') {
+            e.preventDefault();
+            e.stopPropagation();
+            resetDrawZoom(true);
+            return;
+          }
+        }
         const isArrow = key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
         const isPlace = e.code === 'Space' || key === ' ' || key === 'Enter';
         const isUndoKey = key === 'Backspace' || key === 'z' || key === 'Z';
@@ -7537,16 +7600,7 @@
         if (!screens.draw || !screens.draw.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
-          e.preventDefault();
-          stepDrawZoom(DRAW_ZOOM_STEP, true);
-        } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
-          e.preventDefault();
-          stepDrawZoom(-DRAW_ZOOM_STEP, true);
-        } else if (e.key === '0' || e.code === 'Numpad0') {
-          e.preventDefault();
-          resetDrawZoom(true);
-        } else if (drawZoom > 1.01) {
+        if (drawZoom > 1.01) {
           if (e.key === 'ArrowUp') { e.preventDefault(); panDrawBy(0, -1); }
           else if (e.key === 'ArrowDown') { e.preventDefault(); panDrawBy(0, 1); }
           else if (e.key === 'ArrowLeft') { e.preventDefault(); panDrawBy(-1, 0); }
