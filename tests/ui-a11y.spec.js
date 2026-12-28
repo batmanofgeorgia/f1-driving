@@ -3461,17 +3461,17 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
       await page.click('#startRaceBtn');
       await expect(page.locator('#raceScreen.active')).toBeVisible();
 
-      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill + .spectator-sep
+      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill border contrast
       await page.evaluate(() => {
         const raceScreen = document.getElementById('raceScreen');
         const pill = document.getElementById('spectatorPill');
         const label = document.getElementById('spectatorLabel');
         if (raceScreen) raceScreen.classList.add('spectator-mode');
-        if (label) label.textContent = 'Sleduješ: P1 · Jezdec 1';
+        if (label) label.textContent = 'P1 · Jezdec 1';
         if (pill) pill.hidden = false;
       });
       await expect(page.locator('#spectatorPill')).toBeVisible();
-      await expect(page.locator('#spectatorPill .spectator-sep')).toBeVisible();
+      await expect(page.locator('#spectatorPill .spectator-sep')).toHaveCount(0);
 
       const spectatorBorders = await runBorderContrastAudit(page, 'spectator_hud', [
         {
@@ -3483,18 +3483,9 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
             { label: 'pill-inner', color: '#090d16' },
           ],
         },
-        {
-          selector: '#spectatorPill .spectator-sep',
-          mode: 'background',
-          minRatio: 3.0,
-          extraSurfaces: [
-            { label: 'pill-inner', color: '#090d16' },
-          ],
-        },
       ]);
       expect(spectatorBorders.failures, `Spectator HUD SC 1.4.11 border contrast failures: ${JSON.stringify(spectatorBorders.failures)}`).toEqual([]);
       expect(spectatorBorders.checked[0].ratio).toBeGreaterThanOrEqual(5.71);
-      expect(spectatorBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
 
       const spectatorFocus = await checkFocusVisible(page, 'spectator_hud', '#spectatorOverviewBtn');
       expect(spectatorFocus.pass, `Expected :focus-visible on #spectatorOverviewBtn: ${JSON.stringify(spectatorFocus.details)}`).toBe(true);

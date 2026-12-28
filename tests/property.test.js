@@ -12945,7 +12945,7 @@ test('PROP-31 [spectator]: Unified spectator mode hides controls, halts input tr
   assert.ok(/#raceScreen\.spectator-mode\s+#steeringZone\s*\{[^}]*pointer-events:\s*none/.test(styleBlock), 'spectator-mode must disable pointer-events on #steeringZone');
   assert.ok(/\.spectator-nav-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-nav-btn must enforce 44x44px touch target');
   assert.ok(/\.spectator-overview-btn\s*\{[^}]*min-width:\s*var\(--touch-min\)[^}]*min-height:\s*var\(--touch-min\)/.test(styleBlock), '.spectator-overview-btn must enforce 44x44px touch target');
-  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*122px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of two-row #spectatorPill');
+  assert.ok(/#raceScreen\.spectator-mode\s+\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*72px\)/.test(styleBlock), 'spectator-mode must lift #raceMenuPopover clear of single-row #spectatorPill');
   const spectatorPillRules = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/g) || [];
   assert.ok(spectatorPillRules.length > 0, '.spectator-pill CSS rule must exist');
   assert.match(spectatorPillRules[0], /background:\s*rgba\(9,\s*13,\s*22,\s*0\.92\)/, '.spectator-pill must use 0.92 alpha dark background without blur');
@@ -13156,7 +13156,7 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
   assert.ok(/#raceScreen\.spectator-mode\s+#autoGasBtn,\s*#raceScreen\.spectator-mode\s+#hapticsToggleBtn,\s*#raceScreen\.spectator-mode\s+#handLayoutBtn\s*\{[^}]*display:\s*none/.test(styleBlock), 'spectator-mode CSS must hide driving-only quick-menu toggles');
   assert.ok(styleBlock.includes('.hud-bar.spectator-telemetry'), 'CSS must style .hud-bar.spectator-telemetry');
   assert.ok(styleBlock.includes('.hud-bar.spectator-overview'), 'CSS must style .hud-bar.spectator-overview');
-  assert.ok(INDEX_HTML.includes('class="spectator-nav-row"') && INDEX_HTML.includes('class="spectator-actions-row"'), 'spectatorPill must use compact two-row markup');
+  assert.ok(!INDEX_HTML.includes('class="spectator-sep"'), 'single-row spectatorPill must not include .spectator-sep divider');
 
   function extractFn(name) {
     const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
@@ -13323,9 +13323,12 @@ test('PROP-32 [spectator-telemetry]: Spectator HUD binds followed car or overvie
   sb.toggleSpectatorOverview();
   assert.equal(hudBarCL.contains('spectator-overview'), true);
   assert.equal(hudBarCL.contains('spectator-telemetry'), false);
-  assert.equal(sb.hudSpectatorTag.hidden, true);
-  assert.equal(sb.hudPos.textContent, 'Celá trať');
+  assert.equal(sb.hudSpectatorTag.hidden, false);
+  assert.equal(sb.hudPos.hidden, true);
+  assert.equal(sb.hudPos.textContent, '');
   assert.equal(sb.hudLap.textContent, 'Aktivní: 2/3');
+  assert.equal(sb.spectatorLabel.textContent, 'Přehled (2)');
+  assert.equal(sb.hudExplodedWarn.textContent, 'VYŘAZEN');
   assert.equal(sb.hudSpeed.textContent, '—');
   assert.equal(sb.hudOffLap.style.display, 'none');
 
@@ -15745,10 +15748,7 @@ test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure
   const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
   assert.match(spectatorPillRule, /border:\s*1\.5px solid var\(--hud-control-border\);/, '.spectator-pill must use 1.5px solid var(--hud-control-border)');
   assert.doesNotMatch(spectatorPillRule, /border:\s*[^;]*rgba\(/, '.spectator-pill must not use a translucent border');
-
-  const spectatorSepRule = styleBlock.match(/(?:^|\n)\s*\.spectator-sep\s*\{[^}]*\}/)[0];
-  assert.match(spectatorSepRule, /background:\s*var\(--divider-border\);/, '.spectator-sep must use background: var(--divider-border)');
-  assert.doesNotMatch(spectatorSepRule, /background:\s*[^;]*rgba\(/, '.spectator-sep must not use a translucent background');
+  assert.doesNotMatch(styleBlock, /(?:^|\n)\s*\.spectator-sep\s*\{/, '.spectator-sep rule must be removed for single-row spectator pill');
 
   // Existing :focus-visible selectors remain intact
   assert.ok(styleBlock.includes('.settings-details-summary:focus-visible'), '.settings-details-summary:focus-visible must be preserved');
@@ -17594,6 +17594,103 @@ test('PROP-33 [perf]: Deferred track bake computes curvature immediately, batche
       }
     }
   }
+});
+
+// PROP-37 [spectator-camera-dock]: Full-circuit overview camera bounds, single-row spectator pill, visible portrait SLEDUJEŠ tag, and deduplicated alerts
+test('PROP-37 [spectator-camera-dock]: Overview camera frames full circuit inside safe viewport without zoom ceiling, and spectator chrome deduplicates status labels', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  }
+
+  // 1. CSS checks: .hud-spectator-tag is not hidden in narrow/portrait media queries, single-row pill, shared landscape dock
+  const narrowBlock = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(narrowBlock, 'Expected @media (max-width: 440px) block');
+  assert.doesNotMatch(narrowBlock[0], /\.hud-spectator-tag\s*\{[^}]*display:\s*none/, '.hud-spectator-tag must stay visible at max-width: 440px');
+
+  const portraitHudBlocks = styleBlock.match(/@media\s*\(max-width:\s*600px\)\s*and\s*\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g) || [];
+  assert.ok(portraitHudBlocks.length > 0, 'Expected portrait media query');
+  for (const block of portraitHudBlocks) {
+    assert.doesNotMatch(block, /\.hud-spectator-tag\s*\{[^}]*display:\s*none/, '.hud-spectator-tag must stay visible in portrait media queries');
+  }
+
+  const spectatorPillRule = styleBlock.match(/(?:^|\n)\s*\.spectator-pill\s*\{[^}]*\}/)[0];
+  assert.match(spectatorPillRule, /flex-direction:\s*row;/, '.spectator-pill must be a single horizontal row');
+
+  const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeBlock, 'Expected short-landscape media query');
+  assert.ok(landscapeBlock[0].includes('#raceScreen.spectator-mode .race-bottom-dock'), 'Short landscape must place spectator dock in a shared horizontal row');
+  assert.ok(landscapeBlock[0].includes('#raceScreen.spectator-mode .race-menu-popover'), 'Short landscape must anchor spectator popover above shared bottom bar');
+
+  // 2. Behavioral VM check for computeOverviewCamera across portrait & landscape viewports + fallback when trackData.center is missing
+  const sb = {};
+  vm.runInNewContext(`
+    ${extractFn('computeCameraViewSpan')}
+    ${extractFn('computeCameraZoom')}
+    ${extractFn('computeOverviewCamera')}
+    this.computeCameraViewSpan = computeCameraViewSpan;
+    this.computeCameraZoom = computeCameraZoom;
+    this.computeOverviewCamera = computeOverviewCamera;
+  `, sb);
+
+  const ovalTrack = [];
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    ovalTrack.push({ x: 800 + Math.cos(a) * 600, y: 450 + Math.sin(a) * 310 });
+  }
+  const roadHalf = 58;
+  for (const [cw, ch] of [[360, 640], [390, 844], [844, 390], [1280, 720]]) {
+    const ov = sb.computeOverviewCamera(ovalTrack, cw, ch, 1600, 900, roadHalf);
+    assert.ok(ov.zoom > 0 && Number.isFinite(ov.zoom), `Valid zoom for ${cw}x${ch}`);
+    for (const pt of ovalTrack) {
+      for (const [dx, dy] of [[-roadHalf, 0], [roadHalf, 0], [0, -roadHalf], [0, roadHalf]]) {
+        const sx = cw / 2 + (pt.x + dx - ov.x) * ov.zoom;
+        const sy = ch / 2 + (pt.y + dy - ov.y) * ov.zoom;
+        assert.ok(sx >= 0 && sx <= cw && sy >= 0 && sy <= ch, `Track edge (${pt.x + dx},${pt.y + dy}) clipped on ${cw}x${ch}: (${sx.toFixed(1)},${sy.toFixed(1)})`);
+      }
+    }
+    // Fallback when trackData.center is missing must frame [0..1600] x [0..900]
+    const fb = sb.computeOverviewCamera(null, cw, ch, 1600, 900, roadHalf);
+    assert.ok(fb.zoom > 0 && Number.isFinite(fb.zoom));
+    for (const [wx, wy] of [[0, 0], [1600, 0], [0, 900], [1600, 900]]) {
+      const sx = cw / 2 + (wx - fb.x) * fb.zoom;
+      const sy = ch / 2 + (wy - fb.y) * fb.zoom;
+      assert.ok(sx >= -0.01 && sx <= cw + 0.01 && sy >= -0.01 && sy <= ch + 0.01, `World corner (${wx},${wy}) clipped on ${cw}x${ch}: (${sx.toFixed(1)},${sy.toFixed(1)})`);
+    }
+  }
+
+  // Verify driving zoom ceiling is NOT applied on large circuits (overviewZoom < drivingZoom)
+  const drivingSpan = sb.computeCameraViewSpan(390, 844, 'sunny', true);
+  const drivingZoom = sb.computeCameraZoom(390, 844, drivingSpan);
+  const portraitOv = sb.computeOverviewCamera(ovalTrack, 390, 844, 1600, 900, roadHalf);
+  assert.ok(portraitOv.zoom < drivingZoom, `Overview zoom (${portraitOv.zoom}) must zoom out past driving zoom (${drivingZoom}) to fit circuit`);
+
+  // 3. Verify showLapToast suppresses elimination toast when #hudExplodedWarn is visible
+  const toastClasses = new Set();
+  const toastSb = {
+    hudLapToast: {
+      textContent: '',
+      classList: {
+        add(...cs) { cs.forEach(c => toastClasses.add(c)); },
+        remove(...cs) { cs.forEach(c => toastClasses.delete(c)); },
+        contains(c) { return toastClasses.has(c); }
+      }
+    },
+    hudExplodedWarn: { style: { display: 'block' } },
+    lapToastTimer: null,
+    LAP_TOAST_DURATION_MS: 2200,
+    announceStatus: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {}
+  };
+  vm.runInNewContext(`${extractFn('showLapToast')}\nthis.showLapToast = showLapToast;`, toastSb);
+  toastSb.showLapToast('VYŘAZEN Z KOLA!', 'elimination');
+  assert.equal(toastClasses.has('visible'), false, 'Elimination toast must be suppressed when #hudExplodedWarn is visible');
+  assert.equal(toastSb.hudLapToast.textContent, '');
 });
 
 // PROP-34: Server-side atomic cloud track loading via POST /api/tracks/:id/load
