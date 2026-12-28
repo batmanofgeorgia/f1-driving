@@ -17478,4 +17478,79 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
   }
 });
 
+// PROP-37 [lobby ux]: Preserve guest #lobbyScrollBody scrollTop on redundant activateLobbyTab('race') and render narrow car strip scroll cues
+test('PROP-37 [lobby ux]: activateLobbyTab skips redundant scroll resets and narrow car strip exposes edge fades, scroll track, and horizontal scrollIntoView', () => {
+  const vm = require('node:vm');
+  const tabMatch = INDEX_HTML.match(/function activateLobbyTab\(tabName, moveFocus = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(tabMatch, 'activateLobbyTab must exist');
+
+  const makePane = (active) => {
+    const classes = new Set(active ? ['tab-pane', 'active'] : ['tab-pane']);
+    return {
+      classList: {
+        contains: (c) => classes.has(c),
+        toggle: (c, force) => {
+          const next = force === undefined ? !classes.has(c) : Boolean(force);
+          if (next) classes.add(c);
+          else classes.delete(c);
+          return next;
+        }
+      }
+    };
+  };
+
+  const scrollBody = { scrollTop: 215 };
+  const inviteDock = { hidden: false };
+  let syncIndicatorsCalls = 0;
+  const panes = { race: makePane(true), settings: makePane(false), tracks: makePane(false) };
+  const sandbox = {
+    appConfig: { authEnabled: false },
+    authUser: null,
+    lobbyTabButtons: [],
+    lobbyTabPanes: panes,
+    screens: { lobby: { classList: { contains: () => true } } },
+    applyFocusSafeState: (_el, fn) => fn(),
+    syncDocumentTitle: () => {},
+    syncCarGridScrollIndicators: () => { syncIndicatorsCalls++; },
+    isElementFocusable: () => false,
+    $: (id) => {
+      if (id === 'lobbyScrollBody') return scrollBody;
+      if (id === 'lobbyInviteDock') return inviteDock;
+      return null;
+    },
+    Object,
+    Boolean,
+    String
+  };
+
+  vm.runInNewContext(`${tabMatch[0]}\nthis.activateLobbyTab = activateLobbyTab;`, sandbox);
+
+  // Redundant call for already-active race tab must NOT reset scrollTop
+  sandbox.activateLobbyTab('race');
+  assert.equal(scrollBody.scrollTop, 215, 'Redundant activateLobbyTab("race") must preserve #lobbyScrollBody.scrollTop');
+  assert.equal(syncIndicatorsCalls, 1, 'Activating race tab must sync car-grid scroll indicators');
+
+  // Switching to settings tab MUST reset scrollTop to 0
+  sandbox.activateLobbyTab('settings');
+  assert.equal(scrollBody.scrollTop, 0, 'Switching from race to settings must reset #lobbyScrollBody.scrollTop to 0');
+  assert.equal(inviteDock.hidden, true);
+
+  // Scrolling in settings and switching back to race MUST reset scrollTop to 0
+  scrollBody.scrollTop = 180;
+  sandbox.activateLobbyTab('race');
+  assert.equal(scrollBody.scrollTop, 0, 'Switching from settings back to race must reset #lobbyScrollBody.scrollTop to 0');
+  assert.equal(inviteDock.hidden, false);
+
+  // Markup & CSS checks for narrow car strip scroll cues and horizontal alignment
+  assert.ok(INDEX_HTML.includes('id="carModelGridWrap"'), '#carModelGrid must be wrapped in #carModelGridWrap');
+  assert.ok(INDEX_HTML.includes('car-grid-fade-left') && INDEX_HTML.includes('car-grid-fade-right'), 'Left and right car-grid fade cues must exist');
+  assert.ok(INDEX_HTML.includes('id="carModelScrollTrack"') && INDEX_HTML.includes('id="carModelScrollThumb"'), 'Compact horizontal scroll progress track must exist');
+  const carGridFnMatch = INDEX_HTML.match(/function renderCarModelGrid\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(carGridFnMatch, 'renderCarModelGrid must exist');
+  assert.ok(
+    /scrollIntoView\(\{\s*inline:\s*'nearest',\s*block:\s*'nearest'\s*\}\)/.test(carGridFnMatch[0]),
+    'renderCarModelGrid must scroll selected card horizontally with inline: nearest and block: nearest'
+  );
+});
+
 
