@@ -1426,8 +1426,10 @@ test.describe('Race screen interactive control keyboard guards & Spacebar gating
 
       const expectedTabOrder = [
         'autoGasBtn',
+        'steeringModeBtn',
         'hapticsToggleBtn',
         'handLayoutBtn',
+        'raceHelpBtn',
         'hudExitBtn',
         'gasPedal',
       ];
@@ -3079,6 +3081,349 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Error banners (#joinError, #lobbyError, #drawError) restore linked or screen fallback focus without stealing', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.addInitScript(() => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'BannerDriver' },
+            prefs: {},
+          }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        if (route.request().method() === 'POST') {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Uložení tratě selhalo.' }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+        });
+      });
+
+      // 1a. #joinError dismissed via Enter moves focus to #playerNameInput (never BODY)
+      await page.goto(`${server.baseUrl}/?error=access_denied`, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+      const joinClose = page.locator('#joinError .error-banner-close');
+      await expect(joinClose).toBeVisible();
+      await joinClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#joinError')).toBeHidden();
+      const afterJoinClose = await readActiveElement(page);
+      expect(afterJoinClose.tagName).not.toBe('BODY');
+      expect(afterJoinClose.id).toBe('playerNameInput');
+
+      // 1b. Non-stealing on #joinError: clearing while focus is on #joinBtn keeps focus on #joinBtn
+      await page.goto(`${server.baseUrl}/?error=access_denied`, { waitUntil: 'domcontentloaded' });
+      await expect(joinClose).toBeVisible();
+      await page.locator('#joinBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#joinError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#joinError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('joinBtn');
+
+      // Reload clean URL so auth token is active, then join lobby as host
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#authStatusRow')).toBeVisible();
+      await page.fill('#playerNameInput', 'BannerHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 2a. #lobbyError without linked field (failed save POST) dismissed via Space moves focus to active lobby tab (never BODY)
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await page.fill('#favTrackName', 'Server Error Circuit');
+      await page.click('#saveFavBtn');
+      const lobbyClose = page.locator('#lobbyError .error-banner-close');
+      await expect(lobbyClose).toBeVisible();
+      await lobbyClose.focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      const afterLobbyUnlinked = await readActiveElement(page);
+      expect(afterLobbyUnlinked.tagName).not.toBe('BODY');
+      expect(['tabBtnTracks', 'lobbyTitle']).toContain(afterLobbyUnlinked.id);
+
+      // 2b. #lobbyError linked to #favTrackName restores focus to #favTrackName on Enter
+      await page.fill('#favTrackName', '');
+      await page.click('#saveFavBtn');
+      await expect(lobbyClose).toBeVisible();
+      await lobbyClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      const afterLobbyLinked = await readActiveElement(page);
+      expect(afterLobbyLinked.tagName).not.toBe('BODY');
+      expect(afterLobbyLinked.id).toBe('favTrackName');
+
+      // 2c. Non-stealing on #lobbyError: clearing while focus is on #openDrawBtn keeps focus on #openDrawBtn
+      await page.click('#saveFavBtn');
+      await expect(lobbyClose).toBeVisible();
+      await page.locator('#openDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#lobbyError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('openDrawBtn');
+
+      // 3a. #drawError dismissed via Enter moves focus to .preset-track-btn (never BODY)
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      if (await page.locator('#clearTrackBtn').isEnabled()) {
+        await page.click('#clearTrackBtn');
+        await page.click('#clearTrackBtn');
+      }
+      await page.evaluate(() => {
+        const btn = document.getElementById('saveTrackBtn');
+        if (btn) {
+          btn.disabled = false;
+          btn.click();
+        }
+      });
+      const drawClose = page.locator('#drawError .error-banner-close');
+      await expect(drawClose).toBeVisible();
+      await drawClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#drawError')).toBeHidden();
+      const afterDrawClose = await readActiveElement(page);
+      expect(afterDrawClose.tagName).not.toBe('BODY');
+      expect(afterDrawClose.className).toContain('preset-track-btn');
+
+      // 3b. Non-stealing on #drawError: clearing while focus is on #cancelDrawBtn keeps focus on #cancelDrawBtn
+      await page.evaluate(() => {
+        const btn = document.getElementById('saveTrackBtn');
+        if (btn) {
+          btn.disabled = false;
+          btn.click();
+        }
+      });
+      await expect(drawClose).toBeVisible();
+      await page.locator('#cancelDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#drawError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#drawError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('cancelDrawBtn');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track draft recovery banner (#dismissTrackDraftBtn and #restoreTrackDraftBtn) keeps focus inside #lobbyScreen', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      const draftPoints = [
+        { x: 400, y: 250 }, { x: 800, y: 200 }, { x: 1200, y: 260 },
+        { x: 1300, y: 500 }, { x: 1100, y: 720 }, { x: 650, y: 740 },
+        { x: 350, y: 560 },
+      ];
+      await page.addInitScript((pts) => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'DraftDriver' },
+            prefs: {},
+          }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+        });
+      });
+
+      // 1. #dismissTrackDraftBtn activated with Space hides banner and keeps focus inside #lobbyScreen
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+
+      await page.locator('#dismissTrackDraftBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterDismiss = await page.evaluate(() => {
+        const el = document.activeElement;
+        const lobby = document.getElementById('lobbyScreen');
+        return {
+          tagName: el ? el.tagName : null,
+          id: el ? el.id : null,
+          inLobby: Boolean(lobby && el && lobby.contains(el)),
+        };
+      });
+      expect(afterDismiss.tagName).not.toBe('BODY');
+      expect(afterDismiss.inLobby).toBe(true);
+      expect(['tabBtnRace', 'lobbyTitle']).toContain(afterDismiss.id);
+
+      // 2. #restoreTrackDraftBtn activated with Enter hides banner and keeps focus inside #lobbyScreen
+      await page.evaluate((pts) => {
+        sessionStorage.clear();
+        localStorage.removeItem('f1DrivingSessionTokenV11');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost2');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+
+      await page.locator('#restoreTrackDraftBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterRestore = await page.evaluate(() => {
+        const el = document.activeElement;
+        const lobby = document.getElementById('lobbyScreen');
+        return {
+          tagName: el ? el.tagName : null,
+          id: el ? el.id : null,
+          inLobby: Boolean(lobby && el && lobby.contains(el)),
+        };
+      });
+      expect(afterRestore.tagName).not.toBe('BODY');
+      expect(afterRestore.inLobby).toBe(true);
+
+      // 3. Non-stealing: hiding #trackDraftRecoveryBanner while focus is on #openDrawBtn preserves focus
+      await page.evaluate((pts) => {
+        sessionStorage.clear();
+        localStorage.removeItem('f1DrivingSessionTokenV11');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost3');
+      await page.click('#joinBtn');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+      await page.locator('#openDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.getElementById('dismissTrackDraftBtn');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('openDrawBtn');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Race HUD #audioUnlockPill transfers focus to #raceScreen on Enter/Space without stealing', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__allowAudioUnlock = false;
+      const NativeAC = window.AudioContext || window.webkitAudioContext;
+      if (!NativeAC) return;
+      class SuspendedFirstAudioContext extends NativeAC {
+        constructor(...args) {
+          super(...args);
+          this.__locked = true;
+        }
+        get state() {
+          return this.__locked ? 'suspended' : 'running';
+        }
+        resume() {
+          if (window.__allowAudioUnlock) {
+            this.__locked = false;
+          }
+          return Promise.resolve();
+        }
+      }
+      window.AudioContext = SuspendedFirstAudioContext;
+      window.webkitAudioContext = SuspendedFirstAudioContext;
+    });
+
+    const withLockedRaceAudio = async (name, fn) => {
+      const server = await startMockedServer();
+      try {
+        await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+        await page.evaluate(() => {
+          window.__allowAudioUnlock = false;
+          localStorage.removeItem('f1DrivingSessionTokenV11');
+        });
+        await page.fill('#playerNameInput', name);
+        await page.click('#joinBtn');
+        await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+        await expect(page.locator('#startRaceBtn')).toBeEnabled();
+        await page.click('#startRaceBtn');
+        await expect(page.locator('#raceScreen.active')).toBeVisible();
+        await expect(page.locator('#audioUnlockPill')).toBeVisible();
+        await fn();
+      } finally {
+        await server.close();
+      }
+    };
+
+    // 1. Enter on #audioUnlockPill hides pill and moves focus to #raceScreen (never BODY)
+    await withLockedRaceAudio('AudioEnter', async () => {
+      await page.locator('#audioUnlockPill').focus();
+      await page.evaluate(() => { window.__allowAudioUnlock = true; });
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('raceScreen');
+    });
+
+    // 2. Space on #audioUnlockPill hides pill and moves focus to #raceScreen (never BODY)
+    await withLockedRaceAudio('AudioSpace', async () => {
+      await page.locator('#audioUnlockPill').focus();
+      await page.evaluate(() => { window.__allowAudioUnlock = true; });
+      await page.keyboard.press('Space');
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('raceScreen');
+    });
+
+    // 3. Non-stealing: unlocking audio while focus is on #raceMenuBtn keeps focus on #raceMenuBtn
+    await withLockedRaceAudio('AudioBg', async () => {
+      await page.locator('#raceMenuBtn').focus();
+      await page.evaluate(() => {
+        window.__allowAudioUnlock = true;
+        const pill = document.getElementById('audioUnlockPill');
+        if (pill) pill.click();
+      });
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('raceMenuBtn');
+    });
+  });
+
   test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
     const server = await startMockedServer();
     try {
@@ -3601,17 +3946,17 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
       await page.click('#startRaceBtn');
       await expect(page.locator('#raceScreen.active')).toBeVisible();
 
-      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill + .spectator-sep
+      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill border contrast
       await page.evaluate(() => {
         const raceScreen = document.getElementById('raceScreen');
         const pill = document.getElementById('spectatorPill');
         const label = document.getElementById('spectatorLabel');
         if (raceScreen) raceScreen.classList.add('spectator-mode');
-        if (label) label.textContent = 'Sleduješ: P1 · Jezdec 1';
+        if (label) label.textContent = 'P1 · Jezdec 1';
         if (pill) pill.hidden = false;
       });
       await expect(page.locator('#spectatorPill')).toBeVisible();
-      await expect(page.locator('#spectatorPill .spectator-sep')).toBeVisible();
+      await expect(page.locator('#spectatorPill .spectator-sep')).toHaveCount(0);
 
       const spectatorBorders = await runBorderContrastAudit(page, 'spectator_hud', [
         {
@@ -3623,18 +3968,9 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
             { label: 'pill-inner', color: '#090d16' },
           ],
         },
-        {
-          selector: '#spectatorPill .spectator-sep',
-          mode: 'background',
-          minRatio: 3.0,
-          extraSurfaces: [
-            { label: 'pill-inner', color: '#090d16' },
-          ],
-        },
       ]);
       expect(spectatorBorders.failures, `Spectator HUD SC 1.4.11 border contrast failures: ${JSON.stringify(spectatorBorders.failures)}`).toEqual([]);
       expect(spectatorBorders.checked[0].ratio).toBeGreaterThanOrEqual(5.71);
-      expect(spectatorBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
 
       const spectatorFocus = await checkFocusVisible(page, 'spectator_hud', '#spectatorOverviewBtn');
       expect(spectatorFocus.pass, `Expected :focus-visible on #spectatorOverviewBtn: ${JSON.stringify(spectatorFocus.details)}`).toBe(true);
@@ -3846,13 +4182,13 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await app.close();
     };
 
-    const samplePoints = [
-      { x: 300, y: 260 },
-      { x: 900, y: 260 },
-      { x: 1100, y: 520 },
-      { x: 600, y: 700 },
-      { x: 260, y: 520 },
-    ];
+    const samplePoints = Array.from({ length: 24 }, (_, idx) => {
+      const a = (idx / 24) * Math.PI * 2;
+      return {
+        x: Math.round(700 + Math.cos(a) * 420),
+        y: Math.round(480 + Math.sin(a) * 240),
+      };
+    });
     let myTracks = [
       { id: 'track-1', name: 'Monza Cloud', map_size: 'standard', biome: 'europe', length: 2450, is_public: false, owner_name: 'Tester' },
       { id: 'track-2', name: 'Suzuka Cloud', map_size: 'large', biome: 'desert', length: 3120, is_public: true, owner_name: 'Tester' },
@@ -4468,6 +4804,27 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       ]);
       await expect(spectatorPill).toBeVisible();
       await expect(page.locator('#soundToggleBtn')).toBeFocused();
+
+      // 8. Entering spectator mode while a driving-only menu button (#autoGasBtn) is focused
+      //    transfers focus to #soundToggleBtn instead of dropping to document.body
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      const autoGasBtn = page.locator('#autoGasBtn');
+      await expect(autoGasBtn).toBeVisible();
+      await autoGasBtn.focus();
+      await expect(autoGasBtn).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(spectatorPill).toBeVisible();
+      await expect(autoGasBtn).toBeHidden();
+      await expect(page.locator('#soundToggleBtn')).toBeFocused();
     } finally {
       await server.close();
     }
@@ -4533,7 +4890,42 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(raceMenuPopover).toBeHidden();
       await expect(raceMenuBtn).toBeFocused();
 
-      // 3. Working when #raceScreen is focused and #raceMenuPopover is closed
+      // 3. Blocked when an open <dialog> or [role="dialog"] is active
+      const dialogBlocked = await page.evaluate(() => {
+        const dlg = document.createElement('dialog');
+        dlg.id = 'testSpectatorDialog';
+        dlg.tabIndex = -1;
+        document.body.appendChild(dlg);
+        dlg.showModal();
+        dlg.focus();
+        const rightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true });
+        dlg.dispatchEvent(rightEv);
+        const leftEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', cancelable: true, bubbles: true });
+        dlg.dispatchEvent(leftEv);
+        dlg.close();
+        dlg.remove();
+
+        const roleDlg = document.createElement('div');
+        roleDlg.setAttribute('role', 'dialog');
+        roleDlg.tabIndex = -1;
+        document.body.appendChild(roleDlg);
+        roleDlg.focus();
+        const roleRightEv = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', cancelable: true, bubbles: true });
+        roleDlg.dispatchEvent(roleRightEv);
+        roleDlg.remove();
+
+        return {
+          dialogRightPrevented: rightEv.defaultPrevented,
+          dialogLeftPrevented: leftEv.defaultPrevented,
+          roleDialogRightPrevented: roleRightEv.defaultPrevented,
+        };
+      });
+      expect(dialogBlocked.dialogRightPrevented).toBe(false);
+      expect(dialogBlocked.dialogLeftPrevented).toBe(false);
+      expect(dialogBlocked.roleDialogRightPrevented).toBe(false);
+      await expect(spectatorLabel).toHaveText(initialLabel);
+
+      // 4. Working when #raceScreen is focused and #raceMenuPopover / dialogs are closed
       expect(await dispatchArrow('#raceScreen', 'ArrowRight')).toBe(true);
       await expect(spectatorLabel).not.toHaveText(initialLabel);
       const afterRightLabel = await spectatorLabel.textContent();
@@ -4557,6 +4949,412 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(overviewBtn).toBeFocused();
       await expect(raceMenuPopover).toBeHidden();
       await expect(raceMenuBtn).toHaveAttribute('aria-expanded', 'false');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Visual track library on 390x844: search/filters, SVG previews, inline rename, overwrite, verified WS load & activeTrack status', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const validPoints = [
+      { x: 260, y: 260 },
+      { x: 640, y: 200 },
+      { x: 1120, y: 240 },
+      { x: 1260, y: 460 },
+      { x: 1100, y: 660 },
+      { x: 620, y: 700 },
+      { x: 240, y: 540 },
+    ];
+    let myTracks = [
+      { id: 'track-own-1', name: 'Moje Monza', map_size: 'standard', biome: 'europe', length: 2807, is_public: true, owner_name: 'Hostik', preview_path: 'M14 44L20 20L44 14L54 28L42 50Z' },
+      { id: 'track-own-2', name: 'Noční okruh', map_size: 'large', biome: 'desert', length: 3410, is_public: false, owner_name: 'Hostik', preview_path: 'M16 18L44 14L48 30L44 50L14 44Z' },
+    ];
+    const publicOnlyTracks = [
+      { id: 'track-pub-bad', name: 'Rozbitá trať', map_size: 'standard', biome: 'monaco', length: 2100, is_public: true, owner_name: 'Petr', preview_path: 'M12 36L38 16L50 36L28 52Z' },
+    ];
+    const apiLog = { patch: [], post: [] };
+
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-visual-lib-token'); } catch {}
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true }),
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'user-host', display_name: 'Hostik' }),
+    }));
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+      if (loadMatch && method === 'POST') {
+        const id = decodeURIComponent(loadMatch[1]);
+        const body = req.postDataJSON() || {};
+        if (id === 'track-pub-bad') {
+          return route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Trať obsahuje neplatnou geometrii.' }),
+          });
+        }
+        const found = myTracks.find((t) => t.id === id);
+        if (!found) {
+          return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Trať nenalezena.' }) });
+        }
+        const loaded = app.engine.loadCloudTrack({
+          sessionToken: body.sessionToken || '',
+          points: validPoints,
+          mapSize: found.map_size,
+          biome: found.biome,
+          trackMeta: { id: found.id, name: found.name, ownerName: found.owner_name },
+        });
+        return route.fulfill({
+          status: loaded.ok ? 200 : (loaded.status || 400),
+          contentType: 'application/json',
+          body: JSON.stringify(loaded.ok ? { ok: true, track: { ...found, map_size: loaded.mapSize, biome: loaded.biome, length: loaded.length } } : { error: loaded.error }),
+        });
+      }
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+      if (!match && method === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...myTracks.filter((t) => t.is_public), ...publicOnlyTracks],
+          }),
+        });
+      }
+      if (!match && method === 'POST') {
+        const body = req.postDataJSON() || {};
+        apiLog.post.push(body);
+        const created = { id: `track-new-${apiLog.post.length}`, ...body, length: 2600, owner_name: 'Hostik' };
+        myTracks = [created, ...myTracks];
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ track: created }) });
+      }
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'GET') {
+          if (id === 'track-pub-bad') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ track: { ...publicOnlyTracks[0], points: [{ x: 100, y: 100 }, { x: 105, y: 105 }] } }),
+            });
+          }
+          const found = myTracks.find((t) => t.id === id);
+          return route.fulfill({
+            status: found ? 200 : 404,
+            contentType: 'application/json',
+            body: JSON.stringify(found ? { track: { ...found, points: validPoints } } : { error: 'Trať nenalezena.' }),
+          });
+        }
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          apiLog.patch.push({ id, body });
+          myTracks = myTracks.map((t) => (t.id === id ? {
+            ...t,
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.is_public !== undefined ? { is_public: Boolean(body.is_public) } : {}),
+            ...(body.biome !== undefined ? { biome: body.biome } : {}),
+            ...(body.map_size !== undefined ? { map_size: body.map_size } : {}),
+          } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ track: updated }) });
+        }
+      }
+      return route.continue();
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Hostik');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Default preset active track shown in #trackStatusLabel
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza');
+      await expect(page.locator('#trackStatusLabel')).toContainText('F1 Okruh');
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
+      // 1. SVG silhouette previews rendered in every row
+      await expect(page.locator('#myTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
+      await expect(page.locator('#publicTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
+
+      // 2. Filter by biome chip ("Poušť (Noc)") and search, plus empty-filter reset
+      await page.click('#trackFilterChips button[data-filter-biome="desert"]');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      await expect(page.locator('#myTracksList .track-row-name')).toHaveText('Noční okruh');
+      await expect(page.locator('#publicTracksList .track-empty-filter-row')).toBeVisible();
+
+      await page.click('#publicTracksList .track-filter-reset-btn');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      await page.fill('#trackSearchInput', 'Monza');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      await page.fill('#trackSearchInput', '');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 3. Inline rename via PATCH /api/tracks/:id and focus restoration
+      const renameBtn = page.locator('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]');
+      await renameBtn.click();
+      const renameInput = page.locator('#myTracksList .track-rename-input');
+      await expect(renameInput).toBeFocused();
+      await renameInput.fill('Monza GP');
+      await renameInput.press('Enter');
+      await expect(page.locator('#myTracksList .track-row-name').first()).toHaveText('Monza GP');
+      await expect(page.locator('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]')).toBeFocused();
+      expect(apiLog.patch.some((p) => p.id === 'track-own-1' && p.body.name === 'Monza GP')).toBe(true);
+
+      // 4. Server trackError on load keeps host on #tabTracks and shows error without loaded confirmation
+      await page.click('#publicTracksList button[data-track-id="track-pub-bad"][data-action="load"]');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#lobbyError')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).not.toContainText('Rozbitá trať');
+
+      // 5. Verified WS load switches to #tabRace, updates #trackStatusLabel, and marks Aktivní in #tabTracks
+      await page.click('#myTracksList button[data-track-id="track-own-1"][data-action="load"]');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza GP“ načtena.');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza GP');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Hostik');
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#myTracksList .track-row.is-active .track-active-badge')).toHaveText('Aktivní');
+
+      // 6. Overwrite active personal track via PATCH /api/tracks/:id without creating duplicate
+      await expect(page.locator('#saveTrackModeGroup')).toBeVisible();
+      await expect(page.locator('#saveModeOverwriteBtn')).toHaveAttribute('aria-pressed', 'true');
+      await page.fill('#favTrackName', 'Monza GP v2');
+      await page.click('#saveFavBtn');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza GP v2“ přepsána.');
+      expect(apiLog.post).toHaveLength(0);
+      expect(apiLog.patch.some((p) => p.id === 'track-own-1' && p.body.name === 'Monza GP v2' && Array.isArray(p.body.points))).toBe(true);
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 7. Mobile touch targets & zero horizontal overflow at 390x844
+      const layoutMetrics = await page.evaluate(() => {
+        const overflow = document.documentElement.scrollWidth > window.innerWidth;
+        const buttons = Array.from(document.querySelectorAll('#tabTracks button:not([hidden])')).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const minHeight = buttons.reduce((min, el) => Math.min(min, el.getBoundingClientRect().height), Infinity);
+        return { overflow, minHeight };
+      });
+      expect(layoutMetrics.overflow).toBe(false);
+      expect(layoutMetrics.minHeight).toBeGreaterThanOrEqual(40);
+    } finally {
+      for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+});
+
+test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)', () => {
+  async function startIsolatedServer() {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    return {
+      url: `http://127.0.0.1:${port}`,
+      close: async () => {
+        for (const ws of app.wss.clients) { try { ws.close(); } catch {} }
+        if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+        await app.close();
+      }
+    };
+  }
+
+  test('Track editor #resetZoomBtn Label-in-Name and Body single-pointer waypoint drawing pass axe-core', async ({ page }) => {
+    const server = await startIsolatedServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'TapDrawer');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      // 1. Default and zoomed #resetZoomBtn accessible name starts with visible zoom text
+      const resetZoomBtn = page.locator('#resetZoomBtn');
+      await expect(resetZoomBtn).toHaveText('1,0×');
+      await expect(resetZoomBtn).toHaveAttribute('aria-label', /^1,0×:/);
+
+      await page.click('#zoomInBtn');
+      const zoomedText = (await resetZoomBtn.textContent()).trim();
+      const zoomedAria = await resetZoomBtn.getAttribute('aria-label');
+      expect(zoomedAria.startsWith(zoomedText)).toBe(true);
+
+      // Zero axe violations on #drawScreen (zoomed)
+      const zoomedAxe = await new AxeBuilder({ page }).include('#drawScreen').withTags(WCAG_TAGS).analyze();
+      expect(zoomedAxe.violations, JSON.stringify(zoomedAxe.violations, null, 2)).toEqual([]);
+
+      await resetZoomBtn.click();
+      await expect(resetZoomBtn).toHaveText('1,0×');
+      await expect(resetZoomBtn).toHaveAttribute('aria-label', /^1,0×:/);
+
+      // 2. Clear any preloaded track, switch to Body mode, verify >=44x44 target and aria-pressed
+      const clearBtn = page.locator('#clearTrackBtn');
+      if (await clearBtn.isEnabled()) {
+        await clearBtn.click();
+        await clearBtn.click();
+      }
+      const pointsBtn = page.locator('#drawPointsModeBtn');
+      const pointsBox = await pointsBtn.boundingBox();
+      expect(pointsBox.width).toBeGreaterThanOrEqual(44);
+      expect(pointsBox.height).toBeGreaterThanOrEqual(44);
+      await pointsBtn.click();
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 3. Tap 8 waypoints around an oval without dragging to form a valid closed loop
+      const canvas = page.locator('#drawCanvas');
+      const box = await canvas.boundingBox();
+      const waypoints = [
+        [0.25, 0.25], [0.50, 0.20], [0.75, 0.25], [0.80, 0.50],
+        [0.75, 0.75], [0.50, 0.80], [0.25, 0.75], [0.20, 0.50],
+      ];
+      for (const [rx, ry] of waypoints) {
+        await page.mouse.click(box.x + box.width * rx, box.y + box.height * ry);
+      }
+
+      const saveBtn = page.locator('#saveTrackBtn');
+      await expect(saveBtn).toBeEnabled();
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
+
+      // Zero axe violations on #drawScreen (Body mode with valid loop)
+      const drawAxe = await new AxeBuilder({ page }).include('#drawScreen').withTags(WCAG_TAGS).analyze();
+      expect(drawAxe.violations, JSON.stringify(drawAxe.violations, null, 2)).toEqual([]);
+
+      // Save track and return to lobby
+      await saveBtn.click();
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Race screen tap steering mode, handLayout mirroring, and Nápověda help sheet pass axe-core', async ({ page }) => {
+    const server = await startIsolatedServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'TapSteerer');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Select time-trial mode + preset track and start race
+      await page.click('#tabBtnSettings');
+      await page.click('.mode-btn[data-mode="time"]');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnRace');
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      // 1. Open Ovládání menu and switch to Řízení: Tlačítka
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+      const steeringModeBtn = page.locator('#steeringModeBtn');
+      await expect(steeringModeBtn).toContainText('Volant');
+      await steeringModeBtn.click();
+      await expect(steeringModeBtn).toContainText('Tlačítka');
+      await expect(page.locator('#raceScreen')).toHaveClass(/tap-steering-active/);
+
+      const leftBtn = page.locator('#steerLeftBtn');
+      const rightBtn = page.locator('#steerRightBtn');
+      await expect(leftBtn).toBeVisible();
+      await expect(rightBtn).toBeVisible();
+      await expect(page.locator('#steeringWheel')).toBeHidden();
+
+      // Verify >= 44x44 targets and no overlap with Ovládání pill
+      const leftBox = await leftBtn.boundingBox();
+      const rightBox = await rightBtn.boundingBox();
+      const menuBox = await page.locator('#raceMenuBtn').boundingBox();
+      expect(leftBox.width).toBeGreaterThanOrEqual(44);
+      expect(leftBox.height).toBeGreaterThanOrEqual(44);
+      expect(rightBox.width).toBeGreaterThanOrEqual(44);
+      expect(rightBox.height).toBeGreaterThanOrEqual(44);
+      expect(rightBox.x + rightBox.width).toBeLessThanOrEqual(menuBox.x + 2);
+
+      // Verify handLayout mirroring moves tapSteeringPad to right side
+      await page.click('#handLayoutBtn');
+      await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+      const swappedLeftBox = await leftBtn.boundingBox();
+      expect(swappedLeftBox.x).toBeGreaterThan(menuBox.x + menuBox.width - 2);
+      // Mirror back to left
+      await page.click('#handLayoutBtn');
+
+      // Single-pointer tap on Vpravo → and ← Vlevo updates pressed state / steering without dragging
+      await page.click('#raceMenuBtn'); // close popover
+      await expect(page.locator('#raceMenuPopover')).toBeHidden();
+      await rightBtn.click();
+      await leftBtn.click();
+
+      // Space on focused steering button must NOT trigger global gas pedal
+      await leftBtn.focus();
+      await page.keyboard.down('Space');
+      await expect(page.locator('#gasPedal')).toHaveAttribute('aria-pressed', 'false');
+      await page.keyboard.up('Space');
+
+      // 2. Open Nápověda help sheet from Ovládání
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      const helpSheet = page.locator('#raceHelpSheet');
+      await expect(helpSheet).toBeVisible();
+      await expect(helpSheet).toContainText('Tlačítka');
+      await expect(helpSheet).toContainText('A / D');
+      await expect(helpSheet).toContainText('Mezerník');
+
+      // Help sheet must be cleanly above the gas pedal top edge
+      const helpBox = await helpSheet.boundingBox();
+      const gasBox = await page.locator('#gasPedal').boundingBox();
+      expect(helpBox.y + helpBox.height).toBeLessThanOrEqual(gasBox.y);
+
+      // Zero axe violations on #raceScreen with tap steering + help sheet open
+      const raceAxe = await new AxeBuilder({ page }).include('#raceScreen').withTags(WCAG_TAGS).analyze();
+      expect(raceAxe.violations, JSON.stringify(raceAxe.violations, null, 2)).toEqual([]);
+
+      // 3. Escape closes help sheet and returns focus to #raceMenuBtn
+      await page.keyboard.press('Escape');
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#raceMenuBtn')).toBeFocused();
+
+      // Reopen and close with close button
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      await page.click('#raceHelpCloseBtn');
+      await expect(helpSheet).toBeHidden();
+
+      // 4. Verify disabling WASD shortcuts updates Nápověda sheet instructions
+      await page.evaluate(() => {
+        localStorage.setItem('f1DrivingWasdShortcutsV11', 'false');
+      });
+      await page.reload();
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      await expect(helpSheet).not.toContainText('A / D');
+      await expect(helpSheet).toContainText('← / →');
+      await page.keyboard.press('Escape');
+      await expect(helpSheet).toBeHidden();
     } finally {
       await server.close();
     }
@@ -4962,8 +5760,181 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       const rotatedLandscapeState = await getWorkspaceLayoutState(page);
       expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
       expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
+
+      // 9. Compact landscape phone viewport (667x375) preserves left-to-right rail-first DOM and Tab order
+      await page.setViewportSize({ width: 667, height: 375 });
+      const compactRightState = await getWorkspaceLayoutState(page);
+      expect(compactRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(compactRightState.sideRailRect.x + compactRightState.sideRailRect.width).toBeLessThanOrEqual(compactRightState.mainRect.x + 1);
+      const compactRightTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(compactRightTab, 'side-rail', 'main');
     } finally {
       await server.close();
+    }
+  });
+});
+
+test.describe('Finish screen compact results & pinned self summary', () => {
+  test('Finish screen pinned self summary strip, compact expandable rows, and spectator hiding across mobile viewports', async ({ browser }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    const consoleErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(String(err)));
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Alex');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#playersList')).toContainText('Alex (ty)');
+
+      const broadcastPayload = (payload) => {
+        const raw = JSON.stringify(payload);
+        for (const ws of app.wss.clients) {
+          if (ws.readyState === 1) ws.send(raw);
+        }
+      };
+
+      const makeEightCarRaceResults = (localId) => [
+        { position: 1, id: 101, name: 'Bot 1', color: '#f43f5e', carModel: 'f1', status: 'finished', totalTime: 62.4, bestLap: 20.6, maxSpeedKmh: 298, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [21.0, 20.8, 20.6] },
+        { position: 2, id: 102, name: 'Bot 2', color: '#3b82f6', carModel: 'f1', status: 'finished', totalTime: 64.3, bestLap: 21.2, maxSpeedKmh: 294, offSecondsTotal: 0.4, gapToWinner: 1.9, lapTimes: [21.7, 21.4, 21.2] },
+        { position: 3, id: 103, name: 'Bot 3', color: '#10b981', carModel: 'f1', status: 'finished', totalTime: 66.1, bestLap: 21.8, maxSpeedKmh: 290, offSecondsTotal: 0.8, gapToWinner: 3.7, lapTimes: [22.3, 22.0, 21.8] },
+        { position: 4, id: 104, name: 'Bot 4', color: '#a855f7', carModel: 'f1', status: 'finished', totalTime: 68.2, bestLap: 22.4, maxSpeedKmh: 285, offSecondsTotal: 1.1, gapToWinner: 5.8, lapTimes: [23.0, 22.8, 22.4] },
+        { position: 5, id: 105, name: 'Bot 5', color: '#fb923c', carModel: 'f1', status: 'finished', totalTime: 70.0, bestLap: 23.1, maxSpeedKmh: 281, offSecondsTotal: 0.5, gapToWinner: 7.6, lapTimes: [23.6, 23.3, 23.1] },
+        { position: 6, id: localId, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'finished', totalTime: 71.7, bestLap: 23.7, maxSpeedKmh: 268, offSecondsTotal: 0.9, gapToWinner: 9.3, lapTimes: [24.2, 23.8, 23.7] },
+        { position: 7, id: 107, name: 'Bot 7', color: '#ec4899', carModel: 'f1', status: 'finished', totalTime: 73.5, bestLap: 24.2, maxSpeedKmh: 274, offSecondsTotal: 1.6, gapToWinner: 11.1, lapTimes: [24.8, 24.5, 24.2] },
+        { position: 8, id: 108, name: 'Bot 8', color: '#a3e635', carModel: 'f1', status: 'finished', totalTime: 75.8, bestLap: 24.9, maxSpeedKmh: 269, offSecondsTotal: 2.1, gapToWinner: 13.4, lapTimes: [25.6, 25.3, 24.9] },
+      ];
+
+      const makeEightCarQualResults = (localId) => makeEightCarRaceResults(localId).map((r) => ({
+        position: r.position,
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        carModel: r.carModel,
+        status: 'finished',
+        totalTime: r.bestLap,
+      }));
+
+      // 1. Race finish across 360x640, 390x844, 667x375, and 844x390
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(1) });
+      await expect(page.locator('#finishScreen.active')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+
+      const viewports = [
+        { width: 390, height: 844, minVisibleRows: 6 },
+        { width: 360, height: 640, minVisibleRows: 4 },
+        { width: 667, height: 375, minVisibleRows: 3 },
+        { width: 844, height: 390, minVisibleRows: 3 },
+      ];
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const metrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const summaryRect = summary.getBoundingClientRect();
+          const dock = document.getElementById('finishBottomAction');
+          const dockRect = dock.getBoundingClientRect();
+          const rows = Array.from(document.querySelectorAll('#resultsList .result-row'));
+          const visibleLimit = Math.min(window.innerHeight, dockRect.top + 1);
+          const rowHeights = rows.map((r) => r.getBoundingClientRect().height);
+          const toggleHeights = rows.map((r) => r.querySelector('.result-toggle').getBoundingClientRect().height);
+          const expandedAttrs = rows.map((r) => r.querySelector('.result-toggle').getAttribute('aria-expanded'));
+          const visibleRows = rows.filter((r) => {
+            const rect = r.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= visibleLimit;
+          }).length;
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summaryRect.bottom,
+            summaryHeight: summaryRect.height,
+            summaryText: summary.textContent,
+            maxRowHeight: Math.max(...rowHeights),
+            minToggleHeight: Math.min(...toggleHeights),
+            allCollapsed: expandedAttrs.every((v) => v === 'false'),
+            visibleRows,
+            selfRowName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+          };
+        });
+
+        expect(metrics.summaryBottom).toBeLessThanOrEqual(metrics.innerHeight);
+        expect(metrics.summaryHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.summaryText).toContain('6.');
+        expect(metrics.summaryText).toContain('Alex (ty)');
+        expect(metrics.summaryText).toContain('1:11.7');
+        expect(metrics.allCollapsed).toBe(true);
+        expect(metrics.maxRowHeight).toBeLessThan(64);
+        expect(metrics.minToggleHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.visibleRows).toBeGreaterThanOrEqual(vp.minVisibleRows);
+        expect(metrics.selfRowName).toBe('Alex (ty)');
+      }
+
+      // 2. Expand a race row on 390x844 and verify telemetry + sticky bottom action stability
+      await page.setViewportSize({ width: 390, height: 844 });
+      const dockBefore = await page.locator('#finishBottomAction').boundingBox();
+      const firstToggle = page.locator('#resultsList .result-row').first().locator('.result-toggle');
+      await firstToggle.click();
+      await expect(firstToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-metrics')).toBeVisible();
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-laps')).toBeVisible();
+      const dockAfter = await page.locator('#finishBottomAction').boundingBox();
+      expect(Math.abs(dockAfter.y - dockBefore.y)).toBeLessThanOrEqual(2);
+
+      // 3. Click #finishSelfSummary -> opens .result-row.is-self details
+      const selfRowToggle = page.locator('#resultsList .result-row.is-self .result-toggle');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'false');
+      await page.click('#finishSelfSummary');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row.is-self .result-metrics')).toBeVisible();
+
+      // 4. Axe accessibility check on expanded finish screen
+      const axeAudit = await runAxeAudit(page, 'finish-race-expanded');
+      expect(axeAudit.violations).toEqual([]);
+
+      // 5. Qualifying finish across all 4 viewports resets expanded state and keeps #finishSelfSummary above the fold
+      broadcastPayload({ type: 'qualFinish', pauseMs: 6000, results: makeEightCarQualResults(1) });
+      await expect(page.locator('#finishTitle')).toContainText('Kvalifikace');
+      await expect(page.locator('#qualNote')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const qualMetrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summary.getBoundingClientRect().bottom,
+            summaryText: summary.textContent,
+            selfName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+            detailsCount: document.querySelectorAll('#resultsList .result-details').length,
+          };
+        });
+        expect(qualMetrics.summaryBottom).toBeLessThanOrEqual(qualMetrics.innerHeight);
+        expect(qualMetrics.summaryText).toContain('Alex (ty)');
+        expect(qualMetrics.selfName).toBe('Alex (ty)');
+        expect(qualMetrics.detailsCount).toBe(0);
+      }
+
+      // 6. Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(999) });
+      await expect(page.locator('#finishSelfSummary')).toBeHidden();
+      expect(await page.locator('#resultsList .result-row.is-self').count()).toBe(0);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await ctx.close();
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
     }
   });
 });
@@ -6008,6 +6979,376 @@ test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () =
       expect(saveMsg).toEqual({ type: 'presetTrack', preset: 'monza' });
     } finally {
       await closeServer();
+    }
+  });
+});
+
+test.describe('Off-track and wrong-way arrow live HUD exclusion on mobile viewports', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const wsUrl = `ws://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, wsUrl, close };
+  }
+
+  test('Zero arrow or label collisions for Trať 120 m and OTOČ SE across 16 compass angles on 4 mobile viewports', async ({ page }) => {
+    const WebSocket = require('ws');
+    const server = await startFreshServer();
+    const botSockets = [];
+    try {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HostDriver');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Join 7 additional racers so #leaderboard renders an 8-car stack
+      for (let i = 0; i < 7; i++) {
+        const ws = new WebSocket(server.wsUrl);
+        botSockets.push(ws);
+        await new Promise((resolve, reject) => {
+          ws.once('open', () => {
+            ws.send(JSON.stringify({ type: 'join', name: `Racer${i + 2}`, color: '#38bdf8', carModel: 'classic' }));
+            resolve();
+          });
+          ws.once('error', reject);
+        });
+      }
+      await expect.poll(async () => page.locator('#playersList .player-item').count()).toBeGreaterThanOrEqual(8);
+
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(8);
+
+      const indexSource = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const extractFn = (name) => {
+        const m = indexSource.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+        if (!m) throw new Error(`Missing ${name} in index.html`);
+        return m[0];
+      };
+      const helpers = new Function(`
+        ${extractFn('computePortraitBiasPx')}
+        ${extractFn('computeClampedOffTrackArrow')}
+        return { computePortraitBiasPx, computeClampedOffTrackArrow };
+      `)();
+
+      const viewports = [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ];
+      const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
+      const labels = ['Trať 120 m', 'OTOČ SE'];
+      const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+
+      const verifyLiveViewport = async (vpLabel) => {
+        const measurement = await page.evaluate((labelTexts) => {
+          const canvas = document.getElementById('raceCanvas');
+          const cRect = canvas.getBoundingClientRect();
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          ctx.font = 'bold 16px sans-serif';
+          const textWidths = {};
+          for (const t of labelTexts) textWidths[t] = ctx.measureText(t).width;
+          ctx.restore();
+
+          const selectors = ['.hud-top', '#minimapCanvas', '#leaderboard', '#raceMenuBtn', '#steeringWheel', '#gasPedal'];
+          const rects = [];
+          for (const sel of selectors) {
+            const el = sel.startsWith('.') ? document.querySelector(`#raceScreen ${sel}`) : document.querySelector(sel);
+            if (!el || el.hidden) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            const r = el.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) continue;
+            const left = Math.max(0, r.left - cRect.left);
+            const top = Math.max(0, r.top - cRect.top);
+            const right = Math.min(cRect.width, r.right - cRect.left);
+            const bottom = Math.min(cRect.height, r.bottom - cRect.top);
+            if (right > left && bottom > top) {
+              rects.push({ name: sel, left, top, right, bottom });
+            }
+          }
+          return { cw: cRect.width, ch: cRect.height, rects, textWidths };
+        }, labels);
+
+        expect(measurement.rects.length, `Expected live HUD rects at ${vpLabel}`).toBeGreaterThanOrEqual(4);
+        const anchorY = measurement.ch / 2 - helpers.computePortraitBiasPx(measurement.cw, measurement.ch);
+
+        for (const labelTxt of labels) {
+          const textW = measurement.textWidths[labelTxt];
+          for (let i = 0; i < 16; i++) {
+            const ang = (i * 2 * Math.PI) / 16;
+            const res = helpers.computeClampedOffTrackArrow(measurement.cw, measurement.ch, anchorY, ang, textW, out, measurement.rects);
+            const c = Math.cos(ang), s = Math.sin(ang);
+            for (const [vx, vy] of arrowVerts) {
+              const px = res.ax + vx * c - vy * s;
+              const py = res.ay + vx * s + vy * c;
+              for (const ex of measurement.rects) {
+                const hitsVert = px >= ex.left && px <= ex.right && py >= ex.top && py <= ex.bottom;
+                expect(hitsVert, `${labelTxt} arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+              }
+            }
+            const lLeft = res.labelX - textW / 2;
+            const lRight = res.labelX + textW / 2;
+            const lTop = res.labelY - 16;
+            const lBottom = res.labelY + 4;
+            for (const ex of measurement.rects) {
+              const hitsLabel = lRight > ex.left && lLeft < ex.right && lBottom > ex.top && lTop < ex.bottom;
+              expect(hitsLabel, `${labelTxt} label hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+            }
+          }
+        }
+        return measurement;
+      };
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(120);
+        await verifyLiveViewport(`${vp.width}x${vp.height}`);
+      }
+
+      // Also verify one-thumb-active (hides #gasPedal) and controls-swapped (swaps #steeringWheel/#gasPedal)
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.waitForTimeout(100);
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('handLayoutBtn').click();
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      await verifyLiveViewport('360x640 controls-swapped');
+
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('autoGasBtn').click(); // manual -> auto_gas
+        document.getElementById('autoGasBtn').click(); // auto_gas -> one_thumb
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/one-thumb-active/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      const oneThumbMeasurement = await verifyLiveViewport('360x640 one-thumb-active');
+      expect(oneThumbMeasurement.rects.some((r) => r.name === '#gasPedal')).toBe(false);
+    } finally {
+      for (const ws of botSockets) {
+        try { ws.terminate(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
+
+test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('preserves guest vertical scroll on car tap & host updates, resets on host tab switch, and shows mobile car strip fades & slot 5 auto-scroll at 390x844', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, viewport = { width: 390, height: 844 }) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      // 1. Host joins first, then 3 bots + guest (or 4 players) to make #lobbyScrollBody scrollable
+      const hostPage = await openPlayer('Hostitel', { width: 390, height: 844 });
+      await expect(hostPage.locator('#lobbyScreen.is-host')).toBeVisible();
+
+      // Host switches to Settings tab, sets 6 bots & picks a preset track so lobby has full scrollable content
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('.bot-count-btn[data-bots="6"]');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
+
+      // 2. Guest joins at 390x844
+      const guestPage = await openPlayer('Karel', { width: 390, height: 844 });
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#carModelGrid .car-card')).toHaveCount(8);
+
+      // Verify initial right edge fade visible at scrollLeft=0, both fades mid-scroll, right fade clears at far right
+      const initialCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        const track = document.getElementById('carModelScrollTrack');
+        grid.scrollLeft = 0;
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          hasOverflow: wrap.classList.contains('has-overflow'),
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+          trackDisplay: getComputedStyle(track).display,
+          maxScroll: grid.scrollWidth - grid.clientWidth,
+        };
+      });
+      expect(initialCues.hasOverflow).toBe(true);
+      expect(initialCues.canLeft).toBe(false);
+      expect(initialCues.canRight).toBe(true);
+      expect(initialCues.trackDisplay).toBe('block');
+      expect(initialCues.maxScroll).toBeGreaterThan(100);
+
+      const midCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        grid.scrollLeft = Math.round((grid.scrollWidth - grid.clientWidth) / 2);
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+        };
+      });
+      expect(midCues.canLeft).toBe(true);
+      expect(midCues.canRight).toBe(true);
+
+      const endCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        grid.scrollLeft = grid.scrollWidth;
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+        };
+      });
+      expect(endCues.canLeft).toBe(true);
+      expect(endCues.canRight).toBe(false);
+
+      // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        grid.scrollLeft = 0;
+        grid.dispatchEvent(new Event('scroll'));
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+      });
+      const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(preTapScrollTop).toBeGreaterThan(40);
+
+      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
+      // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
+      await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
+      const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
+
+      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await guestPage.click('#guestPersonalPrefsDetails summary');
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      await guestPage.evaluate(() => {
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = sb.scrollHeight;
+      });
+      const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(prefsScrollTop).toBeGreaterThan(100);
+
+      await hostPage.click('#tabBtnSettings');
+      await hostPage.click('.weather-btn[data-weather="rain"]');
+      await hostPage.click('.biome-btn[data-biome="desert"]');
+      await hostPage.click('.bot-diff-btn[data-bot-diff="hard"]');
+      await expect(guestPage.locator('#summaryPills')).toContainText('Déšť');
+      await expect(guestPage.locator('#summaryPills')).toContainText('Poušť');
+      await expect(guestPage.locator('#summaryPills')).toContainText('AI: Těžká');
+
+      const afterHostUpdatesScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(Math.abs(afterHostUpdatesScrollTop - prefsScrollTop)).toBeLessThanOrEqual(1);
+
+      // 4. Host tab switching (settings -> race -> settings) still resets #lobbyScrollBody.scrollTop to 0
+      await hostPage.evaluate(() => {
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = 160;
+      });
+      expect(await hostPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop)).toBeGreaterThan(50);
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      expect(await hostPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop)).toBe(0);
+
+      // 5. Joining as 5th human player on 390x844 automatically scrolls assigned slot-5 car into view without vertical scroll shift
+      await openPlayer('Hráč3', { width: 390, height: 844 });
+      await openPlayer('Hráč4', { width: 390, height: 844 });
+      const player5Page = await openPlayer('Hráč5', { width: 390, height: 844 });
+
+      const slot5State = await player5Page.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const selected = grid.querySelector('.car-card[aria-pressed="true"]');
+        const gridRect = grid.getBoundingClientRect();
+        const cardRect = selected.getBoundingClientRect();
+        const wrap = document.getElementById('carModelGridWrap');
+        return {
+          carModel: selected.dataset.carModel,
+          gridScrollLeft: grid.scrollLeft,
+          lobbyScrollTop: document.getElementById('lobbyScrollBody').scrollTop,
+          cardLeftInView: cardRect.left >= gridRect.left - 1,
+          cardRightInView: cardRect.right <= gridRect.right + 1,
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          cardHeight: cardRect.height,
+        };
+      });
+      expect(['mercedes', 'bmw', 'ferrari', 'porsche']).toContain(slot5State.carModel);
+      expect(slot5State.gridScrollLeft).toBeGreaterThan(0);
+      expect(slot5State.cardLeftInView).toBe(true);
+      expect(slot5State.cardRightInView).toBe(true);
+      expect(slot5State.canLeft).toBe(true);
+      expect(slot5State.lobbyScrollTop).toBe(0);
+      expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
     }
   });
 });
