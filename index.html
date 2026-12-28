@@ -144,7 +144,10 @@
     .player-model { font-size: 10.5px; color: #94a3b8; font-weight: 600; }
     .color-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 2px solid rgba(255, 255, 255, 0.8); }
     .host-badge { margin-left: auto; font-size: 10px; background: linear-gradient(180deg, #fde047, #eab308); color: #0f172a; padding: 2px 5px; border-radius: 4px; font-weight: 800; flex-shrink: 0; }
+    .car-grid-wrap { position: relative; }
     .car-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .car-grid-fade { display: none; }
+    .car-grid-scroll-track { display: none; }
     .car-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 4px; border-radius: 8px; border: 1.5px solid var(--control-border); background: #090d16; color: #cbd5e1; cursor: pointer; font-size: 10.5px; font-weight: 500; text-align: center; }
     .car-card.selected { border: 3px solid #f5c518; padding: 4.5px 2.5px; background: linear-gradient(180deg, #334155, #1e293b); color: #fff; font-weight: 800; box-shadow: 0 0 10px rgba(245, 197, 24, 0.25); }
     .car-card.selected span::before { content: "✓ "; content: "✓ " / ""; font-weight: 900; }
@@ -703,13 +706,23 @@
       #autoGasToggleGuest .segmented-group { gap: 5px; }
       .seg-btn.control-mode-btn { padding: 10px 3px; font-size: 11px; }
       .seg-btn.control-mode-btn.selected { padding: 8.5px 1.5px; }
+      .car-grid-wrap { position: relative; }
       .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 6px; padding-bottom: 2px; scrollbar-width: none; }
       .car-grid::-webkit-scrollbar { display: none; }
-      .car-grid .car-card { flex: 0 0 82px; scroll-snap-align: start; padding: 5px 4px; gap: 2px; }
+      .car-grid .car-card { flex: 0 0 82px; min-height: var(--touch-min); scroll-snap-align: start; scroll-margin-inline: 28px; padding: 5px 4px; gap: 2px; }
       .car-grid .car-card.selected { padding: 3.5px 2.5px; }
       .car-grid .car-card-color-dot { top: 4px; right: 4px; width: 9px; height: 9px; }
       .car-grid .car-card img { width: 56px; height: 28px; }
       .car-grid .car-card canvas { width: 48px; height: 26px; }
+      .car-grid-fade { position: absolute; top: 0; bottom: 2px; width: 34px; display: flex; align-items: center; pointer-events: none; opacity: 0; transition: opacity 0.16s ease; z-index: 2; }
+      .car-grid-fade svg { width: 16px; height: 16px; color: rgba(203, 213, 225, 0.92); filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.75)); }
+      .car-grid-fade-left { left: 0; justify-content: flex-start; padding-left: 2px; background: linear-gradient(90deg, rgba(15, 23, 42, 0.96) 0%, rgba(15, 23, 42, 0.78) 58%, transparent 100%); }
+      .car-grid-fade-right { right: 0; justify-content: flex-end; padding-right: 2px; background: linear-gradient(270deg, rgba(15, 23, 42, 0.96) 0%, rgba(15, 23, 42, 0.78) 58%, transparent 100%); }
+      .car-grid-wrap.can-scroll-left .car-grid-fade-left { opacity: 1; }
+      .car-grid-wrap.can-scroll-right .car-grid-fade-right { opacity: 1; }
+      .car-grid-scroll-track { display: none; width: 100%; height: 4px; margin-top: 5px; border-radius: 999px; background: rgba(30, 41, 59, 0.9); overflow: hidden; pointer-events: none; }
+      .car-grid-wrap.has-overflow + .car-grid-scroll-track { display: block; }
+      .car-grid-scroll-thumb { height: 100%; width: 46%; border-radius: 999px; background: rgba(245, 197, 24, 0.78); transform: translateX(0); transition: transform 0.08s linear; will-change: transform; }
       #lobbyTrackCanvas { max-width: 300px; }
       .draw-bottom-toolbar { min-width: 0; }
       .draw-zoom-bar { grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 5px; }
@@ -1166,7 +1179,18 @@
         </div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
-          <div id="carModelGrid" class="car-grid" role="group" aria-labelledby="carModelGroupTitle"></div>
+          <div id="carModelGridWrap" class="car-grid-wrap">
+            <div id="carModelGrid" class="car-grid" role="group" aria-labelledby="carModelGroupTitle"></div>
+            <span class="car-grid-fade car-grid-fade-left" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15.75 19.5L8.25 12l7.5-7.5"></path></svg>
+            </span>
+            <span class="car-grid-fade car-grid-fade-right" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8.25 4.5l7.5 7.5-7.5 7.5"></path></svg>
+            </span>
+          </div>
+          <div id="carModelScrollTrack" class="car-grid-scroll-track" aria-hidden="true">
+            <div id="carModelScrollThumb" class="car-grid-scroll-thumb"></div>
+          </div>
         </div>
         <div>
           <h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>
@@ -2036,8 +2060,16 @@
           screens.lobby.scrollTop = 0;
           const lobbyScrollBody = $('lobbyScrollBody');
           if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
+          carGridNeedsInitialScroll = true;
           renderCarModelGrid();
           if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              if (screens.lobby && screens.lobby.classList.contains('active') && typeof syncCarGridScrollIndicators === 'function') {
+                syncCarGridScrollIndicators();
+              }
+            });
+          }
         } else if (name === 'draw') {
           if (typeof syncDrawWorkspaceOrder === 'function') syncDrawWorkspaceOrder();
           if (typeof clampDrawCursor === 'function') clampDrawCursor();
@@ -3505,6 +3537,7 @@
       function activateLobbyTab(tabName, moveFocus = false) {
         let target = Object.prototype.hasOwnProperty.call(lobbyTabPanes, tabName) ? tabName : 'race';
         if (target === 'tracks' && !appConfig.authEnabled) target = 'race';
+        const targetPane = lobbyTabPanes[target];
         let activeBtn = null;
         for (const b of lobbyTabButtons) {
           const isActive = b.dataset.tab === target;
@@ -3514,8 +3547,11 @@
           if (isActive) activeBtn = b;
         }
         const losingPane = Object.entries(lobbyTabPanes).find(([key, pane]) => (
-          key !== target && pane && pane.classList.contains('active')
+          key !== target && pane && pane.classList && pane.classList.contains('active')
         ))?.[1] || null;
+        const wasAlreadyActive = Boolean(
+          targetPane && targetPane.classList && targetPane.classList.contains('active') && !losingPane
+        );
         const togglePanes = () => {
           for (const [key, pane] of Object.entries(lobbyTabPanes)) {
             if (pane) pane.classList.toggle('active', key === target);
@@ -3532,7 +3568,10 @@
         const lobbyInviteDock = $('lobbyInviteDock');
         if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
         const lobbyScrollBody = $('lobbyScrollBody');
-        if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
+        if (lobbyScrollBody && !wasAlreadyActive) lobbyScrollBody.scrollTop = 0;
+        if (target === 'race' && typeof syncCarGridScrollIndicators === 'function') {
+          syncCarGridScrollIndicators();
+        }
         if (moveFocus && activeBtn && isElementFocusable(activeBtn)) activeBtn.focus();
         if (target === 'tracks') {
           const authKey = authUser ? authUser.id : '';
@@ -7829,9 +7868,37 @@
         }
       }
 
+      let lastScrolledCarModel = null;
+      let carGridNeedsInitialScroll = true;
+      let carGridScrollBound = false;
+
+      function syncCarGridScrollIndicators() {
+        const grid = $('carModelGrid');
+        const wrap = $('carModelGridWrap');
+        if (!grid || !wrap) return;
+        const maxScroll = Math.max(0, grid.scrollWidth - grid.clientWidth);
+        const hasOverflow = grid.clientWidth > 0 && maxScroll > 2;
+        const canScrollLeft = hasOverflow && grid.scrollLeft > 2;
+        const canScrollRight = hasOverflow && grid.scrollLeft < maxScroll - 2;
+        wrap.classList.toggle('has-overflow', hasOverflow);
+        wrap.classList.toggle('can-scroll-left', canScrollLeft);
+        wrap.classList.toggle('can-scroll-right', canScrollRight);
+        const thumb = $('carModelScrollThumb');
+        if (thumb && hasOverflow) {
+          const visibleRatio = Math.max(0.18, Math.min(1, grid.clientWidth / grid.scrollWidth));
+          const progress = Math.max(0, Math.min(1, grid.scrollLeft / maxScroll));
+          thumb.style.width = `${(visibleRatio * 100).toFixed(2)}%`;
+          thumb.style.transform = `translateX(${(progress * ((1 / visibleRatio) - 1) * 100).toFixed(2)}%)`;
+        }
+      }
+
       function renderCarModelGrid() {
         const grid = $('carModelGrid');
         if (!grid) return;
+        if (!carGridScrollBound) {
+          grid.addEventListener('scroll', syncCarGridScrollIndicators, { passive: true });
+          carGridScrollBound = true;
+        }
         if (grid.childElementCount !== CAR_MODELS.length) {
           grid.replaceChildren();
           for (const m of CAR_MODELS) {
@@ -7856,12 +7923,28 @@
             grid.appendChild(btn);
           }
         }
+        let selectedBtn = null;
         for (const btn of grid.children) {
           const isSelected = btn.dataset.carModel === myCarModel;
           setPressedState(btn, isSelected);
+          if (isSelected) selectedBtn = btn;
           const dot = btn.querySelector('.car-card-color-dot');
           if (dot) dot.style.backgroundColor = isSelected ? myColor : '';
         }
+        const shouldAlign = carGridNeedsInitialScroll || lastScrolledCarModel !== myCarModel;
+        if (shouldAlign && selectedBtn && grid.clientWidth > 0) {
+          if (grid.scrollWidth > grid.clientWidth + 2 && typeof selectedBtn.scrollIntoView === 'function') {
+            const lobbyScrollBody = $('lobbyScrollBody');
+            const prevScrollTop = lobbyScrollBody ? lobbyScrollBody.scrollTop : 0;
+            selectedBtn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+            if (lobbyScrollBody && lobbyScrollBody.scrollTop !== prevScrollTop) {
+              lobbyScrollBody.scrollTop = prevScrollTop;
+            }
+          }
+          lastScrolledCarModel = myCarModel;
+          carGridNeedsInitialScroll = false;
+        }
+        syncCarGridScrollIndicators();
       }
 
       function formatCzechCount(count, one, few, many) {
@@ -13654,7 +13737,10 @@
           if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
-        if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+        if (screens.lobby.classList.contains('active')) {
+          if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
+          if (typeof syncCarGridScrollIndicators === 'function') syncCarGridScrollIndicators();
+        }
       }
       window.addEventListener('resize', handleRaceViewportResize);
       window.addEventListener('orientationchange', handleRaceViewportResize);

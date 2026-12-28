@@ -7019,3 +7019,188 @@ test.describe('Off-track and wrong-way arrow live HUD exclusion on mobile viewpo
     }
   });
 });
+
+test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('preserves guest vertical scroll on car tap & host updates, resets on host tab switch, and shows mobile car strip fades & slot 5 auto-scroll at 390x844', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, viewport = { width: 390, height: 844 }) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      // 1. Host joins first, then 3 bots + guest (or 4 players) to make #lobbyScrollBody scrollable
+      const hostPage = await openPlayer('Hostitel', { width: 390, height: 844 });
+      await expect(hostPage.locator('#lobbyScreen.is-host')).toBeVisible();
+
+      // Host switches to Settings tab, sets 6 bots & picks a preset track so lobby has full scrollable content
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('.bot-count-btn[data-bots="6"]');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
+
+      // 2. Guest joins at 390x844
+      const guestPage = await openPlayer('Karel', { width: 390, height: 844 });
+      await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#carModelGrid .car-card')).toHaveCount(8);
+
+      // Verify initial right edge fade visible at scrollLeft=0, both fades mid-scroll, right fade clears at far right
+      const initialCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        const track = document.getElementById('carModelScrollTrack');
+        grid.scrollLeft = 0;
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          hasOverflow: wrap.classList.contains('has-overflow'),
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+          trackDisplay: getComputedStyle(track).display,
+          maxScroll: grid.scrollWidth - grid.clientWidth,
+        };
+      });
+      expect(initialCues.hasOverflow).toBe(true);
+      expect(initialCues.canLeft).toBe(false);
+      expect(initialCues.canRight).toBe(true);
+      expect(initialCues.trackDisplay).toBe('block');
+      expect(initialCues.maxScroll).toBeGreaterThan(100);
+
+      const midCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        grid.scrollLeft = Math.round((grid.scrollWidth - grid.clientWidth) / 2);
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+        };
+      });
+      expect(midCues.canLeft).toBe(true);
+      expect(midCues.canRight).toBe(true);
+
+      const endCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        grid.scrollLeft = grid.scrollWidth;
+        grid.dispatchEvent(new Event('scroll'));
+        return {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+        };
+      });
+      expect(endCues.canLeft).toBe(true);
+      expect(endCues.canRight).toBe(false);
+
+      // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        grid.scrollLeft = 0;
+        grid.dispatchEvent(new Event('scroll'));
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+      });
+      const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(preTapScrollTop).toBeGreaterThan(40);
+
+      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
+      // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
+      await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
+      const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
+
+      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await guestPage.click('#guestPersonalPrefsDetails summary');
+      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      await guestPage.evaluate(() => {
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = sb.scrollHeight;
+      });
+      const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(prefsScrollTop).toBeGreaterThan(100);
+
+      await hostPage.click('#tabBtnSettings');
+      await hostPage.click('.weather-btn[data-weather="rain"]');
+      await hostPage.click('.biome-btn[data-biome="desert"]');
+      await hostPage.click('.bot-diff-btn[data-bot-diff="hard"]');
+      await expect(guestPage.locator('#summaryPills')).toContainText('Déšť');
+      await expect(guestPage.locator('#summaryPills')).toContainText('Poušť');
+      await expect(guestPage.locator('#summaryPills')).toContainText('AI: Těžká');
+
+      const afterHostUpdatesScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
+      expect(Math.abs(afterHostUpdatesScrollTop - prefsScrollTop)).toBeLessThanOrEqual(1);
+
+      // 4. Host tab switching (settings -> race -> settings) still resets #lobbyScrollBody.scrollTop to 0
+      await hostPage.evaluate(() => {
+        const sb = document.getElementById('lobbyScrollBody');
+        sb.scrollTop = 160;
+      });
+      expect(await hostPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop)).toBeGreaterThan(50);
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      expect(await hostPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop)).toBe(0);
+
+      // 5. Joining as 5th human player on 390x844 automatically scrolls assigned slot-5 car into view without vertical scroll shift
+      await openPlayer('Hráč3', { width: 390, height: 844 });
+      await openPlayer('Hráč4', { width: 390, height: 844 });
+      const player5Page = await openPlayer('Hráč5', { width: 390, height: 844 });
+
+      const slot5State = await player5Page.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const selected = grid.querySelector('.car-card[aria-pressed="true"]');
+        const gridRect = grid.getBoundingClientRect();
+        const cardRect = selected.getBoundingClientRect();
+        const wrap = document.getElementById('carModelGridWrap');
+        return {
+          carModel: selected.dataset.carModel,
+          gridScrollLeft: grid.scrollLeft,
+          lobbyScrollTop: document.getElementById('lobbyScrollBody').scrollTop,
+          cardLeftInView: cardRect.left >= gridRect.left - 1,
+          cardRightInView: cardRect.right <= gridRect.right + 1,
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          cardHeight: cardRect.height,
+        };
+      });
+      expect(['mercedes', 'bmw', 'ferrari', 'porsche']).toContain(slot5State.carModel);
+      expect(slot5State.gridScrollLeft).toBeGreaterThan(0);
+      expect(slot5State.cardLeftInView).toBe(true);
+      expect(slot5State.cardRightInView).toBe(true);
+      expect(slot5State.canLeft).toBe(true);
+      expect(slot5State.lobbyScrollTop).toBe(0);
+      expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
