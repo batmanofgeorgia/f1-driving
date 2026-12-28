@@ -17478,4 +17478,394 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
   }
 });
 
+// PROP-37 (knockout-beat): Server explosion metadata, 1.2s decisive-knockout finish beat + cleanup, client explosion toasts & 1.1s/0.4s camera hold
+test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish beat & cancellation, Czech explosion toasts, and 1.1s/0.4s camera hold', async () => {
+  const vm = require('node:vm');
+  const rng = makeRng(3737);
+  const eng = srv.createGameEngine();
+  const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+
+  function makeMockPlayers(count) {
+    const captured = [];
+    const players = Array.from({ length: count }, (_, idx) => {
+      const ws = {
+        readyState: WebSocket.OPEN,
+        bufferedAmount: 0,
+        needsFullState: false,
+        send: (msg) => { if (idx === 0) captured.push(msg); }
+      };
+      return {
+        id: idx + 1,
+        name: idx === 0 ? 'Dvořák' : (idx === 1 ? 'Novák' : `Jezdec${idx + 1}`),
+        color: srv.PLAYER_COLORS[idx % srv.PLAYER_COLORS.length],
+        isHost: idx === 0,
+        isBot: false,
+        ws,
+        car: null,
+        inputHeading: 0,
+        inputGas: false,
+        sessionToken: `tok-${idx + 1}`,
+        reconnectTimer: null,
+        disconnectedAt: null
+      };
+    });
+    return { players, captured };
+  }
+
+  // 1. Server emits exp metadata [explodedId, survivorId, 'off_track_collision'] on explosion and clears it after broadcast
+  {
+    const { players, captured } = makeMockPlayers(4);
+    eng.setConfig({ trackData: track, gameMode: 'explosion', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    eng.broadcastState();
+    captured.length = 0;
+
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[12].x, baseY = track.center[12].y;
+    players[2].car.x = track.center[120].x; players[2].car.y = track.center[120].y;
+    players[3].car.x = track.center[240].x; players[3].car.y = track.center[240].y;
+    c1.offSecondsLap = 1.8; c2.offSecondsLap = 0.0;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0;
+
+    eng.stepPhysics();
+    assert.equal(c1.exploded, true);
+    assert.equal(eng.getPhase(), 'race', '4-car race with 3 active cars must remain in race phase');
+    eng.broadcastState();
+    const frame = JSON.parse(captured[0]);
+    assert.deepEqual(frame.exp, [[1, 2, 'off_track_collision']], 'Explosion broadcast must include [explodedId, survivorId, reason]');
+    assert.equal(frame.col, undefined, 'Fatal explosion must not emit non-fatal col');
+
+    // Subsequent broadcast must not re-emit stale exp metadata
+    captured.length = 0;
+    eng.broadcastState();
+    const nextFrame = JSON.parse(captured[0]);
+    assert.equal(nextFrame.exp, undefined, 'pendingExplosions must clear after broadcast');
+  }
+
+  // 2. Decisive 2-car Explosion knockout locks winner time, broadcasts knockout state immediately, holds 1.2s, then finishes
+  {
+    const { players, captured } = makeMockPlayers(2);
+    eng.setConfig({ trackData: track, gameMode: 'explosion', gameSpeed: 'normal', gameWeather: 'sunny', players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0, raceTime: 18.5 });
+    eng.broadcastState();
+    captured.length = 0;
+
+    const c1 = players[0].car, c2 = players[1].car;
+    const baseX = track.center[20].x, baseY = track.center[20].y;
+    c1.offSecondsLap = 2.4; c2.offSecondsLap = 0.0;
+    c1.x = baseX; c1.y = baseY; c1.vx = 0; c1.vy = 0;
+    c2.x = baseX + 10; c2.y = baseY; c2.vx = 0; c2.vy = 0;
+
+    eng.stepPhysics();
+    assert.equal(c1.exploded, true, 'Car 1 must explode');
+    assert.equal(c2.finished, true, 'Last active survivor must be locked finished immediately');
+    assert.ok(Math.abs(c2.elapsed - eng.getState().raceTime) < 1e-6, 'Survivor elapsed time must lock on knockout tick');
+    assert.equal(eng.getPhase(), 'race', 'Decisive knockout must keep gamePhase=race during 1.2s beat');
+    assert.equal(eng.getState().finishBeatPending, true, 'finishBeatPending must be true during 1.2s beat');
+
+    // Immediate knockout state broadcast must already have been sent with phase=race and exp metadata
+    const knockoutMsgs = captured.map(s => JSON.parse(s));
+    const koState = knockoutMsgs.find(m => m.type === 'state' && m.phase === 'race' && Array.isArray(m.exp));
+    assert.ok(koState, 'Knockout state with exp metadata must broadcast immediately on decisive knockout tick');
+    assert.deepEqual(koState.exp, [[1, 2, 'off_track_collision']]);
+    assert.equal(knockoutMsgs.some(m => m.type === 'finish'), false, 'finish must NOT fire on the knockout tick');
+
+    // Advance 60 ticks (1.0s < 1.2s) -> still in race phase
+    for (let i = 0; i < 60; i++) eng.stepPhysics();
+    assert.equal(eng.getPhase(), 'race', 'Race must stay active before 1.2s completes');
+
+    // Advance 15 more ticks (total 1.25s >= 1.2s) -> finishes cleanly
+    for (let i = 0; i < 15; i++) eng.stepPhysics();
+    assert.equal(eng.getPhase(), 'finish', 'Race must transition to finish after 1.2s beat');
+    assert.equal(eng.getState().finishBeatPending, false);
+    const finishMsg = captured.map(s => JSON.parse(s)).find(m => m.type === 'finish');
+    assert.ok(finishMsg, 'finish message must broadcast after 1.2s beat');
+    assert.equal(finishMsg.results[0].id, 2);
+    assert.equal(finishMsg.results[0].status, 'finished');
+    assert.equal(finishMsg.results[1].id, 1);
+    assert.equal(finishMsg.results[1].status, 'exploded');
+  }
+
+  // 3. Time Trial and Qualifying finish timing remain immediate (no 1.2s delay)
+  {
+    const { players } = makeMockPlayers(2);
+    eng.setConfig({ trackData: track, gameMode: 'time', isQualifyingRace: false, players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    players[0].car.finished = true;
+    players[1].car.finished = true;
+    eng.checkRaceEndConditions();
+    assert.equal(eng.getPhase(), 'finish', 'Time Trial must finish immediately');
+
+    eng.setConfig({ gameMode: 'explosion', isQualifyingRace: true, players, gamePhase: 'race', countdownT: 0 });
+    eng.setupRaceStart(null);
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    players[0].car.finished = true;
+    players[1].car.finished = true;
+    eng.checkRaceEndConditions();
+    assert.equal(eng.getPhase(), 'qualPause', 'Qualifying must finish immediately');
+    eng.clearQualTimer();
+  }
+
+  // 4. Returning to lobby during the 1.2s beat cancels timer with zero orphaned finish broadcasts,
+  //    and reconnecting after finishRace() skips the beat and lands directly on finish.
+  {
+    const app = srv.createAppServer();
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+    const connectWs = () => new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+      const msgs = [];
+      ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+      ws.on('open', () => resolve({ ws, msgs }));
+      ws.on('error', reject);
+    });
+    const waitFor = async (msgs, pred, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const found = msgs.find(pred);
+        if (found) return found;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error('Timed out waiting for WS message');
+    };
+
+    try {
+      const host = await connectWs();
+      host.ws.send(JSON.stringify({ type: 'join', name: 'Dvořák' }));
+      const welcome = await waitFor(host.msgs, m => m.type === 'welcome');
+      host.ws.send(JSON.stringify({ type: 'bots', count: 1 }));
+      host.ws.send(JSON.stringify({ type: 'mode', mode: 'explosion' }));
+      await waitFor(host.msgs, m => m.type === 'lobby' && m.mode === 'explosion' && m.players.length === 2);
+
+      // Start race and force decisive 2-car knockout
+      app.engine.setConfig({ gamePhase: 'race', countdownT: 0 });
+      app.engine.setupRaceStart(null);
+      app.engine.setConfig({ gamePhase: 'race', countdownT: 0 });
+      const livePlayers = app.engine.getState().players;
+      livePlayers[0].car.exploded = true;
+      app.engine.checkRaceEndConditions();
+      assert.equal(app.engine.getPhase(), 'race');
+      assert.equal(app.engine.getState().finishBeatPending, true);
+
+      // Host returns to lobby mid-beat -> timer must cancel, no orphaned finish message
+      host.msgs.length = 0;
+      host.ws.send(JSON.stringify({ type: 'toLobby' }));
+      await waitFor(host.msgs, m => m.type === 'lobby' && m.phase === 'lobby');
+      assert.equal(app.engine.getState().finishBeatPending, false);
+      await new Promise((r) => setTimeout(r, 1350));
+      assert.equal(host.msgs.some(m => m.type === 'finish'), false, 'toLobby during 1.2s beat must cancel finish timer');
+
+      // Now finish a race and verify reconnect lands directly on finish
+      app.engine.setConfig({ gamePhase: 'race', countdownT: 0 });
+      app.engine.setupRaceStart(null);
+      app.engine.setConfig({ gamePhase: 'race', countdownT: 0 });
+      app.engine.finishRace();
+      assert.equal(app.engine.getPhase(), 'finish');
+      host.ws.close();
+      await new Promise((r) => setTimeout(r, 40));
+
+      const reconn = await connectWs();
+      reconn.ws.send(JSON.stringify({ type: 'reconnect', sessionToken: welcome.sessionToken }));
+      const finishOnReconn = await waitFor(reconn.msgs, m => m.type === 'finish' && m.reconnected === true);
+      assert.ok(Array.isArray(finishOnReconn.results), 'Reconnect after finishRace must skip beat and land directly on finish');
+      reconn.ws.close();
+    } finally {
+      await app.close();
+    }
+  }
+
+  // 5. Client explosion toast variant, assertive announcement, Czech attribution, and 1.1s / 0.4s knockout camera hold
+  {
+    const styleBlock = INDEX_HTML.match(/<style>[\s\S]*?<\/style>/)[0];
+    assert.ok(styleBlock.includes('.hud-chip.lap-toast.explosion'), 'CSS must style .hud-chip.lap-toast.explosion');
+    assert.ok(styleBlock.includes('.knockout-hold-pill'), 'CSS must style .knockout-hold-pill');
+    assert.ok(INDEX_HTML.includes('id="knockoutHoldPill"') && INDEX_HTML.includes('id="knockoutSkipBtn"'), 'Markup must include #knockoutHoldPill and #knockoutSkipBtn');
+    assert.ok(INDEX_HTML.includes("showLapToast(expToastText, 'explosion')"), 'Race handler must call showLapToast with explosion variant');
+    assert.ok(INDEX_HTML.includes('const inKnockoutHold = Boolean(isSpectating && (myFocusCar.eliminated || myFocusCar.exploded)'), 'renderLoop must hold focusCar on myFocusCar during knockout hold');
+
+    function extractFn(name) {
+      const idx = INDEX_HTML.indexOf(`function ${name}(`);
+      assert.ok(idx !== -1, `Function ${name} not found in index.html`);
+      const bodyStart = INDEX_HTML.indexOf('{', idx);
+      let depth = 0, i = bodyStart;
+      for (; i < INDEX_HTML.length; i++) {
+        if (INDEX_HTML[i] === '{') depth++;
+        else if (INDEX_HTML[i] === '}') { depth--; if (depth === 0) break; }
+      }
+      return INDEX_HTML.slice(idx, i + 1);
+    }
+
+    const makeCL = () => {
+      const s = new Set();
+      return {
+        _set: s,
+        add(...cs) { cs.forEach(c => s.add(c)); },
+        remove(...cs) { cs.forEach(c => s.delete(c)); },
+        toggle(c, force) { if (force === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (force) s.add(c); else s.delete(c); },
+        contains(c) { return s.has(c); }
+      };
+    };
+
+    let fakeNow = 1000;
+    const timers = [];
+    const announcements = [];
+    const toastCL = makeCL();
+    const raceCL = makeCL();
+    raceCL.add('active');
+    const hudBarCL = makeCL();
+    const explodedCL = makeCL();
+    let clearInputsCount = 0;
+    let focusCalls = [];
+
+    const sb = vm.createContext({
+      performance: { now: () => fakeNow },
+      setTimeout: (fn, ms) => { const t = { id: timers.length + 1, fn, ms, cleared: false }; timers.push(t); return t.id; },
+      clearTimeout: (id) => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; },
+      document: { activeElement: null },
+      KNOCKOUT_HOLD_MS: 1100,
+      KNOCKOUT_HOLD_REDUCED_MS: 400,
+      LAP_TOAST_DURATION_MS: 2200,
+      lapToastTimer: null,
+      prefersReducedMotion: false,
+      myId: 1,
+      serverState: null,
+      raceMeta: { lapsTarget: 3, mode: 'explosion', players: [{ id: 1, name: 'Dvořák' }, { id: 2, name: 'Novák' }, { id: 3, name: 'Svoboda' }] },
+      lobbyState: { mode: 'explosion' },
+      knownCars: new Map(),
+      renderCars: new Map(),
+      screens: { race: { classList: raceCL } },
+      hudLapToast: { textContent: '', classList: toastCL },
+      hudBar: { classList: hudBarCL },
+      hudSpectatorTag: { hidden: true },
+      hudPos: { textContent: '' },
+      hudLap: { textContent: '' },
+      hudLapTime: { textContent: '' },
+      hudSpeed: { textContent: '' },
+      hudSpeedFill: { style: { width: '0%' } },
+      hudOffLap: { style: { display: 'none' }, textContent: '', classList: makeCL(), dataset: {} },
+      hudOffWarn: { style: { display: 'none' }, textContent: '' },
+      hudWrongWay: { style: { display: 'none' }, textContent: '' },
+      hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
+      hudElimStatus: { style: { display: 'none' }, textContent: '', classList: makeCL(), dataset: {} },
+      gasPedal: { hidden: false },
+      raceMenuBtn: { id: 'raceMenuBtn' },
+      spectatorPill: { hidden: true, contains: () => false },
+      spectatorPrevBtn: { disabled: false },
+      spectatorNextBtn: { disabled: false },
+      spectatorOverviewBtn: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+      spectatorLabel: { textContent: '' },
+      spectatorDot: { hidden: true, style: { backgroundColor: '' } },
+      knockoutHoldPill: { hidden: true, contains: () => false },
+      knockoutHoldLabel: { textContent: '' },
+      knockoutSkipBtn: { id: 'knockoutSkipBtn' },
+      spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null, holdUntil: 0, holdTimerId: null, pendingFocusFromGas: false },
+      lastHudUpdate: 0,
+      lastWrongWayCueAt: 0,
+      wasMyCarWrongWay: false,
+      wasMyCarSlip: false,
+      wasMyCarOff: false,
+      $: (id) => (id === 'hudQual' ? { style: { display: 'none' }, textContent: '' } : { style: { display: 'none' }, textContent: '' }),
+      formatRaceTime: (s) => `0:${Number(s || 0).toFixed(1).padStart(4, '0')}`,
+      clearDrivingInputs: () => { clearInputsCount++; },
+      syncSpectatorMenuItems: () => {},
+      syncSteeringOnboardingCue: () => {},
+      focusFirstFocusable: (list) => { focusCalls.push(list); },
+      announceStatus: (msg, priority, opts) => { announcements.push({ msg, priority, opts }); }
+    });
+
+    vm.runInContext([
+      extractFn('showLapToast'),
+      extractFn('formatExplosionToast'),
+      extractFn('getLocalSpectatorReason'),
+      extractFn('isLocalSpectating'),
+      extractFn('isKnockoutHoldActive'),
+      extractFn('clearKnockoutHoldTimer'),
+      extractFn('getActiveSpectatorCars'),
+      extractFn('resolveSpectatorTarget'),
+      extractFn('updateKnockoutHoldPillUI'),
+      extractFn('endKnockoutHold'),
+      extractFn('updateSpectatorPillUI'),
+      extractFn('resetSpectatorState'),
+      extractFn('syncSpectatorMode'),
+      'this.showLapToast = showLapToast;',
+      'this.formatExplosionToast = formatExplosionToast;',
+      'this.isKnockoutHoldActive = isKnockoutHoldActive;',
+      'this.endKnockoutHold = endKnockoutHold;',
+      'this.syncSpectatorMode = syncSpectatorMode;',
+      'this.resetSpectatorState = resetSpectatorState;',
+      'this.isLocalSpectating = isLocalSpectating;'
+    ].join('\n'), sb);
+
+    // 5a. Explosion toast formatting & assertive announcement
+    const cars = [
+      { id: 1, name: 'Dvořák', rank: 2, color: '#ef4444', exploded: true, eliminated: false, finished: false },
+      { id: 2, name: 'Novák', rank: 1, color: '#38bdf8', exploded: false, eliminated: false, finished: false },
+      { id: 3, name: 'Svoboda', rank: 3, color: '#22c55e', exploded: false, eliminated: false, finished: false }
+    ];
+    const expMap = new Map([[1, { explodedId: 1, survivorId: 2, reason: 'off_track_collision' }]]);
+    const localToast = sb.formatExplosionToast([cars[0]], expMap, 1, cars);
+    assert.equal(localToast, 'VYBOUCHL JSI! Srážka s Novák');
+    const rivalToast = sb.formatExplosionToast([cars[0]], expMap, 3, cars);
+    assert.equal(rivalToast, 'VYBOUCHL: Dvořák (Novák)');
+    const multiToast = sb.formatExplosionToast([cars[0], cars[2]], expMap, 2, cars);
+    assert.equal(multiToast, 'VYBOUCHLI: Dvořák, Svoboda');
+
+    sb.showLapToast(localToast, 'explosion');
+    assert.equal(toastCL.contains('explosion'), true);
+    assert.equal(toastCL.contains('visible'), true);
+    assert.equal(sb.hudLapToast.textContent, 'VYBOUCHL JSI! Srážka s Novák');
+    assert.equal(announcements[announcements.length - 1].priority, 'assertive');
+    assert.equal(announcements[announcements.length - 1].msg, 'VYBOUCHL JSI! Srážka s Novák');
+
+    // 5b. Normal 1.1s knockout camera hold locks controls immediately, hides #spectatorPill, shows #knockoutHoldPill, hands off on expiry
+    sb.document.activeElement = sb.gasPedal;
+    sb.serverState = { phase: 'race', cars };
+    sb.syncSpectatorMode(sb.serverState);
+    assert.equal(sb.isLocalSpectating(sb.serverState), true, 'Driving inputs must lock immediately');
+    assert.equal(clearInputsCount, 1);
+    assert.equal(sb.gasPedal.hidden, true, '#gasPedal must hide immediately');
+    assert.equal(sb.isKnockoutHoldActive(fakeNow), true, 'Knockout hold must be active immediately');
+    assert.equal(sb.spectatorState.holdUntil, fakeNow + 1100, 'Normal knockout hold must be 1100ms');
+    assert.equal(sb.spectatorPill.hidden, true, '#spectatorPill must stay hidden during 1.1s hold');
+    assert.equal(sb.knockoutHoldPill.hidden, false, '#knockoutHoldPill must show during hold');
+    assert.equal(sb.knockoutHoldLabel.textContent, 'Přepínám na sledování · P1 Novák');
+
+    // Advance past 1.1s and fire hold timer -> hands off to #spectatorPill and transfers focus
+    fakeNow += 1150;
+    const holdTimer = timers[timers.length - 1];
+    assert.equal(holdTimer.ms, 1100);
+    holdTimer.fn();
+    assert.equal(sb.isKnockoutHoldActive(fakeNow), false);
+    assert.equal(sb.knockoutHoldPill.hidden, true);
+    assert.equal(sb.spectatorPill.hidden, false, '#spectatorPill must appear after 1.1s hold expires');
+    assert.equal(sb.spectatorLabel.textContent, 'P1 · Novák');
+    assert.equal(focusCalls.length, 1, 'Focus from #gasPedal must hand off to #spectatorPill after hold');
+
+    // 5c. prefersReducedMotion shortens hold to 400ms and skip ends hold immediately
+    sb.resetSpectatorState();
+    sb.prefersReducedMotion = true;
+    fakeNow = 5000;
+    sb.serverState = { phase: 'race', cars: [{ ...cars[0], exploded: false, eliminated: true }, cars[1], cars[2]] };
+    sb.syncSpectatorMode(sb.serverState);
+    assert.equal(sb.spectatorState.holdUntil, fakeNow + 400, 'Reduced motion hold must be 400ms');
+    assert.equal(sb.spectatorPill.hidden, true);
+    sb.endKnockoutHold({ fromSkip: true });
+    assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Skip button must end hold immediately');
+    assert.equal(sb.spectatorPill.hidden, false);
+    assert.equal(sb.knockoutHoldPill.hidden, true);
+
+    // 5d. Finished state skips knockout hold and shows #spectatorPill immediately
+    sb.resetSpectatorState();
+    sb.prefersReducedMotion = false;
+    sb.serverState = { phase: 'race', cars: [{ ...cars[0], exploded: false, eliminated: false, finished: true }, cars[1], cars[2]] };
+    sb.syncSpectatorMode(sb.serverState);
+    assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
+    assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
+  }
+});
+
 
