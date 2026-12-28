@@ -5634,6 +5634,171 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
   });
 });
 
+test.describe('Finish screen compact results & pinned self summary', () => {
+  test('Finish screen pinned self summary strip, compact expandable rows, and spectator hiding across mobile viewports', async ({ browser }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    const consoleErrors = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => consoleErrors.push(String(err)));
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Alex');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#playersList')).toContainText('Alex (ty)');
+
+      const broadcastPayload = (payload) => {
+        const raw = JSON.stringify(payload);
+        for (const ws of app.wss.clients) {
+          if (ws.readyState === 1) ws.send(raw);
+        }
+      };
+
+      const makeEightCarRaceResults = (localId) => [
+        { position: 1, id: 101, name: 'Bot 1', color: '#f43f5e', carModel: 'f1', status: 'finished', totalTime: 62.4, bestLap: 20.6, maxSpeedKmh: 298, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [21.0, 20.8, 20.6] },
+        { position: 2, id: 102, name: 'Bot 2', color: '#3b82f6', carModel: 'f1', status: 'finished', totalTime: 64.3, bestLap: 21.2, maxSpeedKmh: 294, offSecondsTotal: 0.4, gapToWinner: 1.9, lapTimes: [21.7, 21.4, 21.2] },
+        { position: 3, id: 103, name: 'Bot 3', color: '#10b981', carModel: 'f1', status: 'finished', totalTime: 66.1, bestLap: 21.8, maxSpeedKmh: 290, offSecondsTotal: 0.8, gapToWinner: 3.7, lapTimes: [22.3, 22.0, 21.8] },
+        { position: 4, id: 104, name: 'Bot 4', color: '#a855f7', carModel: 'f1', status: 'finished', totalTime: 68.2, bestLap: 22.4, maxSpeedKmh: 285, offSecondsTotal: 1.1, gapToWinner: 5.8, lapTimes: [23.0, 22.8, 22.4] },
+        { position: 5, id: 105, name: 'Bot 5', color: '#fb923c', carModel: 'f1', status: 'finished', totalTime: 70.0, bestLap: 23.1, maxSpeedKmh: 281, offSecondsTotal: 0.5, gapToWinner: 7.6, lapTimes: [23.6, 23.3, 23.1] },
+        { position: 6, id: localId, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'finished', totalTime: 71.7, bestLap: 23.7, maxSpeedKmh: 268, offSecondsTotal: 0.9, gapToWinner: 9.3, lapTimes: [24.2, 23.8, 23.7] },
+        { position: 7, id: 107, name: 'Bot 7', color: '#ec4899', carModel: 'f1', status: 'finished', totalTime: 73.5, bestLap: 24.2, maxSpeedKmh: 274, offSecondsTotal: 1.6, gapToWinner: 11.1, lapTimes: [24.8, 24.5, 24.2] },
+        { position: 8, id: 108, name: 'Bot 8', color: '#a3e635', carModel: 'f1', status: 'finished', totalTime: 75.8, bestLap: 24.9, maxSpeedKmh: 269, offSecondsTotal: 2.1, gapToWinner: 13.4, lapTimes: [25.6, 25.3, 24.9] },
+      ];
+
+      const makeEightCarQualResults = (localId) => makeEightCarRaceResults(localId).map((r) => ({
+        position: r.position,
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        carModel: r.carModel,
+        status: 'finished',
+        totalTime: r.bestLap,
+      }));
+
+      // 1. Race finish across 360x640, 390x844, 667x375, and 844x390
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(1) });
+      await expect(page.locator('#finishScreen.active')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+
+      const viewports = [
+        { width: 390, height: 844, minVisibleRows: 6 },
+        { width: 360, height: 640, minVisibleRows: 4 },
+        { width: 667, height: 375, minVisibleRows: 3 },
+        { width: 844, height: 390, minVisibleRows: 3 },
+      ];
+
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const metrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const summaryRect = summary.getBoundingClientRect();
+          const dock = document.getElementById('finishBottomAction');
+          const dockRect = dock.getBoundingClientRect();
+          const rows = Array.from(document.querySelectorAll('#resultsList .result-row'));
+          const visibleLimit = Math.min(window.innerHeight, dockRect.top + 1);
+          const rowHeights = rows.map((r) => r.getBoundingClientRect().height);
+          const toggleHeights = rows.map((r) => r.querySelector('.result-toggle').getBoundingClientRect().height);
+          const expandedAttrs = rows.map((r) => r.querySelector('.result-toggle').getAttribute('aria-expanded'));
+          const visibleRows = rows.filter((r) => {
+            const rect = r.getBoundingClientRect();
+            return rect.top >= 0 && rect.bottom <= visibleLimit;
+          }).length;
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summaryRect.bottom,
+            summaryHeight: summaryRect.height,
+            summaryText: summary.textContent,
+            maxRowHeight: Math.max(...rowHeights),
+            minToggleHeight: Math.min(...toggleHeights),
+            allCollapsed: expandedAttrs.every((v) => v === 'false'),
+            visibleRows,
+            selfRowName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+          };
+        });
+
+        expect(metrics.summaryBottom).toBeLessThanOrEqual(metrics.innerHeight);
+        expect(metrics.summaryHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.summaryText).toContain('6.');
+        expect(metrics.summaryText).toContain('Alex (ty)');
+        expect(metrics.summaryText).toContain('1:11.7');
+        expect(metrics.allCollapsed).toBe(true);
+        expect(metrics.maxRowHeight).toBeLessThan(64);
+        expect(metrics.minToggleHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.visibleRows).toBeGreaterThanOrEqual(vp.minVisibleRows);
+        expect(metrics.selfRowName).toBe('Alex (ty)');
+      }
+
+      // 2. Expand a race row on 390x844 and verify telemetry + sticky bottom action stability
+      await page.setViewportSize({ width: 390, height: 844 });
+      const dockBefore = await page.locator('#finishBottomAction').boundingBox();
+      const firstToggle = page.locator('#resultsList .result-row').first().locator('.result-toggle');
+      await firstToggle.click();
+      await expect(firstToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-metrics')).toBeVisible();
+      await expect(page.locator('#resultsList .result-row').first().locator('.result-laps')).toBeVisible();
+      const dockAfter = await page.locator('#finishBottomAction').boundingBox();
+      expect(Math.abs(dockAfter.y - dockBefore.y)).toBeLessThanOrEqual(2);
+
+      // 3. Click #finishSelfSummary -> opens .result-row.is-self details
+      const selfRowToggle = page.locator('#resultsList .result-row.is-self .result-toggle');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'false');
+      await page.click('#finishSelfSummary');
+      await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('#resultsList .result-row.is-self .result-metrics')).toBeVisible();
+
+      // 4. Axe accessibility check on expanded finish screen
+      const axeAudit = await runAxeAudit(page, 'finish-race-expanded');
+      expect(axeAudit.violations).toEqual([]);
+
+      // 5. Qualifying finish across all 4 viewports resets expanded state and keeps #finishSelfSummary above the fold
+      broadcastPayload({ type: 'qualFinish', pauseMs: 6000, results: makeEightCarQualResults(1) });
+      await expect(page.locator('#finishTitle')).toContainText('Kvalifikace');
+      await expect(page.locator('#qualNote')).toBeVisible();
+      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        const qualMetrics = await page.evaluate(() => {
+          const summary = document.getElementById('finishSelfSummary');
+          const selfRow = document.querySelector('#resultsList .result-row.is-self');
+          return {
+            innerHeight: window.innerHeight,
+            summaryBottom: summary.getBoundingClientRect().bottom,
+            summaryText: summary.textContent,
+            selfName: selfRow ? selfRow.querySelector('.result-driver-name').textContent : null,
+            detailsCount: document.querySelectorAll('#resultsList .result-details').length,
+          };
+        });
+        expect(qualMetrics.summaryBottom).toBeLessThanOrEqual(qualMetrics.innerHeight);
+        expect(qualMetrics.summaryText).toContain('Alex (ty)');
+        expect(qualMetrics.selfName).toBe('Alex (ty)');
+        expect(qualMetrics.detailsCount).toBe(0);
+      }
+
+      // 6. Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+      broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(999) });
+      await expect(page.locator('#finishSelfSummary')).toBeHidden();
+      expect(await page.locator('#resultsList .result-row.is-self').count()).toBe(0);
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await ctx.close();
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+});
+
 test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spacing', () => {
   test('wraps track titles, metadata, and 44px action buttons cleanly at 320x568 in default and WCAG 1.4.12 modes while preserving focus restoration', async ({ page }) => {
     const app = createAppServer(null, { PORT: '0' });
