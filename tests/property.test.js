@@ -11800,6 +11800,8 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   assert.equal(drawZoomResetChip.hidden, false, '#drawZoomResetChip must be visible at 1.5x');
   assert.equal(drawZoomResetLabel.textContent, '1,5×');
   assert.ok(drawZoomResetChip.getAttribute('aria-label').includes('1,5×'), '#drawZoomResetChip aria-label must include visible zoom label');
+  assert.equal(resetZoomBtn.textContent, '1,5×');
+  assert.ok(resetZoomBtn.getAttribute('aria-label').includes('1,5×'), '#resetZoomBtn aria-label must include visible zoom label when zoomed');
 
   // Coarse pointer with keyboard focus on #drawCanvas -> pan pad shown
   canvasFocusVisible = true;
@@ -11815,6 +11817,8 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   zoomSandbox.updateZoomPillUI();
   assert.equal(drawPanPad.hidden, true);
   assert.equal(zoomInBtn.focuses, 1, 'Focus inside #drawPanPad must move to zoomInBtn on zoom reset');
+  assert.equal(resetZoomBtn.textContent, '1,0×');
+  assert.ok(resetZoomBtn.getAttribute('aria-label').includes('1,0×'), '#resetZoomBtn aria-label must include visible zoom label at default zoom');
 
   // Desktop fine pointer at 1.5x -> pan pad visible without keyboard focus
   coarseMatches = false;
@@ -11848,6 +11852,67 @@ test('PROP-31 [mobile draw editor]: Coarse-pointer controls, portrait flex conta
   bannerSandbox.showBannerError(drawErrEl, '');
   assert.equal(resizeCalls, 2, 'Hiding #drawError must call resizeDrawCanvas()');
   assert.equal(renderCalls, 2, 'Hiding #drawError must call renderDrawCanvas()');
+
+  // 6. Editor open and exit must reset draw zoom and pan to 1x overview
+  const openDrawMatch = INDEX_HTML.match(/openDrawBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  assert.ok(openDrawMatch, 'openDrawBtn click handler must exist');
+  assert.match(
+    openDrawMatch[0],
+    /setDrawInteractionMode\('draw'\);\s*\n\s*resetDrawZoom\(false\);/,
+    'openDrawBtn click handler must call resetDrawZoom(false) right after setDrawInteractionMode("draw")'
+  );
+
+  const showScreenMatch = INDEX_HTML.match(/function showScreen\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(showScreenMatch, 'showScreen must exist');
+  assert.match(
+    showScreenMatch[0],
+    /if\s*\(name !== 'draw'\)\s*\{[\s\S]*?if\s*\(typeof resetDrawZoom === 'function'\)\s*resetDrawZoom\(false\);[\s\S]*?\}/,
+    'showScreen must call resetDrawZoom(false) inside the if (name !== "draw") cleanup block'
+  );
+
+  const resetDrawZoomMatch = INDEX_HTML.match(/function resetDrawZoom\(shouldRender = true\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resetDrawZoomMatch, 'resetDrawZoom must exist');
+  let singlePanClears = 0;
+  let resetRenderCalls = 0;
+  const resetCanvasClasses = new Set(['is-pan-mode']);
+  drawCanvas.classList = {
+    remove(c) { resetCanvasClasses.delete(c); },
+    contains(c) { return resetCanvasClasses.has(c); }
+  };
+  zoomSandbox.clearSinglePanState = () => { singlePanClears += 1; };
+  zoomSandbox.renderDrawCanvas = () => { resetRenderCalls += 1; };
+  vm.runInContext(`${resetDrawZoomMatch[0]}\nthis.resetDrawZoom = resetDrawZoom;`, zoomSandbox);
+
+  coarseMatches = true;
+  canvasFocusVisible = false;
+  panFocusWithin = false;
+  activeEl = null;
+  zoomSandbox.drawZoom = 3;
+  zoomSandbox.drawPanX = -60;
+  zoomSandbox.drawPanY = -45;
+  zoomSandbox.drawInteractionMode = 'pan';
+  zoomSandbox.updateZoomPillUI();
+  assert.equal(drawCanvas.dataset.zoom, '3.00');
+  assert.equal(drawCanvas.dataset.panX, '-60.0');
+  assert.equal(drawCanvas.dataset.panY, '-45.0');
+  assert.equal(zoomInBtn.disabled, true, '#zoomInBtn must be disabled at 3x zoom');
+  assert.equal(drawZoomResetChip.hidden, false, '#drawZoomResetChip must be visible at 3x zoom');
+
+  zoomSandbox.resetDrawZoom(false);
+  assert.equal(zoomSandbox.drawZoom, 1, 'resetDrawZoom(false) must reset drawZoom to 1');
+  assert.equal(zoomSandbox.drawPanX, 0, 'resetDrawZoom(false) must reset drawPanX to 0');
+  assert.equal(zoomSandbox.drawPanY, 0, 'resetDrawZoom(false) must reset drawPanY to 0');
+  assert.equal(zoomSandbox.drawInteractionMode, 'draw', 'resetDrawZoom(false) must reset drawInteractionMode to draw');
+  assert.equal(singlePanClears, 1, 'resetDrawZoom(false) must clear single-pan state when leaving pan mode');
+  assert.equal(resetCanvasClasses.has('is-pan-mode'), false, 'resetDrawZoom(false) must remove is-pan-mode class from #drawCanvas');
+  assert.equal(drawCanvas.dataset.zoom, '1.00', 'resetDrawZoom(false) must reset #drawCanvas dataset.zoom to 1.00');
+  assert.equal(drawCanvas.dataset.panX, '0.0', 'resetDrawZoom(false) must reset #drawCanvas dataset.panX to 0.0');
+  assert.equal(drawCanvas.dataset.panY, '0.0', 'resetDrawZoom(false) must reset #drawCanvas dataset.panY to 0.0');
+  assert.equal(zoomInBtn.disabled, false, 'resetDrawZoom(false) must re-enable #zoomInBtn');
+  assert.equal(zoomOutBtn.disabled, true, 'resetDrawZoom(false) must disable #zoomOutBtn at 1x');
+  assert.equal(resetZoomBtn.disabled, true, 'resetDrawZoom(false) must disable #resetZoomBtn at 1x');
+  assert.equal(drawZoomResetChip.hidden, true, 'resetDrawZoom(false) must hide #drawZoomResetChip');
+  assert.equal(resetRenderCalls, 0, 'resetDrawZoom(false) must not call renderDrawCanvas()');
 });
 
 
