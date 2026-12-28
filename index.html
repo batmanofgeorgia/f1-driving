@@ -169,13 +169,46 @@
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
     .track-list { list-style: none; margin: 0; padding: 0; }
-    .track-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
-    .track-row-info { flex: 1 1 100%; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
-    .track-row-sub { font-size: 11px; color: #94a3b8; overflow-wrap: anywhere; line-height: 1.35; }
-    .track-row-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-save-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .track-save-card .section-title { margin-bottom: 0; }
+    .track-save-card label[for="favTrackName"] { margin-bottom: 0; font-size: 11.5px; color: #94a3b8; }
+    .track-save-card #favTrackName { margin-bottom: 0; }
+    .track-save-card .checkbox-row { margin-bottom: 0; padding: 4px 2px; }
+    .save-mode-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #090d16; border: 1px solid #242f45; border-radius: 10px; }
+    .save-mode-group[hidden] { display: none; }
+    .save-mode-btn { min-height: var(--touch-min); padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; touch-action: manipulation; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .save-mode-btn:hover { color: #e2e8f0; }
+    .save-mode-btn.active { background: #1e293b; border-color: #475569; color: #ffffff; font-weight: 700; }
+    .track-discovery-bar { display: flex; flex-direction: column; gap: 8px; }
+    .track-search-wrap { position: relative; display: flex; align-items: center; }
+    .track-search-icon { position: absolute; left: 11px; width: 16px; height: 16px; color: #94a3b8; pointer-events: none; }
+    .track-search-input { width: 100%; min-height: var(--touch-min); margin-bottom: 0; padding: 8px 12px 8px 34px; border-radius: 10px; border: 1px solid #334155; background: #0c1220; color: #f8fafc; font-size: 13px; }
+    .track-search-input::placeholder { color: var(--text-placeholder); opacity: 1; }
+    .track-filter-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
+    .track-filter-chips::-webkit-scrollbar { display: none; }
+    .track-filter-chip { flex-shrink: 0; min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; border: 1px solid #334155; background: #0c1220; color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .track-filter-chip:hover { color: #ffffff; border-color: #475569; }
+    .track-filter-chip.active { background: #f5c518; border-color: #f5c518; color: #0b0f19; font-weight: 800; }
+    .track-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 10px; margin-bottom: 8px; font-size: 12.5px; }
+    .track-row.is-active { border-color: rgba(245, 197, 24, 0.72); box-shadow: 0 0 14px rgba(245, 197, 24, 0.12); }
+    .track-row.track-row-public { flex-direction: row; align-items: center; gap: 10px; }
+    .track-row-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .track-row-preview { width: 58px; height: 58px; flex-shrink: 0; border-radius: 10px; background: #090d16; border: 1px solid #242f45; display: flex; align-items: center; justify-content: center; padding: 5px; }
+    .track-row-preview svg { width: 100%; height: 100%; display: block; }
+    .track-row-info { flex: 1; min-width: 0; }
+    .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
+    .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
+    .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
+    .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
     .track-loading-row { display: flex; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #cbd5e1; }
-    .track-error-row { justify-content: space-between; gap: 10px; padding: 10px 12px; }
+    .track-error-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
     .track-error-text { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: #cbd5e1; }
     .track-retry-btn { flex-shrink: 0; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
@@ -1164,15 +1197,35 @@
               <span>Přihlásit se přes Google</span>
             </button>
           </section>
-          <div id="cloudTrackSaveBlock">
+          <div id="cloudTrackSaveBlock" class="track-save-card">
             <h2 class="section-title">Uložit aktuální trať do účtu</h2>
             <label for="favTrackName">Název tratě:</label>
             <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
+            <div id="saveTrackModeGroup" class="save-mode-group" role="group" aria-label="Režim uložení" hidden>
+              <button id="saveModeNewBtn" type="button" class="save-mode-btn active" aria-pressed="true">Uložit jako novou</button>
+              <button id="saveModeOverwriteBtn" type="button" class="save-mode-btn" aria-pressed="false">Přepsat trať</button>
+            </div>
             <label class="checkbox-row">
               <input type="checkbox" id="favTrackPublic">
               <span>Zveřejnit do společné galerie tratí</span>
             </label>
             <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
+          </div>
+          <div id="trackDiscoveryBar" class="track-discovery-bar">
+            <div class="track-search-wrap">
+              <svg class="track-search-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+              <input id="trackSearchInput" class="track-search-input" type="search" aria-label="Hledat trať" placeholder="Hledat trať…">
+            </div>
+            <div id="trackFilterChips" class="track-filter-chips" role="group" aria-label="Filtrovat tratě">
+              <button type="button" class="track-filter-chip active" data-filter-reset="all" aria-pressed="true">Vše</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="europe" aria-pressed="false">Evropa</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="desert" aria-pressed="false">Poušť (Noc)</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="monaco" aria-pressed="false">Monako</button>
+              <button type="button" class="track-filter-chip" data-filter-size="standard" aria-pressed="false">Standardní</button>
+              <button type="button" class="track-filter-chip" data-filter-size="large" aria-pressed="false">Velká</button>
+            </div>
           </div>
           <div id="myTracksBlock">
             <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
@@ -1841,7 +1894,7 @@
       let backToLobbyConfirm = null;
       let finishScreenMode = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, activeTrack: null, hostEditingTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
@@ -2032,6 +2085,8 @@
       let raceMenuOpen = false;
       const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
+      const saveTrackModeGroup = $('saveTrackModeGroup'), saveModeNewBtn = $('saveModeNewBtn'), saveModeOverwriteBtn = $('saveModeOverwriteBtn');
+      const trackSearchInput = $('trackSearchInput'), trackFilterChipsEl = $('trackFilterChips');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
       function normalizeAngle(a) {
@@ -4137,12 +4192,278 @@
 
       // Cloud tracks (myTracks + publicTracks gallery)
       const trackPointsCache = new Map();
+      const trackPreviewPathCache = new Map();
+      const trackPreviewRequested = new Set();
+      const trackPreviewQueue = [];
+      let trackPreviewInFlight = 0;
       const CLOUD_TRACKS_MIN_REFRESH_MS = 15000;
       let cloudMyTracks = [];
       let cloudPublicTracks = [];
       let cloudTracksLoadedAt = 0;
       let cloudTracksLoadedAuthKey = null;
       let cloudTracksInFlight = null;
+      const trackFilterState = { query: '', biome: '', mapSize: '' };
+      let renamingTrackId = null;
+      let saveTrackMode = 'new';
+      let lastLoadedPersonalTrack = null;
+      let pendingCloudTrackLoad = null;
+
+      function normalizeTrackSearchText(val) {
+        return String(val || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      }
+
+      function hasActiveTrackFilters() {
+        return Boolean(trackFilterState.query.trim() || trackFilterState.biome || trackFilterState.mapSize);
+      }
+
+      function filterCloudTracks(list) {
+        if (!Array.isArray(list)) return [];
+        const q = normalizeTrackSearchText(trackFilterState.query);
+        const biome = trackFilterState.biome;
+        const mapSize = trackFilterState.mapSize;
+        if (!q && !biome && !mapSize) return list;
+        return list.filter((t) => {
+          if (!t) return false;
+          if (biome && t.biome !== biome) return false;
+          if (mapSize && t.map_size !== mapSize) return false;
+          if (q) {
+            const haystack = normalizeTrackSearchText([
+              t.name,
+              t.owner_name,
+              BIOME_NAMES[t.biome] || '',
+              MAP_NAMES[t.map_size] || ''
+            ].join(' '));
+            if (!haystack.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function syncTrackFilterChipsUI() {
+        if (typeof trackFilterChipsEl === 'undefined' || !trackFilterChipsEl) return;
+        const chips = trackFilterChipsEl.querySelectorAll('.track-filter-chip');
+        const noChipFilter = !trackFilterState.biome && !trackFilterState.mapSize;
+        chips.forEach((chip) => {
+          let active = false;
+          if (chip.dataset.filterReset === 'all') active = noChipFilter;
+          else if (chip.dataset.filterBiome) active = trackFilterState.biome === chip.dataset.filterBiome;
+          else if (chip.dataset.filterSize) active = trackFilterState.mapSize === chip.dataset.filterSize;
+          chip.classList.toggle('active', active);
+          chip.setAttribute('aria-pressed', String(active));
+        });
+      }
+
+      function resetTrackFilters(focusSearch = false) {
+        trackFilterState.query = '';
+        trackFilterState.biome = '';
+        trackFilterState.mapSize = '';
+        if (typeof trackSearchInput !== 'undefined' && trackSearchInput) trackSearchInput.value = '';
+        syncTrackFilterChipsUI();
+        renderCloudTracksState();
+        if (focusSearch && typeof trackSearchInput !== 'undefined' && trackSearchInput && isElementFocusable(trackSearchInput)) trackSearchInput.focus();
+      }
+
+      if (typeof trackSearchInput !== 'undefined' && trackSearchInput) {
+        trackSearchInput.addEventListener('input', () => {
+          trackFilterState.query = trackSearchInput.value || '';
+          renderCloudTracksState();
+        });
+      }
+      if (typeof trackFilterChipsEl !== 'undefined' && trackFilterChipsEl) {
+        trackFilterChipsEl.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('.track-filter-chip') : null;
+          if (!btn) return;
+          if (btn.dataset.filterReset === 'all') {
+            trackFilterState.biome = '';
+            trackFilterState.mapSize = '';
+          } else if (btn.dataset.filterBiome) {
+            trackFilterState.biome = trackFilterState.biome === btn.dataset.filterBiome ? '' : btn.dataset.filterBiome;
+          } else if (btn.dataset.filterSize) {
+            trackFilterState.mapSize = trackFilterState.mapSize === btn.dataset.filterSize ? '' : btn.dataset.filterSize;
+          }
+          syncTrackFilterChipsUI();
+          renderCloudTracksState();
+        });
+      }
+
+      function buildClientTrackPreviewPath(points, targetCount = 28) {
+        if (!Array.isArray(points) || points.length < 3) return '';
+        const valid = [];
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          const x = Array.isArray(p) ? Number(p[0]) : Number(p && p.x);
+          const y = Array.isArray(p) ? Number(p[1]) : Number(p && p.y);
+          if (Number.isFinite(x) && Number.isFinite(y)) valid.push({ x, y });
+        }
+        if (valid.length < 3) return '';
+        const count = Math.max(24, Math.min(36, targetCount));
+        const n = valid.length;
+        const sampleLen = Math.min(n, count);
+        const sampled = [];
+        for (let i = 0; i < sampleLen; i++) sampled.push(valid[Math.floor((i * n) / sampleLen)]);
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of sampled) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const spanX = maxX - minX, spanY = maxY - minY, span = Math.max(spanX, spanY, 1);
+        const pad = 8, inner = 48, scale = inner / span;
+        const ox = pad + (inner - spanX * scale) * 0.5;
+        const oy = pad + (inner - spanY * scale) * 0.5;
+        let d = '';
+        for (let i = 0; i < sampled.length; i++) {
+          const sx = Math.round(ox + (sampled[i].x - minX) * scale);
+          const sy = Math.round(oy + (sampled[i].y - minY) * scale);
+          d += (i === 0 ? 'M' : 'L') + sx + ' ' + sy;
+        }
+        return d + 'Z';
+      }
+
+      const FALLBACK_SILHOUETTE_PATHS = [
+        'M14 44L10 36L16 24L26 16L40 15L52 21L53 31L43 36L45 47L33 50L21 48Z',
+        'M15 20L42 15L52 23L46 32L35 35L47 45L39 51L19 48L13 38L19 30L13 24Z',
+        'M13 36L17 22L31 15L47 18L53 30L46 42L35 39L28 49L15 46Z',
+        'M15 46L14 26L26 16L46 16L54 28L47 42L34 38L24 49Z'
+      ];
+
+      function getFallbackPreviewPath(track) {
+        const key = String((track && (track.id || track.name)) || '');
+        let hash = 0;
+        for (let i = 0; i < key.length; i++) hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;
+        return FALLBACK_SILHOUETTE_PATHS[hash % FALLBACK_SILHOUETTE_PATHS.length];
+      }
+
+      function pumpTrackPreviewQueue() {
+        while (trackPreviewInFlight < 3 && trackPreviewQueue.length > 0) {
+          const job = trackPreviewQueue.shift();
+          if (!job || !job.id) continue;
+          trackPreviewInFlight++;
+          apiFetch(`/api/tracks/${encodeURIComponent(job.id)}/preview`).then((data) => {
+            const p = data && typeof data.preview_path === 'string' ? data.preview_path : '';
+            if (p) {
+              trackPreviewPathCache.set(job.id, p);
+              for (const el of job.pathEls) {
+                if (el && el.isConnected) el.setAttribute('d', p);
+              }
+            }
+          }).catch(() => {}).finally(() => {
+            trackPreviewInFlight--;
+            pumpTrackPreviewQueue();
+          });
+        }
+      }
+
+      function buildTrackPreviewBox(track) {
+        if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
+        const box = mkEl('div', 'track-row-preview');
+        box.setAttribute('aria-hidden', 'true');
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 64 64');
+        svg.setAttribute('fill', 'none');
+        let pathD = '';
+        if (track && typeof track.preview_path === 'string' && track.preview_path) {
+          pathD = track.preview_path;
+          if (track.id) trackPreviewPathCache.set(String(track.id), pathD);
+        } else if (track && track.id && trackPreviewPathCache.has(String(track.id))) {
+          pathD = trackPreviewPathCache.get(String(track.id));
+        } else if (track && track.id && trackPointsCache.has(track.id)) {
+          pathD = buildClientTrackPreviewPath(trackPointsCache.get(track.id));
+          if (pathD) trackPreviewPathCache.set(String(track.id), pathD);
+        }
+        const needsFetch = !pathD && track && typeof track.id === 'string' && /^[0-9a-f-]{36}$/i.test(track.id) && !trackPreviewRequested.has(track.id);
+        if (!pathD) pathD = getFallbackPreviewPath(track);
+
+        const glowPath = document.createElementNS(svgNS, 'path');
+        glowPath.setAttribute('d', pathD);
+        glowPath.setAttribute('stroke', '#2d6df6');
+        glowPath.setAttribute('stroke-width', '5');
+        glowPath.setAttribute('stroke-linecap', 'round');
+        glowPath.setAttribute('stroke-linejoin', 'round');
+        glowPath.setAttribute('opacity', '0.45');
+
+        const strokePath = document.createElementNS(svgNS, 'path');
+        strokePath.setAttribute('d', pathD);
+        strokePath.setAttribute('stroke', '#ffffff');
+        strokePath.setAttribute('stroke-width', '2.2');
+        strokePath.setAttribute('stroke-linecap', 'round');
+        strokePath.setAttribute('stroke-linejoin', 'round');
+
+        svg.appendChild(glowPath);
+        svg.appendChild(strokePath);
+        box.appendChild(svg);
+
+        if (needsFetch) {
+          trackPreviewRequested.add(track.id);
+          trackPreviewQueue.push({ id: track.id, pathEls: [glowPath, strokePath] });
+          pumpTrackPreviewQueue();
+        }
+        return box;
+      }
+
+      function getOverwriteTargetTrack() {
+        if (!authUser) return null;
+        const activeId = lobbyState && lobbyState.activeTrack && lobbyState.activeTrack.id
+          ? String(lobbyState.activeTrack.id)
+          : (lastLoadedPersonalTrack && lastLoadedPersonalTrack.id ? String(lastLoadedPersonalTrack.id) : '');
+        if (!activeId) return null;
+        return cloudMyTracks.find((item) => item && String(item.id) === activeId) || null;
+      }
+
+      function syncSaveTrackModeUI(preferOverwrite = false) {
+        if (typeof saveTrackModeGroup === 'undefined' || !saveTrackModeGroup || typeof saveModeNewBtn === 'undefined' || !saveModeNewBtn || typeof saveModeOverwriteBtn === 'undefined' || !saveModeOverwriteBtn || typeof saveFavBtn === 'undefined' || !saveFavBtn) return;
+        const target = getOverwriteTargetTrack();
+        if (!target) {
+          saveTrackMode = 'new';
+          saveTrackModeGroup.hidden = true;
+          saveFavBtn.textContent = 'Uložit trať';
+          return;
+        }
+        if (preferOverwrite) saveTrackMode = 'overwrite';
+        saveTrackModeGroup.hidden = false;
+        const labelName = String(target.name || 'trať').trim();
+        saveModeOverwriteBtn.textContent = `Přepsat „${labelName}“`;
+        const isOverwrite = saveTrackMode === 'overwrite';
+        saveModeNewBtn.classList.toggle('active', !isOverwrite);
+        saveModeNewBtn.setAttribute('aria-pressed', String(!isOverwrite));
+        saveModeOverwriteBtn.classList.toggle('active', isOverwrite);
+        saveModeOverwriteBtn.setAttribute('aria-pressed', String(isOverwrite));
+        saveFavBtn.textContent = isOverwrite ? 'Uložit změny' : 'Uložit trať';
+      }
+
+      if (typeof saveModeNewBtn !== 'undefined' && saveModeNewBtn && typeof saveModeOverwriteBtn !== 'undefined' && saveModeOverwriteBtn) {
+        saveModeNewBtn.addEventListener('click', () => {
+          saveTrackMode = 'new';
+          syncSaveTrackModeUI(false);
+        });
+        saveModeOverwriteBtn.addEventListener('click', () => {
+          const target = getOverwriteTargetTrack();
+          if (!target) return;
+          saveTrackMode = 'overwrite';
+          if (favTrackNameEl && !favTrackNameEl.value.trim()) favTrackNameEl.value = target.name || '';
+          if (favTrackPublicEl) favTrackPublicEl.checked = Boolean(target.is_public);
+          syncSaveTrackModeUI(false);
+        });
+      }
+
+      function settlePendingCloudTrackLoad(ok, errorMessage) {
+        const pending = pendingCloudTrackLoad;
+        if (!pending) return false;
+        pendingCloudTrackLoad = null;
+        if (pending.timer) clearTimeout(pending.timer);
+        if (ok) {
+          pending.resolve();
+        } else {
+          pending.reject(new Error(errorMessage || 'Server odmítl načtení tratě.'));
+        }
+        return true;
+      }
+
+      function failPendingCloudTrackLoad(errorMessage) {
+        return settlePendingCloudTrackLoad(false, errorMessage);
+      }
 
       function getTracksAuthErrorBannerOptions(err) {
         if (err && err.status === 401 && typeof startGoogleOAuthLogin === 'function') {
@@ -4164,6 +4485,7 @@
       function renderCloudTracksState() {
         renderTrackList(myTracksListEl, cloudMyTracks, true);
         renderTrackList(publicTracksListEl, cloudPublicTracks, false);
+        syncSaveTrackModeUI(false);
       }
 
       function upsertTrackById(list, track) {
@@ -4195,6 +4517,12 @@
       function applyCloudTrackDelete(trackId) {
         cloudMyTracks = removeTrackById(cloudMyTracks, trackId);
         cloudPublicTracks = removeTrackById(cloudPublicTracks, trackId);
+        if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(trackId)) {
+          lastLoadedPersonalTrack = null;
+        }
+        if (renamingTrackId && String(renamingTrackId) === String(trackId)) {
+          renamingTrackId = null;
+        }
         cloudTracksLoadedAt = Date.now();
         cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
         renderCloudTracksState();
@@ -4261,6 +4589,7 @@
             if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
+            if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(false);
           } catch (err) {
             if (typeof destroyTrackListConfirms === 'function') {
               destroyTrackListConfirms(myTracksListEl);
@@ -4321,21 +4650,51 @@
         if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
         container.replaceChildren();
         const rowConfirms = [];
+        const filteredList = typeof filterCloudTracks === 'function' ? filterCloudTracks(list) : list;
+        const filtersActive = typeof hasActiveTrackFilters === 'function' && hasActiveTrackFilters();
         if (isOwnerList && !authUser) {
           container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
         } else if (!list.length) {
           container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
+        } else if (!filteredList.length && filtersActive) {
+          const emptyRow = mkEl('li', 'track-row track-empty-filter-row');
+          const emptyMsg = mkEl('span', 'track-error-text', 'Žádná trať neodpovídá filtru.');
+          const resetBtn = mkEl('button', 'btn btn-secondary btn-sm track-filter-reset-btn', 'Zrušit filtry');
+          resetBtn.type = 'button';
+          resetBtn.addEventListener('click', () => {
+            if (typeof resetTrackFilters === 'function') resetTrackFilters(true);
+          });
+          emptyRow.append(emptyMsg, resetBtn);
+          container.appendChild(emptyRow);
         } else {
-          for (const t of list) {
+          const activeTrackId = (lobbyState && lobbyState.activeTrack && lobbyState.activeTrack.id)
+            ? String(lobbyState.activeTrack.id)
+            : '';
+          for (const t of filteredList) {
             const trackName = t.name == null ? '' : String(t.name).trim();
             const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
             const trackStatusMsg = (state) => trackName ? `Trať „${trackName}“ ${state}.` : `Trať ${state}.`;
-            const row = mkEl('li', 'track-row');
+            const isActiveRow = Boolean(activeTrackId && String(t.id) === activeTrackId);
+            const rowClass = isActiveRow
+              ? (isOwnerList ? 'track-row is-active' : 'track-row track-row-public is-active')
+              : (isOwnerList ? 'track-row' : 'track-row track-row-public');
+            const row = mkEl('li', rowClass);
+            const mainWrap = mkEl('div', 'track-row-main');
+            const previewEl = typeof buildTrackPreviewBox === 'function' ? buildTrackPreviewBox(t) : null;
+            if (previewEl) mainWrap.appendChild(previewEl);
             const info = mkEl('div', 'track-row-info');
+            const headEl = mkEl('div', 'track-row-head');
+            headEl.appendChild(mkEl('div', 'track-row-name', t.name));
+            if (isActiveRow) {
+              headEl.appendChild(mkEl('span', 'track-active-badge', 'Aktivní'));
+            }
             info.append(
-              mkEl('div', 'track-row-name', t.name),
+              headEl,
               mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} m${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
             );
+            mainWrap.appendChild(info);
+            row.appendChild(mainWrap);
+
             const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
             loadBtn.type = 'button';
             loadBtn.dataset.trackId = String(t.id);
@@ -4343,6 +4702,7 @@
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
+              if (typeof pendingCloudTrackLoad !== 'undefined' && pendingCloudTrackLoad) return;
               showBannerError(lobbyError, '');
               const loadTrack = async () => {
                 if (!sessionToken) throw new Error('Relace vypršela. Připoj se znovu.');
@@ -4363,123 +4723,254 @@
                         loadBtn.removeAttribute('aria-busy');
                       }
                     })();
-                if (!res) return;
+                if (!res || !isHost) return;
+                if (typeof lastLoadedPersonalTrack !== 'undefined') {
+                  if (isOwnerList) {
+                    lastLoadedPersonalTrack = { id: t.id, name: t.name, is_public: Boolean(t.is_public) };
+                    if (favTrackNameEl) favTrackNameEl.value = t.name || '';
+                    if (favTrackPublicEl) favTrackPublicEl.checked = Boolean(t.is_public);
+                    if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(true);
+                  } else {
+                    lastLoadedPersonalTrack = null;
+                    if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(false);
+                  }
+                }
+                showBannerError(lobbyError, '');
+                activateLobbyTab('race');
+                if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
               } catch (e) {
                 const msg = typeof formatApiErrorMessage === 'function'
                   ? formatApiErrorMessage(e)
                   : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
                 if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
                 else showBannerError(lobbyError, msg);
-                return;
               }
-              if (!isHost) return;
-              showBannerError(lobbyError, '');
-              activateLobbyTab('race');
-              if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });
-            const actions = mkEl('div', 'track-row-actions');
-            actions.append(loadBtn);
-            if (isOwnerList) {
-              const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
-              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
-              pubBtn.type = 'button';
-              pubBtn.dataset.trackId = String(t.id);
-              pubBtn.dataset.action = 'toggle-public';
-              pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-              const captureFocusIntent = (btn) => {
-                if (document.activeElement === btn) {
+
+            if (!isOwnerList) {
+              row.appendChild(loadBtn);
+            } else {
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              const captureFocusIntent = (btn, actionOverride) => {
+                if (document.activeElement === btn || actionOverride) {
                   const rows = Array.from(container.querySelectorAll('.track-row'));
                   container._pendingFocus = {
-                    trackId: btn.dataset.trackId,
-                    action: btn.dataset.action || '',
+                    trackId: String(t.id),
+                    action: actionOverride || (btn && btn.dataset ? btn.dataset.action || '' : ''),
                     rowIndex: rows.indexOf(row)
                   };
                 }
               };
-              pubBtn.addEventListener('click', () => {
-                showBannerError(lobbyError, '');
-                const doToggle = async () => {
-                  try {
-                    const nextPublic = !t.is_public;
-                    const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
-                    const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
-                    const isNowPublic = Boolean(patchedTrack.is_public);
-                    showBannerError(lobbyError, '');
-                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
-                    if (typeof applyCloudTrackUpsert === 'function') {
-                      applyCloudTrackUpsert(patchedTrack);
-                    } else {
-                      fetchCloudTracks();
-                    }
-                  } catch (e) {
-                    container._pendingFocus = null;
-                    const msg = typeof formatApiErrorMessage === 'function'
-                      ? formatApiErrorMessage(e)
-                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showTracksBannerError(msg, e);
-                  }
+
+              const isRenaming = typeof renamingTrackId !== 'undefined' && renamingTrackId === String(t.id);
+              if (isRenaming) {
+                const renameForm = mkEl('form', 'track-rename-form');
+                const renameInput = mkEl('input', 'track-rename-input');
+                renameInput.type = 'text';
+                renameInput.maxLength = 30;
+                renameInput.value = t.name || '';
+                renameInput.setAttribute('aria-label', trackActionLabel('Přejmenovat'));
+                const saveRenameBtn = mkEl('button', 'btn btn-blue btn-sm', 'Uložit');
+                saveRenameBtn.type = 'submit';
+                saveRenameBtn.dataset.trackId = String(t.id);
+                saveRenameBtn.dataset.action = 'rename-save';
+                const cancelRenameBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Zrušit');
+                cancelRenameBtn.type = 'button';
+                cancelRenameBtn.dataset.trackId = String(t.id);
+                cancelRenameBtn.dataset.action = 'rename-cancel';
+
+                const exitRename = () => {
+                  renamingTrackId = null;
+                  captureFocusIntent(null, 'rename');
+                  if (typeof renderCloudTracksState === 'function') renderCloudTracksState();
+                  else renderTrackList(container, list, isOwnerList);
                 };
-                captureFocusIntent(pubBtn);
-                return typeof runAsyncButtonAction === 'function'
-                  ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
-                  : doToggle();
-              });
-              const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
-              delBtn.type = 'button';
-              delBtn.dataset.trackId = String(t.id);
-              delBtn.dataset.action = 'delete';
-              delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-              const runDelete = () => {
-                showBannerError(lobbyError, '');
-                const doDelete = async () => {
-                  try {
-                    await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-                    trackPointsCache.delete(t.id);
-                    showBannerError(lobbyError, '');
-                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
-                    if (typeof applyCloudTrackDelete === 'function') {
-                      applyCloudTrackDelete(t.id);
-                    } else {
-                      fetchCloudTracks();
-                    }
-                  } catch (e) {
-                    container._pendingFocus = null;
-                    const msg = typeof formatApiErrorMessage === 'function'
-                      ? formatApiErrorMessage(e)
-                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showTracksBannerError(msg, e);
+
+                cancelRenameBtn.addEventListener('click', exitRename);
+                renameInput.addEventListener('keydown', (ev) => {
+                  if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    exitRename();
                   }
-                };
-                captureFocusIntent(delBtn);
-                return typeof runAsyncButtonAction === 'function'
-                  ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
-                  : doDelete();
-              };
-              if (typeof createInlineConfirm === 'function') {
-                const ctrl = createInlineConfirm({
-                  button: delBtn,
-                  armedClass: 'btn-confirm-danger',
-                  armedText: 'Potvrdit?',
-                  getDefaultText: () => 'Smazat',
-                  getDefaultAriaLabel: () => trackActionLabel('Smazat'),
-                  getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
-                  getArmAnnouncement: () => (trackName
-                    ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
-                    : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
-                  getCancelAnnouncement: () => (trackName
-                    ? `Smazání tratě „${trackName}“ zrušeno.`
-                    : 'Smazání tratě zrušeno.'),
-                  canArm: () => !delBtn.disabled,
-                  onConfirm: runDelete
                 });
-                (container._inlineConfirms ||= []).push(ctrl);
-                rowConfirms.push(ctrl);
+                renameForm.addEventListener('submit', (ev) => {
+                  ev.preventDefault();
+                  const nextName = String(renameInput.value || '').trim();
+                  if (!nextName) {
+                    showBannerError(lobbyError, 'Zadej název tratě.');
+                    if (isElementFocusable(renameInput)) renameInput.focus();
+                    return;
+                  }
+                  if (nextName === trackName) {
+                    showBannerError(lobbyError, '');
+                    exitRename();
+                    return;
+                  }
+                  showBannerError(lobbyError, '');
+                  const doRename = async () => {
+                    try {
+                      const updated = await apiFetch(`/api/tracks/${t.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ name: nextName })
+                      });
+                      const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, name: nextName };
+                      renamingTrackId = null;
+                      captureFocusIntent(null, 'rename');
+                      if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(t.id)) {
+                        lastLoadedPersonalTrack = { ...lastLoadedPersonalTrack, name: patchedTrack.name };
+                        if (favTrackNameEl && saveTrackMode === 'overwrite') favTrackNameEl.value = patchedTrack.name;
+                      }
+                      if (lobbyState && lobbyState.activeTrack && String(lobbyState.activeTrack.id) === String(t.id)) {
+                        sendMsg({
+                          type: 'trackMeta',
+                          trackMeta: {
+                            id: String(patchedTrack.id),
+                            name: patchedTrack.name,
+                            ownerName: patchedTrack.owner_name || ''
+                          }
+                        });
+                      }
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(`Trať přejmenována na „${patchedTrack.name}“.`);
+                      if (typeof applyCloudTrackUpsert === 'function') {
+                        applyCloudTrackUpsert(patchedTrack);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      showBannerError(lobbyError, msg);
+                    }
+                  };
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(saveRenameBtn, 'Ukládám…', doRename)
+                    : doRename();
+                });
+
+                renameForm.append(renameInput, saveRenameBtn, cancelRenameBtn);
+                actionsWrap.appendChild(renameForm);
+                if (typeof queueMicrotask === 'function') {
+                  queueMicrotask(() => {
+                    if (renameInput.isConnected && isElementFocusable(renameInput)) {
+                      renameInput.focus();
+                      if (typeof renameInput.select === 'function') renameInput.select();
+                    }
+                  });
+                }
               } else {
-                delBtn.addEventListener('click', runDelete);
+                const renameBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Přejmenovat');
+                renameBtn.type = 'button';
+                renameBtn.dataset.trackId = String(t.id);
+                renameBtn.dataset.action = 'rename';
+                renameBtn.setAttribute('aria-label', trackActionLabel('Přejmenovat'));
+                renameBtn.addEventListener('click', () => {
+                  showBannerError(lobbyError, '');
+                  renamingTrackId = String(t.id);
+                  if (typeof renderCloudTracksState === 'function') renderCloudTracksState();
+                  else renderTrackList(container, list, isOwnerList);
+                });
+
+                const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
+                const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
+                pubBtn.type = 'button';
+                pubBtn.dataset.trackId = String(t.id);
+                pubBtn.dataset.action = 'toggle-public';
+                pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
+                pubBtn.addEventListener('click', () => {
+                  showBannerError(lobbyError, '');
+                  const doToggle = async () => {
+                    try {
+                      const nextPublic = !t.is_public;
+                      const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
+                      const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
+                      const isNowPublic = Boolean(patchedTrack.is_public);
+                      if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(t.id)) {
+                        lastLoadedPersonalTrack = { ...lastLoadedPersonalTrack, is_public: isNowPublic };
+                      }
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
+                      if (typeof applyCloudTrackUpsert === 'function') {
+                        applyCloudTrackUpsert(patchedTrack);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
+                      else showBannerError(lobbyError, msg);
+                    }
+                  };
+                  captureFocusIntent(pubBtn);
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
+                    : doToggle();
+                });
+
+                const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
+                delBtn.type = 'button';
+                delBtn.dataset.trackId = String(t.id);
+                delBtn.dataset.action = 'delete';
+                delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
+                const runDelete = () => {
+                  showBannerError(lobbyError, '');
+                  const doDelete = async () => {
+                    try {
+                      await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                      trackPointsCache.delete(t.id);
+                      if (typeof trackPreviewPathCache !== 'undefined') trackPreviewPathCache.delete(String(t.id));
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
+                      if (typeof applyCloudTrackDelete === 'function') {
+                        applyCloudTrackDelete(t.id);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
+                      else showBannerError(lobbyError, msg);
+                    }
+                  };
+                  captureFocusIntent(delBtn);
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
+                    : doDelete();
+                };
+                if (typeof createInlineConfirm === 'function') {
+                  const ctrl = createInlineConfirm({
+                    button: delBtn,
+                    armedClass: 'btn-confirm-danger',
+                    armedText: 'Potvrdit?',
+                    getDefaultText: () => 'Smazat',
+                    getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+                    getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
+                    getArmAnnouncement: () => (trackName
+                      ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
+                      : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
+                    getCancelAnnouncement: () => (trackName
+                      ? `Smazání tratě „${trackName}“ zrušeno.`
+                      : 'Smazání tratě zrušeno.'),
+                    canArm: () => !delBtn.disabled,
+                    onConfirm: runDelete
+                  });
+                  (container._inlineConfirms ||= []).push(ctrl);
+                  rowConfirms.push(ctrl);
+                } else {
+                  delBtn.addEventListener('click', runDelete);
+                }
+                actionsWrap.append(loadBtn, renameBtn, pubBtn, delBtn);
               }
-              actions.append(pubBtn, delBtn);
+              row.appendChild(actionsWrap);
             }
-            row.append(info, actions);
             container.appendChild(row);
           }
         }
@@ -4510,26 +5001,66 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+        const overwriteTarget = saveTrackMode === 'overwrite' ? getOverwriteTargetTrack() : null;
         showBannerError(lobbyError, '');
         const doSave = async () => {
           try {
-            const created = await apiFetch('/api/tracks', {
-              method: 'POST',
-              body: JSON.stringify({
+            let savedTrack = null;
+            if (overwriteTarget) {
+              const updated = await apiFetch(`/api/tracks/${encodeURIComponent(overwriteTarget.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  name,
+                  map_size: lobbyState.mapSize || 'standard',
+                  biome: lobbyState.biome || 'europe',
+                  points: trackData.center,
+                  is_public: Boolean(favTrackPublicEl.checked)
+                })
+              });
+              savedTrack = updated && updated.track && updated.track.id ? updated.track : {
+                ...overwriteTarget,
                 name,
                 map_size: lobbyState.mapSize || 'standard',
                 biome: lobbyState.biome || 'europe',
-                points: trackData.center,
-                is_public: Boolean(favTrackPublicEl.checked),
-                owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
-              })
-            });
-            favTrackNameEl.value = '';
-            showBannerError(lobbyError, '');
-            showLobbyInfo(`Trať „${name}“ uložena.`);
-            if (created && created.track && created.track.id) {
-              trackPointsCache.set(created.track.id, trackData.center);
-              applyCloudTrackUpsert(created.track);
+                length: trackData.length,
+                is_public: Boolean(favTrackPublicEl.checked)
+              };
+              showBannerError(lobbyError, '');
+              showLobbyInfo(`Trať „${name}“ přepsána.`);
+            } else {
+              const created = await apiFetch('/api/tracks', {
+                method: 'POST',
+                body: JSON.stringify({
+                  name,
+                  map_size: lobbyState.mapSize || 'standard',
+                  biome: lobbyState.biome || 'europe',
+                  points: trackData.center,
+                  is_public: Boolean(favTrackPublicEl.checked),
+                  owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
+                })
+              });
+              savedTrack = created && created.track && created.track.id ? created.track : null;
+              favTrackNameEl.value = '';
+              showBannerError(lobbyError, '');
+              showLobbyInfo(`Trať „${name}“ uložena.`);
+            }
+            if (savedTrack && savedTrack.id) {
+              trackPointsCache.set(savedTrack.id, trackData.center);
+              const previewPath = buildClientTrackPreviewPath(trackData.center);
+              if (previewPath) {
+                trackPreviewPathCache.set(String(savedTrack.id), previewPath);
+                if (!savedTrack.preview_path) savedTrack = { ...savedTrack, preview_path: previewPath };
+              }
+              lastLoadedPersonalTrack = { id: savedTrack.id, name: savedTrack.name, is_public: Boolean(savedTrack.is_public) };
+              sendMsg({
+                type: 'trackMeta',
+                trackMeta: {
+                  id: String(savedTrack.id),
+                  name: savedTrack.name,
+                  ownerName: savedTrack.owner_name || authUser.display_name || playerNameInput.value || 'Hráč'
+                }
+              });
+              applyCloudTrackUpsert(savedTrack);
             } else {
               fetchCloudTracks();
             }
@@ -5961,6 +6492,9 @@
             releaseJoinPending();
             releaseStartRacePending();
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (typeof failPendingCloudTrackLoad === 'function') {
+              failPendingCloudTrackLoad('Spojení se serverem bylo přerušeno. Zkus trať načíst znovu.');
+            }
             clearQualCountdown();
             syncClientLoops();
             const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -5988,6 +6522,9 @@
             releaseJoinPending();
             releaseStartRacePending();
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (typeof failPendingCloudTrackLoad === 'function') {
+              failPendingCloudTrackLoad('Spojení se serverem selhalo. Zkus trať načíst znovu.');
+            }
             if (screens.join.classList.contains('active')) {
               setReconnectStatusVisible(false);
               showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
@@ -6224,9 +6761,17 @@
         } else if (msg.type === 'lobby') {
           if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
+          const prevActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
           if (!lobbyState.biome) lobbyState.biome = 'europe';
+          if (lobbyState.activePreset) lastLoadedPersonalTrack = null;
+          const nextActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
+          if (prevActiveTrackId !== nextActiveTrackId && (cloudMyTracks.length > 0 || cloudPublicTracks.length > 0)) {
+            renderCloudTracksState();
+          } else if (typeof syncSaveTrackModeUI === 'function') {
+            syncSaveTrackModeUI(false);
+          }
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
@@ -6300,6 +6845,7 @@
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
+          if (typeof settlePendingCloudTrackLoad === 'function') settlePendingCloudTrackLoad(true);
           if (pendingTrackSave) {
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
             else pendingTrackSave = false;
@@ -6321,8 +6867,12 @@
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           else pendingTrackSave = false;
-          const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
-          showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+          const errText = Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.';
+          const handledByCloudLoad = typeof settlePendingCloudTrackLoad === 'function' && settlePendingCloudTrackLoad(false, errText);
+          if (!handledByCloudLoad) {
+            const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
+            showBannerError(errTarget, errText);
+          }
         } else if (msg.type === 'lobbyInfo') {
           if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
@@ -6617,7 +7167,17 @@
           renderCarModelGrid();
           syncDocumentTitle();
         }
-        trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
+        if (lobbyState.hasTrack && trackData) {
+          const activeMeta = lobbyState.activeTrack;
+          if (activeMeta && activeMeta.name) {
+            const authorPart = activeMeta.ownerName ? ` (${activeMeta.ownerName})` : '';
+            trackStatusLabel.textContent = `${activeMeta.name}${authorPart} · ${Math.round(trackData.length)} m`;
+          } else {
+            trackStatusLabel.textContent = `připravena, ${Math.round(trackData.length)} m`;
+          }
+        } else {
+          trackStatusLabel.textContent = 'nenakreslena';
+        }
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
         const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
