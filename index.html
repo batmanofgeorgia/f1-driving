@@ -312,10 +312,10 @@
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .race-quick-menu { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
-    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); backdrop-filter: blur(4px); white-space: nowrap; }
+    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); white-space: nowrap; }
     .race-menu-pill:hover { background: rgba(30, 41, 59, 0.94); border-color: #f5c518; }
     .race-menu-pill[aria-expanded="true"] { background: #1e293b; border-color: #f5c518; color: #facc15; }
-    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); backdrop-filter: blur(6px); pointer-events: auto; }
+    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); pointer-events: auto; }
     .race-menu-popover[hidden] { display: none; }
     .race-menu-popover .hud-sound-btn,
     .race-menu-popover .hud-exit-btn { width: 100%; }
@@ -475,7 +475,7 @@
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 122px); }
-    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
     .spectator-nav-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
     .spectator-actions-row { display: flex; align-items: center; justify-content: center; width: 100%; }
@@ -673,8 +673,6 @@
       .draw-main { min-width: 0; min-height: 0; gap: 4px; }
       .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
       body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
-      body[data-hand="right"] .draw-side-rail { grid-column: 1; grid-row: 1; }
-      body[data-hand="right"] .draw-main { grid-column: 2; grid-row: 1; }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail #reverseTrackBtn { grid-column: 1 / -1; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
@@ -1866,31 +1864,15 @@
       const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
       let particleCount = 0;
 
-      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) + incremental offscreen layer
+      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) with world-space bounding box for direct culled rendering
       const skidX = new Float32Array(SKID_MAX);
       const skidY = new Float32Array(SKID_MAX);
       const skidOff = new Uint8Array(SKID_MAX);
-      let skidHead = 0, skidCount = 0, skidPending = 0;
-      let skidLayerCanvas = null, skidLayerCtx = null;
-      function ensureSkidLayer() {
-        if (!skidLayerCanvas) {
-          skidLayerCanvas = document.createElement('canvas');
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          skidLayerCtx = skidLayerCanvas.getContext('2d');
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        } else if (skidLayerCanvas.width !== WORLD_W || skidLayerCanvas.height !== WORLD_H) {
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        }
-        return skidLayerCtx;
-      }
+      let skidHead = 0, skidCount = 0;
+      let skidMinX = Infinity, skidMinY = Infinity, skidMaxX = -Infinity, skidMaxY = -Infinity;
       function clearSkidMarks() {
-        skidHead = 0; skidCount = 0; skidPending = 0;
-        if (skidLayerCtx && skidLayerCanvas) {
-          skidLayerCtx.clearRect(0, 0, skidLayerCanvas.width, skidLayerCanvas.height);
-        }
+        skidHead = 0; skidCount = 0;
+        skidMinX = Infinity; skidMinY = Infinity; skidMaxX = -Infinity; skidMaxY = -Infinity;
       }
 
       const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -3124,12 +3106,47 @@
       }));
       applyHapticsPref(null, false, false);
 
+      const drawLandscapeQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape) and (max-height: 500px)')
+        : null;
+      function syncDrawWorkspaceOrder() {
+        const workspace = screens.draw
+          ? screens.draw.querySelector('.draw-workspace')
+          : (typeof document !== 'undefined' ? document.querySelector('#drawScreen .draw-workspace') : null);
+        if (!workspace) return;
+        const mainEl = workspace.querySelector('.draw-main');
+        const sideRailEl = workspace.querySelector('.draw-side-rail');
+        if (!mainEl || !sideRailEl) return;
+        const wantSideRailFirst = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const targetFirst = wantSideRailFirst ? sideRailEl : mainEl;
+        if (workspace.firstElementChild === targetFirst) return;
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const hadFocusInWorkspace = Boolean(activeEl && activeEl !== document.body && workspace.contains(activeEl));
+        workspace.insertBefore(targetFirst, workspace.firstElementChild);
+        if (hadFocusInWorkspace && document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+          try {
+            activeEl.focus({ preventScroll: true });
+          } catch {
+            activeEl.focus();
+          }
+        }
+      }
+      if (drawLandscapeQuery) {
+        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        if (typeof drawLandscapeQuery.addEventListener === 'function') {
+          drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
+        } else if (typeof drawLandscapeQuery.addListener === 'function') {
+          drawLandscapeQuery.addListener(onDrawLandscapeChange);
+        }
+      }
+
       function applyHandLayoutPref(persist = false, resetSteering = false) {
         handLayout = handLayout === 'right' ? 'right' : 'left';
         const isRight = handLayout === 'right';
         if (document.body) {
           document.body.dataset.hand = handLayout;
         }
+        syncDrawWorkspaceOrder();
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;
@@ -4735,6 +4752,7 @@
         camShakeOut.y = 0;
         offTrackVignetteAlpha = 0;
         lastStartLightsOn = 0;
+        for (const k in lastCollisionSoundAt) delete lastCollisionSoundAt[k];
         if (typeof Haptics !== 'undefined') Haptics.stop();
         if (typeof resetTactileFeedbackState === 'function') resetTactileFeedbackState();
         stopSoundPresetPreview();
@@ -5707,20 +5725,18 @@
               showLapToast(toastText, 'elimination');
               lastHudUpdate = 0;
             }
-            for (let i = 0; i < cars.length; i++) {
-              const a = cars[i];
-              if (a.exploded || a.eliminated || a.finished) continue;
-              for (let j = i + 1; j < cars.length; j++) {
-                const b = cars[j];
-                if (b.exploded || b.eliminated || b.finished) continue;
-                if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
-                  const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
-                  if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
-                    lastCollisionSoundAt[key] = nowMs;
-                    playCollisionSound();
-                    spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    if (a.id === myId || b.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
-                  }
+            if (Array.isArray(msg.col)) {
+              for (let i = 0; i < msg.col.length; i++) {
+                const ev = msg.col[i];
+                if (!Array.isArray(ev) || ev.length < 4) continue;
+                const idA = ev[0], idB = ev[1], cx = ev[2], cy = ev[3];
+                if (!Number.isFinite(idA) || !Number.isFinite(idB) || !Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+                const key = Math.min(idA, idB) + '-' + Math.max(idA, idB);
+                if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
+                  lastCollisionSoundAt[key] = nowMs;
+                  playCollisionSound();
+                  spawnSparkBurst(cx, cy);
+                  if (idA === myId || idB === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
                 }
               }
             }
@@ -6898,6 +6914,26 @@
       drawCanvas.addEventListener('keydown', (e) => {
         if (!screens.draw.classList.contains('active')) return;
         const key = e.key;
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (key === '+' || key === '=' || e.code === 'NumpadAdd') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepDrawZoom(DRAW_ZOOM_STEP, true);
+            return;
+          }
+          if (key === '-' || key === '_' || e.code === 'NumpadSubtract') {
+            e.preventDefault();
+            e.stopPropagation();
+            stepDrawZoom(-DRAW_ZOOM_STEP, true);
+            return;
+          }
+          if (key === '0' || e.code === 'Numpad0') {
+            e.preventDefault();
+            e.stopPropagation();
+            resetDrawZoom(true);
+            return;
+          }
+        }
         const isArrow = key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight';
         const isPlace = e.code === 'Space' || key === ' ' || key === 'Enter';
         const isUndoKey = key === 'Backspace' || key === 'z' || key === 'Z';
@@ -7002,16 +7038,7 @@
         if (!screens.draw || !screens.draw.classList.contains('active')) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         if (isTextInputFocused(e.target) || isTextInputFocused(document.activeElement)) return;
-        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
-          e.preventDefault();
-          stepDrawZoom(DRAW_ZOOM_STEP, true);
-        } else if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
-          e.preventDefault();
-          stepDrawZoom(-DRAW_ZOOM_STEP, true);
-        } else if (e.key === '0' || e.code === 'Numpad0') {
-          e.preventDefault();
-          resetDrawZoom(true);
-        } else if (drawZoom > 1.01) {
+        if (drawZoom > 1.01) {
           if (e.key === 'ArrowUp') { e.preventDefault(); panDrawBy(0, -1); }
           else if (e.key === 'ArrowDown') { e.preventDefault(); panDrawBy(0, 1); }
           else if (e.key === 'ArrowLeft') { e.preventDefault(); panDrawBy(-1, 0); }
@@ -9810,62 +9837,61 @@
         const bx = car.x - cH * 12, by = car.y - sH * 12;
         const off = car.off ? 1 : 0;
         const dx = sH * 8.5, dy = cH * 8.5;
-        skidX[skidHead] = bx + dx; skidY[skidHead] = by - dy; skidOff[skidHead] = off;
+        const x0 = Math.fround(bx + dx), y0 = Math.fround(by - dy);
+        skidX[skidHead] = x0; skidY[skidHead] = y0; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidX[skidHead] = bx - dx; skidY[skidHead] = by + dy; skidOff[skidHead] = off;
+        const x1 = Math.fround(bx - dx), y1 = Math.fround(by + dy);
+        skidX[skidHead] = x1; skidY[skidHead] = y1; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidPending = Math.min(SKID_MAX, skidPending + 2);
+        if (x0 < skidMinX) skidMinX = x0;
+        if (x0 > skidMaxX) skidMaxX = x0;
+        if (y0 < skidMinY) skidMinY = y0;
+        if (y0 > skidMaxY) skidMaxY = y0;
+        if (x1 < skidMinX) skidMinX = x1;
+        if (x1 > skidMaxX) skidMaxX = x1;
+        if (y1 < skidMinY) skidMinY = y1;
+        if (y1 > skidMaxY) skidMaxY = y1;
       }
 
       function renderSkidMarks(ctx, camC, hw, hh) {
         if (skidCount === 0) return;
-        const sCtx = ensureSkidLayer();
-        if (!sCtx) return;
-
-        if (skidPending > 0) {
-          const count = Math.min(skidPending, skidCount);
-          const start = (skidHead - count + SKID_MAX) % SKID_MAX;
-          let hasOn = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] !== 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOn = true;
-          }
-          if (hasOn) {
-            sCtx.fillStyle = 'rgba(9, 13, 22, 0.22)';
-            sCtx.fill();
-          }
-
-          let hasOff = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] === 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOff = true;
-          }
-          if (hasOff) {
-            sCtx.fillStyle = 'rgba(60, 42, 22, 0.24)';
-            sCtx.fill();
-          }
-          skidPending = 0;
+        let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity;
+        if (camC) {
+          minX = camC.x - hw - 3;
+          maxX = camC.x + hw + 3;
+          minY = camC.y - hh - 3;
+          maxY = camC.y + hh + 3;
+          if (skidMaxX < minX || skidMinX > maxX || skidMaxY < minY || skidMinY > maxY) return;
         }
 
-        if (!camC) {
-          ctx.drawImage(skidLayerCanvas, 0, 0);
-          return;
+        let hasOn = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] !== 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOn) { ctx.beginPath(); hasOn = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
         }
-        const rect = computeClampedWorldRect(camC.x, camC.y, hw, hh, WORLD_W, WORLD_H, worldBlitRectOut);
-        if (rect.sw > 0 && rect.sh > 0) {
-          ctx.drawImage(skidLayerCanvas, rect.sx, rect.sy, rect.sw, rect.sh, rect.sx, rect.sy, rect.sw, rect.sh);
+        if (hasOn) {
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.22)';
+          ctx.fill();
+        }
+
+        let hasOff = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] === 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOff) { ctx.beginPath(); hasOff = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
+        }
+        if (hasOff) {
+          ctx.fillStyle = 'rgba(60, 42, 22, 0.24)';
+          ctx.fill();
         }
       }
 
@@ -10394,20 +10420,28 @@
         window.visualViewport.addEventListener('resize', handleRaceViewportResize);
       }
 
-      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
-        const isPortrait = ch > cw;
-        const isNarrowPortrait = isPortrait && cw < 500;
-        const isShortLandscape = !isPortrait && ch < 500;
-        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) {
-          const fogMult = isNarrowPortrait ? 0.65 : (isShortLandscape ? 0.85 : 0.5);
-          return baseSpan * fogMult;
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, activeSpeed) {
+        const isPhone = Math.min(cw, ch) < 500;
+        if (!isPhone) {
+          const baseSpan = 920;
+          if (activeWeather === 'foggy' && !isDeadSpectator) {
+            return baseSpan * 0.5;
+          }
+          return baseSpan / 1.15;
         }
-        return baseSpan / 1.15;
+        const speedScale = activeSpeed === 'fast' ? 1.15 : 1;
+        const clearSpan = 700 * speedScale;
+        if (activeWeather === 'foggy' && !isDeadSpectator) {
+          return clearSpan * 0.77;
+        }
+        return clearSpan;
       }
 
       function computeCameraZoom(cw, ch, viewSpan) {
-        const effectiveSpanPx = Math.max(cw, Math.min(ch, cw * 1.15));
+        const shortAxis = Math.min(cw, ch);
+        const effectiveSpanPx = shortAxis < 500
+          ? shortAxis
+          : Math.max(cw, Math.min(ch, cw * 1.15));
         return (effectiveSpanPx / viewSpan) * 0.72;
       }
 
@@ -10553,6 +10587,7 @@
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const activeSpeed = raceMeta.speed || lobbyState.speed || 'normal';
 
           if (snapCount > 0) {
             const renderT = now - RENDER_DELAY_MS;
@@ -10620,7 +10655,7 @@
           }
           wasMyCarKerb = isMyCarOnKerb;
 
-          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating);
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating, activeSpeed);
           const zoom = computeCameraZoom(cw, ch, viewSpan);
           const portraitBiasPx = (!isSpectating && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
           const anchorY = ch / 2 - portraitBiasPx;
