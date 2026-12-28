@@ -4822,6 +4822,14 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       const rotatedLandscapeState = await getWorkspaceLayoutState(page);
       expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
       expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
+
+      // 9. Compact landscape phone viewport (667x375) preserves left-to-right rail-first DOM and Tab order
+      await page.setViewportSize({ width: 667, height: 375 });
+      const compactRightState = await getWorkspaceLayoutState(page);
+      expect(compactRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(compactRightState.sideRailRect.x + compactRightState.sideRailRect.width).toBeLessThanOrEqual(compactRightState.mainRect.x + 1);
+      const compactRightTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(compactRightTab, 'side-rail', 'main');
     } finally {
       await server.close();
     }

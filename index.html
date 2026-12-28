@@ -1712,6 +1712,7 @@
           renderCarModelGrid();
           if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
         } else if (name === 'draw') {
+          if (typeof syncDrawWorkspaceOrder === 'function') syncDrawWorkspaceOrder();
           if (typeof clampDrawCursor === 'function') clampDrawCursor();
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
@@ -3197,20 +3198,33 @@
           ? screens.draw.querySelector('.draw-workspace')
           : (typeof document !== 'undefined' ? document.querySelector('#drawScreen .draw-workspace') : null);
         if (!workspace) return;
-        const mainEl = workspace.querySelector('.draw-main');
-        const sideRailEl = workspace.querySelector('.draw-side-rail');
-        if (!mainEl || !sideRailEl) return;
-        const wantSideRailFirst = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
-        const targetFirst = wantSideRailFirst ? sideRailEl : mainEl;
-        if (workspace.firstElementChild === targetFirst) return;
-        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-        const hadFocusInWorkspace = Boolean(activeEl && activeEl !== document.body && workspace.contains(activeEl));
-        workspace.insertBefore(targetFirst, workspace.firstElementChild);
-        if (hadFocusInWorkspace && document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+        const drawMain = workspace.querySelector('.draw-main');
+        const drawSideRail = workspace.querySelector('.draw-side-rail');
+        if (!drawMain || !drawSideRail) return;
+        const shouldRailLead = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const railLeadsNow = workspace.firstElementChild === drawSideRail;
+        if (shouldRailLead === railLeadsNow) return;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        const focusInMain = Boolean(active && drawMain.contains(active));
+        const focusInRail = Boolean(active && drawSideRail.contains(active));
+        if (shouldRailLead) {
+          if (focusInRail && !focusInMain) {
+            workspace.appendChild(drawMain);
+          } else {
+            workspace.insertBefore(drawSideRail, drawMain);
+          }
+        } else {
+          if (focusInRail && !focusInMain) {
+            workspace.insertBefore(drawMain, drawSideRail);
+          } else {
+            workspace.appendChild(drawSideRail);
+          }
+        }
+        if ((focusInMain || focusInRail) && active && document.activeElement !== active && typeof active.focus === 'function') {
           try {
-            activeEl.focus({ preventScroll: true });
+            active.focus({ preventScroll: true });
           } catch {
-            activeEl.focus();
+            active.focus();
           }
         }
       }
