@@ -50,7 +50,7 @@
     .portrait-bottom-action { margin-top: 10px; }
     .finish-cancel-hint { text-align: center; font-size: 11.5px; color: #94a3b8; margin-bottom: 8px; }
     #lobbyScreen.active { justify-content: flex-start; padding-bottom: 0; overflow-y: hidden; scroll-padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
-    #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+    #lobbyScreen.active:not(.is-host) { scroll-padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
     #lobbyScreen > .card { position: relative; display: flex; flex-direction: column; max-height: calc(100% - 24px - env(safe-area-inset-bottom, 0px)); min-height: 0; overflow: hidden; margin-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); flex-shrink: 0; }
     #lobbyScreen > .card > h1,
     #lobbyScreen > .card > .error-banner,
@@ -77,13 +77,13 @@
     .hero-img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; margin-bottom: 12px; border: 1px solid rgba(245, 197, 24, 0.25); background: #090d16; }
     .error-banner { background: linear-gradient(180deg, #3b111a 0%, #2c0f16 100%); border: 1px solid rgba(239, 68, 68, 0.85); color: #ffe4e6; padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 600; margin-bottom: 10px; display: none; text-align: left; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4); scroll-margin-top: 12px; }
     .error-banner-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-    .error-banner-msg { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
-    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 2px 6px; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #fecdd3; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .error-banner-msg { flex: 1 1 auto; align-self: center; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: #ffe4e6; text-align: left; overflow-wrap: anywhere; }
+    .error-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; margin: -3px -4px -3px 0; border: 1px solid transparent; border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: #fecdd3; font-size: 20px; font-weight: 700; line-height: 1; cursor: pointer; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
     .error-banner-close:hover { background: rgba(239, 68, 68, 0.22); color: #ffffff; }
     .error-banner-close:active { background: rgba(239, 68, 68, 0.34); }
     .error-banner-close:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
-    .error-banner-actions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 8px; }
-    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 12px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+    .error-banner-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 10px; }
+    .error-banner-action { display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); max-width: 100%; padding: 10px 18px; border-radius: 999px; border: 1px solid rgba(248, 113, 113, 0.8); background: rgba(239, 68, 68, 0.14); color: #ffffff; font-size: 13px; font-weight: 700; line-height: 1.25; text-align: center; white-space: normal; overflow-wrap: anywhere; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
     .error-banner-action:hover { background: rgba(239, 68, 68, 0.28); border-color: #fca5a5; }
     .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
     .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
@@ -165,13 +165,15 @@
     .invite-status:empty { display: none; margin-top: 0; }
     .lobby-bottom-dock { position: static; flex-shrink: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 0 -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 5; box-shadow: 0 -8px 22px rgba(0, 0, 0, 0.45); }
     #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
+    #lobbyScreen:not(.is-host) .lobby-bottom-dock { display: none; }
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
     .track-list { list-style: none; margin: 0; padding: 0; }
-    .track-row { display: flex; align-items: center; gap: 6px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
-    .track-row-info { flex: 1; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .track-row-sub { font-size: 11px; color: #94a3b8; }
+    .track-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
+    .track-row-info { flex: 1 1 100%; min-width: 0; }
+    .track-row-name { font-weight: 700; color: #f8fafc; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
+    .track-row-sub { font-size: 11px; color: #94a3b8; overflow-wrap: anywhere; line-height: 1.35; }
+    .track-row-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-loading-row { display: flex; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #cbd5e1; }
     .track-error-row { justify-content: space-between; gap: 10px; padding: 10px 12px; }
     .track-error-text { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: #cbd5e1; }
@@ -181,8 +183,9 @@
     .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
     .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .settings-panel-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #94a3b8; border-bottom: 1px solid #222c40; padding-bottom: 6px; margin-bottom: 1px; }
-    .settings-details { background: #0c1220; border: 1.5px solid var(--control-border); border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
-    .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
+    .settings-details { background: #0c1220; border: 1.5px solid var(--btn-border); border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; border-radius: 13px; scroll-margin-block: 8px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
+    .settings-details[open] > .settings-details-summary { border-radius: 13px 13px 0 0; }
     .settings-details-summary::-webkit-details-marker { display: none; }
     .settings-details-summary:hover { background: rgba(30, 41, 59, 0.55); }
     .settings-details-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -190,7 +193,7 @@
     .settings-details-sub { font-size: 11px; font-weight: 500; color: #94a3b8; line-height: 1.25; }
     .settings-details-chevron { width: 18px; height: 18px; color: #94a3b8; flex-shrink: 0; transition: transform 0.16s ease; }
     .settings-details[open] .settings-details-chevron { transform: rotate(90deg); }
-    .settings-details-body { border-top: 1px solid var(--divider-border); padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .settings-details-body { border-top: 1px solid var(--divider-border); border-radius: 0 0 13px 13px; padding: 11px 12px; display: flex; flex-direction: column; gap: 8px; }
     .cloud-tracks-section { display: flex; flex-direction: column; gap: 10px; }
     .cloud-tracks-section[hidden] { display: none; }
     .tracks-signin-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
@@ -263,6 +266,12 @@
     .draw-pan-pad { position: absolute; right: 10px; bottom: 10px; z-index: 10; display: grid; grid-template-columns: repeat(3, var(--touch-min)); grid-template-rows: repeat(3, var(--touch-min)); gap: 4px; pointer-events: none; }
     body[data-hand="right"] .draw-pan-pad { right: auto; left: 10px; }
     .draw-pan-pad[hidden] { display: none; }
+    .draw-close-loop-btn { position: absolute; right: 10px; bottom: 10px; z-index: 11; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 14px; border-radius: 999px; background: rgba(6, 95, 70, 0.96); border: 1.5px solid #34d399; color: #ffffff; font-size: 12.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.5); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
+    .draw-close-loop-btn:hover:not(:disabled) { background: rgba(4, 120, 87, 0.98); border-color: #6ee7b7; }
+    .draw-close-loop-btn:active:not(:disabled) { transform: scale(0.97); }
+    .draw-close-loop-btn[hidden] { display: none; }
+    .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { right: auto; left: 10px; }
+    body[data-hand="right"] .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { left: auto; right: 10px; }
     .draw-pan-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border-radius: 12px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; }
     .draw-pan-btn:hover:not(:disabled) { background: rgba(30, 41, 59, 0.96); border-color: #cbd5e1; }
     .draw-pan-btn:disabled { opacity: 0.5; cursor: default; }
@@ -312,10 +321,10 @@
     .hud-exit-btn:hover { background: #334155; }
     .hud-exit-btn.confirming { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
     .race-quick-menu { position: fixed; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
-    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); backdrop-filter: blur(4px); white-space: nowrap; }
+    .race-menu-pill { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(226, 232, 240, 0.52); color: #f8fafc; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55); white-space: nowrap; }
     .race-menu-pill:hover { background: rgba(30, 41, 59, 0.94); border-color: #f5c518; }
     .race-menu-pill[aria-expanded="true"] { background: #1e293b; border-color: #f5c518; color: #facc15; }
-    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); backdrop-filter: blur(6px); pointer-events: auto; }
+    .race-menu-popover { position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; min-width: 164px; padding: 8px; border-radius: 12px; background: rgba(9, 13, 22, 0.95); border: 1.5px solid rgba(148, 163, 184, 0.45); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.78); pointer-events: auto; }
     .race-menu-popover[hidden] { display: none; }
     .race-menu-popover .hud-sound-btn,
     .race-menu-popover .hud-exit-btn { width: 100%; }
@@ -357,6 +366,7 @@
     #finishSpectatorLeaveBtn:focus-visible,
     #audioUnlockPill:focus-visible,
     #gasPedal:focus-visible,
+    #summaryPills:focus-visible,
     [tabindex="-1"]:focus-visible { outline: 3px solid #f5c518; outline-offset: 2px; box-shadow: 0 0 0 2px #090d16, 0 0 0 6px #090d16; }
     #closeQrBtn:focus-visible { outline: 2.5px solid #facc15; outline-offset: 3px; box-shadow: 0 0 14px rgba(250, 204, 21, 0.45); }
     .hud-alerts { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -377,10 +387,13 @@
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
     .hud-chip.finished-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; animation: spectatorPulse 1.8s ease-in-out infinite; }
     @keyframes spectatorPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
-    .hud-chip.audio-unlock-pill { display: inline-flex; align-items: center; gap: 7px; min-height: var(--touch-min, 44px); padding: 0 12px; border-radius: 999px; background: rgba(9, 13, 22, 0.94); border: 1.5px solid #f5c518; color: #fef3c7; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; line-height: 1; white-space: nowrap; cursor: pointer; pointer-events: auto; touch-action: manipulation; flex: 0 0 auto; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(245, 197, 24, 0.22); transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; animation: audioUnlockPulse 2.2s ease-in-out infinite; }
+    .hud-chip.audio-unlock-pill { position: fixed; left: 50%; bottom: calc(60px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: var(--touch-min, 44px); min-width: var(--touch-min, 44px); padding: 0 12px; border-radius: 999px; background: rgba(9, 13, 22, 0.94); border: 1.5px solid #f5c518; color: #fef3c7; font-size: 12.5px; font-weight: 800; letter-spacing: 0.2px; line-height: 1; white-space: nowrap; cursor: pointer; pointer-events: auto; touch-action: manipulation; flex: 0 0 auto; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(245, 197, 24, 0.22); transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; animation: audioUnlockPulse 2.2s ease-in-out infinite; }
     .hud-chip.audio-unlock-pill[hidden] { display: none; }
     .hud-chip.audio-unlock-pill:hover { background: rgba(15, 23, 42, 0.98); border-color: #fde047; }
-    .hud-chip.audio-unlock-pill:active { transform: scale(0.98); }
+    .hud-chip.audio-unlock-pill:active { transform: translateX(-50%) scale(0.98); }
+    #raceScreen.race-menu-open .hud-chip.audio-unlock-pill { display: none; }
+    #raceScreen.spectator-mode .hud-chip.audio-unlock-pill { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }
+    #raceScreen.spectator-mode .hud-chip.audio-unlock-pill:active { transform: translateX(-50%) scale(0.98); }
     .audio-unlock-icon { width: 16px; height: 16px; flex-shrink: 0; color: #f5c518; }
     @keyframes audioUnlockPulse { 0%, 100% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 0 rgba(245, 197, 24, 0.36); } 50% { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 0 5px rgba(245, 197, 24, 0); } }
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
@@ -409,16 +422,21 @@
     #finishScreen.tactile-finish > .card { border-color: #f5c518; box-shadow: 0 0 0 3px rgba(245, 197, 24, 0.68), 0 18px 40px rgba(0, 0, 0, 0.72); }
     #steeringZone { position: fixed; top: var(--steering-zone-top); left: 0; bottom: 0; width: calc(100vw - var(--gas-w) - 48px); max-width: 62vw; z-index: 30; pointer-events: auto; touch-action: none; }
     #raceScreen.auto-gas-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
-    #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.7)); }
+    #steeringWheel { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); opacity: 0.8; pointer-events: none; z-index: 31; transition: opacity 0.08s ease; }
     #steeringWheel.held { opacity: 0.95; }
     #steeringWheel #wheelFeedbackRing { transition: opacity 0.12s ease, stroke 0.12s ease; }
+    #steeringWheel #wheelThrottleHalo { transition: opacity 0.1s ease, stroke 0.1s ease; }
     #steeringWheel #wheelThrottleRing { transition: opacity 0.1s ease, stroke 0.1s ease; }
+    #steeringWheel #wheelCoastHalo { opacity: 0; transition: opacity 0.12s ease, stroke 0.12s ease; }
     #steeringWheel #wheelCoastRing { opacity: 0; transition: opacity 0.12s ease, stroke 0.12s ease, fill 0.12s ease; }
-    #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: #f59e0b; opacity: 0.92; filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.55)); }
-    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: #22c55e; opacity: 1; filter: drop-shadow(0 0 8px rgba(34, 197, 94, 0.85)); }
+    #raceScreen.one-thumb-active #steeringWheel #wheelThrottleHalo { stroke: rgba(245, 158, 11, 0.28); opacity: 1; }
+    #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: #f59e0b; opacity: 0.92; }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleHalo { stroke: rgba(34, 197, 94, 0.36); opacity: 1; }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: #22c55e; opacity: 1; }
     #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { opacity: 0.78; stroke: #ffb95f; fill: rgba(255, 185, 95, 0.08); }
-    #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { opacity: 1; stroke: #ffb95f; fill: rgba(255, 185, 95, 0.16); filter: drop-shadow(0 0 8px rgba(255, 185, 95, 0.65)); }
-    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelCoastRing { opacity: 0.42; stroke: rgba(255, 185, 95, 0.72); fill: rgba(255, 185, 95, 0.04); filter: none; }
+    #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastHalo { stroke: rgba(255, 185, 95, 0.32); opacity: 1; }
+    #raceScreen.one-thumb-active #steeringWheel.coast-steering #wheelCoastRing { opacity: 1; stroke: #ffb95f; fill: rgba(255, 185, 95, 0.16); }
+    #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelCoastRing { opacity: 0.42; stroke: rgba(255, 185, 95, 0.72); fill: rgba(255, 185, 95, 0.04); }
     .wheel-mode-cue { display: none; position: fixed; left: var(--wheel-left); bottom: calc(var(--wheel-bottom) + var(--wheel-size) + 8px); align-items: center; justify-content: center; padding: 4px 10px; border-radius: 999px; background: rgba(9, 13, 22, 0.9); border: 1.5px solid rgba(245, 158, 11, 0.85); color: #fde68a; font-size: 11px; font-weight: 800; letter-spacing: 0.35px; line-height: 1.2; pointer-events: none; z-index: 31; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6); white-space: nowrap; opacity: 1; visibility: visible; transition: opacity 0.14s ease, visibility 0s linear 0s; }
     .wheel-mode-cue.coast-steering { background: rgba(24, 17, 8, 0.92); border-color: #ffb95f; color: #ffddb8; box-shadow: 0 0 14px rgba(255, 185, 95, 0.38), 0 4px 14px rgba(0, 0, 0, 0.6); }
     .wheel-mode-cue.throttle-active { background: rgba(10, 36, 24, 0.92); border-color: #22c55e; color: #dcfce7; }
@@ -448,7 +466,7 @@
     #steeringWheel.tactile-lap #wheelFeedbackRing { stroke: #22c55e; opacity: 0.92; }
     #steeringWheel.tactile-lap-record #wheelFeedbackRing { stroke: #f5c518; opacity: 0.96; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
-    #steeringWheel.held #wheelThumbNub { opacity: 1; filter: drop-shadow(0 0 8px rgba(245, 197, 24, 0.7)); }
+    #steeringWheel.held #wheelThumbNub { opacity: 1; }
     #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
     #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.90); background-image: linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(20, 83, 45, 0.94) 100%); color: #ffffff; border: 6px double #f8fafc; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 18px rgba(0, 0, 0, 0.75); }
     #gasPedal.pressed::before { content: "▲ AKTIVNÍ"; content: "▲ AKTIVNÍ" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #ffffff; letter-spacing: 0.8px; }
@@ -476,7 +494,7 @@
     #raceScreen.late-spectator-mode .hud-top { grid-row: 2; }
     #raceScreen.late-spectator-mode .hud-right-stack { grid-row: 2; }
     #raceScreen.late-spectator-mode .hud-center-band { grid-row: 3; }
-    .late-spectator-bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 12px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.65); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px); pointer-events: auto; z-index: 38; min-width: 0; }
+    .late-spectator-bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 12px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.65); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); pointer-events: auto; z-index: 38; min-width: 0; }
     .late-spectator-bar[hidden] { display: none; }
     .late-spectator-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
     .late-spectator-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); flex-shrink: 0; }
@@ -487,7 +505,7 @@
     .late-spectator-leave-btn:hover { background: #334155; border-color: #cbd5e1; }
     .finish-spectator-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.6); }
     .finish-spectator-bar[hidden] { display: none; }
-    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); backdrop-filter: blur(6px); pointer-events: auto; }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
     .spectator-nav-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
     .spectator-actions-row { display: flex; align-items: center; justify-content: center; width: 100%; }
@@ -537,22 +555,33 @@
       #lobbyScreen > .card > .lobby-bottom-dock { margin-top: 0; }
       .portrait-bottom-action { margin-top: auto; position: sticky; bottom: 0; background: #0f172a; margin-left: -18px; margin-right: -18px; margin-bottom: -18px; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.12); border-radius: 0 0 16px 16px; z-index: 5; }
       .race-menu-popover { bottom: calc(max(var(--gas-h), var(--wheel-size) + 38px) + 12px); max-width: calc(100vw - 24px); }
+      .hud-chip.audio-unlock-pill { left: auto; right: var(--gas-right); bottom: calc(var(--gas-bottom) + var(--gas-h) + 10px); transform: none; }
+      .hud-chip.audio-unlock-pill:active { transform: scale(0.98); }
+      body[data-hand="right"] .hud-chip.audio-unlock-pill,
+      #raceScreen.controls-swapped .hud-chip.audio-unlock-pill { right: auto; left: var(--gas-left); }
+      #raceScreen.spectator-mode .hud-chip.audio-unlock-pill,
+      body[data-hand="right"] #raceScreen.spectator-mode .hud-chip.audio-unlock-pill,
+      #raceScreen.spectator-mode.controls-swapped .hud-chip.audio-unlock-pill { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }
+      #raceScreen.spectator-mode .hud-chip.audio-unlock-pill:active { transform: translateX(-50%) scale(0.98); }
     }
     @media (max-width: 440px) {
       #lobbyScreen { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(10px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px)); }
       #lobbyScreen > .card { padding: 12px 14px; }
       #lobbyScreen .card h1 { font-size: clamp(16px, 5vw, 21px); letter-spacing: 0.2px; margin-bottom: 4px; }
-      #lobbyTitle { padding: 0 84px; }
+      #lobbyTitle { justify-content: flex-start; text-align: left; padding: 0 92px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .lobby-exit-btn { top: 12px; right: 14px; padding: 6px 9px; font-size: 12px; }
+      #lobbyScreen .summary-pills { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
+      #lobbyScreen .summary-pills::-webkit-scrollbar { display: none; }
+      #lobbyScreen .summary-pills .pill { flex: 0 0 auto; white-space: nowrap; }
       #lobbyScreen .lobby-tabs { margin: 7px 0; }
       #lobbyScreen .guest-lobby-notice { margin: 0 -14px 6px; padding: 7px 14px; }
       #lobbyScreen .lobby-scroll-body { margin: 0 -14px; padding: 4px 14px 10px; }
-      #lobbyScreen .lobby-bottom-dock { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 0 -14px -12px; gap: 6px; }
+      #lobbyScreen .lobby-bottom-dock { padding: 6px 14px calc(8px + env(safe-area-inset-bottom, 0px)); margin: 0 -14px -12px; gap: 5px; }
       #lobbyScreen.is-host .lobby-bottom-dock { padding-bottom: 0; }
-      #lobbyScreen .lobby-bottom-dock .lobby-tabs { margin: 0; }
+      #lobbyScreen .lobby-bottom-dock .lobby-tabs { margin: 0; padding: 3px; }
       #lobbyScreen .tab-pane { gap: 7px; }
       #lobbyScreen .sticky-footer { padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); margin: 8px -14px -12px; }
-      #lobbyScreen .lobby-bottom-dock > .sticky-footer { margin: 0; padding: 0 0 calc(10px + env(safe-area-inset-bottom, 0px)); }
+      #lobbyScreen .lobby-bottom-dock > .sticky-footer { margin: 0; padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px)); }
       #autoGasToggleHost .segmented-group,
       #autoGasToggleGuest .segmented-group { gap: 5px; }
       .seg-btn.control-mode-btn { padding: 10px 3px; font-size: 11px; }
@@ -568,9 +597,8 @@
       .draw-bottom-toolbar { min-width: 0; }
       .draw-zoom-bar { gap: 5px; }
       .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
-      .preset-row { display: flex; flex-wrap: nowrap; align-items: center; min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 8px; padding: 2px; scrollbar-width: none; }
-      .preset-row::-webkit-scrollbar { display: none; }
-      .preset-row .preset-track-btn { flex: 0 0 auto; min-height: 44px; padding: 0 16px; border-radius: 999px; white-space: nowrap; scroll-snap-align: start; font-size: 13px; }
+      .preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; min-width: 0; }
+      .preset-row .preset-track-btn { min-width: 0; min-height: var(--touch-min); padding: 6px 5px; border-radius: 999px; font-size: 11.5px; line-height: 1.15; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
@@ -578,8 +606,20 @@
       .hud-spectator-tag { display: none; }
       .hud-chip { white-space: normal; }
     }
+    @media (max-width: 420px) {
+      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-info { flex: 0 0 auto; width: 100%; }
+      .track-row-actions { width: 100%; }
+    }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
+    }
+    @media (max-height: 700px) and (orientation: portrait) {
+      #lobbyScreen .tab-pane { gap: 6px; }
+      #lobbyScreen .section-title { margin-bottom: 3px; }
+      #lobbyScreen .lobby-preset-row { margin-bottom: 5px; }
+      #lobbyScreen .solo-settings-banner { padding: 6px 9px; gap: 8px; }
+      #lobbyTrackCanvas { max-width: 208px; max-height: 117px; }
     }
     @media (max-width: 600px) and (orientation: portrait) {
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
@@ -647,6 +687,7 @@
       .hud-center-band { grid-column: 1 / -1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
       .spectator-pill { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
+      #raceScreen.spectator-mode .hud-chip.audio-unlock-pill { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
       #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 118px); display: inline-flex; flex-direction: row; align-items: center; width: max-content; max-width: calc(100vw - 16px); }
       #raceScreen.spectator-mode .race-menu-popover .hud-exit-btn { grid-column: auto; }
       .race-menu-popover { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: stretch; gap: 6px; width: max-content; max-width: calc(100vw - 2 * max(calc(var(--wheel-size) + max(var(--wheel-left), var(--wheel-right))), calc(var(--gas-w) + max(var(--gas-left), var(--gas-right)))) - 16px); min-width: 0; }
@@ -685,10 +726,12 @@
       .draw-main { min-width: 0; min-height: 0; gap: 4px; }
       .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
       body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
-      body[data-hand="right"] .draw-side-rail { grid-column: 1; grid-row: 1; }
-      body[data-hand="right"] .draw-main { grid-column: 2; grid-row: 1; }
-      .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-      .draw-side-rail #reverseTrackBtn { grid-column: 1 / -1; }
+      .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+      .draw-side-rail #zoomOutBtn,
+      .draw-side-rail #resetZoomBtn,
+      .draw-side-rail #zoomInBtn { grid-column: span 2; }
+      .draw-side-rail #drawPanModeBtn,
+      .draw-side-rail #reverseTrackBtn { grid-column: span 3; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
       .preset-track-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
@@ -758,6 +801,8 @@
       #handLayoutBtn[data-state="right"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       #autoGasBtn[data-control-mode="one_thumb"],
       #hapticsToggleBtn[data-haptics-mode="light"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px dashed HighlightText; box-shadow: none; }
+      #raceScreen.one-thumb-active #steeringWheel #wheelThrottleHalo { opacity: 0; }
+      #raceScreen.one-thumb-active #steeringWheel #wheelCoastHalo { opacity: 0; }
       #raceScreen.one-thumb-active #steeringWheel #wheelThrottleRing { stroke: CanvasText; opacity: 1; filter: none; }
       #raceScreen.one-thumb-active #steeringWheel.throttle-active #wheelThrottleRing { stroke: Highlight; opacity: 1; filter: none; }
       #raceScreen.one-thumb-active #steeringWheel #wheelCoastRing { stroke: CanvasText; fill: none; opacity: 1; filter: none; }
@@ -782,6 +827,8 @@
       .guest-lobby-notice.is-editing-track::before { background-color: CanvasText; }
       .preset-track-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .draw-zoom-btn { background: ButtonFace; background-image: none; color: ButtonText; border: 1.5px solid ButtonText; box-shadow: none; }
+      .settings-details { background: Canvas; color: CanvasText; border: 1.5px solid ButtonText; box-shadow: none; }
+      .draw-zoom-reset-chip { background: ButtonFace; background-image: none; color: ButtonText; border: 1.5px solid ButtonText; box-shadow: none; }
       .draw-mode-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       .draw-zoom-btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       input[type="text"]:focus-visible,
@@ -902,10 +949,14 @@
       </div>
       <!-- TAB 1: ZÁVOD (always visible for guests too) -->
       <div id="tabRace" class="tab-pane active" role="tabpanel" aria-labelledby="tabBtnRace">
-        <div id="summaryPills" class="summary-pills"></div>
+        <div id="summaryPills" class="summary-pills" role="region" aria-label="Přehled nastavení závodu" tabindex="0"></div>
         <div>
           <h2 class="section-title">Jezdci na roštu (<span id="playerCountLabel">0</span> / 8)</h2>
           <ul id="playersList" class="players-list" role="list"></ul>
+        </div>
+        <div id="soloNote" class="solo-settings-banner" role="note" style="display:none;">
+          <p class="solo-settings-text">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI bota pro další režimy.</p>
+          <button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
         </div>
         <div>
           <h2 class="section-title" id="carModelGroupTitle">Tvůj model auta</h2>
@@ -973,9 +1024,12 @@
             </div>
           </details>
         </div>
-        <div id="soloNote" class="solo-settings-banner" role="note" style="display:none;">
-          <p class="solo-settings-text">Jedeš sám bez botů: je možná jen Časovka na 3 kola. Přidej AI bota pro další režimy.</p>
-          <button id="soloAddBotBtn" type="button" class="solo-add-bot-btn">+1 bot</button>
+        <div id="lobbyInviteDock" class="lobby-invite-dock">
+          <div class="invite-row">
+            <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
+            <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
+          </div>
+          <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
         </div>
       </div>
 
@@ -1162,13 +1216,6 @@
           <button id="tabBtnSettings" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
           <button id="tabBtnTracks" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tabTracks" tabindex="-1" data-tab="tracks" hidden>Tratě</button>
         </div>
-        <div id="lobbyInviteDock" class="lobby-invite-dock">
-          <div class="invite-row">
-            <button id="inviteBtn" type="button" class="btn btn-secondary btn-sm" style="width:100%;">Pozvat kamarády / Odkaz</button>
-            <button id="qrBtn" type="button" class="btn btn-blue btn-sm">QR kód</button>
-          </div>
-          <div id="inviteStatus" class="invite-status" role="status" aria-live="polite" aria-atomic="true"></div>
-        </div>
         <footer id="hostLobbyControls" class="sticky-footer">
           <button id="openDrawBtn" class="btn btn-blue">Nakreslit trať</button>
           <button id="startRaceBtn" class="btn btn-green" disabled>Start závodu</button>
@@ -1215,6 +1262,7 @@
               <button id="panRightBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu vpravo" disabled>→</button>
               <button id="panDownBtn" type="button" class="draw-pan-btn" aria-label="Posunout plochu dolů" disabled>↓</button>
             </div>
+            <button id="closeLoopBtn" type="button" class="draw-close-loop-btn" aria-label="Uzavřít rozkreslenou smyčku tratě" hidden disabled>Uzavřít smyčku</button>
             <canvas id="drawCanvas" width="1600" height="900" tabindex="0" role="application" aria-label="Plátno editoru tratě — kreslení smyčky klávesnicí nebo myší" aria-describedby="drawKeyboardHint"></canvas>
           </div>
           <div id="drawKeyboardBar" class="draw-kbd-bar">
@@ -1274,7 +1322,6 @@
           </span>
         </div>
         <div class="hud-alerts">
-          <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
           <div id="hudLapToast" class="hud-chip lap-toast"></div>
           <div id="hudElimStatus" class="hud-chip" style="display:none;"></div>
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
@@ -1298,6 +1345,9 @@
     </div>
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
+        <radialGradient id="wheelShadowGrad" cx="50%" cy="52%" r="50%">
+          <stop offset="0%" stop-color="rgba(0,0,0,0.22)"/><stop offset="76%" stop-color="rgba(0,0,0,0.44)"/><stop offset="92%" stop-color="rgba(0,0,0,0.24)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+        </radialGradient>
         <radialGradient id="rimGrad" cx="35%" cy="30%" r="70%">
           <stop offset="0%" stop-color="#475569"/><stop offset="55%" stop-color="#1e293b"/><stop offset="100%" stop-color="#090d16"/>
         </radialGradient>
@@ -1307,14 +1357,20 @@
         <radialGradient id="nubGrad" cx="35%" cy="30%" r="70%">
           <stop offset="0%" stop-color="rgba(255,255,255,0.88)"/><stop offset="55%" stop-color="rgba(226,232,240,0.48)"/><stop offset="100%" stop-color="rgba(148,163,184,0.28)"/>
         </radialGradient>
+        <radialGradient id="nubHaloGrad" cx="50%" cy="50%" r="50%">
+          <stop offset="55%" stop-color="rgba(245,197,24,0.42)"/><stop offset="100%" stop-color="rgba(245,197,24,0)"/>
+        </radialGradient>
       </defs>
+      <circle cx="80" cy="80" r="80" fill="url(#wheelShadowGrad)"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="#090d16" stroke-width="18"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="14"/>
       <circle cx="80" cy="80" r="70" fill="none" stroke="#e2e8f0" stroke-width="2.5"/>
+      <circle id="wheelThrottleHalo" cx="80" cy="80" r="76" fill="none" stroke="transparent" stroke-width="8" opacity="0"/>
       <circle id="wheelThrottleRing" cx="80" cy="80" r="76" fill="none" stroke="transparent" stroke-width="4" opacity="0"/>
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
       <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
       <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
+      <circle id="wheelCoastHalo" cx="80" cy="80" r="44" fill="none" stroke="transparent" stroke-width="7" opacity="0"/>
       <circle id="wheelCoastRing" cx="80" cy="80" r="44" fill="rgba(255,185,95,0.08)" stroke="#ffb95f" stroke-width="2.5" stroke-dasharray="6 4" opacity="0"/>
       <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
       <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
@@ -1324,6 +1380,7 @@
         <rect x="131" y="73.5" width="19" height="13" rx="3" fill="#f5c518" stroke="#090d16" stroke-width="1.5"/>
       </g>
       <g id="wheelThumbNub" transform="translate(0 0)">
+        <circle cx="80" cy="80" r="25" fill="url(#nubHaloGrad)"/>
         <circle cx="80" cy="80" r="19" fill="url(#nubGrad)" stroke="rgba(248,250,252,0.9)" stroke-width="2.5"/>
         <circle cx="80" cy="80" r="7" fill="rgba(245,197,24,0.9)" stroke="#090d16" stroke-width="1.5"/>
       </g>
@@ -1350,6 +1407,7 @@
         <button id="spectatorOverviewBtn" type="button" class="spectator-overview-btn" aria-pressed="false">Celá trať</button>
       </div>
     </div>
+    <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
     <div id="raceQuickMenu" class="race-quick-menu">
       <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
       <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
@@ -1658,9 +1716,14 @@
           if (typeof resetLeaderboard === 'function') resetLeaderboard();
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
+          if (typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
           if (hudWrongWay) hudWrongWay.style.display = 'none';
         } else {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
+          if (typeof soundOn !== 'undefined' && soundOn && typeof audioCtx !== 'undefined' && audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof ensureAudio === 'function') {
+            ensureAudio();
+          }
           if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
         if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
@@ -1703,6 +1766,7 @@
           if (typeof renderMinimap === 'function') renderMinimap();
           if (typeof updateGasVisual === 'function') updateGasVisual();
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
+          if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         } else if (name === 'finish') {
           screens.finish.scrollTop = 0;
         }
@@ -1748,7 +1812,8 @@
           }));
           sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
             mapSize: lobbyState.mapSize || 'standard',
-            points: capped
+            points: capped,
+            strokeState: (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') ? 'open' : 'closed'
           }));
         } catch {}
       }
@@ -1765,7 +1830,11 @@
             const p = parsed.points[i];
             if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) pts.push({ x: p.x, y: p.y });
           }
-          return pts.length > 0 ? pts : null;
+          if (pts.length === 0) return null;
+          return {
+            points: pts,
+            strokeState: parsed.strokeState === 'open' ? 'open' : 'closed'
+          };
         } catch { return null; }
       }
       function clearDrawDraft() {
@@ -1775,7 +1844,8 @@
         if (rawDrawPoints.length === 0) {
           const draft = loadDrawDraft();
           if (draft) {
-            rawDrawPoints = draft;
+            rawDrawPoints = draft.points;
+            drawStrokeState = draft.strokeState === 'open' ? 'open' : 'closed';
           } else if (
             !drawBackdropSuppressed &&
             lobbyState.hasTrack &&
@@ -1792,7 +1862,10 @@
                 hydrated.push({ x: p.x, y: p.y });
               }
             }
-            if (hydrated.length > 0) rawDrawPoints = hydrated;
+            if (hydrated.length > 0) {
+              rawDrawPoints = hydrated;
+              drawStrokeState = 'closed';
+            }
           }
         }
       }
@@ -1815,8 +1888,8 @@
       let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
       const TRACK_BAKE_FALLBACK_MS = 500;
       const FLOODLIGHT_GLOW_RADIUS = 82;
-      let rawDrawPoints = [], isDrawingTrack = false, drawBackdropSuppressed = false;
-      let drawPointerId = null, pendingDraw = null;
+      let rawDrawPoints = [], drawStrokeState = 'empty', isDrawingTrack = false, drawBackdropSuppressed = false;
+      let drawPointerId = null, pendingDraw = null, drawSegmentStartCount = 0;
       const drawActivePointers = new Map();
       let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
       let drawInteractionMode = 'draw';
@@ -1830,6 +1903,10 @@
       let clearTrackConfirm = null;
       let drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
       let drawPulseRaf = 0;
+      let drawFrameRaf = 0;
+      let drawNeedsValidationSync = false;
+      let drawNeedsZoomUiSync = false;
+      let drawNeedsRender = false;
       let drawCanvasRect = null;
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
@@ -1887,31 +1964,15 @@
       const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
       let particleCount = 0;
 
-      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) + incremental offscreen layer
+      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) with world-space bounding box for direct culled rendering
       const skidX = new Float32Array(SKID_MAX);
       const skidY = new Float32Array(SKID_MAX);
       const skidOff = new Uint8Array(SKID_MAX);
-      let skidHead = 0, skidCount = 0, skidPending = 0;
-      let skidLayerCanvas = null, skidLayerCtx = null;
-      function ensureSkidLayer() {
-        if (!skidLayerCanvas) {
-          skidLayerCanvas = document.createElement('canvas');
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          skidLayerCtx = skidLayerCanvas.getContext('2d');
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        } else if (skidLayerCanvas.width !== WORLD_W || skidLayerCanvas.height !== WORLD_H) {
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        }
-        return skidLayerCtx;
-      }
+      let skidHead = 0, skidCount = 0;
+      let skidMinX = Infinity, skidMinY = Infinity, skidMaxX = -Infinity, skidMaxY = -Infinity;
       function clearSkidMarks() {
-        skidHead = 0; skidCount = 0; skidPending = 0;
-        if (skidLayerCtx && skidLayerCanvas) {
-          skidLayerCtx.clearRect(0, 0, skidLayerCanvas.width, skidLayerCanvas.height);
-        }
+        skidHead = 0; skidCount = 0;
+        skidMinX = Infinity; skidMinY = Infinity; skidMaxX = -Infinity; skidMaxY = -Infinity;
       }
 
       const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -1928,6 +1989,20 @@
           reducedMotionQuery.addEventListener('change', onReducedMotionChange);
         } else if (typeof reducedMotionQuery.addListener === 'function') {
           reducedMotionQuery.addListener(onReducedMotionChange);
+        }
+      }
+
+      const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
+      let isCoarsePointerDevice = Boolean(coarsePointerQuery && coarsePointerQuery.matches);
+      if (coarsePointerQuery) {
+        const onCoarsePointerChange = (e) => {
+          isCoarsePointerDevice = Boolean(e.matches);
+          if (screens.draw && screens.draw.classList.contains('active') && typeof updateZoomPillUI === 'function') updateZoomPillUI();
+        };
+        if (typeof coarsePointerQuery.addEventListener === 'function') {
+          coarsePointerQuery.addEventListener('change', onCoarsePointerChange);
+        } else if (typeof coarsePointerQuery.addListener === 'function') {
+          coarsePointerQuery.addListener(onCoarsePointerChange);
         }
       }
 
@@ -1953,7 +2028,7 @@
         oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
       };
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
-      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left', windowBlurred = false;
       let steeringOriginX = null, steeringOriginY = null;
       let oneThumbThrottleActive = false, oneThumbCoastSteering = false, steeringCueSeen = false;
       let cachedWheelSize = 140;
@@ -2380,12 +2455,12 @@
           }
         }
       }
-      function showLobbyInfo(msg) {
+      function showLobbyInfo(msg, durationMs = 3000) {
         lobbyInfo.textContent = msg || '';
         lobbyInfo.style.display = msg ? 'block' : 'none';
         if (msg) {
           announceStatus(msg, 'polite', { repeat: true });
-          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, 3000);
+          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, durationMs);
         }
       }
       const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';
@@ -2614,6 +2689,7 @@
 
         function stop() {
           const wasActive = activeUntil > 0;
+          lastTriggerAt = -Infinity;
           activeUntil = 0;
           activePriority = 0;
           if (wasActive && isSupported()) {
@@ -2710,30 +2786,28 @@
           const soundEnabled = Boolean(getSoundOn());
           const skipLightFallbackVisual = !hasNativeVibrate && mode === 'light' && (eventKind === 'kerb' || eventKind === 'slipstream');
           const shouldEmitVisual = (!hasNativeVibrate || reducedMotion || !soundEnabled) && !skipLightFallbackVisual;
-          let vibrated = false;
-          let motorBlocked = false;
+          const audioCapable = eventKind === 'kerb' || eventKind === 'slipstream' || (eventKind === 'finish' && !(options && options.reconnected));
+          const shouldEmitAudio = Boolean(getAudioActive() && onAudio && audioCapable);
 
-          if (motorAllowed) {
-            const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
-            const isMotorBusy = now < activeUntil;
-            if ((inGlobalWindow || isMotorBusy) && spec.priority <= activePriority) {
-              motorBlocked = true;
-            } else {
-              const pat = scalePattern(spec.pattern, mode);
-              try {
-                nav.vibrate(pat);
-                vibrated = true;
-                lastTriggerAt = now;
-                activePriority = spec.priority;
-                activeUntil = now + patternDuration(pat);
-              } catch {
-                vibrated = false;
-              }
-            }
+          if (!motorAllowed && !shouldEmitVisual && !shouldEmitAudio) {
+            return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
-          if (motorBlocked && !shouldEmitVisual) {
+          const inGlobalWindow = (now - lastTriggerAt) < GLOBAL_MIN_SPACING_MS;
+          const isActiveWindow = now < activeUntil;
+          if ((inGlobalWindow || isActiveWindow) && spec.priority <= activePriority) {
             return { fired: false, reason: 'throttled', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
+          }
+
+          const pat = scalePattern(spec.pattern, mode);
+          let vibrated = false;
+          if (motorAllowed) {
+            try {
+              nav.vibrate(pat);
+              vibrated = true;
+            } catch {
+              vibrated = false;
+            }
           }
 
           let visual = false;
@@ -2743,7 +2817,7 @@
           }
 
           let audio = false;
-          if (getAudioActive() && onAudio) {
+          if (shouldEmitAudio) {
             audio = Boolean(onAudio(eventKind, options, mode));
           }
 
@@ -2751,6 +2825,15 @@
             return { fired: false, reason: 'filtered', event: eventKind, vibrated: false, visual: false, audio: false, reducedMotion };
           }
 
+          const patDuration = patternDuration(pat);
+          const visualScale = mode === 'light' ? LIGHT_SCALE : 1;
+          const scaledVisualDuration = Math.round((reducedMotion ? Math.max(spec.durationMs, 360) : spec.durationMs) * visualScale);
+          const activeHoldMs = vibrated
+            ? patDuration
+            : (visual ? Math.min(scaledVisualDuration, patDuration) : GLOBAL_MIN_SPACING_MS);
+          lastTriggerAt = now;
+          activePriority = spec.priority;
+          activeUntil = now + activeHoldMs;
           lastEventAt[eventKind] = now;
 
           return { fired: true, event: eventKind, vibrated, visual, audio, reducedMotion };
@@ -3093,6 +3176,7 @@
           });
         }
         updateGasVisual();
+        if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try {
@@ -3147,12 +3231,47 @@
       }));
       applyHapticsPref(null, false, false);
 
+      const drawLandscapeQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape) and (max-height: 500px)')
+        : null;
+      function syncDrawWorkspaceOrder() {
+        const workspace = screens.draw
+          ? screens.draw.querySelector('.draw-workspace')
+          : (typeof document !== 'undefined' ? document.querySelector('#drawScreen .draw-workspace') : null);
+        if (!workspace) return;
+        const mainEl = workspace.querySelector('.draw-main');
+        const sideRailEl = workspace.querySelector('.draw-side-rail');
+        if (!mainEl || !sideRailEl) return;
+        const wantSideRailFirst = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const targetFirst = wantSideRailFirst ? sideRailEl : mainEl;
+        if (workspace.firstElementChild === targetFirst) return;
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const hadFocusInWorkspace = Boolean(activeEl && activeEl !== document.body && workspace.contains(activeEl));
+        workspace.insertBefore(targetFirst, workspace.firstElementChild);
+        if (hadFocusInWorkspace && document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+          try {
+            activeEl.focus({ preventScroll: true });
+          } catch {
+            activeEl.focus();
+          }
+        }
+      }
+      if (drawLandscapeQuery) {
+        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        if (typeof drawLandscapeQuery.addEventListener === 'function') {
+          drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
+        } else if (typeof drawLandscapeQuery.addListener === 'function') {
+          drawLandscapeQuery.addListener(onDrawLandscapeChange);
+        }
+      }
+
       function applyHandLayoutPref(persist = false, resetSteering = false) {
         handLayout = handLayout === 'right' ? 'right' : 'left';
         const isRight = handLayout === 'right';
         if (document.body) {
           document.body.dataset.hand = handLayout;
         }
+        syncDrawWorkspaceOrder();
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;
@@ -3171,6 +3290,7 @@
         if (resetSteering && typeof resetSteeringInput === 'function') {
           resetSteeringInput();
         }
+        if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(HAND_LAYOUT_KEY, handLayout); } catch {}
@@ -3959,46 +4079,40 @@
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
               showBannerError(lobbyError, '');
-              let points = trackPointsCache.get(t.id);
-              if (!points) {
-                const fetchPoints = async () => {
-                  const data = await apiFetch(`/api/tracks/${encodeURIComponent(t.id)}`);
-                  const pts = data && data.track && data.track.points;
-                  if (!Array.isArray(pts) || !pts.length) throw new Error('Trať neobsahuje platnou geometrii.');
-                  trackPointsCache.set(t.id, pts);
-                  return pts;
-                };
-                try {
-                  points = typeof runAsyncButtonAction === 'function'
-                    ? await runAsyncButtonAction(loadBtn, 'Načítám…', fetchPoints, { ariaDisabledOnly: true })
-                    : await (async () => {
-                        loadBtn.setAttribute('aria-disabled', 'true');
-                        loadBtn.setAttribute('aria-busy', 'true');
-                        try { return await fetchPoints(); }
-                        finally {
-                          loadBtn.removeAttribute('aria-disabled');
-                          loadBtn.removeAttribute('aria-busy');
-                        }
-                      })();
-                  if (!points) return;
-                } catch (e) {
-                  const msg = typeof formatApiErrorMessage === 'function'
-                    ? formatApiErrorMessage(e)
-                    : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                  showBannerError(lobbyError, msg);
-                  return;
-                }
+              const loadTrack = async () => {
+                if (!sessionToken) throw new Error('Relace vypršela. Připoj se znovu.');
+                return apiFetch(`/api/tracks/${encodeURIComponent(t.id)}/load`, {
+                  method: 'POST',
+                  body: JSON.stringify({ sessionToken })
+                });
+              };
+              try {
+                const res = typeof runAsyncButtonAction === 'function'
+                  ? await runAsyncButtonAction(loadBtn, 'Načítám…', loadTrack, { ariaDisabledOnly: true })
+                  : await (async () => {
+                      loadBtn.setAttribute('aria-disabled', 'true');
+                      loadBtn.setAttribute('aria-busy', 'true');
+                      try { return await loadTrack(); }
+                      finally {
+                        loadBtn.removeAttribute('aria-disabled');
+                        loadBtn.removeAttribute('aria-busy');
+                      }
+                    })();
+                if (!res) return;
+              } catch (e) {
+                const msg = typeof formatApiErrorMessage === 'function'
+                  ? formatApiErrorMessage(e)
+                  : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                showBannerError(lobbyError, msg);
+                return;
               }
               if (!isHost) return;
               showBannerError(lobbyError, '');
-              if (t.biome && t.biome !== lobbyState.biome) sendMsg({ type: 'biome', biome: t.biome });
-              const drawPayload = { type: 'draw', raw: points };
-              if (t.map_size) drawPayload.mapSize = t.map_size;
-              sendMsg(drawPayload);
               activateLobbyTab('race');
               if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });
-            row.append(info, loadBtn);
+            const actions = mkEl('div', 'track-row-actions');
+            actions.append(loadBtn);
             if (isOwnerList) {
               const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
               const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
@@ -4097,8 +4211,9 @@
               } else {
                 delBtn.addEventListener('click', runDelete);
               }
-              row.append(pubBtn, delBtn);
+              actions.append(pubBtn, delBtn);
             }
+            row.append(info, actions);
             container.appendChild(row);
           }
         }
@@ -4343,9 +4458,81 @@
         electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
       };
       let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
-      let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
+      let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null, rainFilter = null, rainSrc = null;
+      let sharedNoiseBuffer = null, sharedNoiseBufferCtx = null;
+      let rainStopTimer = null, audioIdleSuspendTimer = null;
+      const AUDIO_IDLE_SUSPEND_MS = 400;
+      let lastEngineFreq = null, lastEngineFilterFreq = null, lastEngineGain = null, lastRainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
       const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
+
+      function resetAudioTargetCache(engineGainVal = null, rainGainVal = null) {
+        lastEngineFreq = null;
+        lastEngineFilterFreq = null;
+        lastEngineGain = engineGainVal;
+        lastRainGain = rainGainVal;
+      }
+      function cancelIdleAudioSuspend() {
+        if (audioIdleSuspendTimer !== null) {
+          clearTimeout(audioIdleSuspendTimer);
+          audioIdleSuspendTimer = null;
+        }
+      }
+      function suspendAudioContextSafely() {
+        if (audioCtx && audioCtx.state !== 'suspended' && audioCtx.state !== 'closed' && typeof audioCtx.suspend === 'function') {
+          try {
+            const p = audioCtx.suspend();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+      }
+      function scheduleIdleAudioSuspend(delayMs = AUDIO_IDLE_SUSPEND_MS) {
+        cancelIdleAudioSuspend();
+        if (!audioCtx || audioCtx.state === 'suspended' || audioCtx.state === 'closed') return;
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active')) return;
+        if (typeof soundPreviewActive !== 'undefined' && soundPreviewActive) return;
+        audioIdleSuspendTimer = setTimeout(() => {
+          audioIdleSuspendTimer = null;
+          if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active')) return;
+          if (typeof soundPreviewActive !== 'undefined' && soundPreviewActive) return;
+          suspendAudioContextSafely();
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+        }, delayMs);
+      }
+      function getSharedNoiseBuffer() {
+        if (!audioCtx || typeof audioCtx.createBuffer !== 'function') return null;
+        if (sharedNoiseBuffer && sharedNoiseBufferCtx === audioCtx) return sharedNoiseBuffer;
+        const sampleRate = audioCtx.sampleRate || 48000;
+        const len = Math.max(1, Math.floor(sampleRate * 2));
+        const buf = audioCtx.createBuffer(1, len, sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        sharedNoiseBuffer = buf;
+        sharedNoiseBufferCtx = audioCtx;
+        return buf;
+      }
+      function stopRainSource(immediate = false) {
+        if (rainStopTimer !== null) {
+          clearTimeout(rainStopTimer);
+          rainStopTimer = null;
+        }
+        if (!rainSrc) return;
+        const stopNow = () => {
+          if (!rainSrc) return;
+          const src = rainSrc;
+          rainSrc = null;
+          try { if (typeof src.stop === 'function') src.stop(); } catch {}
+          try { if (typeof src.disconnect === 'function') src.disconnect(); } catch {}
+        };
+        if (immediate) {
+          stopNow();
+        } else {
+          rainStopTimer = setTimeout(() => {
+            rainStopTimer = null;
+            stopNow();
+          }, 1000);
+        }
+      }
 
       function makeDistortionCurve(k = 2.5) {
         const curve = new Float32Array(256);
@@ -4356,6 +4543,7 @@
         const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1;
         if (engineOscs) engineOscs.forEach((o, idx) => { o.type = p.w[idx]; });
         if (engineShaper && audioCtx) engineShaper.curve = makeDistortionCurve(p.dist);
+        if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(null, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
         document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === soundPreset));
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
       }
@@ -4372,6 +4560,16 @@
           serverState &&
           (serverState.phase === 'countdown' || serverState.phase === 'race')
         );
+      }
+      function isRaceAudioLocked() {
+        const raceScreenActive = Boolean(
+          typeof screens !== 'undefined' &&
+          screens &&
+          screens.race &&
+          screens.race.classList &&
+          screens.race.classList.contains('active')
+        );
+        return Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
       }
       function shouldShowAudioUnlockPill() {
         return Boolean(
@@ -4399,22 +4597,11 @@
       function syncAudioUnlockUI() {
         const showPill = shouldShowAudioUnlockPill();
         if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
-          const wasHidden = Boolean(audioUnlockPill.hidden);
           audioUnlockPill.hidden = !showPill;
-          if (wasHidden !== audioUnlockPill.hidden && typeof syncSteeringZoneTop === 'function') {
-            syncSteeringZoneTop();
-          }
         }
         if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
           const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
-          const raceScreenActive = Boolean(
-            typeof screens !== 'undefined' &&
-            screens &&
-            screens.race &&
-            screens.race.classList &&
-            screens.race.classList.contains('active')
-          );
-          const audioLockedOnRace = Boolean(soundOn && raceScreenActive && (!audioCtx || audioCtx.state !== 'running'));
+          const audioLockedOnRace = isRaceAudioLocked();
           if (!soundOn) {
             if (stateEl) stateEl.textContent = ': VYP';
             soundToggleBtn.setAttribute('aria-pressed', 'false');
@@ -4438,14 +4625,24 @@
         }
       }
       function onAudioResumeGesture(e) {
+        const target = e && e.target;
         if (
-          e &&
-          e.target &&
-          typeof audioUnlockPill !== 'undefined' &&
-          audioUnlockPill &&
-          !audioUnlockPill.hidden &&
-          typeof audioUnlockPill.contains === 'function' &&
-          audioUnlockPill.contains(e.target)
+          target &&
+          (
+            (
+              typeof audioUnlockPill !== 'undefined' &&
+              audioUnlockPill &&
+              !audioUnlockPill.hidden &&
+              typeof audioUnlockPill.contains === 'function' &&
+              audioUnlockPill.contains(target)
+            ) ||
+            (
+              typeof soundToggleBtn !== 'undefined' &&
+              soundToggleBtn &&
+              typeof soundToggleBtn.contains === 'function' &&
+              soundToggleBtn.contains(target)
+            )
+          )
         ) {
           return;
         }
@@ -4494,6 +4691,7 @@
       }
       function ensureAudio() {
         if (!soundOn) return;
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         if (!audioCtx) {
           try {
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -4502,7 +4700,7 @@
                 if (audioCtx && audioCtx.state === 'running') {
                   if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
                   if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
-                } else if (soundOn && typeof armAudioGestureResume === 'function') {
+                } else if (soundOn && (typeof isRaceAudioActivePhase !== 'function' || isRaceAudioActivePhase()) && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
                 if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
@@ -4549,12 +4747,15 @@
             return osc;
           });
           engineShaper.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(comp); comp.connect(audioCtx.destination);
-          const len = audioCtx.sampleRate * 2, buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-          const rainSrc = audioCtx.createBufferSource(), rf = audioCtx.createBiquadFilter();
-          rainSrc.buffer = buf; rainSrc.loop = true; rf.type = 'lowpass'; rf.frequency.value = 1400;
-          rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
-          rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
+          rainFilter = audioCtx.createBiquadFilter();
+          rainFilter.type = 'lowpass';
+          rainFilter.frequency.value = 1400;
+          rainGain = audioCtx.createGain();
+          rainGain.gain.value = 0;
+          rainFilter.connect(rainGain);
+          rainGain.connect(audioCtx.destination);
+          rainSrc = null;
+          if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, 0);
         }
         if (audioCtx && audioCtx.state === 'running' && typeof syncActiveRaceAudio === 'function') {
           syncActiveRaceAudio();
@@ -4563,18 +4764,45 @@
       }
       function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
         if (!soundOn || !audioCtx) return;
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         const t0 = audioCtx.currentTime + delay, osc = audioCtx.createOscillator(), g = audioCtx.createGain();
         osc.type = type; osc.frequency.value = freq;
         g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
         osc.connect(g); g.connect(audioCtx.destination); osc.start(t0); osc.stop(t0 + dur + 0.05);
+        if (typeof scheduleIdleAudioSuspend === 'function' && !(typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active'))) {
+          scheduleIdleAudioSuspend(Math.max(AUDIO_IDLE_SUSPEND_MS, Math.ceil((delay + dur + 0.1) * 1000)));
+        }
       }
       function playNoiseBurst(dur, vol = 0.2, filterFreq = 800) {
         if (!soundOn || !audioCtx) return;
-        const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur)), buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const safeDur = Math.max(0.005, Number(dur) || 0.05);
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
+        const buf = typeof getSharedNoiseBuffer === 'function' ? getSharedNoiseBuffer() : null;
+        if (!buf) return;
+        const t0 = audioCtx.currentTime;
+        const bufDur = buf.duration || (buf.length / (audioCtx.sampleRate || 48000));
         const src = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
-        src.buffer = buf; f.type = 'lowpass'; f.frequency.value = filterFreq; g.gain.value = vol;
-        src.connect(f); f.connect(g); g.connect(audioCtx.destination); src.start();
+        src.buffer = buf;
+        let offset = 0;
+        if (safeDur >= bufDur) {
+          src.loop = true;
+          offset = bufDur > 0 ? Math.random() * bufDur : 0;
+        } else {
+          const maxOffset = Math.max(0, bufDur - safeDur);
+          offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+        }
+        f.type = 'lowpass'; f.frequency.value = filterFreq;
+        if (typeof g.gain.setValueAtTime === 'function' && typeof g.gain.linearRampToValueAtTime === 'function') {
+          g.gain.setValueAtTime(vol, t0);
+          g.gain.linearRampToValueAtTime(0.0001, t0 + safeDur);
+        } else {
+          g.gain.value = vol;
+        }
+        src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+        src.start(t0, offset, safeDur);
+        if (typeof scheduleIdleAudioSuspend === 'function' && !(typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active'))) {
+          scheduleIdleAudioSuspend(Math.max(AUDIO_IDLE_SUSPEND_MS, Math.ceil((safeDur + 0.1) * 1000)));
+        }
       }
       function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
       function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
@@ -4603,16 +4831,27 @@
           soundPreviewTimer = null;
         }
         soundPreviewActive = false;
-        if (audioCtx && engineGain && !(screens.race && screens.race.classList.contains('active'))) {
+        const offRace = !(screens.race && screens.race.classList.contains('active'));
+        if (audioCtx && engineGain && offRace) {
           const t = audioCtx.currentTime;
           if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
           engineGain.gain.setTargetAtTime(0, t, 0.02);
+          if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
+          if (soundOn && typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
         }
       }
       function playSoundPresetPreview(presetId) {
         stopSoundPresetPreview();
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         if (!soundOn || !audioCtx || !engineOscs || !engineGain || !engineFilter) return;
         if (screens.race && screens.race.classList.contains('active')) return;
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+        if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(null, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
         const p = SOUND_PRESETS[presetId] || SOUND_PRESETS.f1;
         const t = audioCtx.currentTime;
         const fStart = p.base + 15;
@@ -4639,6 +4878,7 @@
       }
       function handleAudioLifecycle(hidden) {
         if (hidden) {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
           stopSoundPresetPreview();
           if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
@@ -4771,6 +5011,7 @@
         camShakeOut.y = 0;
         offTrackVignetteAlpha = 0;
         lastStartLightsOn = 0;
+        for (const k in lastCollisionSoundAt) delete lastCollisionSoundAt[k];
         if (typeof Haptics !== 'undefined') Haptics.stop();
         if (typeof resetTactileFeedbackState === 'function') resetTactileFeedbackState();
         stopSoundPresetPreview();
@@ -4847,18 +5088,68 @@
       }
       function updateEngineSound(speedKmh, gas, racing) {
         if (!audioCtx || !engineGain || !engineOscs) return;
-        if (!soundOn || !racing) { engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); return; }
+        const t = audioCtx.currentTime;
+        if (!soundOn || !racing) {
+          if (lastEngineGain === 0) return;
+          if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+          engineGain.gain.setTargetAtTime(0, t, 0.1);
+          lastEngineGain = 0;
+          lastEngineFreq = null;
+          lastEngineFilterFreq = null;
+          return;
+        }
         const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1, spd = Math.max(0, Number(speedKmh) || 0);
         const f = p.gears ? p.base + ((spd % 35) / 35) * 90 + (gas ? p.gasBoost : 0) : p.base + spd * p.speedCoeff + (gas ? p.gasBoost : 0);
-        const t = audioCtx.currentTime;
-        engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
-        engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
-        engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
-        engineFilter.frequency.setTargetAtTime(p.filterBase + spd * p.filterCoeff, t, 0.08);
-        engineGain.gain.setTargetAtTime(gas ? p.gainGas : p.gainIdle, t, 0.08);
+        const filterFreq = p.filterBase + spd * p.filterCoeff;
+        const targetGain = gas ? p.gainGas : p.gainIdle;
+        if (lastEngineFreq === null || Math.abs(f - lastEngineFreq) >= 0.05) {
+          if (typeof engineOscs[0].frequency.cancelScheduledValues === 'function') engineOscs[0].frequency.cancelScheduledValues(t);
+          if (typeof engineOscs[1].frequency.cancelScheduledValues === 'function') engineOscs[1].frequency.cancelScheduledValues(t);
+          if (typeof engineOscs[2].frequency.cancelScheduledValues === 'function') engineOscs[2].frequency.cancelScheduledValues(t);
+          engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
+          engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
+          engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
+          lastEngineFreq = f;
+        }
+        if (engineFilter && (lastEngineFilterFreq === null || Math.abs(filterFreq - lastEngineFilterFreq) >= 0.5)) {
+          if (typeof engineFilter.frequency.cancelScheduledValues === 'function') engineFilter.frequency.cancelScheduledValues(t);
+          engineFilter.frequency.setTargetAtTime(filterFreq, t, 0.08);
+          lastEngineFilterFreq = filterFreq;
+        }
+        if (lastEngineGain === null || Math.abs(targetGain - lastEngineGain) >= 0.0005) {
+          if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+          engineGain.gain.setTargetAtTime(targetGain, t, 0.08);
+          lastEngineGain = targetGain;
+        }
       }
       function updateRainSound(weather, active) {
-        if (audioCtx && rainGain) rainGain.gain.setTargetAtTime(soundOn && active && weather === 'rain' ? 0.10 : 0, audioCtx.currentTime, 0.3);
+        if (!audioCtx || !rainGain) return;
+        const wantRain = Boolean(soundOn && active && weather === 'rain');
+        const target = wantRain ? 0.10 : 0;
+        if (wantRain) {
+          if (typeof rainStopTimer !== 'undefined' && rainStopTimer !== null) {
+            clearTimeout(rainStopTimer);
+            rainStopTimer = null;
+          }
+          if (!rainSrc && typeof audioCtx.createBufferSource === 'function') {
+            const buf = typeof getSharedNoiseBuffer === 'function' ? getSharedNoiseBuffer() : null;
+            if (buf) {
+              const src = audioCtx.createBufferSource();
+              src.buffer = buf;
+              src.loop = true;
+              src.connect(rainFilter || rainGain);
+              src.start();
+              rainSrc = src;
+            }
+          }
+        } else if (rainSrc && (typeof rainStopTimer === 'undefined' || rainStopTimer === null) && typeof stopRainSource === 'function') {
+          stopRainSource(false);
+        }
+        if (lastRainGain !== null && Math.abs(target - lastRainGain) < 0.0005) return;
+        const t = audioCtx.currentTime;
+        if (typeof rainGain.gain.cancelScheduledValues === 'function') rainGain.gain.cancelScheduledValues(t);
+        rainGain.gain.setTargetAtTime(target, t, 0.3);
+        lastRainGain = target;
       }
       let wheelModeCuePulseTimer = null;
       function triggerWheelModeCueHighlight() {
@@ -4917,6 +5208,11 @@
       }
       if (raceQuickMenu) {
         raceQuickMenu.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+        raceQuickMenu.addEventListener('focusout', (e) => {
+          if (!raceMenuOpen) return;
+          if (!(e.relatedTarget instanceof Node) || raceQuickMenu.contains(e.relatedTarget)) return;
+          closeRaceMenu(false);
+        });
       }
       if (raceMenuBtn) {
         raceMenuBtn.addEventListener('click', (e) => {
@@ -4942,11 +5238,20 @@
           cb.checked = soundOn;
         });
         if (!soundOn) {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
           stopSoundPresetPreview();
           if (audioCtx) {
             if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
             if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            if (typeof stopRainSource === 'function') stopRainSource(true);
+            if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, 0);
+            if (typeof audioCtx.suspend === 'function') {
+              try {
+                const p = audioCtx.suspend();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+              } catch {}
+            }
           }
         } else if (unlock) {
           ensureAudio();
@@ -4980,6 +5285,10 @@
         applySoundPref(true, { unlock: soundOn, announce: true });
       }));
       soundToggleBtn.addEventListener('click', () => {
+        if (isRaceAudioLocked()) {
+          applySoundPref(false, { unlock: true, announce: true });
+          return;
+        }
         soundOn = !soundOn;
         applySoundPref(true, { unlock: soundOn, announce: true });
       });
@@ -5103,12 +5412,12 @@
       function leaveMultiplayerSession() {
         releaseJoinPending();
         releaseStartRacePending();
+        releaseTrackSavePending();
         Haptics.stop();
         intentionalLeave = true;
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
-        pendingTrackSave = false;
         sendMsg({ type: 'leave' });
         clearSessionToken();
         lastWelcomeReconnected = false;
@@ -5219,24 +5528,93 @@
           announceStatus('', 'assertive', { key: 'hudReconnect' });
         }
       }
-      let joinPendingResolve = null;
-      let joinPendingTimer = null;
-      let startRacePendingResolve = null;
-      let startRacePendingTimer = null;
+      let trackSavePendingResolve = null;
+      let trackSavePendingTimer = null;
       const WS_ACTION_TIMEOUT_MS = 10000;
+      const wsPendingActions = {
+        join: { resolve: null, timer: null },
+        startRace: { resolve: null, timer: null }
+      };
+
+      function isWsPending(key) {
+        return Boolean(wsPendingActions[key] && wsPendingActions[key].resolve);
+      }
+
+      function releaseWsPending(key) {
+        const slot = wsPendingActions[key];
+        if (!slot) return false;
+        if (slot.timer) { clearTimeout(slot.timer); slot.timer = null; }
+        const resolve = slot.resolve;
+        slot.resolve = null;
+        if (typeof resolve === 'function') {
+          resolve();
+          return true;
+        }
+        return false;
+      }
 
       function releaseJoinPending() {
-        if (joinPendingTimer) { clearTimeout(joinPendingTimer); joinPendingTimer = null; }
-        const resolve = joinPendingResolve;
-        joinPendingResolve = null;
-        if (typeof resolve === 'function') resolve();
+        return releaseWsPending('join');
       }
 
       function releaseStartRacePending() {
-        if (startRacePendingTimer) { clearTimeout(startRacePendingTimer); startRacePendingTimer = null; }
-        const resolve = startRacePendingResolve;
-        startRacePendingResolve = null;
+        return releaseWsPending('startRace');
+      }
+
+      function closeSocketSilently(sockToClose) {
+        if (!sockToClose) return;
+        if (ws === sockToClose) ws = null;
+        if (sockToClose.readyState === undefined || sockToClose.readyState === WebSocket.OPEN || sockToClose.readyState === WebSocket.CONNECTING) {
+          try { sockToClose.close(); } catch {}
+        }
+      }
+
+      function runWsPendingAction(key, button, pendingLabel, actionFn, options = {}) {
+        const slot = wsPendingActions[key];
+        if (!slot || !button || isButtonBusy(button) || slot.resolve) return undefined;
+        return runAsyncButtonAction(button, pendingLabel, () => new Promise((resolve) => {
+          slot.resolve = resolve;
+          clearTimeout(slot.timer);
+          slot.timer = setTimeout(() => {
+            slot.timer = null;
+            if (!releaseWsPending(key)) return;
+            if (typeof options.onTimeout === 'function') options.onTimeout();
+          }, options.timeoutMs || WS_ACTION_TIMEOUT_MS);
+          try {
+            actionFn();
+          } catch (err) {
+            releaseWsPending(key);
+            throw err;
+          }
+        }), options);
+      }
+
+      function releaseTrackSavePending() {
+        if (trackSavePendingTimer) { clearTimeout(trackSavePendingTimer); trackSavePendingTimer = null; }
+        pendingTrackSave = false;
+        const resolve = trackSavePendingResolve;
+        trackSavePendingResolve = null;
         if (typeof resolve === 'function') resolve();
+      }
+
+      function exitDrawEditorOnHostDemotion() {
+        if (!screens.draw || !screens.draw.classList.contains('active')) return false;
+        if (typeof saveDrawDraft === 'function' && Array.isArray(rawDrawPoints) && rawDrawPoints.length > 0) {
+          saveDrawDraft();
+        }
+        releaseTrackSavePending();
+        if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+        isDrawingTrack = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        drawStrokePausedByPinch = false;
+        if (typeof clearSinglePanState === 'function') clearSinglePanState();
+        showBannerError(drawError, '');
+        showScreen('lobby');
+        if (typeof showLobbyInfo === 'function') {
+          showLobbyInfo('Oprávnění hostitele převzal jiný hráč. Rozpracovaná trať zůstala uložená jako koncept.', 6000);
+        }
+        return true;
       }
 
       function canStartRace() {
@@ -5247,11 +5625,11 @@
       function resetSessionToJoin(errorMsg) {
         releaseJoinPending();
         releaseStartRacePending();
+        releaseTrackSavePending();
         clearQualCountdown();
         clearTimeout(reconnectTimer);
         reconnectTimer = null;
         reconnectAttempts = 0;
-        pendingTrackSave = false;
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
@@ -5279,66 +5657,103 @@
       }
       function openSocket(isReconnect) {
         if (!isReconnect) intentionalLeave = false;
-        const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
-        const sock = new WebSocket(url);
-        ws = sock;
-        sock.addEventListener('open', () => {
-          if (ws !== sock) { try { sock.close(); } catch {} return; }
-          reconnectAttempts = 0;
-          if (!isReconnect) setReconnectStatusVisible(false);
-          if (isReconnect && sessionToken) {
-            sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
-          } else {
-            const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
-            const joinPayload = { type: 'join', name: rawName };
-            if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
-              joinPayload.carModel = myCarModel;
+        const isJoinScreenReconnect = Boolean(isReconnect && sessionToken && screens && screens.join && screens.join.classList.contains('active'));
+        const canGuardJoinReconnect = Boolean(
+          isJoinScreenReconnect
+          && typeof runWsPendingAction === 'function'
+          && typeof joinBtn !== 'undefined'
+          && joinBtn
+        );
+        if (canGuardJoinReconnect && ((typeof isButtonBusy === 'function' && isButtonBusy(joinBtn)) || (typeof isWsPending === 'function' && isWsPending('join')))) {
+          return;
+        }
+        if (isJoinScreenReconnect) {
+          if (typeof joinError !== 'undefined' && typeof showBannerError === 'function') showBannerError(joinError, '');
+          setReconnectStatusVisible(true);
+        }
+        const startSocket = () => {
+          const url = (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host;
+          const sock = new WebSocket(url);
+          ws = sock;
+          sock.addEventListener('open', () => {
+            if (ws !== sock) { try { sock.close(); } catch {} return; }
+            reconnectAttempts = 0;
+            if (!isReconnect) setReconnectStatusVisible(false);
+            if (isReconnect && sessionToken) {
+              sock.send(JSON.stringify({ type: 'reconnect', sessionToken }));
+            } else {
+              const rawName = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+              const joinPayload = { type: 'join', name: rawName };
+              if (hasExplicitCarModel && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
+                joinPayload.carModel = myCarModel;
+              }
+              sock.send(JSON.stringify(joinPayload));
             }
-            sock.send(JSON.stringify(joinPayload));
-          }
-          syncClientLoops();
-        });
-        sock.addEventListener('message', (ev) => {
-          if (ws !== sock) return;
-          try { handleServerMessage(JSON.parse(ev.data)); } catch {}
-        });
-        sock.addEventListener('close', (ev) => {
-          if (ws !== sock || intentionalLeave) return;
-          releaseJoinPending();
-          releaseStartRacePending();
-          clearQualCountdown();
-          syncClientLoops();
-          const canReconnect = isInSessionScreen() && Boolean(sessionToken);
-          if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-            reconnectAttempts++;
-            setReconnectStatusVisible(true);
-            clearTimeout(reconnectTimer);
-            const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
-            reconnectTimer = setTimeout(() => {
-              reconnectTimer = null;
-              if (sessionToken && isInSessionScreen()) openSocket(true);
-            }, delayMs);
-          } else if (myId !== null || sessionToken) {
-            resetSessionToJoin('Spojení se serverem bylo ukončeno.');
-          } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
-            showBannerError(joinError, formatWs1013Message(ev.reason), {
-              actionLabel: 'Zkusit znovu',
-              onAction: () => { connectAndJoin(); }
-            });
-            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
-          }
-        });
-        sock.addEventListener('error', () => {
-          if (ws !== sock) return;
-          releaseJoinPending();
-          releaseStartRacePending();
-          if (screens.join.classList.contains('active')) {
-            showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
-              actionLabel: 'Zkusit znovu',
-              onAction: () => { connectAndJoin(); }
-            });
-          }
-        });
+            syncClientLoops();
+          });
+          sock.addEventListener('message', (ev) => {
+            if (ws !== sock) return;
+            try { handleServerMessage(JSON.parse(ev.data)); } catch {}
+          });
+          sock.addEventListener('close', (ev) => {
+            if (ws !== sock || intentionalLeave) return;
+            releaseJoinPending();
+            releaseStartRacePending();
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            clearQualCountdown();
+            syncClientLoops();
+            const canReconnect = isInSessionScreen() && Boolean(sessionToken);
+            if (canReconnect && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+              reconnectAttempts++;
+              setReconnectStatusVisible(true);
+              clearTimeout(reconnectTimer);
+              const delayMs = Math.min(5000, Math.round(600 * Math.pow(1.5, reconnectAttempts - 1)));
+              reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                if (sessionToken && isInSessionScreen()) openSocket(true);
+              }, delayMs);
+            } else if (myId !== null || sessionToken) {
+              resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+            } else if (ev && ev.code === 1013 && screens.join && screens.join.classList.contains('active')) {
+              showBannerError(joinError, formatWs1013Message(ev.reason), {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => { connectAndJoin(); }
+              });
+              if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+            }
+          });
+          sock.addEventListener('error', () => {
+            if (ws !== sock) return;
+            releaseJoinPending();
+            releaseStartRacePending();
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (screens.join.classList.contains('active')) {
+              setReconnectStatusVisible(false);
+              showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => { connectAndJoin(); }
+              });
+            }
+          });
+        };
+        if (canGuardJoinReconnect) {
+          runWsPendingAction('join', joinBtn, 'Obnovuji spojení…', startSocket, {
+            onTimeout: () => {
+              if (typeof closeSocketSilently === 'function') closeSocketSilently(ws);
+              else if (ws) { const hungWs = ws; ws = null; try { hungWs.close(); } catch {} }
+              setReconnectStatusVisible(false);
+              showBannerError(joinError, 'Obnovení spojení vypršelo. Zkus to znovu nebo se připoj jako nový hráč.', {
+                actionLabel: 'Zkusit znovu',
+                onAction: () => {
+                  if (sessionToken) openSocket(true);
+                  else connectAndJoin();
+                }
+              });
+            }
+          });
+        } else {
+          startSocket();
+        }
       }
       function recoverConnectionIfNeeded() {
         if (!sessionToken) return;
@@ -5363,27 +5778,26 @@
       window.addEventListener('online', refreshJoinLobbyStatusIfActive);
       window.addEventListener('focus', refreshJoinLobbyStatusIfActive);
       function connectAndJoin() {
-        if (isButtonBusy(joinBtn) || joinPendingResolve) return;
-        runAsyncButtonAction(joinBtn, 'Připojuji…', () => new Promise((resolve) => {
-          joinPendingResolve = resolve;
-          clearTimeout(joinPendingTimer);
-          joinPendingTimer = setTimeout(() => {
-            joinPendingTimer = null;
-            releaseJoinPending();
-          }, WS_ACTION_TIMEOUT_MS);
+        if (isButtonBusy(joinBtn) || isWsPending('join')) return;
+        runWsPendingAction('join', joinBtn, 'Připojuji…', () => {
           showBannerError(joinError, '');
           clearTimeout(reconnectTimer);
           reconnectTimer = null;
           reconnectAttempts = 0;
           clearSessionToken();
-          if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
-            const oldWs = ws;
-            ws = null;
-            try { oldWs.close(); } catch {}
-          }
+          closeSocketSilently(ws);
           saveProfilePrefs();
           openSocket(false);
-        }));
+        }, {
+          onTimeout: () => {
+            closeSocketSilently(ws);
+            setReconnectStatusVisible(false);
+            showBannerError(joinError, 'Připojení k serveru vypršelo. Zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => { connectAndJoin(); }
+            });
+          }
+        });
       }
       joinBtn.addEventListener('click', () => { ensureAudio(); connectAndJoin(); });
       playerNameInput.addEventListener('input', writeLocalPrefs);
@@ -5495,6 +5909,7 @@
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
           if (typeof resetSpectatorState === 'function') resetSpectatorState();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           lastWelcomeReconnected = Boolean(msg.reconnected);
           if (msg.carModel) myCarModel = msg.carModel;
@@ -5507,8 +5922,13 @@
             updateRainSound('sunny', false);
             showScreen('lobby');
           } else if (screens.draw.classList.contains('active')) {
-            restoreDrawDraftIfNeeded();
-            renderDrawCanvas();
+            if (!isHost) {
+              if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
+            } else {
+              restoreDrawDraftIfNeeded();
+              if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
+              else renderDrawCanvas();
+            }
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
         } else if (msg.type === 'spectatorWelcome') {
@@ -5543,6 +5963,7 @@
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           const isExpired = msg.code === 'session_expired' || /relace vypršela|session expired/i.test(String(msg.message || ''));
           if (isExpired) {
             const savedDraft = readOAuthReturnDraft();
@@ -5553,6 +5974,7 @@
             resetSessionToJoin(expiredMsg);
             return;
           }
+          if (myId === null && typeof setReconnectStatusVisible === 'function') setReconnectStatusVisible(false);
           const target = myId === null ? joinError : (screens.draw.classList.contains('active') ? drawError : lobbyError);
           showBannerError(target, msg.message);
           if (myId === null || screens.join.classList.contains('active')) loadLobbyStatus();
@@ -5587,7 +6009,7 @@
             if (!msg.hasTrack) {
               if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
-              rawDrawPoints = []; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
+              rawDrawPoints = []; drawStrokeState = 'empty'; drawSegmentStartCount = 0; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
@@ -5620,8 +6042,11 @@
             if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           }
           updateLobbyUI();
+          if (!isHost && screens.draw && screens.draw.classList.contains('active')) {
+            if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
+          }
           if (msg.phase === 'lobby') {
-            if (lateSpectator.active && myId === null) {
+            if (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active && myId === null) {
               if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
               return;
             }
@@ -5654,13 +6079,16 @@
           renderMinimap();
           updateLobbyUI();
           if (pendingTrackSave) {
-            pendingTrackSave = false;
+            if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            else pendingTrackSave = false;
             rawDrawPoints = [];
+            drawStrokeState = 'empty';
+            drawSegmentStartCount = 0;
             if (typeof setActivePreset === 'function') setActivePreset(null);
             clearDrawDraft();
             if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
           } else if (screens.draw.classList.contains('active')) {
-            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack) {
+            if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack || drawStrokeState === 'open') {
               renderDrawCanvas();
             } else {
               showScreen('lobby', openDrawBtn);
@@ -5669,12 +6097,14 @@
         } else if (msg.type === 'trackError') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
-          pendingTrackSave = false;
+          if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+          else pendingTrackSave = false;
           const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
           showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
         } else if (msg.type === 'lobbyInfo') {
           if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
+          if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevPhase = serverState ? serverState.phase : null;
           const prevQual = lastStateQual;
           const curQual = msg.isQualifying !== undefined ? Boolean(msg.isQualifying) : Boolean(raceMeta.isQualifying);
@@ -5787,20 +6217,18 @@
               showLapToast(toastText, 'elimination');
               lastHudUpdate = 0;
             }
-            for (let i = 0; i < cars.length; i++) {
-              const a = cars[i];
-              if (a.exploded || a.eliminated || a.finished) continue;
-              for (let j = i + 1; j < cars.length; j++) {
-                const b = cars[j];
-                if (b.exploded || b.eliminated || b.finished) continue;
-                if ((a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 676) {
-                  const key = Math.min(a.id, b.id) + '-' + Math.max(a.id, b.id);
-                  if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
-                    lastCollisionSoundAt[key] = nowMs;
-                    playCollisionSound();
-                    spawnSparkBurst((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    if (a.id === myId || b.id === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
-                  }
+            if (Array.isArray(msg.col)) {
+              for (let i = 0; i < msg.col.length; i++) {
+                const ev = msg.col[i];
+                if (!Array.isArray(ev) || ev.length < 4) continue;
+                const idA = ev[0], idB = ev[1], cx = ev[2], cy = ev[3];
+                if (!Number.isFinite(idA) || !Number.isFinite(idB) || !Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+                const key = Math.min(idA, idB) + '-' + Math.max(idA, idB);
+                if (!lastCollisionSoundAt[key] || nowMs - lastCollisionSoundAt[key] > 500) {
+                  lastCollisionSoundAt[key] = nowMs;
+                  playCollisionSound();
+                  spawnSparkBurst(cx, cy);
+                  if (idA === myId || idB === myId) { if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('collision'); addCameraTrauma(COLLISION_TRAUMA); }
                 }
               }
             }
@@ -6086,22 +6514,31 @@
           showScreen('draw');
         }
       });
-      startRaceBtn.addEventListener('click', () => {
-        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled) return;
-        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      function triggerStartRace() {
+        if (!isHost || isButtonBusy(startRaceBtn) || startRaceBtn.disabled || isWsPending('startRace')) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          showBannerError(lobbyError, 'Spojení se serverem není aktivní. Obnovuji spojení, zkus to za okamžik znovu.');
+          recoverConnectionIfNeeded();
+          return;
+        }
         showBannerError(lobbyError, '');
-        runAsyncButtonAction(startRaceBtn, 'Spouštím…', () => new Promise((resolve) => {
-          startRacePendingResolve = resolve;
-          clearTimeout(startRacePendingTimer);
-          startRacePendingTimer = setTimeout(() => {
-            startRacePendingTimer = null;
-            releaseStartRacePending();
-          }, WS_ACTION_TIMEOUT_MS);
+        runWsPendingAction('startRace', startRaceBtn, 'Spouštím…', () => {
           stopSoundPresetPreview();
           ensureAudio();
           sendMsg({ type: 'start' });
-        }), { shouldDisableAfter: () => !canStartRace() });
-      });
+        }, {
+          shouldDisableAfter: () => !canStartRace(),
+          onTimeout: () => {
+            showBannerError(lobbyError, 'Spuštění závodu vypršelo. Zkus to znovu.', {
+              actionLabel: 'Zkusit znovu',
+              onAction: () => {
+                if (canStartRace()) triggerStartRace();
+              }
+            });
+          }
+        });
+      }
+      startRaceBtn.addEventListener('click', triggerStartRace);
 
       // 4 Preset F1 Circuits (normalized [0..1] coordinates scaled to WORLD_W x WORLD_H)
       const PRESET_CIRCUITS = {
@@ -6144,6 +6581,8 @@
       const clearTrackBtn = $('clearTrackBtn');
       const cancelDrawBtn = $('cancelDrawBtn');
       const saveTrackBtn = $('saveTrackBtn');
+      const closeLoopBtn = $('closeLoopBtn');
+      const drawCanvasWrap = drawCanvas ? drawCanvas.closest('.draw-canvas-wrap') : null;
       const zoomOutBtn = $('zoomOutBtn');
       const resetZoomBtn = $('resetZoomBtn');
       const drawZoomResetChip = $('drawZoomResetChip');
@@ -6182,7 +6621,10 @@
       }
 
       function setActivePreset(presetKey) {
-        activePresetKey = presetKey || null;
+        const nextKey = presetKey || null;
+        if (setActivePreset._initialized && activePresetKey === nextKey) return;
+        setActivePreset._initialized = true;
+        activePresetKey = nextKey;
         for (const btn of presetTrackBtns) {
           setPressedState(btn, Boolean(activePresetKey && btn.dataset.preset === activePresetKey));
         }
@@ -6221,12 +6663,23 @@
         return Array.isArray(pts) ? pts.map(p => ({ x: p.x, y: p.y })) : [];
       }
 
-      function pushDrawUndo(pointsSnapshot) {
-        const snap = cloneDrawPoints(pointsSnapshot);
+      function pushDrawUndo(pointsSnapshot, strokeStateSnapshot = drawStrokeState) {
+        const snapPoints = cloneDrawPoints(pointsSnapshot);
+        const snapState = snapPoints.length === 0 ? 'empty' : (strokeStateSnapshot === 'open' ? 'open' : 'closed');
         const top = drawUndoStack.length > 0 ? drawUndoStack[drawUndoStack.length - 1] : null;
-        if (top && top.length === 0 && snap.length === 0) return;
-        drawUndoStack.push(snap);
+        if (top && top.points.length === 0 && snapPoints.length === 0) return;
+        drawUndoStack.push({ points: snapPoints, strokeState: snapState });
         if (drawUndoStack.length > DRAW_UNDO_MAX) drawUndoStack.shift();
+      }
+
+      function popDrawUndoEntry() {
+        const entry = drawUndoStack.pop();
+        if (!entry) return null;
+        if (Array.isArray(entry)) {
+          return { points: entry, strokeState: entry.length === 0 ? 'empty' : 'closed' };
+        }
+        const pts = Array.isArray(entry.points) ? entry.points : [];
+        return { points: pts, strokeState: pts.length === 0 ? 'empty' : (entry.strokeState === 'open' ? 'open' : 'closed') };
       }
 
       function cancelClearConfirm(announce = false) {
@@ -6271,6 +6724,8 @@
         if (drawInteractionMode === 'draw') {
           clearSinglePanState();
         } else {
+          isDrawingTrack = false;
+          drawStrokePausedByPinch = false;
           pendingDraw = null;
           drawPointerId = null;
         }
@@ -6283,72 +6738,154 @@
       }
 
       function updateZoomPillUI() {
+        const cache = updateZoomPillUI._cache || (updateZoomPillUI._cache = {});
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         const disableResetZoom = !zoomed;
         const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
         const disableZoomIn = drawZoom >= DRAW_MAX_ZOOM - 0.001;
-        if (resetZoomBtn && !disableResetZoom) resetZoomBtn.disabled = false;
-        if (zoomOutBtn && !disableZoomOut) zoomOutBtn.disabled = false;
-        if (zoomInBtn && !disableZoomIn) zoomInBtn.disabled = false;
-        const zoomToolbarFallbacks = [
-          disableZoomIn ? null : zoomInBtn,
-          disableZoomOut ? null : zoomOutBtn,
-          drawPanModeBtn,
-          drawCanvas
-        ].filter(Boolean);
+        const isCoarsePointer = typeof isCoarsePointerDevice !== 'undefined'
+          ? isCoarsePointerDevice
+          : Boolean(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+        let hasKeyboardFocus = false;
+        if (canPan && isCoarsePointer) {
+          try {
+            hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
+              || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
+          } catch {
+            hasKeyboardFocus = false;
+          }
+        }
+        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
+        const chipHidden = !zoomed;
+        const panPadHidden = !showPanPad;
+
+        if (resetZoomBtn && !disableResetZoom && cache.disableResetZoom !== false) {
+          resetZoomBtn.disabled = false;
+          cache.disableResetZoom = false;
+        }
+        if (zoomOutBtn && !disableZoomOut && cache.disableZoomOut !== false) {
+          zoomOutBtn.disabled = false;
+          cache.disableZoomOut = false;
+        }
+        if (zoomInBtn && !disableZoomIn && cache.disableZoomIn !== false) {
+          zoomInBtn.disabled = false;
+          cache.disableZoomIn = false;
+        }
+
+        const needResetDisable = Boolean(resetZoomBtn) && disableResetZoom && cache.disableResetZoom !== true;
+        const needChipHide = Boolean(drawZoomResetChip) && chipHidden && cache.chipHidden !== true;
+        const needZoomOutDisable = Boolean(zoomOutBtn) && disableZoomOut && cache.disableZoomOut !== true;
+        const needZoomInDisable = Boolean(zoomInBtn) && disableZoomIn && cache.disableZoomIn !== true;
+        const needPanPadHide = Boolean(drawPanPad) && panPadHidden && cache.panPadHidden !== true;
+        const zoomToolbarFallbacks = (needResetDisable || needChipHide || needZoomOutDisable || needZoomInDisable || needPanPadHide)
+          ? [
+              disableZoomIn ? null : zoomInBtn,
+              disableZoomOut ? null : zoomOutBtn,
+              drawPanModeBtn,
+              drawCanvas
+            ].filter(Boolean)
+          : null;
+
+        const labelChanged = cache.label !== label;
         if (resetZoomBtn) {
-          resetZoomBtn.textContent = label;
-          resetZoomBtn.setAttribute('aria-label', zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`);
-          applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = disableResetZoom; }, zoomToolbarFallbacks);
+          if (labelChanged) resetZoomBtn.textContent = label;
+          const resetAriaLabel = zoomed ? `Přiblížení ${label}, klepnutím obnovit na 1×` : `Přiblížení ${label}`;
+          if (cache.resetAriaLabel !== resetAriaLabel) {
+            resetZoomBtn.setAttribute('aria-label', resetAriaLabel);
+            cache.resetAriaLabel = resetAriaLabel;
+          }
+          if (needResetDisable) {
+            applyFocusSafeState(resetZoomBtn, () => { resetZoomBtn.disabled = true; }, zoomToolbarFallbacks);
+            cache.disableResetZoom = true;
+          }
         }
         if (drawZoomResetChip) {
-          if (drawZoomResetLabel) drawZoomResetLabel.textContent = label;
-          drawZoomResetChip.setAttribute('aria-label', `${label} — obnovit přiblížení na 1×`);
-          applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = !zoomed; }, zoomToolbarFallbacks);
+          if (drawZoomResetLabel && labelChanged) drawZoomResetLabel.textContent = label;
+          const chipAriaLabel = `${label} — obnovit přiblížení na 1×`;
+          if (cache.chipAriaLabel !== chipAriaLabel) {
+            drawZoomResetChip.setAttribute('aria-label', chipAriaLabel);
+            cache.chipAriaLabel = chipAriaLabel;
+          }
+          if (cache.chipHidden !== chipHidden) {
+            if (!chipHidden) {
+              drawZoomResetChip.hidden = false;
+            } else {
+              applyFocusSafeState(drawZoomResetChip, () => { drawZoomResetChip.hidden = true; }, zoomToolbarFallbacks);
+            }
+            cache.chipHidden = chipHidden;
+          }
         }
-        if (zoomOutBtn) {
-          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = disableZoomOut; }, zoomToolbarFallbacks);
+        if (labelChanged) cache.label = label;
+        if (needZoomOutDisable) {
+          applyFocusSafeState(zoomOutBtn, () => { zoomOutBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomOut = true;
         }
-        if (zoomInBtn) {
-          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = disableZoomIn; }, zoomToolbarFallbacks);
+        if (needZoomInDisable) {
+          applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = true; }, zoomToolbarFallbacks);
+          cache.disableZoomIn = true;
         }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
-          drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
-          drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
-          drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
-        }
-        const isCoarsePointer = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-        let hasKeyboardFocus = false;
-        try {
-          hasKeyboardFocus = Boolean(drawCanvas && typeof drawCanvas.matches === 'function' && drawCanvas.matches(':focus-visible'))
-            || Boolean(drawPanPad && typeof drawPanPad.matches === 'function' && drawPanPad.matches(':focus-within'));
-        } catch {
-          hasKeyboardFocus = false;
-        }
-        const showPanPad = canPan && (!isCoarsePointer || hasKeyboardFocus);
-        if (drawPanPad) {
-          applyFocusSafeState(
-            drawPanPad,
-            () => {
-              drawPanPad.hidden = !showPanPad;
-              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-                if (btn) btn.disabled = !showPanPad;
-              }
-            },
-            zoomToolbarFallbacks
-          );
-        } else {
-          for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
-            if (btn) btn.disabled = !showPanPad;
+          if (cache.isPan !== isPan) {
+            drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+            drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+            drawPanModeBtn.setAttribute('aria-label', isPan ? 'Režim Posun aktivní, klepnutím přepnout na Kreslit' : 'Režim Kreslit aktivní, klepnutím přepnout na Posun');
+            cache.isPan = isPan;
           }
         }
+        if (cache.panPadHidden !== panPadHidden) {
+          if (drawPanPad) {
+            if (!panPadHidden) {
+              drawPanPad.hidden = false;
+              for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                if (btn) btn.disabled = false;
+              }
+            } else {
+              applyFocusSafeState(
+                drawPanPad,
+                () => {
+                  drawPanPad.hidden = true;
+                  for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+                    if (btn) btn.disabled = true;
+                  }
+                },
+                zoomToolbarFallbacks
+              );
+            }
+          } else {
+            for (const btn of [panUpBtn, panDownBtn, panLeftBtn, panRightBtn]) {
+              if (btn) btn.disabled = panPadHidden;
+            }
+          }
+          cache.panPadHidden = panPadHidden;
+        }
+        if (typeof drawCanvasWrap !== 'undefined' && drawCanvasWrap && cache.hasPanPad !== showPanPad) {
+          drawCanvasWrap.classList.toggle('has-pan-pad', showPanPad);
+          cache.hasPanPad = showPanPad;
+        }
         if (drawCanvas) {
-          drawCanvas.dataset.zoom = drawZoom.toFixed(2);
-          drawCanvas.dataset.panX = drawPanX.toFixed(1);
-          drawCanvas.dataset.panY = drawPanY.toFixed(1);
+          const datasetZoom = drawZoom.toFixed(2);
+          const datasetPanX = drawPanX.toFixed(1);
+          const datasetPanY = drawPanY.toFixed(1);
+          const strokeStateVal = (typeof drawStrokeState !== 'undefined') ? drawStrokeState : undefined;
+          if (cache.datasetZoom !== datasetZoom) {
+            drawCanvas.dataset.zoom = datasetZoom;
+            cache.datasetZoom = datasetZoom;
+          }
+          if (cache.datasetPanX !== datasetPanX) {
+            drawCanvas.dataset.panX = datasetPanX;
+            cache.datasetPanX = datasetPanX;
+          }
+          if (cache.datasetPanY !== datasetPanY) {
+            drawCanvas.dataset.panY = datasetPanY;
+            cache.datasetPanY = datasetPanY;
+          }
+          if (strokeStateVal !== undefined && cache.strokeState !== strokeStateVal) {
+            drawCanvas.dataset.strokeState = strokeStateVal;
+            cache.strokeState = strokeStateVal;
+          }
         }
       }
 
@@ -6403,8 +6940,18 @@
         drawPinchStart = null;
         drawStrokePausedByPinch = false;
         drawActivePointers.clear();
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
         if (drawCanvas) drawCanvas.classList.remove('is-panning');
         if (typeof syncClientLoops === 'function') syncClientLoops();
+      }
+
+      if (screens.draw) {
+        screens.draw.addEventListener('scroll', () => {
+          drawCanvasRect = null;
+        }, { passive: true });
       }
 
       function resizeDrawCanvas() {
@@ -6423,8 +6970,8 @@
         updateZoomPillUI();
       }
 
-      function getCanvasWorldCoords(canvas, clientX, clientY) {
-        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(true);
+      function getCanvasWorldCoords(canvas, clientX, clientY, refreshRect = false) {
+        const { rect, viewW, viewH, scale } = getDrawViewportMetrics(refreshRect);
         const cx = clientX - rect.left;
         const cy = clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -6525,7 +7072,7 @@
         openStrokeCache.ptr = 0;
       }
 
-      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke) {
+      function validateDrawTrack(rawPoints, worldW, worldH, isOpenStroke, isActivelyDrawing = isOpenStroke) {
         if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
           resetOpenStrokeCache();
           return { ok: false, empty: true, drawing: false, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', crossesSelf: false, tooClose: false, tooShort: false, badRawSegs: null, smoothCenter: null, badSmoothSegs: null };
@@ -6718,7 +7265,9 @@
 
           const totalLen = arcAt[M - 1];
           const nearStart = M >= 6 && Math.hypot(rawPoints[M - 1].x - rawPoints[0].x, rawPoints[M - 1].y - rawPoints[0].y) <= DRAW_SNAP_RADIUS;
-          let reason = nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
+          let reason = isActivelyDrawing
+            ? (nearStart ? 'Pusť pro uzavření smyčky' : `Kreslení · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`)
+            : `Otevřená trať · ${Math.round(totalLen).toLocaleString('cs-CZ')} m`;
           if (crossesSelf) reason = 'Trať kříží sama sebe';
           else if (tooClose) reason = `Překryv silnice (< ${DRAW_MIN_SELF_DIST} m)`;
           return {
@@ -6858,75 +7407,203 @@
       }
 
       function syncDrawControls() {
+        const cache = syncDrawControls._cache || (syncDrawControls._cache = {});
         const disableUndo = drawUndoStack.length === 0;
         const disableClear = rawDrawPoints.length === 0;
-        const disableReverse = isDrawingTrack || rawDrawPoints.length < 6;
+        const disableReverse = isDrawingTrack || drawStrokeState !== 'closed' || rawDrawPoints.length < 6;
+        const showCloseLoop = drawStrokeState === 'open' && rawDrawPoints.length >= 6;
         const cancelDrawBtn = $('cancelDrawBtn');
-        if (undoTrackBtn && !disableUndo) undoTrackBtn.disabled = false;
-        if (clearTrackBtn && !disableClear) clearTrackBtn.disabled = false;
-        if (reverseTrackBtn && !disableReverse) reverseTrackBtn.disabled = false;
-        if (undoTrackBtn) {
-          applyFocusSafeState(
-            undoTrackBtn,
-            () => { undoTrackBtn.disabled = disableUndo; },
-            disableClear ? [drawCanvas, cancelDrawBtn] : [clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (undoTrackBtn && !disableUndo && cache.disableUndo !== false) {
+          undoTrackBtn.disabled = false;
+          cache.disableUndo = false;
         }
-        if (clearTrackBtn) {
-          applyFocusSafeState(
-            clearTrackBtn,
-            () => { clearTrackBtn.disabled = disableClear; },
-            disableUndo ? [drawCanvas, cancelDrawBtn] : [undoTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (clearTrackBtn && !disableClear && cache.disableClear !== false) {
+          clearTrackBtn.disabled = false;
+          cache.disableClear = false;
         }
-        if (reverseTrackBtn) {
-          applyFocusSafeState(
-            reverseTrackBtn,
-            () => { reverseTrackBtn.disabled = disableReverse; },
-            [undoTrackBtn, clearTrackBtn, drawCanvas, cancelDrawBtn]
-          );
+        if (reverseTrackBtn && !disableReverse && cache.disableReverse !== false) {
+          reverseTrackBtn.disabled = false;
+          cache.disableReverse = false;
+        }
+        if (closeLoopBtn && showCloseLoop && cache.showCloseLoop !== true) {
+          closeLoopBtn.hidden = false;
+          closeLoopBtn.disabled = false;
+          cache.showCloseLoop = true;
+        }
+        const needUndoDisable = Boolean(undoTrackBtn) && disableUndo && cache.disableUndo !== true;
+        const needClearDisable = Boolean(clearTrackBtn) && disableClear && cache.disableClear !== true;
+        const needReverseDisable = Boolean(reverseTrackBtn) && disableReverse && cache.disableReverse !== true;
+        const needCloseLoopHide = Boolean(closeLoopBtn) && !showCloseLoop && cache.showCloseLoop !== false;
+        if (needUndoDisable || needClearDisable || needReverseDisable || needCloseLoopHide) {
+          const cancelBtn = cancelDrawBtn;
+          if (needUndoDisable) {
+            applyFocusSafeState(
+              undoTrackBtn,
+              () => { undoTrackBtn.disabled = true; },
+              disableClear ? [drawCanvas, cancelBtn] : [clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableUndo = true;
+          }
+          if (needClearDisable) {
+            applyFocusSafeState(
+              clearTrackBtn,
+              () => { clearTrackBtn.disabled = true; },
+              disableUndo ? [drawCanvas, cancelBtn] : [undoTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableClear = true;
+          }
+          if (needReverseDisable) {
+            applyFocusSafeState(
+              reverseTrackBtn,
+              () => { reverseTrackBtn.disabled = true; },
+              [undoTrackBtn, clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.disableReverse = true;
+          }
+          if (needCloseLoopHide) {
+            applyFocusSafeState(
+              closeLoopBtn,
+              () => {
+                closeLoopBtn.hidden = true;
+                closeLoopBtn.disabled = true;
+              },
+              [saveTrackBtn, undoTrackBtn, clearTrackBtn, drawCanvas, cancelBtn]
+            );
+            cache.showCloseLoop = false;
+          }
         }
         if (saveTrackBtn) {
-          saveTrackBtn.disabled = !drawValidation.ok;
-          saveTrackBtn.title = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          const saveDisabled = !drawValidation.ok || isButtonBusy(saveTrackBtn);
+          if (cache.saveDisabled !== saveDisabled) {
+            saveTrackBtn.disabled = saveDisabled;
+            cache.saveDisabled = saveDisabled;
+          }
+          const saveTitle = drawValidation.ok ? 'Uložit nakreslenou trať' : drawValidation.reason;
+          if (cache.saveTitle !== saveTitle) {
+            saveTrackBtn.title = saveTitle;
+            cache.saveTitle = saveTitle;
+          }
         }
         if (drawStatusPill && drawStatusText) {
-          drawStatusText.textContent = drawValidation.reason;
-          drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
-          if (drawValidation.ok) drawStatusPill.classList.add('is-valid');
-          else if (drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) drawStatusPill.classList.add('is-neutral');
-          else drawStatusPill.classList.add('is-invalid');
+          const statusText = drawValidation.reason;
+          if (cache.statusText !== statusText) {
+            drawStatusText.textContent = statusText;
+            cache.statusText = statusText;
+          }
+          const statusClass = drawValidation.ok
+            ? 'is-valid'
+            : ((drawValidation.empty || (drawValidation.drawing && !drawValidation.crossesSelf && !drawValidation.tooClose)) ? 'is-neutral' : 'is-invalid');
+          if (cache.statusClass !== statusClass) {
+            drawStatusPill.classList.remove('is-valid', 'is-invalid', 'is-neutral');
+            drawStatusPill.classList.add(statusClass);
+            cache.statusClass = statusClass;
+          }
         }
         updateZoomPillUI();
       }
 
+      function cancelScheduledDrawFrame() {
+        if (drawFrameRaf) {
+          cancelAnimationFrame(drawFrameRaf);
+          drawFrameRaf = 0;
+        }
+      }
+
+      function flushDrawFrame() {
+        const needsValidation = drawNeedsValidationSync;
+        const needsZoomUi = drawNeedsZoomUiSync;
+        const needsRender = drawNeedsRender;
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
+        if (needsValidation) {
+          const hasStrokeState = typeof drawStrokeState !== 'undefined';
+          if (hasStrokeState) {
+            if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+            else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+          }
+          const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+          drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
+          syncDrawControls();
+        } else if (needsZoomUi) {
+          updateZoomPillUI();
+        }
+        if (needsRender && screens.draw && screens.draw.classList.contains('active')) {
+          renderDrawCanvas();
+        }
+      }
+
+      function scheduleDrawFrame(options = {}) {
+        if (options.validate) drawNeedsValidationSync = true;
+        if (options.zoomUi) drawNeedsZoomUiSync = true;
+        if (options.render !== false) drawNeedsRender = true;
+        if (drawPulseRaf) return;
+        if (drawFrameRaf) return;
+        drawFrameRaf = requestAnimationFrame(() => {
+          drawFrameRaf = 0;
+          flushDrawFrame();
+        });
+      }
+
       function refreshDrawValidationAndUI() {
-        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isDrawingTrack);
+        cancelScheduledDrawFrame();
+        drawNeedsValidationSync = false;
+        drawNeedsZoomUiSync = false;
+        drawNeedsRender = false;
+        const hasStrokeState = typeof drawStrokeState !== 'undefined';
+        if (hasStrokeState) {
+          if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+          else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+        }
+        const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
         syncDrawControls();
         renderDrawCanvas();
       }
 
       function startDrawPulseLoop() {
+        const hasOpenStroke = (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || Boolean(typeof isDrawingTrack !== 'undefined' && isDrawingTrack);
         if (
           drawPulseRaf ||
           prefersReducedMotion ||
           document.hidden ||
           !screens.draw ||
           !screens.draw.classList.contains('active') ||
-          !isDrawingTrack ||
+          !hasOpenStroke ||
           rawDrawPoints.length === 0
         ) return;
+        if (typeof cancelScheduledDrawFrame === 'function') cancelScheduledDrawFrame();
         const tick = () => {
+          const stillOpen = (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || Boolean(typeof isDrawingTrack !== 'undefined' && isDrawingTrack);
           if (
             !screens.draw ||
             !screens.draw.classList.contains('active') ||
-            !isDrawingTrack ||
+            !stillOpen ||
             rawDrawPoints.length === 0 ||
             document.hidden ||
             prefersReducedMotion
           ) {
             drawPulseRaf = 0;
             return;
+          }
+          if (typeof drawNeedsValidationSync !== 'undefined' && drawNeedsValidationSync) {
+            drawNeedsValidationSync = false;
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            const hasStrokeState = typeof drawStrokeState !== 'undefined';
+            if (hasStrokeState) {
+              if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
+              else if (drawStrokeState === 'empty') drawStrokeState = 'closed';
+            }
+            const isOpenStroke = hasStrokeState ? drawStrokeState === 'open' : isDrawingTrack;
+            drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, isOpenStroke, isDrawingTrack);
+            syncDrawControls();
+          } else if (typeof drawNeedsZoomUiSync !== 'undefined' && drawNeedsZoomUiSync) {
+            drawNeedsZoomUiSync = false;
+            drawNeedsRender = false;
+            updateZoomPillUI();
+          } else if (typeof drawNeedsRender !== 'undefined') {
+            drawNeedsRender = false;
           }
           renderDrawCanvas();
           drawPulseRaf = requestAnimationFrame(tick);
@@ -6944,8 +7621,10 @@
       presetTrackBtns.forEach(btn => {
         btn.addEventListener('click', () => {
           cancelClearConfirm();
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           rawDrawPoints = buildPresetPoints(btn.dataset.preset);
+          drawStrokeState = 'closed';
+          drawSegmentStartCount = 0;
           drawBackdropSuppressed = false;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(btn.dataset.preset);
@@ -7041,9 +7720,18 @@
             updateDrawKeyboardStatus('Posuň kurzor pro další bod');
             return;
           }
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
           rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
+          if (drawStrokeState === 'empty') drawStrokeState = 'open';
+          if (drawStrokeState === 'open' && rawDrawPoints.length >= 6) {
+            const first = rawDrawPoints[0];
+            const tail = rawDrawPoints[rawDrawPoints.length - 1];
+            if (Math.hypot(tail.x - first.x, tail.y - first.y) <= DRAW_SNAP_RADIUS) {
+              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
+              drawStrokeState = 'closed';
+            }
+          }
           saveDrawDraft();
           refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
@@ -7056,9 +7744,10 @@
           cancelClearConfirm();
           setActivePreset(null);
           showBannerError(drawError, '');
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
           rawDrawPoints.pop();
+          if (rawDrawPoints.length === 0) drawStrokeState = 'empty';
           saveDrawDraft();
           refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
@@ -7116,10 +7805,22 @@
         }
       });
 
+      function pauseOpenDrawStroke() {
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        drawStrokeState = rawDrawPoints.length > 0 ? 'open' : 'empty';
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
+        if (typeof syncClientLoops === 'function') syncClientLoops();
+        if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+      }
+
       function finalizeDrawStroke() {
         isDrawingTrack = false;
         drawStrokePausedByPinch = false;
         drawPointerId = null;
+        drawStrokeState = rawDrawPoints.length > 0 ? 'closed' : 'empty';
         if (rawDrawPoints.length >= 6) {
           const first = rawDrawPoints[0];
           const last = rawDrawPoints[rawDrawPoints.length - 1];
@@ -7160,10 +7861,22 @@
           if (pendingDraw) {
             pendingDraw = null;
             drawPointerId = null;
-          } else if (isDrawingTrack && rawDrawPoints.length < 4) {
-            // Cancel accidental 1-3pt stroke start and restore previous track
-            if (drawUndoStack.length > 0) rawDrawPoints = drawUndoStack.pop();
-            else rawDrawPoints = [];
+          } else if (isDrawingTrack && (rawDrawPoints.length - drawSegmentStartCount) < 4) {
+            // Cancel accidental 1-3pt stroke start and restore previous track/segment
+            if (drawSegmentStartCount > 0 && rawDrawPoints.length >= drawSegmentStartCount) {
+              rawDrawPoints.length = drawSegmentStartCount;
+              if (drawUndoStack.length > 0) drawUndoStack.pop();
+              drawStrokeState = 'open';
+            } else {
+              const prev = popDrawUndoEntry();
+              if (prev) {
+                rawDrawPoints = prev.points;
+                drawStrokeState = prev.strokeState;
+              } else {
+                rawDrawPoints = [];
+                drawStrokeState = 'empty';
+              }
+            }
             isDrawingTrack = false;
             drawStrokePausedByPinch = false;
             drawPointerId = null;
@@ -7172,6 +7885,7 @@
           } else if (isDrawingTrack && rawDrawPoints.length >= 4) {
             // Pause active stroke without discarding points so user can pinch-zoom/pan mid-stroke
             drawStrokePausedByPinch = true;
+            drawStrokeState = 'open';
             drawPointerId = null;
           }
           beginPinchZoom();
@@ -7181,11 +7895,12 @@
         if (drawActivePointers.size > 2 || isPinchingDraw) return;
 
         if (drawStrokePausedByPinch) {
-          finalizeDrawStroke();
+          drawStrokePausedByPinch = false;
         }
 
         if (drawInteractionMode === 'pan') {
           cancelClearConfirm();
+          getDrawViewportMetrics(true);
           isSinglePanningDraw = true;
           drawPanPointerId = e.pointerId;
           drawPanStart = {
@@ -7205,7 +7920,7 @@
           pointerId: e.pointerId,
           startClientX: e.clientX,
           startClientY: e.clientY,
-          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY),
+          startWorldPt: getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY, true),
           thresholdPx: rawDrawPoints.length > 0 ? 14 : 6
         };
       });
@@ -7219,7 +7934,7 @@
           e.preventDefault();
           const pts = Array.from(drawActivePointers.values());
           const a = pts[0], b = pts[1];
-          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(true);
+          const { rect, viewW, viewH, baseScale } = getDrawViewportMetrics(false);
           const midX = (a.clientX + b.clientX) * 0.5 - rect.left;
           const midY = (a.clientY + b.clientY) * 0.5 - rect.top;
           const dist = Math.max(10, Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY));
@@ -7228,8 +7943,7 @@
           drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
           drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7238,8 +7952,7 @@
           drawPanX = drawPanStart.startPanX + (e.clientX - drawPanStart.startClientX);
           drawPanY = drawPanStart.startPanY + (e.clientY - drawPanStart.startClientY);
           clampDrawPan();
-          updateZoomPillUI();
-          renderDrawCanvas();
+          scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
 
@@ -7250,18 +7963,33 @@
           const moved = Math.hypot(e.clientX - pendingDraw.startClientX, e.clientY - pendingDraw.startClientY);
           if (moved < pendingDraw.thresholdPx) return;
           e.preventDefault();
-          pushDrawUndo(rawDrawPoints);
           const curPt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY);
-          rawDrawPoints = [pendingDraw.startWorldPt];
-          if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
-            rawDrawPoints.push(curPt);
+          if (drawStrokeState === 'open' && rawDrawPoints.length > 0) {
+            pushDrawUndo(rawDrawPoints, 'open');
+            drawSegmentStartCount = rawDrawPoints.length;
+            let last = rawDrawPoints[rawDrawPoints.length - 1];
+            if (rawDrawPoints.length < DRAW_MAX_RAW_POINTS && (pendingDraw.startWorldPt.x - last.x) ** 2 + (pendingDraw.startWorldPt.y - last.y) ** 2 >= 64) {
+              rawDrawPoints.push(pendingDraw.startWorldPt);
+              last = pendingDraw.startWorldPt;
+            }
+            if (rawDrawPoints.length < DRAW_MAX_RAW_POINTS && (curPt.x - last.x) ** 2 + (curPt.y - last.y) ** 2 >= 64) {
+              rawDrawPoints.push(curPt);
+            }
+          } else {
+            pushDrawUndo(rawDrawPoints, drawStrokeState);
+            drawSegmentStartCount = 0;
+            rawDrawPoints = [pendingDraw.startWorldPt];
+            if ((curPt.x - pendingDraw.startWorldPt.x) ** 2 + (curPt.y - pendingDraw.startWorldPt.y) ** 2 >= 64) {
+              rawDrawPoints.push(curPt);
+            }
           }
+          drawStrokeState = 'open';
           pendingDraw = null;
           isDrawingTrack = true;
           setActivePreset(null);
           showBannerError(drawError, '');
-          refreshDrawValidationAndUI();
           if (typeof syncClientLoops === 'function') syncClientLoops();
+          scheduleDrawFrame({ validate: true, render: true });
           updateDrawKeyboardStatus();
           return;
         }
@@ -7272,7 +8000,7 @@
         const pt = getCanvasWorldCoords(drawCanvas, e.clientX, e.clientY), last = rawDrawPoints[rawDrawPoints.length - 1];
         if (!last || (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 >= 64) {
           rawDrawPoints.push(pt);
-          refreshDrawValidationAndUI();
+          scheduleDrawFrame({ validate: true, render: true });
         }
       });
       const handleDrawPointerEnd = (e) => {
@@ -7285,20 +8013,27 @@
             drawPinchStart = null;
           }
           if (drawActivePointers.size === 0 && drawStrokePausedByPinch) {
-            finalizeDrawStroke();
+            pauseOpenDrawStroke();
+          } else if (!isPinchingDraw && (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync)) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
           }
           return;
         }
 
         if (drawStrokePausedByPinch) {
           if (drawActivePointers.size === 0) {
-            finalizeDrawStroke();
+            pauseOpenDrawStroke();
           }
           return;
         }
 
         if (isSinglePanningDraw && e.pointerId === drawPanPointerId) {
           clearSinglePanState();
+          if (drawNeedsZoomUiSync || drawNeedsRender || drawNeedsValidationSync) {
+            cancelScheduledDrawFrame();
+            flushDrawFrame();
+          }
           return;
         }
 
@@ -7311,7 +8046,16 @@
         }
 
         if (isDrawingTrack) {
-          finalizeDrawStroke();
+          const canSnapClose = rawDrawPoints.length >= 6 &&
+            Math.hypot(
+              rawDrawPoints[rawDrawPoints.length - 1].x - rawDrawPoints[0].x,
+              rawDrawPoints[rawDrawPoints.length - 1].y - rawDrawPoints[0].y
+            ) <= DRAW_SNAP_RADIUS;
+          if (canSnapClose) {
+            finalizeDrawStroke();
+          } else {
+            pauseOpenDrawStroke();
+          }
         }
       };
       drawCanvas.addEventListener('pointerup', handleDrawPointerEnd);
@@ -7319,7 +8063,7 @@
 
       drawCanvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(true);
+        const { rect, viewW, viewH, baseScale, scale } = getDrawViewportMetrics(false);
         const cx = e.clientX - rect.left;
         const cy = e.clientY - rect.top;
         const wx = WORLD_W * 0.5 + (cx - viewW * 0.5 - drawPanX) / scale;
@@ -7335,15 +8079,17 @@
           clearSinglePanState();
           if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
         }
-        updateZoomPillUI();
-        renderDrawCanvas();
+        scheduleDrawFrame({ zoomUi: true, render: true });
       }, { passive: false });
 
       if (undoTrackBtn) {
         undoTrackBtn.addEventListener('click', () => {
           if (drawUndoStack.length === 0) return;
           cancelClearConfirm();
-          rawDrawPoints = drawUndoStack.pop();
+          const prev = popDrawUndoEntry();
+          rawDrawPoints = prev ? prev.points : [];
+          drawStrokeState = prev ? prev.strokeState : 'empty';
+          drawSegmentStartCount = 0;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
           saveDrawDraft();
@@ -7354,12 +8100,23 @@
         });
       }
 
+      if (closeLoopBtn) {
+        closeLoopBtn.addEventListener('click', () => {
+          if (drawStrokeState !== 'open' || rawDrawPoints.length < 6) return;
+          cancelClearConfirm();
+          pushDrawUndo(rawDrawPoints, 'open');
+          finalizeDrawStroke();
+          announceStatus('Smyčka tratě uzavřena', 'polite', { key: 'drawCloseLoop', repeat: true });
+        });
+      }
+
       if (reverseTrackBtn) {
         reverseTrackBtn.addEventListener('click', () => {
-          if (isDrawingTrack || rawDrawPoints.length < 6) return;
+          if (isDrawingTrack || drawStrokeState !== 'closed' || rawDrawPoints.length < 6) return;
           cancelClearConfirm();
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, 'closed');
           rawDrawPoints = [rawDrawPoints[0], ...rawDrawPoints.slice(1).reverse()];
+          drawStrokeState = 'closed';
           setActivePreset(null);
           saveDrawDraft();
           showBannerError(drawError, '');
@@ -7381,8 +8138,10 @@
         getCancelAnnouncement: () => 'Vymazání tratě zrušeno.',
         canArm: () => rawDrawPoints.length > 0,
         onConfirm: () => {
-          pushDrawUndo(rawDrawPoints);
+          pushDrawUndo(rawDrawPoints, drawStrokeState);
           rawDrawPoints = [];
+          drawStrokeState = 'empty';
+          drawSegmentStartCount = 0;
           drawBackdropSuppressed = true;
           isDrawingTrack = false; drawPointerId = null; pendingDraw = null; drawStrokePausedByPinch = false; clearSinglePanState();
           setActivePreset(null);
@@ -7396,13 +8155,22 @@
 
       $('cancelDrawBtn').addEventListener('click', () => {
         cancelClearConfirm();
+        releaseTrackSavePending();
         if (isHost) sendMsg({ type: 'editingTrack', editing: false });
         showScreen('lobby', openDrawBtn);
       });
 
       saveTrackBtn.addEventListener('click', () => {
-        drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
-        syncDrawControls();
+        if ((typeof isButtonBusy === 'function' && isButtonBusy(saveTrackBtn)) || (typeof trackSavePendingResolve !== 'undefined' && trackSavePendingResolve)) return;
+        if (typeof isHost !== 'undefined' && !isHost) {
+          return showBannerError(drawError, 'Oprávnění hostitele převzal jiný hráč. Trať teď nemůžeš uložit.');
+        }
+        if (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open' && rawDrawPoints.length >= 6 && typeof finalizeDrawStroke === 'function') {
+          finalizeDrawStroke();
+        } else {
+          drawValidation = validateDrawTrack(rawDrawPoints, WORLD_W, WORLD_H, false);
+          syncDrawControls();
+        }
         if (!drawValidation.ok) {
           return showBannerError(drawError, drawValidation.reason || 'Nejprve nakresli platnou trať nebo vyber některý z F1 okruhů.');
         }
@@ -7410,12 +8178,30 @@
           recoverConnectionIfNeeded();
           return showBannerError(drawError, 'Spojení se serverem se obnovuje, zkus trať uložit za okamžik.');
         }
-        pendingTrackSave = true;
-        if (activePresetKey) {
-          sendMsg({ type: 'presetTrack', preset: activePresetKey });
-        } else {
-          sendMsg({ type: 'draw', raw: rawDrawPoints });
+        showBannerError(drawError, '');
+        const dispatchTrackSave = () => {
+          pendingTrackSave = true;
+          if (activePresetKey) {
+            sendMsg({ type: 'presetTrack', preset: activePresetKey });
+          } else {
+            sendMsg({ type: 'draw', raw: rawDrawPoints });
+          }
+        };
+        if (typeof runAsyncButtonAction !== 'function') {
+          dispatchTrackSave();
+          return;
         }
+        runAsyncButtonAction(saveTrackBtn, 'Ukládám…', () => new Promise((resolve) => {
+          trackSavePendingResolve = resolve;
+          clearTimeout(trackSavePendingTimer);
+          trackSavePendingTimer = setTimeout(() => {
+            trackSavePendingTimer = null;
+            releaseTrackSavePending();
+            const errTarget = screens.draw && screens.draw.classList.contains('active') ? drawError : lobbyError;
+            showBannerError(errTarget, 'Uložení tratě vypršelo. Zkus to znovu.');
+          }, WS_ACTION_TIMEOUT_MS);
+          dispatchTrackSave();
+        }), { shouldDisableAfter: () => !drawValidation.ok || rawDrawPoints.length === 0 });
       });
 
       function renderDrawCanvas() {
@@ -7450,6 +8236,8 @@
         }
 
         if (rawDrawPoints.length > 0) {
+          const isOpenStroke = typeof drawStrokeState !== 'undefined' ? drawStrokeState === 'open' : Boolean(isDrawingTrack);
+          const isClosedLoop = (typeof drawStrokeState !== 'undefined' ? drawStrokeState === 'closed' : !isDrawingTrack) && rawDrawPoints.length > 3;
           if (rawDrawPoints.length > 1) {
             ctx.save();
             ctx.lineCap = 'round';
@@ -7459,11 +8247,11 @@
             ctx.beginPath();
             ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
             for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
-            if (!isDrawingTrack && rawDrawPoints.length > 3) ctx.closePath();
+            if (isClosedLoop) ctx.closePath();
             ctx.stroke();
 
             // Centerline (amber-red if short completed track, golden yellow otherwise)
-            const shortOnly = !isDrawingTrack && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
+            const shortOnly = isClosedLoop && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
             ctx.strokeStyle = shortOnly ? '#f87171' : '#eab308';
             ctx.lineWidth = Math.max(4, 3.2 / scale);
             ctx.setLineDash([16, 12]);
@@ -7471,7 +8259,7 @@
             ctx.setLineDash([]);
 
             // Highlight crossing / overlapping segments in vivid red
-            if (!isDrawingTrack && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
+            if (isClosedLoop && drawValidation.smoothCenter && drawValidation.badSmoothSegs) {
               const pts = drawValidation.smoothCenter;
               const bad = drawValidation.badSmoothSegs;
               const N = pts.length;
@@ -7492,7 +8280,7 @@
                 ctx.lineWidth = Math.max(8, 6 / scale);
                 ctx.stroke();
               }
-            } else if (isDrawingTrack && drawValidation.badRawSegs) {
+            } else if (isOpenStroke && drawValidation.badRawSegs) {
               const bad = drawValidation.badRawSegs;
               ctx.beginPath();
               let hasBad = false;
@@ -7516,7 +8304,6 @@
           }
 
           // Directional flow chevrons along loop or active stroke
-          const isClosedLoop = !isDrawingTrack && rawDrawPoints.length > 3;
           const flowPts = (isClosedLoop && drawValidation && Array.isArray(drawValidation.smoothCenter) && drawValidation.smoothCenter.length >= 2)
             ? drawValidation.smoothCenter
             : rawDrawPoints;
@@ -7653,8 +8440,8 @@
             ctx.fill();
             ctx.restore();
           } else {
-            if (isDrawingTrack) {
-              const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            if (isOpenStroke) {
               const snapReady = Boolean(drawValidation.nearStart);
               ctx.save();
               ctx.beginPath();
@@ -7690,7 +8477,8 @@
             ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            for (let i = 1; i < rawDrawPoints.length; i++) {
+            const wpLimit = isOpenStroke ? rawDrawPoints.length - 1 : rawDrawPoints.length;
+            for (let i = 1; i < wpLimit; i++) {
               const wp = rawDrawPoints[i];
               ctx.fillStyle = '#1e293b';
               ctx.strokeStyle = '#f8fafc';
@@ -7701,6 +8489,79 @@
               ctx.stroke();
               ctx.fillStyle = '#f8fafc';
               ctx.fillText(String(i), wp.x, wp.y + 0.5);
+            }
+            ctx.restore();
+          }
+
+          // Glowing cyan continuation handle at tail point while stroke is open
+          if (isOpenStroke && rawDrawPoints.length >= 2) {
+            const pTail = rawDrawPoints[rawDrawPoints.length - 1];
+            const pulse = prefersReducedMotion ? 0.5 : (Math.sin(performance.now() * 0.005) + 1) * 0.5;
+            const invScale = 1 / Math.max(0.25, scale);
+            ctx.save();
+            // Outer cyan pulse halo
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(22, (16 + pulse * 5) * invScale), 0, TAU);
+            ctx.fillStyle = `rgba(34, 211, 238, ${0.18 + pulse * 0.16})`;
+            ctx.fill();
+            // Crisp cyan ring
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(14, 10 * invScale), 0, TAU);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fill();
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = Math.max(3.5, 2.6 * invScale);
+            ctx.stroke();
+            // Inner bright cyan core
+            ctx.beginPath();
+            ctx.arc(pTail.x, pTail.y, Math.max(6.5, 4.8 * invScale), 0, TAU);
+            ctx.fillStyle = '#cffafe';
+            ctx.fill();
+
+            // Inline label "Pokračuj odtud" when paused between gestures
+            if (!isDrawingTrack) {
+              const label = 'Pokračuj odtud';
+              const fontPx = 11.5 * invScale;
+              const padX = 9 * invScale;
+              const pillH = 22 * invScale;
+              const offsetY = 26 * invScale;
+              ctx.font = `700 ${fontPx}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+              const textW = ctx.measureText(label).width;
+              const pillW = textW + padX * 2;
+              const margin = 8 * invScale;
+              const visMinX = WORLD_W * 0.5 + (-viewW * 0.5 - drawPanX) / scale;
+              const visMaxX = WORLD_W * 0.5 + (viewW * 0.5 - drawPanX) / scale;
+              const visMinY = WORLD_H * 0.5 + (-viewH * 0.5 - drawPanY) / scale;
+              const minLabelX = Math.max(ROAD_HALF, visMinX) + pillW * 0.5 + margin;
+              const maxLabelX = Math.min(WORLD_W - ROAD_HALF, visMaxX) - pillW * 0.5 - margin;
+              const placeBelow = pTail.y - offsetY - pillH < Math.max(ROAD_HALF, visMinY + margin);
+              const cxLabel = minLabelX <= maxLabelX
+                ? Math.max(minLabelX, Math.min(maxLabelX, pTail.x))
+                : (visMinX + visMaxX) * 0.5;
+              const cyLabel = placeBelow ? (pTail.y + offsetY + pillH * 0.5) : (pTail.y - offsetY - pillH * 0.5);
+              const rx = cxLabel - pillW * 0.5;
+              const ry = cyLabel - pillH * 0.5;
+              const rad = pillH * 0.5;
+
+              ctx.beginPath();
+              ctx.moveTo(rx + rad, ry);
+              ctx.lineTo(rx + pillW - rad, ry);
+              ctx.arcTo(rx + pillW, ry, rx + pillW, ry + rad, rad);
+              ctx.arcTo(rx + pillW, ry + pillH, rx + pillW - rad, ry + pillH, rad);
+              ctx.lineTo(rx + rad, ry + pillH);
+              ctx.arcTo(rx, ry + pillH, rx, ry + rad, rad);
+              ctx.arcTo(rx, ry, rx + rad, ry, rad);
+              ctx.closePath();
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(34, 211, 238, 0.85)';
+              ctx.lineWidth = Math.max(1.5, 1.4 * invScale);
+              ctx.stroke();
+
+              ctx.fillStyle = '#e0f2fe';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(label, cxLabel, cyLabel + 0.5 * invScale);
             }
             ctx.restore();
           }
@@ -8431,6 +9292,30 @@
         const height = (vv && Number.isFinite(vv.height) && vv.height > 0) ? vv.height : window.innerHeight;
         return { width, height };
       }
+      var steeringLayoutCache = {
+        valid: false,
+        wheelSize: 140,
+        wheelLeft: 0,
+        wheelTop: 0,
+        hudBottom: 0,
+        cueLeft: 0,
+        cueTop: 0,
+        cueWidth: 0,
+        cueHeight: 0,
+        compassLeft: 0,
+        compassTop: 0
+      };
+      function clearSteeringTransforms() {
+        if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.style) {
+          steeringWheel.style.transform = '';
+        }
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) {
+          wheelModeCue.style.transform = '';
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) {
+          wheelCompassCue.style.transform = '';
+        }
+      }
       function getHudBarBottom() {
         const bar = (screens && screens.race && typeof screens.race.querySelector === 'function')
           ? screens.race.querySelector('.hud-bar')
@@ -8439,42 +9324,87 @@
         const rect = bar.getBoundingClientRect();
         return (Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
       }
-      function syncSteeringZoneTop() {
-        if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
-        let hudBottom = getHudBarBottom();
-        if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill && !audioUnlockPill.hidden && typeof audioUnlockPill.getBoundingClientRect === 'function') {
-          const pillRect = audioUnlockPill.getBoundingClientRect();
-          if (Number.isFinite(pillRect.bottom) && pillRect.bottom > hudBottom) {
-            hudBottom = pillRect.bottom;
+      function refreshSteeringLayoutCache() {
+        if (!steeringLayoutCache) return null;
+        if (screens && screens.race && screens.race.classList && !screens.race.classList.contains('active')) {
+          steeringLayoutCache.valid = false;
+          return steeringLayoutCache;
+        }
+        clearSteeringTransforms();
+        if (typeof steeringWheel !== 'undefined' && steeringWheel && typeof steeringWheel.getBoundingClientRect === 'function') {
+          const wheelRect = steeringWheel.getBoundingClientRect();
+          if (wheelRect && wheelRect.width > 0) {
+            cachedWheelSize = wheelRect.width;
+            steeringLayoutCache.wheelSize = wheelRect.width;
+            steeringLayoutCache.wheelLeft = Number.isFinite(wheelRect.left) ? wheelRect.left : 0;
+            steeringLayoutCache.wheelTop = Number.isFinite(wheelRect.top) ? wheelRect.top : 0;
+            steeringLayoutCache.valid = true;
           }
         }
+        steeringLayoutCache.hudBottom = getHudBarBottom();
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && typeof wheelModeCue.getBoundingClientRect === 'function') {
+          const cueRect = wheelModeCue.getBoundingClientRect();
+          if (cueRect && Number.isFinite(cueRect.width) && cueRect.width > 0 && Number.isFinite(cueRect.height) && cueRect.height > 0) {
+            steeringLayoutCache.cueWidth = cueRect.width;
+            steeringLayoutCache.cueHeight = cueRect.height;
+            steeringLayoutCache.cueLeft = Number.isFinite(cueRect.left) ? cueRect.left : 0;
+            steeringLayoutCache.cueTop = Number.isFinite(cueRect.top) ? cueRect.top : 0;
+          } else {
+            steeringLayoutCache.cueWidth = 0;
+            steeringLayoutCache.cueHeight = 0;
+            steeringLayoutCache.cueLeft = steeringLayoutCache.wheelLeft;
+            steeringLayoutCache.cueTop = steeringLayoutCache.wheelTop;
+          }
+        }
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && typeof wheelCompassCue.getBoundingClientRect === 'function') {
+          const compassRect = wheelCompassCue.getBoundingClientRect();
+          if (compassRect && Number.isFinite(compassRect.left) && Number.isFinite(compassRect.top) && (compassRect.width > 0 || compassRect.height > 0)) {
+            steeringLayoutCache.compassLeft = compassRect.left;
+            steeringLayoutCache.compassTop = compassRect.top;
+          } else {
+            steeringLayoutCache.compassLeft = steeringLayoutCache.wheelLeft;
+            steeringLayoutCache.compassTop = steeringLayoutCache.wheelTop;
+          }
+        } else {
+          steeringLayoutCache.compassLeft = steeringLayoutCache.wheelLeft;
+          steeringLayoutCache.compassTop = steeringLayoutCache.wheelTop;
+        }
+        return steeringLayoutCache;
+      }
+      function syncSteeringZoneTop() {
+        if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
+        const hudBottom = getHudBarBottom();
         if (hudBottom > 0) {
           screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
+        }
+        if (steeringLayoutCache) {
+          steeringLayoutCache.hudBottom = hudBottom;
         }
       }
       if (typeof ResizeObserver === 'function' && screens.race) {
         const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
         if (hudBarObserveTarget) {
-          const hudBarResizeObserver = new ResizeObserver(() => syncSteeringZoneTop());
+          const hudBarResizeObserver = new ResizeObserver(() => {
+            syncSteeringZoneTop();
+            if (steeringPointerId === null) refreshSteeringLayoutCache();
+          });
           hudBarResizeObserver.observe(hudBarObserveTarget);
         }
       }
       function positionFloatingWheel(cx, cy) {
-        const wheelRect = steeringWheel.getBoundingClientRect();
-        if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
-        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : 140;
+        if (!steeringLayoutCache.valid) {
+          refreshSteeringLayoutCache();
+        }
+        const wheelSize = cachedWheelSize > 0 ? cachedWheelSize : (steeringLayoutCache.wheelSize > 0 ? steeringLayoutCache.wheelSize : 140);
         const half = wheelSize / 2, margin = 8;
         const { width: viewW, height: viewH } = getActiveViewportSize();
-        const hudBottom = getHudBarBottom();
+        const hudBottom = steeringLayoutCache.hudBottom;
         const safeTop = Math.max(margin, hudBottom + margin);
         const oneThumbActive = Boolean(screens && screens.race && screens.race.classList.contains('one-thumb-active'));
-        let cueOffset = 30;
-        let cueHalfW = 96;
-        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && typeof wheelModeCue.getBoundingClientRect === 'function') {
-          const cueRect = wheelModeCue.getBoundingClientRect();
-          if (Number.isFinite(cueRect.height) && cueRect.height > 0) cueOffset = Math.ceil(cueRect.height) + 6;
-          if (Number.isFinite(cueRect.width) && cueRect.width > 0) cueHalfW = Math.max(60, cueRect.width / 2);
-        }
+        const cueHeight = steeringLayoutCache.cueHeight;
+        const cueWidth = steeringLayoutCache.cueWidth;
+        const cueOffset = cueHeight > 0 ? Math.ceil(cueHeight) + 6 : 30;
+        const cueHalfW = cueWidth > 0 ? Math.max(60, cueWidth / 2 + 8) : 96;
         const minWheelTop = oneThumbActive ? (safeTop + cueOffset) : safeTop;
         const minY = minWheelTop + half;
         const maxX = Math.max(half + margin, viewW - half - margin);
@@ -8483,26 +9413,24 @@
         const clampedY = Math.min(maxY, Math.max(minY, cy));
         const leftPx = Number((clampedX - half).toFixed(1));
         const topPx = Number((clampedY - half).toFixed(1));
-        steeringWheel.style.left = `${leftPx.toFixed(1)}px`;
-        steeringWheel.style.right = 'auto';
-        steeringWheel.style.top = `${topPx.toFixed(1)}px`;
-        steeringWheel.style.bottom = 'auto';
-        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
+        const wheelDx = Number((leftPx - steeringLayoutCache.wheelLeft).toFixed(1));
+        const wheelDy = Number((topPx - steeringLayoutCache.wheelTop).toFixed(1));
+        steeringWheel.style.transform = `translate3d(${wheelDx.toFixed(1)}px, ${wheelDy.toFixed(1)}px, 0)`;
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) {
           const cueTop = Math.max(safeTop, topPx - cueOffset);
           const cueMinX = Math.min(viewW / 2, cueHalfW + margin);
           const cueMaxX = Math.max(viewW / 2, viewW - cueHalfW - margin);
           const cueCenterX = Math.min(cueMaxX, Math.max(cueMinX, clampedX));
-          wheelModeCue.style.left = `${cueCenterX.toFixed(1)}px`;
-          wheelModeCue.style.right = 'auto';
-          wheelModeCue.style.top = `${cueTop.toFixed(1)}px`;
-          wheelModeCue.style.bottom = 'auto';
-          wheelModeCue.style.transform = 'translateX(-50%)';
+          const effectiveCueW = cueWidth > 0 ? cueWidth : cueHalfW * 2;
+          const desiredCueLeft = cueCenterX - effectiveCueW / 2;
+          const cueDx = Number((desiredCueLeft - steeringLayoutCache.cueLeft).toFixed(1));
+          const cueDy = Number((cueTop - steeringLayoutCache.cueTop).toFixed(1));
+          wheelModeCue.style.transform = `translate3d(${cueDx.toFixed(1)}px, ${cueDy.toFixed(1)}px, 0)`;
         }
-        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
-          wheelCompassCue.style.left = `${leftPx.toFixed(1)}px`;
-          wheelCompassCue.style.right = 'auto';
-          wheelCompassCue.style.top = `${topPx.toFixed(1)}px`;
-          wheelCompassCue.style.bottom = 'auto';
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) {
+          const compassDx = Number((leftPx - steeringLayoutCache.compassLeft).toFixed(1));
+          const compassDy = Number((topPx - steeringLayoutCache.compassTop).toFixed(1));
+          wheelCompassCue.style.transform = `translate3d(${compassDx.toFixed(1)}px, ${compassDy.toFixed(1)}px, 0)`;
         }
         return { x: leftPx + half, y: topPx + half };
       }
@@ -8552,22 +9480,12 @@
         oneThumbThrottleActive = false;
         oneThumbCoastSteering = false;
         steeringWheel.classList.remove('held');
-        steeringWheel.style.left = '';
-        steeringWheel.style.right = '';
-        steeringWheel.style.top = '';
-        steeringWheel.style.bottom = '';
-        if (typeof wheelModeCue !== 'undefined' && wheelModeCue) {
-          wheelModeCue.style.left = '';
-          wheelModeCue.style.right = '';
-          wheelModeCue.style.top = '';
-          wheelModeCue.style.bottom = '';
+        steeringWheel.style.transform = '';
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) {
           wheelModeCue.style.transform = '';
         }
-        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue) {
-          wheelCompassCue.style.left = '';
-          wheelCompassCue.style.right = '';
-          wheelCompassCue.style.top = '';
-          wheelCompassCue.style.bottom = '';
+        if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) {
+          wheelCompassCue.style.transform = '';
         }
         setThumbNubOffset(0, 0);
         if (activePointerId !== null && typeof steeringZone.releasePointerCapture === 'function') {
@@ -8614,6 +9532,7 @@
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
         if (typeof isLocalSpectating === 'function' && isLocalSpectating()) return;
+        windowBlurred = false;
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
@@ -8640,6 +9559,12 @@
       window.addEventListener('pointercancel', endSteering);
 
       function isRaceInputActive() {
+        if (
+          (typeof windowBlurred !== 'undefined' && windowBlurred) ||
+          (typeof document !== 'undefined' && document && document.hidden)
+        ) {
+          return false;
+        }
         if (!(
           screens.race &&
           screens.race.classList.contains('active') &&
@@ -8687,7 +9612,12 @@
               : (coastSteeringVisual
                 ? (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueCoast : 'VOLNOBĚH · BLÍZKO STŘEDU')
                 : (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueIdle : 'VOLNOBĚH · TÁHNI VEN = PLYN'));
-            if (wheelModeCue.textContent !== cueText) wheelModeCue.textContent = cueText;
+            if (wheelModeCue.textContent !== cueText) {
+              wheelModeCue.textContent = cueText;
+              if (!steeringHeld && typeof refreshSteeringLayoutCache === 'function') {
+                refreshSteeringLayoutCache();
+              }
+            }
           }
         } else {
           if (typeof oneThumbThrottleActive !== 'undefined') oneThumbThrottleActive = false;
@@ -8766,6 +9696,7 @@
         return null;
       }
       gasPedal.addEventListener('pointerdown', (e) => {
+        windowBlurred = false;
         ensureAudio(); e.preventDefault(); e.stopPropagation(); gasPointerIds.add(e.pointerId);
         try { gasPedal.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
@@ -8788,6 +9719,7 @@
         if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
+          windowBlurred = false;
           ensureAudio();
           gasButtonKeyHeld = true;
           updateGasVisual();
@@ -8843,9 +9775,11 @@
         if ((isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e)) return;
         const action = getDrivingAction(e);
         if (!action) return;
+        const wasBlurred = windowBlurred;
+        windowBlurred = false;
         e.preventDefault();
-        if (action === 'left') keysDown.left = true;
-        else if (action === 'right') keysDown.right = true;
+        if (action === 'left') { keysDown.left = true; if (wasBlurred) updateGasVisual(); }
+        else if (action === 'right') { keysDown.right = true; if (wasBlurred) updateGasVisual(); }
         else if (action === 'up') { ensureAudio(); keysDown.up = true; updateGasVisual(); }
       });
       window.addEventListener('keyup', (e) => {
@@ -8859,23 +9793,42 @@
         else if (action === 'right' && keysDown.right) keysDown.right = false;
         else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
       });
-      window.addEventListener('blur', clearDrivingInputs);
+      window.addEventListener('blur', () => {
+        windowBlurred = true;
+        clearDrivingInputs();
+        sendInputTick();
+        syncClientLoops();
+      });
+      window.addEventListener('focus', () => {
+        windowBlurred = false;
+        updateGasVisual();
+        syncClientLoops();
+        sendInputTick();
+      });
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+          windowBlurred = true;
           clearDrivingInputs();
+          sendInputTick();
           handleAudioLifecycle(true);
           Haptics.stop();
         } else {
+          windowBlurred = false;
+          updateGasVisual();
           handleAudioLifecycle(false);
           recoverConnectionIfNeeded();
           refreshJoinLobbyStatusIfActive();
         }
         syncClientLoops();
+        if (!document.hidden) sendInputTick();
       });
       window.addEventListener('pagehide', () => {
+        windowBlurred = true;
         clearDrivingInputs();
+        sendInputTick();
         handleAudioLifecycle(true);
         Haptics.stop();
+        syncClientLoops();
       });
 
       function updateLateSpectatorBar() {
@@ -9269,7 +10222,7 @@
         const isSpectating = typeof isLocalSpectating === 'function'
           ? isLocalSpectating(serverState)
           : Boolean(serverState && serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars) && serverState.cars.some(c => c && c.id === myId && (c.finished || c.eliminated || c.exploded)));
-        if (raceActive && phaseActive && wsOpen && !isSpectating) {
+        if (raceActive && phaseActive && wsOpen && !isSpectating && !document.hidden) {
           startInputLoop();
         } else {
           stopInputLoop();
@@ -9283,7 +10236,7 @@
         const drawActive = Boolean(
           screens.draw &&
           screens.draw.classList.contains('active') &&
-          typeof isDrawingTrack !== 'undefined' && isDrawingTrack &&
+          ((typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') || (typeof isDrawingTrack !== 'undefined' && isDrawingTrack)) &&
           typeof rawDrawPoints !== 'undefined' && rawDrawPoints.length > 0 &&
           !document.hidden &&
           !(typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion)
@@ -9919,62 +10872,61 @@
         const bx = car.x - cH * 12, by = car.y - sH * 12;
         const off = car.off ? 1 : 0;
         const dx = sH * 8.5, dy = cH * 8.5;
-        skidX[skidHead] = bx + dx; skidY[skidHead] = by - dy; skidOff[skidHead] = off;
+        const x0 = Math.fround(bx + dx), y0 = Math.fround(by - dy);
+        skidX[skidHead] = x0; skidY[skidHead] = y0; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidX[skidHead] = bx - dx; skidY[skidHead] = by + dy; skidOff[skidHead] = off;
+        const x1 = Math.fround(bx - dx), y1 = Math.fround(by + dy);
+        skidX[skidHead] = x1; skidY[skidHead] = y1; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidPending = Math.min(SKID_MAX, skidPending + 2);
+        if (x0 < skidMinX) skidMinX = x0;
+        if (x0 > skidMaxX) skidMaxX = x0;
+        if (y0 < skidMinY) skidMinY = y0;
+        if (y0 > skidMaxY) skidMaxY = y0;
+        if (x1 < skidMinX) skidMinX = x1;
+        if (x1 > skidMaxX) skidMaxX = x1;
+        if (y1 < skidMinY) skidMinY = y1;
+        if (y1 > skidMaxY) skidMaxY = y1;
       }
 
       function renderSkidMarks(ctx, camC, hw, hh) {
         if (skidCount === 0) return;
-        const sCtx = ensureSkidLayer();
-        if (!sCtx) return;
-
-        if (skidPending > 0) {
-          const count = Math.min(skidPending, skidCount);
-          const start = (skidHead - count + SKID_MAX) % SKID_MAX;
-          let hasOn = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] !== 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOn = true;
-          }
-          if (hasOn) {
-            sCtx.fillStyle = 'rgba(9, 13, 22, 0.22)';
-            sCtx.fill();
-          }
-
-          let hasOff = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] === 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOff = true;
-          }
-          if (hasOff) {
-            sCtx.fillStyle = 'rgba(60, 42, 22, 0.24)';
-            sCtx.fill();
-          }
-          skidPending = 0;
+        let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity;
+        if (camC) {
+          minX = camC.x - hw - 3;
+          maxX = camC.x + hw + 3;
+          minY = camC.y - hh - 3;
+          maxY = camC.y + hh + 3;
+          if (skidMaxX < minX || skidMinX > maxX || skidMaxY < minY || skidMinY > maxY) return;
         }
 
-        if (!camC) {
-          ctx.drawImage(skidLayerCanvas, 0, 0);
-          return;
+        let hasOn = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] !== 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOn) { ctx.beginPath(); hasOn = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
         }
-        const rect = computeClampedWorldRect(camC.x, camC.y, hw, hh, WORLD_W, WORLD_H, worldBlitRectOut);
-        if (rect.sw > 0 && rect.sh > 0) {
-          ctx.drawImage(skidLayerCanvas, rect.sx, rect.sy, rect.sw, rect.sh, rect.sx, rect.sy, rect.sw, rect.sh);
+        if (hasOn) {
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.22)';
+          ctx.fill();
+        }
+
+        let hasOff = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] === 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOff) { ctx.beginPath(); hasOff = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
+        }
+        if (hasOff) {
+          ctx.fillStyle = 'rgba(60, 42, 22, 0.24)';
+          ctx.fill();
         }
       }
 
@@ -10341,18 +11293,57 @@
         return minimapMetrics;
       }
 
-      function getMinimapStateKey() {
-        const myMapCar = renderCars.get(myId);
-        const myDead = Boolean((typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) || (myMapCar && (myMapCar.eliminated || myMapCar.exploded)));
+      function getMinimapViewState() {
+        const myMapCar = renderCars.get(myId) || null;
+        const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+        const myFinished = Boolean(myMapCar && myMapCar.finished);
+        const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+        const spectatorActive = Boolean(hasSpectatorState && spectatorState.active);
+        const lateSpectatorActive = Boolean(typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active);
+        const isSpectating = Boolean(myDead || myFinished || spectatorActive || lateSpectatorActive);
         const weather = raceMeta.weather || lobbyState.weather || 'sunny';
-        const fogMinimap = weather === 'foggy' && !myDead;
+        const fogMinimap = weather === 'foggy' && !isSpectating;
+        const spectatorMode = isSpectating
+          ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+          : 'none';
+
+        let highlightCar = null;
+        if (isSpectating) {
+          if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+            const candidate = renderCars.get(spectatorState.targetId);
+            if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) {
+              highlightCar = candidate;
+            }
+          }
+        } else if (myMapCar) {
+          highlightCar = myMapCar;
+        }
+
+        return {
+          myMapCar,
+          myDead,
+          myFinished,
+          isSpectating,
+          spectatorMode,
+          fogMinimap,
+          highlightCar,
+          highlightId: highlightCar ? highlightCar.id : null
+        };
+      }
+
+      function getMinimapStateKey() {
+        const view = getMinimapViewState();
+        const myStatus = !view.myMapCar ? 0 : (view.myDead ? 3 : (view.myFinished ? 2 : 1));
         let deadMask = 0;
+        let finishedMask = 0;
         let idx = 0;
         for (const car of renderCars.values()) {
           if (car.eliminated || car.exploded) deadMask |= (1 << idx);
+          if (car.finished) finishedMask |= (1 << idx);
           idx++;
         }
-        return `${fogMinimap ? 1 : 0}|${myMapCar ? (myDead ? 2 : 1) : 0}|${renderCars.size}|${deadMask}`;
+        const hlKey = view.highlightId !== null && view.highlightId !== undefined ? String(view.highlightId) : '';
+        return `${view.fogMinimap ? 1 : 0}|${myStatus}|${view.isSpectating ? 1 : 0}|${view.spectatorMode}|${hlKey}|${renderCars.size}|${deadMask}|${finishedMask}`;
       }
 
       function renderMinimap() {
@@ -10413,19 +11404,57 @@
         }
         ctx.drawImage(minimapBase.canvas, 0, 0);
         ctx.save(); ctx.scale(w / WORLD_W, h / WORLD_H);
-        const myMapCar = renderCars.get(myId);
-        const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !((typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) || (myMapCar && (myMapCar.eliminated || myMapCar.exploded)));
+        const view = (typeof getMinimapViewState === 'function') ? getMinimapViewState() : (() => {
+          const myMapCar = renderCars.get(myId) || null;
+          const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
+          const myFinished = Boolean(myMapCar && myMapCar.finished);
+          const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
+          const lateSpectatorActive = Boolean(typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active);
+          const isSpectating = Boolean(myDead || myFinished || (hasSpectatorState && spectatorState.active) || lateSpectatorActive);
+          const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !isSpectating;
+          const spectatorMode = isSpectating
+            ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
+            : 'none';
+          let highlightCar = null;
+          if (isSpectating) {
+            if (spectatorMode === 'follow' && hasSpectatorState && spectatorState.targetId !== null && spectatorState.targetId !== undefined) {
+              const candidate = renderCars.get(spectatorState.targetId);
+              if (candidate && !candidate.eliminated && !candidate.exploded && !candidate.finished) highlightCar = candidate;
+            }
+          } else if (myMapCar) {
+            highlightCar = myMapCar;
+          }
+          return { fogMinimap, highlightCar };
+        })();
+        const { fogMinimap, highlightCar } = view;
         if (!fogMinimap) {
+          const prevAlpha = typeof ctx.globalAlpha === 'number' ? ctx.globalAlpha : 1;
+          let drewInactive = false;
           for (const car of renderCars.values()) {
-            if (car.id === myId) continue;
+            if (!car || (!car.eliminated && !car.exploded && !car.finished)) continue;
+            if (!drewInactive) {
+              ctx.save();
+              ctx.globalAlpha = 0.42;
+              drewInactive = true;
+            }
+            ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 22, 0, TAU); ctx.fill();
+            ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 6; ctx.stroke();
+          }
+          if (drewInactive) {
+            ctx.restore();
+            ctx.globalAlpha = prevAlpha;
+          }
+          for (const car of renderCars.values()) {
+            if (!car || car.eliminated || car.exploded || car.finished) continue;
+            if (highlightCar && car.id === highlightCar.id) continue;
             ctx.fillStyle = car.color; ctx.beginPath(); ctx.arc(car.x, car.y, 34, 0, TAU); ctx.fill();
             ctx.strokeStyle = '#fff'; ctx.lineWidth = 10; ctx.stroke();
           }
         }
-        if (myMapCar && !myMapCar.eliminated && !myMapCar.exploded) {
-          ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 58, 0, TAU);
+        if (highlightCar) {
+          ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 58, 0, TAU);
           ctx.strokeStyle = '#090d16'; ctx.lineWidth = 16; ctx.stroke();
-          ctx.fillStyle = myMapCar.color; ctx.beginPath(); ctx.arc(myMapCar.x, myMapCar.y, 48, 0, TAU); ctx.fill();
+          ctx.fillStyle = highlightCar.color; ctx.beginPath(); ctx.arc(highlightCar.x, highlightCar.y, 48, 0, TAU); ctx.fill();
           ctx.strokeStyle = '#f5c518'; ctx.lineWidth = 14; ctx.stroke();
         }
         ctx.restore();
@@ -10485,15 +11514,13 @@
           resizeMinimapCanvas();
           renderMinimap();
           syncSteeringZoneTop();
+          refreshSteeringLayoutCache();
           if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
             positionFloatingWheel(steeringOriginX, steeringOriginY);
           } else {
-            steeringWheel.style.left = '';
-            steeringWheel.style.right = '';
-            steeringWheel.style.top = '';
-            steeringWheel.style.bottom = '';
-            const wheelRect = steeringWheel.getBoundingClientRect();
-            if (wheelRect.width > 0) cachedWheelSize = wheelRect.width;
+            steeringWheel.style.transform = '';
+            if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) wheelModeCue.style.transform = '';
+            if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) wheelCompassCue.style.transform = '';
           }
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
@@ -10505,20 +11532,28 @@
         window.visualViewport.addEventListener('resize', handleRaceViewportResize);
       }
 
-      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator) {
-        const isPortrait = ch > cw;
-        const isNarrowPortrait = isPortrait && cw < 500;
-        const isShortLandscape = !isPortrait && ch < 500;
-        const baseSpan = Math.min(cw, ch) < 500 ? 760 : 920;
-        if (activeWeather === 'foggy' && !isDeadSpectator) {
-          const fogMult = isNarrowPortrait ? 0.65 : (isShortLandscape ? 0.85 : 0.5);
-          return baseSpan * fogMult;
+      function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, activeSpeed) {
+        const isPhone = Math.min(cw, ch) < 500;
+        if (!isPhone) {
+          const baseSpan = 920;
+          if (activeWeather === 'foggy' && !isDeadSpectator) {
+            return baseSpan * 0.5;
+          }
+          return baseSpan / 1.15;
         }
-        return baseSpan / 1.15;
+        const speedScale = activeSpeed === 'fast' ? 1.15 : 1;
+        const clearSpan = 700 * speedScale;
+        if (activeWeather === 'foggy' && !isDeadSpectator) {
+          return clearSpan * 0.77;
+        }
+        return clearSpan;
       }
 
       function computeCameraZoom(cw, ch, viewSpan) {
-        const effectiveSpanPx = Math.max(cw, Math.min(ch, cw * 1.15));
+        const shortAxis = Math.min(cw, ch);
+        const effectiveSpanPx = shortAxis < 500
+          ? shortAxis
+          : Math.max(cw, Math.min(ch, cw * 1.15));
         return (effectiveSpanPx / viewSpan) * 0.72;
       }
 
@@ -10664,6 +11699,7 @@
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
+          const activeSpeed = raceMeta.speed || lobbyState.speed || 'normal';
 
           if (snapCount > 0) {
             const renderT = now - RENDER_DELAY_MS;
@@ -10732,7 +11768,7 @@
           }
           wasMyCarKerb = isMyCarOnKerb;
 
-          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating);
+          const viewSpan = computeCameraViewSpan(cw, ch, activeWeather, isSpectating, activeSpeed);
           const zoom = computeCameraZoom(cw, ch, viewSpan);
           const portraitBiasPx = (!isSpectating && focusCar) ? computePortraitBiasPx(cw, ch) : 0;
           const anchorY = ch / 2 - portraitBiasPx;
