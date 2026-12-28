@@ -18541,6 +18541,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     drawPointerId: 7,
     pendingDraw: { x: 100, y: 100 },
     drawStrokePausedByPinch: false,
+    drawStrokeState: 'closed',
     rawDrawPoints: [
       { x: 200, y: 200 }, { x: 600, y: 200 }, { x: 600, y: 600 },
       { x: 200, y: 600 }, { x: 200, y: 400 }, { x: 200, y: 250 }
