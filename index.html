@@ -333,6 +333,8 @@
     .hud-center-band { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; pointer-events: none; z-index: 25; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar > * { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #hudLapTime { min-width: 6ch; }
+    #hudSpeed { min-width: 8ch; text-align: right; }
     .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: 1px solid rgba(255, 255, 255, 0.2); padding-left: 8px; }
     .hud-bar.spectator-telemetry { background: rgba(15, 18, 28, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.85); box-shadow: 0 0 12px rgba(245, 158, 11, 0.24), 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar.spectator-overview { background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.65); box-shadow: 0 0 10px rgba(245, 158, 11, 0.16), 0 6px 16px rgba(0, 0, 0, 0.6); }
@@ -343,7 +345,7 @@
     .hud-spectator-tag[hidden] { display: none; }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
-    .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
+    .hud-speed-fill { display: block; height: 100%; width: 100%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transform-origin: left center; transform: scaleX(0); transition: transform 0.08s linear; }
     .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1.5px solid var(--hud-control-border); color: #f8fafc; border-radius: var(--radius-hud-sm); padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[data-control-mode="auto_gas"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     #autoGasBtn[data-control-mode="one_thumb"] { background: #0c3b2e; border-color: #22c55e; color: #f8fafc; }
@@ -644,6 +646,8 @@
       .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
       .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
       .hud-spectator-tag { padding: 1px 5px; font-size: 9px; letter-spacing: 0.3px; }
+      #hudLapTime { min-width: 5ch; }
+      #hudSpeed { min-width: 6.5ch; }
       .hud-speed-track { display: none; }
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
@@ -1733,6 +1737,7 @@
           if (typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
           if (hudWrongWay) hudWrongWay.style.display = 'none';
         } else {
+          if (typeof resetHudCache === 'function') resetHudCache();
           if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
           if (typeof soundOn !== 'undefined' && soundOn && typeof audioCtx !== 'undefined' && audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof ensureAudio === 'function') {
@@ -2077,8 +2082,9 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudBar = $('hudBar'), hudSpectatorTag = $('hudSpectatorTag'), hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), audioUnlockPill = $('audioUnlockPill');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), hudQual = $('hudQual'), hudSlipBadge = $('hudSlipBadge'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
+      const startLightNodes = startLightsEl ? Array.from(startLightsEl.querySelectorAll('.light')) : [];
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
@@ -2204,6 +2210,13 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+        if (typeof hudCache !== 'undefined' && hudCache) {
+          for (const k of Object.keys(hudCache)) delete hudCache[k];
+        }
+      }
+      const hudCache = {};
+      function resetHudCache() {
+        for (const k of Object.keys(hudCache)) delete hudCache[k];
       }
 
       const busyButtons = new WeakSet();
@@ -10152,11 +10165,14 @@
         }
         return steeringLayoutCache;
       }
+      let lastSteeringZoneTopPx = -1;
       function syncSteeringZoneTop() {
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
         const hudBottom = getHudBarBottom();
-        if (hudBottom > 0) {
-          screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
+        const nextTopPx = Math.ceil(hudBottom);
+        if (nextTopPx > 0 && nextTopPx !== lastSteeringZoneTopPx) {
+          lastSteeringZoneTopPx = nextTopPx;
+          screens.race.style.setProperty('--steering-zone-top', `${nextTopPx}px`);
         }
         if (steeringLayoutCache) {
           steeringLayoutCache.hudBottom = hudBottom;
@@ -10165,7 +10181,19 @@
       if (typeof ResizeObserver === 'function' && screens.race) {
         const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
         if (hudBarObserveTarget) {
-          const hudBarResizeObserver = new ResizeObserver(() => {
+          let lastHudBarBlockSize = -1;
+          const hudBarResizeObserver = new ResizeObserver((entries) => {
+            let nextBlockSize = -1;
+            for (let i = 0; i < entries.length; i++) {
+              const entry = entries[i];
+              if (entry.borderBoxSize && entry.borderBoxSize.length > 0) {
+                nextBlockSize = Math.round(entry.borderBoxSize[0].blockSize);
+              } else if (entry.contentRect) {
+                nextBlockSize = Math.round(entry.contentRect.height);
+              }
+            }
+            if (nextBlockSize > 0 && nextBlockSize === lastHudBarBlockSize) return;
+            if (nextBlockSize > 0) lastHudBarBlockSize = nextBlockSize;
             syncSteeringZoneTop();
             if (steeringPointerId === null) refreshSteeringLayoutCache();
           });
@@ -10779,6 +10807,7 @@
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
         }
+        if (typeof resetHudCache === 'function') resetHudCache();
         if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
           gasPedal.hidden = isOneThumb;
@@ -11176,15 +11205,22 @@
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
+        const hc = (typeof hudCache !== 'undefined' && hudCache) ? hudCache : (updateHUD._cache || (updateHUD._cache = {}));
         const spectatorReason = getLocalSpectatorReason(serverState, myId);
         const spectating = Boolean(spectatorReason);
         const lapsTarget = raceMeta.lapsTarget || 3;
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
-        const hudQualEl = $('hudQual');
+        const hudQualEl = (typeof hudQual !== 'undefined' && hudQual) ? hudQual : $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
-        hudQualEl.style.display = showQual ? 'block' : 'none';
-        announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
-        const hudSlipEl = $('hudSlipBadge');
+        if (hc.showQual !== showQual) {
+          hc.showQual = showQual;
+          hudQualEl.style.display = showQual ? 'block' : 'none';
+          announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
+        }
+        const hudSlipEl = (typeof hudSlipBadge !== 'undefined' && hudSlipBadge) ? hudSlipBadge : $('hudSlipBadge');
+        const lightNodes = (typeof startLightNodes !== 'undefined' && startLightNodes)
+          ? startLightNodes
+          : (startLightsEl && typeof startLightsEl.querySelectorAll === 'function' ? startLightsEl.querySelectorAll('.light') : []);
 
         if (spectating) {
           const activeCars = getActiveSpectatorCars(cars);
@@ -11192,59 +11228,112 @@
           const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
 
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
-            hudElimStatus.style.display = 'none';
-            if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-            if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
-            announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            if (hc.elimDisplay !== 'none') {
+              hc.elimDisplay = 'none';
+              hudElimStatus.style.display = 'none';
+            }
+            if (hc.elimZone !== '') {
+              hc.elimZone = '';
+              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
+              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            }
           }
-          if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-          if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
-          announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          if (hc.offLapTier !== 'safe') {
+            hc.offLapTier = 'safe';
+            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
 
+          const barSpectatorTelemetry = !isOverviewHud;
+          const barSpectatorOverview = isOverviewHud;
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
-            hudBar.classList.toggle('spectator-telemetry', !isOverviewHud);
-            hudBar.classList.toggle('spectator-overview', isOverviewHud);
+            if (hc.barSpectatorTelemetry !== barSpectatorTelemetry) {
+              hc.barSpectatorTelemetry = barSpectatorTelemetry;
+              hudBar.classList.toggle('spectator-telemetry', barSpectatorTelemetry);
+            }
+            if (hc.barSpectatorOverview !== barSpectatorOverview) {
+              hc.barSpectatorOverview = barSpectatorOverview;
+              hudBar.classList.toggle('spectator-overview', barSpectatorOverview);
+            }
           }
-          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== false) {
+            hc.spectatorTagHidden = false;
             hudSpectatorTag.hidden = false;
           }
 
           if (isOverviewHud) {
-            hudPos.hidden = true;
-            hudPos.textContent = '';
-            hudLap.textContent = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
-            hudLapTime.textContent = '—';
-            hudSpeed.textContent = '—';
-            hudSpeedFill.style.width = '0%';
-            hudOffLap.style.display = 'none';
+            if (hc.posHidden !== true) { hc.posHidden = true; hudPos.hidden = true; }
+            const nextPosText = '';
+            const nextLapText = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
+            const nextLapTimeText = '—';
+            const nextSpeedText = '—';
+            const speedPct = 0;
+            if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+            if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
+            if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+            if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+            if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
+            if (hc.offLapDisplay !== 'none') { hc.offLapDisplay = 'none'; hudOffLap.style.display = 'none'; }
           } else {
-            hudPos.hidden = false;
-            hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
-            hudLap.textContent = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
-            hudLapTime.textContent = formatRaceTime(followedCar.lapTime);
-            hudSpeed.textContent = `${followedCar.speedKmh} km/h`;
-            hudSpeedFill.style.width = `${Math.min(100, Math.round((followedCar.speedKmh / 200) * 100))}%`;
-            hudOffLap.style.display = showOffLap ? 'block' : 'none';
-            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(followedCar.offSecondsLap || 0).toFixed(1)} s`;
+            if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
+            const nextPosText = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
+            const nextLapText = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
+            const nextLapTimeText = formatRaceTime(followedCar.lapTime);
+            const nextSpeedText = `${followedCar.speedKmh} km/h`;
+            const speedPct = Math.max(0, Math.min(100, Math.round(((Number(followedCar.speedKmh) || 0) / 200) * 100)));
+            const nextOffLapDisplay = showOffLap ? 'block' : 'none';
+            if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+            if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
+            if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+            if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+            if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
+            if (hc.offLapDisplay !== nextOffLapDisplay) { hc.offLapDisplay = nextOffLapDisplay; hudOffLap.style.display = nextOffLapDisplay; }
+            if (showOffLap) {
+              const nextOffLapText = `Mimo trať (výbuch): ${(followedCar.offSecondsLap || 0).toFixed(1)} s`;
+              if (hc.offLapText !== nextOffLapText) { hc.offLapText = nextOffLapText; hudOffLap.textContent = nextOffLapText; }
+            }
           }
 
           lastWrongWayCueAt = 0;
           wasMyCarWrongWay = false;
-          hudWrongWay.style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudWrongWay' });
+          if (hc.showWrongWay !== false) {
+            hc.showWrongWay = false;
+            hudWrongWay.style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudWrongWay' });
+          }
           wasMyCarSlip = false;
-          hudSlipEl.style.display = 'none';
-          announceStatus('', 'polite', { key: 'hudSlipBadge' });
+          if (hc.showSlip !== false) {
+            hc.showSlip = false;
+            hudSlipEl.style.display = 'none';
+            announceStatus('', 'polite', { key: 'hudSlipBadge' });
+          }
           wasMyCarOff = false;
-          hudOffWarn.style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudOffWarn' });
+          if (hc.isOffNow !== false) {
+            hc.isOffNow = false;
+            hudOffWarn.style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudOffWarn' });
+          }
 
           const nextSpectatorText = spectatorReason === 'exploded'
             ? 'VYBOUCHL JSI'
             : (spectatorReason === 'eliminated' ? 'VYŘAZEN' : 'DOJEL JSI');
-          if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
-          hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
-          hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
+          const nextExplodedFinished = spectatorReason === 'finished';
+          const nextExplodedDisplay = nextExplodedFinished ? 'inline-flex' : 'block';
+          if (hc.explodedText !== nextSpectatorText) {
+            hc.explodedText = nextSpectatorText;
+            if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
+            announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          }
+          if (hc.explodedFinished !== nextExplodedFinished) {
+            hc.explodedFinished = nextExplodedFinished;
+            hudExplodedWarn.classList.toggle('finished-banner', nextExplodedFinished);
+          }
+          if (hc.explodedDisplay !== nextExplodedDisplay) {
+            hc.explodedDisplay = nextExplodedDisplay;
+            hudExplodedWarn.style.display = nextExplodedDisplay;
+          }
           if (typeof hudLapToast !== 'undefined' && hudLapToast && hudLapToast.classList && hudLapToast.classList.contains('elimination')) {
             if (typeof lapToastTimer !== 'undefined' && lapToastTimer !== null) {
               clearTimeout(lapToastTimer);
@@ -11253,20 +11342,28 @@
             hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
             hudLapToast.textContent = '';
           }
-          announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
           updateSpectatorPillUI(cars);
         } else {
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
-            hudBar.classList.remove('spectator-telemetry');
-            hudBar.classList.remove('spectator-overview');
+            if (hc.barSpectatorTelemetry !== false) {
+              hc.barSpectatorTelemetry = false;
+              hudBar.classList.remove('spectator-telemetry');
+            }
+            if (hc.barSpectatorOverview !== false) {
+              hc.barSpectatorOverview = false;
+              hudBar.classList.remove('spectator-overview');
+            }
           }
-          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== true) {
+            hc.spectatorTagHidden = true;
             hudSpectatorTag.hidden = true;
           }
-          hudPos.hidden = false;
+          if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
 
-          hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
-          hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+          const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+          if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
           const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
           if (showWrongWay) {
             if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
@@ -11279,18 +11376,27 @@
             lastWrongWayCueAt = 0;
           }
           wasMyCarWrongWay = showWrongWay;
-          hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
-          announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
-          hudLapTime.textContent = formatRaceTime(myCar.lapTime);
-          hudSpeed.textContent = `${myCar.speedKmh} km/h`;
-          hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
+          if (hc.showWrongWay !== showWrongWay) {
+            hc.showWrongWay = showWrongWay;
+            hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+            announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
+          }
+          const nextLapTimeText = formatRaceTime(myCar.lapTime);
+          const nextSpeedText = `${myCar.speedKmh} km/h`;
+          const speedPct = Math.max(0, Math.min(100, Math.round(((Number(myCar.speedKmh) || 0) / 200) * 100)));
+          if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+          if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+          if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
           const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
           if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
             triggerTactileFeedback('slipstream', { now: hudNow });
           }
           wasMyCarSlip = showSlip;
-          hudSlipEl.style.display = showSlip ? 'block' : 'none';
-          announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+          if (hc.showSlip !== showSlip) {
+            hc.showSlip = showSlip;
+            hudSlipEl.style.display = showSlip ? 'block' : 'none';
+            announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+          }
 
           const activeMode = raceMeta.mode || lobbyState.mode;
           const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
@@ -11305,48 +11411,80 @@
               const nextElimText = inDropZone
                 ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
                 : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
-              if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
-              if (hudElimStatus.classList) {
-                hudElimStatus.classList.toggle('elim-danger', inDropZone);
-                hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+              const nextElimZone = inDropZone ? 'danger' : 'safe';
+              if (hc.elimText !== nextElimText) {
+                hc.elimText = nextElimText;
+                if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
               }
-              if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
-              hudElimStatus.style.display = 'block';
-              announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+              if (hc.elimZone !== nextElimZone) {
+                hc.elimZone = nextElimZone;
+                if (hudElimStatus.classList) {
+                  hudElimStatus.classList.toggle('elim-danger', inDropZone);
+                  hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+                }
+                if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = nextElimZone;
+                announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+              }
+              if (hc.elimDisplay !== 'block') {
+                hc.elimDisplay = 'block';
+                hudElimStatus.style.display = 'block';
+              }
             } else {
-              hudElimStatus.style.display = 'none';
-              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
-              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+              if (hc.elimDisplay !== 'none') {
+                hc.elimDisplay = 'none';
+                hudElimStatus.style.display = 'none';
+              }
+              if (hc.elimZone !== '') {
+                hc.elimZone = '';
+                if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+                if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
+                announceStatus('', 'assertive', { key: 'hudElimStatus' });
+              }
             }
           }
 
           const expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
             ? computeExplosionThreat(myCar, cars)
             : null;
-          hudOffLap.style.display = showOffLap ? 'block' : 'none';
+          const nextOffLapDisplay = showOffLap ? 'block' : 'none';
+          if (hc.offLapDisplay !== nextOffLapDisplay) {
+            hc.offLapDisplay = nextOffLapDisplay;
+            hudOffLap.style.display = nextOffLapDisplay;
+          }
           if (showOffLap && expThreat) {
             const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
             const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
             const nextOffLapText = baseOffLapText + tierSuffix;
-            if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
-            if (hudOffLap.classList) {
-              hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
-              hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+            if (hc.offLapText !== nextOffLapText) {
+              hc.offLapText = nextOffLapText;
+              if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
             }
-            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
-            if (expThreat.tier === 'danger') {
-              announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
-            } else if (expThreat.tier === 'warn') {
-              announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
-            } else {
-              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            if (hc.offLapTier !== expThreat.tier) {
+              hc.offLapTier = expThreat.tier;
+              if (hudOffLap.classList) {
+                hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+                hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+              }
+              if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
+              if (expThreat.tier === 'danger') {
+                announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+              } else if (expThreat.tier === 'warn') {
+                announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+              } else {
+                announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+              }
             }
           } else {
-            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
-            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
-            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            if (showOffLap) {
+              const nextOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+              if (hc.offLapText !== nextOffLapText) { hc.offLapText = nextOffLapText; hudOffLap.textContent = nextOffLapText; }
+            }
+            if (hc.offLapTier !== 'safe') {
+              hc.offLapTier = 'safe';
+              if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+              if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
+              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            }
           }
 
           const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
@@ -11355,14 +11493,29 @@
           }
           wasMyCarOff = isOffNow;
 
-          hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+          if (hc.isOffNow !== isOffNow) {
+            hc.isOffNow = isOffNow;
+            hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+            announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+          }
           const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
-          if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
-          announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+          if (hc.offWarnText !== nextOffWarnText) {
+            hc.offWarnText = nextOffWarnText;
+            if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+          }
 
-          hudExplodedWarn.classList.remove('finished-banner');
-          hudExplodedWarn.style.display = 'none';
-          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+          if (hc.explodedFinished !== false) {
+            hc.explodedFinished = false;
+            hudExplodedWarn.classList.remove('finished-banner');
+          }
+          if (hc.explodedDisplay !== 'none') {
+            hc.explodedDisplay = 'none';
+            hudExplodedWarn.style.display = 'none';
+          }
+          if (hc.explodedText !== '') {
+            hc.explodedText = '';
+            announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+          }
         }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
@@ -11376,44 +11529,83 @@
         if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
 
         if (serverState.phase === 'countdown') {
-          startLightsEl.style.display = 'flex';
+          if (hc.startLightsDisplay !== 'flex') {
+            hc.startLightsDisplay = 'flex';
+            startLightsEl.style.display = 'flex';
+          }
           const lightsOn = Math.min(5, Math.floor(Math.max(0, 3.2 - (serverState.countdownT || 0)) / 0.64) + 1);
-          startLightsEl.querySelectorAll('.light').forEach((l, i) => l.classList.toggle('on', i < lightsOn));
+          if (hc.lightsOn !== lightsOn) {
+            hc.lightsOn = lightsOn;
+            for (let i = 0; i < lightNodes.length; i++) lightNodes[i].classList.toggle('on', i < lightsOn);
+          }
           if (lightsOn !== lastStartLightsOn) {
             lastStartLightsOn = lightsOn;
             const lightsText = `Startovní světla ${lightsOn} z 5`;
             if (startLightsLabel) startLightsLabel.textContent = lightsText;
             startLightsEl.setAttribute('aria-label', lightsText);
+            hc.startLightsAnnounced = lightsText;
             announceStatus(lightsText, 'polite', { key: 'startLights' });
             triggerTactileFeedback('startLight', { lightsOn, now: hudNow });
           }
-          countdownBanner.style.display = 'none';
-          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
-          announceStatus('', 'polite', { key: 'countdownBanner' });
+          if (hc.countdownDisplay !== 'none') {
+            hc.countdownDisplay = 'none';
+            countdownBanner.style.display = 'none';
+          }
+          if (hc.countdownText !== '') {
+            hc.countdownText = '';
+            if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+            announceStatus('', 'polite', { key: 'countdownBanner' });
+          }
           const cdNum = Math.ceil(serverState.countdownT);
           if (cdNum !== lastCountdownNum) { lastCountdownNum = cdNum; playTone(cdNum <= 1 ? 880 : 440, 0.18, 'sine', 0.15, 0); }
         } else if (hudNow < goBannerUntil) {
-          startLightsEl.style.display = 'none';
+          if (hc.startLightsDisplay !== 'none') {
+            hc.startLightsDisplay = 'none';
+            startLightsEl.style.display = 'none';
+          }
+          hc.lightsOn = 0;
           if (lastStartLightsOn !== 0) {
             lastStartLightsOn = 0;
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
-          announceStatus('', 'polite', { key: 'startLights' });
-          countdownBanner.style.display = 'block';
-          if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
-          announceStatus('START!', 'polite', { key: 'countdownBanner' });
+          if (hc.startLightsAnnounced !== '') {
+            hc.startLightsAnnounced = '';
+            announceStatus('', 'polite', { key: 'startLights' });
+          }
+          if (hc.countdownDisplay !== 'block') {
+            hc.countdownDisplay = 'block';
+            countdownBanner.style.display = 'block';
+          }
+          if (hc.countdownText !== 'START!') {
+            hc.countdownText = 'START!';
+            if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
+            announceStatus('START!', 'polite', { key: 'countdownBanner' });
+          }
         } else {
-          startLightsEl.style.display = 'none';
+          if (hc.startLightsDisplay !== 'none') {
+            hc.startLightsDisplay = 'none';
+            startLightsEl.style.display = 'none';
+          }
+          hc.lightsOn = 0;
           if (lastStartLightsOn !== 0) {
             lastStartLightsOn = 0;
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
-          announceStatus('', 'polite', { key: 'startLights' });
-          countdownBanner.style.display = 'none';
-          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
-          announceStatus('', 'polite', { key: 'countdownBanner' });
+          if (hc.startLightsAnnounced !== '') {
+            hc.startLightsAnnounced = '';
+            announceStatus('', 'polite', { key: 'startLights' });
+          }
+          if (hc.countdownDisplay !== 'none') {
+            hc.countdownDisplay = 'none';
+            countdownBanner.style.display = 'none';
+          }
+          if (hc.countdownText !== '') {
+            hc.countdownText = '';
+            if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+            announceStatus('', 'polite', { key: 'countdownBanner' });
+          }
         }
       }
 
