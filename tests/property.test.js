@@ -4236,18 +4236,19 @@ test('PROP-26 [perf]: Guarded race-start track bakes skip clean rebakes, rebake 
   assert.equal(sandbox.bakeCalls.length, 6);
 });
 
-// PROP-26 (perf): Skid marks use a zero-GC ring buffer + incremental offscreen canvas layer without mutating bakedWorldCanvas
-test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer without mutating bakedWorldCanvas and reset cleanly', () => {
+// PROP-26 (perf): Skid marks use a zero-GC ring buffer + direct viewport-culled two-batch rendering without offscreen canvas allocation or mutating bakedWorldCanvas
+test('PROP-26 [perf]: Skid marks render directly from culled ring buffer with zero offscreen canvas allocation and exact SKID_MAX expiration', () => {
   const vm = require('vm');
 
-  // 1. Extract constants, ring buffer + offscreen layer declaration, ensureSkidLayer, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
+  // 1. Extract constants, ring buffer declaration, clearSkidMarks, paintSkidMark, and renderSkidMarks from index.html
   const skidConstMatch = INDEX_HTML.match(/\bSKID_MAX\s*=\s*(\d+)/);
   assert.ok(skidConstMatch, 'SKID_MAX constant must be defined in index.html');
   const SKID_MAX = Number(skidConstMatch[1]);
   assert.ok(SKID_MAX >= 400 && SKID_MAX % 2 === 0, `SKID_MAX must be an even positive bound, got ${SKID_MAX}`);
 
   const ringDeclMatch = INDEX_HTML.match(/const skidX = new Float32Array\(SKID_MAX\);[\s\S]*?function clearSkidMarks\(\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer, offscreen layer helpers, and clearSkidMarks must exist');
+  assert.ok(ringDeclMatch, 'Typed-array skid mark ring buffer, bounding box, and clearSkidMarks must exist');
+  assert.ok(!/\bskidLayerCanvas\b|\bskidLayerCtx\b|\bskidPending\b|\bensureSkidLayer\b/.test(INDEX_HTML), 'Offscreen skidLayerCanvas, skidLayerCtx, skidPending, and ensureSkidLayer must be removed');
 
   const paintMatch = INDEX_HTML.match(/function paintSkidMark\(car\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(paintMatch, 'paintSkidMark must exist');
@@ -4256,10 +4257,9 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
 
   const renderMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderMatch, 'renderSkidMarks(ctx, camC, hw, hh) must exist');
-  const clampRectMatch = INDEX_HTML.match(/function computeClampedWorldRect\([^)]*\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(clampRectMatch, 'computeClampedWorldRect must exist');
+  assert.ok(!renderMatch[0].includes('drawImage'), 'renderSkidMarks must render directly without drawImage blits');
 
-  // 2. Execute extracted functions in a vm sandbox with mock offscreen canvas & throwing bakedWorldCanvas trap
+  // 2. Execute extracted functions in a vm sandbox with canvas-creation trap & throwing bakedWorldCanvas trap
   let bakedMutated = false;
   const createdCanvases = [];
   const makeMockCtx = () => {
@@ -4290,19 +4290,8 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
     Math,
     document: {
       createElement(tag) {
-        assert.equal(tag, 'canvas', 'ensureSkidLayer must only create canvas elements');
-        const mock = makeMockCtx();
-        const cv = {
-          width: 0,
-          height: 0,
-          _mock: mock,
-          getContext(kind) {
-            assert.equal(kind, '2d');
-            return mock.ctx;
-          }
-        };
-        createdCanvases.push(cv);
-        return cv;
+        createdCanvases.push(tag);
+        throw new Error(`Skid subsystem must not allocate offscreen <${tag}> elements`);
       }
     },
     bakedWorldCanvas: {
@@ -4313,20 +4302,18 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
     }
   };
   vm.runInNewContext(
-    `const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
-     ${clampRectMatch[0]}
-     ${ringDeclMatch[0]}
+    `${ringDeclMatch[0]}
      ${paintMatch[0]}
      ${renderMatch[0]}
      this.paintSkidMark = paintSkidMark;
      this.renderSkidMarks = renderSkidMarks;
      this.clearSkidMarks = clearSkidMarks;
      this.setWorldSize = (w, h) => { WORLD_W = w; WORLD_H = h; };
-     this.getState = () => ({ skidHead, skidCount, skidPending, skidLayerCanvas, skidX, skidY, skidOff });`,
+     this.getState = () => ({ skidHead, skidCount, skidMinX, skidMinY, skidMaxX, skidMaxY, skidX, skidY, skidOff });`,
     sandbox
   );
 
-  // 3. Sliding predicate & early-exit guards (no canvas created while skidCount === 0)
+  // 3. Sliding predicate & early-exit guards (zero canvas allocation, zero draw calls while skidCount === 0)
   sandbox.paintSkidMark({ x: 100, y: 200, heading: 0, steer: 0.38, speedKmh: 90, off: false });
   assert.equal(sandbox.getState().skidCount, 0, 'steer === 0.38 on-track must not record skid marks');
 
@@ -4344,123 +4331,104 @@ test('PROP-26 [perf]: Skid marks cache incrementally on an offscreen layer witho
   const mIdle = makeMockCtx();
   sandbox.renderSkidMarks(mIdle.ctx, { x: 800, y: 450 }, 500, 500);
   assert.equal(mIdle.drawImages.length, 0, 'Idle race with skidCount === 0 must emit zero drawImage calls');
-  assert.equal(createdCanvases.length, 0, 'Idle race must not allocate skidLayerCanvas before marks exist');
+  assert.equal(mIdle.fills.length, 0, 'Idle race with skidCount === 0 must emit zero fill calls');
+  assert.equal(createdCanvases.length, 0, 'Idle race must allocate zero offscreen canvases');
 
-  // Valid on-track slide -> 2 rear-wheel marks with exact geometry
+  // Valid on-track slide -> 2 rear-wheel marks with exact geometry & bounding box update
   const h = 0.6;
   sandbox.paintSkidMark({ x: 300, y: 400, heading: h, steer: -0.5, speedKmh: 110, off: false });
   let st = sandbox.getState();
   assert.equal(bakedMutated, false, 'paintSkidMark must never touch bakedWorldCanvas');
   assert.equal(st.skidCount, 2);
-  assert.equal(st.skidPending, 2);
   const bx = 300 - Math.cos(h) * 12, by = 400 - Math.sin(h) * 12;
   const dx = Math.sin(h) * 8.5, dy = Math.cos(h) * 8.5;
   assert.ok(Math.abs(st.skidX[0] - (bx + dx)) < 1e-3 && Math.abs(st.skidY[0] - (by - dy)) < 1e-3, 'Left rear wheel position must match');
   assert.ok(Math.abs(st.skidX[1] - (bx - dx)) < 1e-3 && Math.abs(st.skidY[1] - (by + dy)) < 1e-3, 'Right rear wheel position must match');
   assert.equal(st.skidOff[0], 0);
   assert.equal(st.skidOff[1], 0);
+  assert.ok(st.skidMinX <= Math.min(st.skidX[0], st.skidX[1]) && st.skidMaxX >= Math.max(st.skidX[0], st.skidX[1]), 'Bounding box X must enclose painted marks');
+  assert.ok(st.skidMinY <= Math.min(st.skidY[0], st.skidY[1]) && st.skidMaxY >= Math.max(st.skidY[0], st.skidY[1]), 'Bounding box Y must enclose painted marks');
 
   // Valid off-track slide far away -> 2 off-track marks
   sandbox.paintSkidMark({ x: 1200, y: 700, heading: 0, steer: 0, speedKmh: 60, off: true });
   st = sandbox.getState();
   assert.equal(st.skidCount, 4);
-  assert.equal(st.skidPending, 4);
   assert.equal(st.skidOff[2], 1);
   assert.equal(st.skidOff[3], 1);
 
-  // 4. Incremental flushing to offscreen layer & clipped blit to main ctx
-  const mFrame1 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame1.ctx, { x: 300, y: 400 }, 150, 150);
-  assert.equal(createdCanvases.length, 1, 'Offscreen skidLayerCanvas must be allocated once on demand');
-  const layer = createdCanvases[0];
-  assert.equal(layer.width, 1600);
-  assert.equal(layer.height, 900);
-  assert.equal(sandbox.getState().skidPending, 0, 'skidPending must reset to 0 after flushing');
-
-  // Offscreen layer received both on-track and off-track batches (2 fills, 2 arcs each)
-  assert.equal(layer._mock.fills.length, 2, 'Initial flush must draw on-track and off-track batches onto skidLayerCtx');
-  assert.equal(layer._mock.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(layer._mock.fills[0].arcs.length, 2);
-  assert.equal(layer._mock.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
+  // 4. Direct viewport-culled rendering on standard (1600x900) and large (2400x1350) maps: zero offscreen canvases
+  const mOnOnly = makeMockCtx();
+  sandbox.renderSkidMarks(mOnOnly.ctx, { x: 300, y: 400 }, 150, 150);
+  assert.equal(createdCanvases.length, 0, 'Rendering on 1600x900 map must allocate zero offscreen canvases');
+  assert.equal(mOnOnly.drawImages.length, 0, 'Direct rendering must emit zero drawImage calls');
+  assert.equal(mOnOnly.fills.length, 1, 'Viewport seeing only on-track marks must emit exactly 1 batched fill');
+  assert.equal(mOnOnly.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mOnOnly.fills[0].arcs.length, 2);
+  assert.equal(mOnOnly.fills[0].moves.length, 2, 'Each arc must be preceded by moveTo to avoid connecting segments');
   for (let i = 0; i < 2; i++) {
-    assert.equal(layer._mock.fills[0].arcs[i].r, 2.3);
-    assert.ok(Math.abs(layer._mock.fills[0].moves[i].x - (layer._mock.fills[0].arcs[i].x + 2.3)) < 1e-4);
-    assert.ok(Math.abs(layer._mock.fills[0].moves[i].y - layer._mock.fills[0].arcs[i].y) < 1e-4);
+    assert.equal(mOnOnly.fills[0].arcs[i].r, 2.3);
+    assert.ok(Math.abs(mOnOnly.fills[0].moves[i].x - (mOnOnly.fills[0].arcs[i].x + 2.3)) < 1e-4);
+    assert.ok(Math.abs(mOnOnly.fills[0].moves[i].y - mOnOnly.fills[0].arcs[i].y) < 1e-4);
   }
-  assert.equal(layer._mock.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
-  assert.equal(layer._mock.fills[1].arcs.length, 2);
 
-  // Main ctx received zero arc fills and exactly one clipped drawImage blit
-  assert.equal(mFrame1.fills.length, 0, 'Main ctx must not tessellate skid arcs directly');
-  assert.equal(mFrame1.drawImages.length, 1, 'Main ctx must emit one drawImage blit');
-  assert.deepEqual(mFrame1.drawImages[0], [layer, 150, 250, 300, 300, 150, 250, 300, 300]);
+  // Viewport inside bounding box (between (300,400) and (1200,700)) but missing all individual marks -> 0 fills
+  const mMidGap = makeMockCtx();
+  sandbox.renderSkidMarks(mMidGap.ctx, { x: 750, y: 550 }, 100, 100);
+  assert.equal(mMidGap.drawImages.length, 0);
+  assert.equal(mMidGap.fills.length, 0, 'Viewport missing all culled marks must emit zero fill calls');
 
-  // Next frame with no new marks -> zero offscreen fills, still 1 drawImage blit
-  const mFrame2 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame2.ctx, { x: 100, y: 100 }, 250, 250);
-  assert.equal(layer._mock.fills.length, 2, 'Steady-state frame with skidPending === 0 must emit zero offscreen fills');
-  assert.equal(mFrame2.drawImages.length, 1);
-  // Bounds clamped to [0, WORLD_W] x [0, WORLD_H]
-  assert.deepEqual(mFrame2.drawImages[0], [layer, 0, 0, 350, 350, 0, 0, 350, 350]);
+  // Overview mode (camC === null) renders both on-track and off-track batches directly
+  const mOverview = makeMockCtx();
+  sandbox.renderSkidMarks(mOverview.ctx, null, 1e9, 1e9);
+  assert.equal(mOverview.drawImages.length, 0);
+  assert.equal(mOverview.fills.length, 2, 'Overview mode with on-track and off-track marks must emit 2 batched fills');
+  assert.equal(mOverview.fills[0].fillStyle, 'rgba(9, 13, 22, 0.22)');
+  assert.equal(mOverview.fills[0].arcs.length, 2);
+  assert.equal(mOverview.fills[1].fillStyle, 'rgba(60, 42, 22, 0.24)');
+  assert.equal(mOverview.fills[1].arcs.length, 2);
 
-  // Adding 2 new on-track marks flushes ONLY those 2 marks (1 fill, 2 arcs)
-  sandbox.paintSkidMark({ x: 500, y: 300, heading: 0, steer: 0.6, speedKmh: 120, off: false });
-  assert.equal(sandbox.getState().skidPending, 2);
-  const mFrame3 = makeMockCtx();
-  sandbox.renderSkidMarks(mFrame3.ctx, null, 1e9, 1e9);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.fills.length, 3, 'Incremental flush must only draw the 1 active batch for new marks');
-  assert.equal(layer._mock.fills[2].fillStyle, 'rgba(9, 13, 22, 0.22)');
-  assert.equal(layer._mock.fills[2].arcs.length, 2, 'Incremental flush must only tessellate the 2 newly appended marks');
-  // Fallback overview (camC === null) blits full layer without clipping
-  assert.equal(mFrame3.drawImages.length, 1);
-  assert.deepEqual(mFrame3.drawImages[0], [layer, 0, 0]);
-
-  // Out-of-bounds camera safely skips drawImage
-  const mOffscreenCam = makeMockCtx();
-  sandbox.renderSkidMarks(mOffscreenCam.ctx, { x: 5000, y: 5000 }, 100, 100);
-  assert.equal(mOffscreenCam.drawImages.length, 0, 'Out-of-world camera bounds must not invoke drawImage with empty rect');
-
-  // 5. World resize (standard 1600x900 -> large 2400x1350) resizes skidLayerCanvas and clears stale marks
-  const clearsBeforeResize = layer._mock.clears.length;
+  // 5. Large map (2400x1350): 2 marks near (100, 100) + 850x550 viewport at (2000, 1100) -> 0 drawImage and 0 fill across 60 frames
   sandbox.setWorldSize(2400, 1350);
-  const mResized = makeMockCtx();
-  sandbox.renderSkidMarks(mResized.ctx, null, 1e9, 1e9);
-  assert.equal(layer.width, 2400, 'World resize must update skidLayerCanvas.width');
-  assert.equal(layer.height, 1350, 'World resize must update skidLayerCanvas.height');
-  assert.equal(layer._mock.clears.length, clearsBeforeResize + 1, 'World resize must clear stale marks via clearRect');
-  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
-
-  // 6. Clean reset via clearSkidMarks & ring buffer wrap-around / overflow flush
-  const clearsBeforeReset = layer._mock.clears.length;
   sandbox.clearSkidMarks();
-  assert.equal(sandbox.getState().skidCount, 0);
-  assert.equal(sandbox.getState().skidHead, 0);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.clears.length, clearsBeforeReset + 1, 'clearSkidMarks must clear skidLayerCanvas');
-  assert.deepEqual(layer._mock.clears[layer._mock.clears.length - 1], { x: 0, y: 0, w: 2400, h: 1350 });
+  st = sandbox.getState();
+  assert.equal(st.skidCount, 0);
+  assert.equal(st.skidHead, 0);
+  assert.equal(st.skidMinX, Infinity);
+  assert.equal(st.skidMaxX, -Infinity);
+  assert.equal(st.skidMinY, Infinity);
+  assert.equal(st.skidMaxY, -Infinity);
 
-  const mEmpty = makeMockCtx();
-  sandbox.renderSkidMarks(mEmpty.ctx, null, 1e9, 1e9);
-  assert.equal(mEmpty.drawImages.length, 0, 'Empty ring buffer after clearSkidMarks must emit zero draw calls');
+  sandbox.paintSkidMark({ x: 100, y: 100, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+  const mEmpty60 = makeMockCtx();
+  for (let frame = 0; frame < 60; frame++) {
+    sandbox.renderSkidMarks(mEmpty60.ctx, { x: 2000, y: 1100 }, 425, 275);
+  }
+  assert.equal(createdCanvases.length, 0, 'Large 2400x1350 map must allocate zero offscreen canvases');
+  assert.equal(mEmpty60.drawImages.length, 0, 'Empty viewport must emit 0 drawImage calls across 60 frames');
+  assert.equal(mEmpty60.fills.length, 0, 'Empty viewport must emit 0 fill calls across 60 frames');
 
-  const totalCalls = SKID_MAX / 2 + 5; // 10 marks beyond capacity before rendering
+  // 6. Exact ring-buffer expiration: painting 3200 marks (2x SKID_MAX) draws at most SKID_MAX arcs matching only newest entries
+  sandbox.clearSkidMarks();
+  const totalCalls = SKID_MAX; // 1600 calls * 2 wheels = 3200 marks (2x SKID_MAX)
   for (let i = 0; i < totalCalls; i++) {
-    sandbox.paintSkidMark({ x: 10 + i, y: 20, heading: 0, steer: 0.6, speedKmh: 120, off: false });
+    sandbox.paintSkidMark({ x: 100 + i, y: 200, heading: 0, steer: 0.6, speedKmh: 120, off: false });
   }
   st = sandbox.getState();
   assert.equal(st.skidCount, SKID_MAX, 'skidCount must clamp at SKID_MAX');
-  assert.equal(st.skidPending, SKID_MAX, 'skidPending must clamp at SKID_MAX');
-  assert.equal(st.skidHead, 10, 'skidHead must wrap cleanly modulo SKID_MAX');
-  // Slot 0 was overwritten by call i = SKID_MAX / 2 (x = 10 + SKID_MAX/2, bx = x - 12)
-  assert.ok(Math.abs(st.skidX[0] - (10 + SKID_MAX / 2 - 12)) < 1e-3, 'Oldest slot must be overwritten on wrap');
+  assert.equal(st.skidHead, 0, 'skidHead must wrap cleanly modulo SKID_MAX after 2x capacity');
+  // Newest 1600 marks come from calls i = SKID_MAX/2 .. SKID_MAX - 1 (x = 100 + i, bx = x - 12 => min newest bx = 100 + 800 - 12 = 888)
+  const expectedMinNewestX = 100 + SKID_MAX / 2 - 12;
+  assert.ok(Math.abs(st.skidX[0] - expectedMinNewestX) < 1e-3, 'Oldest slot must be overwritten on wrap');
 
-  const fillsBeforeOverflow = layer._mock.fills.length;
-  const mOverflow = makeMockCtx();
-  sandbox.renderSkidMarks(mOverflow.ctx, null, 1e9, 1e9);
-  assert.equal(sandbox.getState().skidPending, 0);
-  assert.equal(layer._mock.fills.length, fillsBeforeOverflow + 1, 'Overflow flush must render all SKID_MAX entries in one batch');
-  assert.equal(layer._mock.fills[fillsBeforeOverflow].arcs.length, SKID_MAX, 'Overflow flush must draw exactly SKID_MAX entries once');
+  const mWrapped = makeMockCtx();
+  sandbox.renderSkidMarks(mWrapped.ctx, null, 1e9, 1e9);
+  assert.equal(mWrapped.drawImages.length, 0);
+  assert.equal(mWrapped.fills.length, 1, 'Overview render of wrapped on-track marks must use 1 batched fill');
+  assert.equal(mWrapped.fills[0].arcs.length, SKID_MAX, 'Wrapped overview render must draw exactly SKID_MAX arcs');
+  for (const arc of mWrapped.fills[0].arcs) {
+    assert.ok(arc.x >= expectedMinNewestX - 1e-3, `Expired mark at x=${arc.x} must not be rendered after ring-buffer wrap`);
+  }
+  assert.equal(createdCanvases.length, 0, 'Zero offscreen canvases created across all skid-mark operations');
   assert.equal(bakedMutated, false, 'bakedWorldCanvas must remain untouched throughout all skid-mark operations');
 
   // 7. Reset hooks and renderLoop ordering in index.html
@@ -13235,7 +13203,7 @@ test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile view
     }
   }
 
-  // 4. Regression guard: renderLoop must crop bakedWorldCanvas when camC is non-null, keep fallback when null, and share computeClampedWorldRect with renderSkidMarks
+  // 4. Regression guard: renderLoop must crop bakedWorldCanvas when camC is non-null, keep fallback when null, and renderSkidMarks must render directly without offscreen blits
   const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(renderLoopMatch, 'renderLoop must exist');
   const rl = renderLoopMatch[0];
@@ -13246,7 +13214,7 @@ test('PROP-31 [perf]: computeCameraBlitRect clamps across map sizes, mobile view
   assert.ok(rl.includes('ctx.drawImage(bakedWorldCanvas, 0, 0);'), 'renderLoop must preserve full-canvas fallback when camC is null');
 
   const skidMatch = INDEX_HTML.match(/function renderSkidMarks\(ctx, camC, hw, hh\)\s*\{[\s\S]*?\n      \}/);
-  assert.ok(skidMatch && skidMatch[0].includes('computeClampedWorldRect('), 'renderSkidMarks must reuse computeClampedWorldRect');
+  assert.ok(skidMatch && !skidMatch[0].includes('drawImage('), 'renderSkidMarks must draw culled ring buffer directly without offscreen drawImage blits');
 });
 
 // PROP-32 [perf]: Parallel /api/config + /api/profile startup, pageshow/cooldown lobby deduplication, and ETag 304 caching

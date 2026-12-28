@@ -1846,31 +1846,15 @@
       const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
       let particleCount = 0;
 
-      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) + incremental offscreen layer
+      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) with world-space bounding box for direct culled rendering
       const skidX = new Float32Array(SKID_MAX);
       const skidY = new Float32Array(SKID_MAX);
       const skidOff = new Uint8Array(SKID_MAX);
-      let skidHead = 0, skidCount = 0, skidPending = 0;
-      let skidLayerCanvas = null, skidLayerCtx = null;
-      function ensureSkidLayer() {
-        if (!skidLayerCanvas) {
-          skidLayerCanvas = document.createElement('canvas');
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          skidLayerCtx = skidLayerCanvas.getContext('2d');
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        } else if (skidLayerCanvas.width !== WORLD_W || skidLayerCanvas.height !== WORLD_H) {
-          skidLayerCanvas.width = WORLD_W;
-          skidLayerCanvas.height = WORLD_H;
-          if (skidLayerCtx) skidLayerCtx.clearRect(0, 0, WORLD_W, WORLD_H);
-        }
-        return skidLayerCtx;
-      }
+      let skidHead = 0, skidCount = 0;
+      let skidMinX = Infinity, skidMinY = Infinity, skidMaxX = -Infinity, skidMaxY = -Infinity;
       function clearSkidMarks() {
-        skidHead = 0; skidCount = 0; skidPending = 0;
-        if (skidLayerCtx && skidLayerCanvas) {
-          skidLayerCtx.clearRect(0, 0, skidLayerCanvas.width, skidLayerCanvas.height);
-        }
+        skidHead = 0; skidCount = 0;
+        skidMinX = Infinity; skidMinY = Infinity; skidMaxX = -Infinity; skidMaxY = -Infinity;
       }
 
       const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -9766,62 +9750,61 @@
         const bx = car.x - cH * 12, by = car.y - sH * 12;
         const off = car.off ? 1 : 0;
         const dx = sH * 8.5, dy = cH * 8.5;
-        skidX[skidHead] = bx + dx; skidY[skidHead] = by - dy; skidOff[skidHead] = off;
+        const x0 = Math.fround(bx + dx), y0 = Math.fround(by - dy);
+        skidX[skidHead] = x0; skidY[skidHead] = y0; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidX[skidHead] = bx - dx; skidY[skidHead] = by + dy; skidOff[skidHead] = off;
+        const x1 = Math.fround(bx - dx), y1 = Math.fround(by + dy);
+        skidX[skidHead] = x1; skidY[skidHead] = y1; skidOff[skidHead] = off;
         skidHead = (skidHead + 1) % SKID_MAX;
         if (skidCount < SKID_MAX) skidCount++;
-        skidPending = Math.min(SKID_MAX, skidPending + 2);
+        if (x0 < skidMinX) skidMinX = x0;
+        if (x0 > skidMaxX) skidMaxX = x0;
+        if (y0 < skidMinY) skidMinY = y0;
+        if (y0 > skidMaxY) skidMaxY = y0;
+        if (x1 < skidMinX) skidMinX = x1;
+        if (x1 > skidMaxX) skidMaxX = x1;
+        if (y1 < skidMinY) skidMinY = y1;
+        if (y1 > skidMaxY) skidMaxY = y1;
       }
 
       function renderSkidMarks(ctx, camC, hw, hh) {
         if (skidCount === 0) return;
-        const sCtx = ensureSkidLayer();
-        if (!sCtx) return;
-
-        if (skidPending > 0) {
-          const count = Math.min(skidPending, skidCount);
-          const start = (skidHead - count + SKID_MAX) % SKID_MAX;
-          let hasOn = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] !== 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOn = true;
-          }
-          if (hasOn) {
-            sCtx.fillStyle = 'rgba(9, 13, 22, 0.22)';
-            sCtx.fill();
-          }
-
-          let hasOff = false;
-          sCtx.beginPath();
-          for (let k = 0; k < count; k++) {
-            const idx = (start + k) % SKID_MAX;
-            if (skidOff[idx] === 0) continue;
-            const x = skidX[idx], y = skidY[idx];
-            sCtx.moveTo(x + 2.3, y);
-            sCtx.arc(x, y, 2.3, 0, TAU);
-            hasOff = true;
-          }
-          if (hasOff) {
-            sCtx.fillStyle = 'rgba(60, 42, 22, 0.24)';
-            sCtx.fill();
-          }
-          skidPending = 0;
+        let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity;
+        if (camC) {
+          minX = camC.x - hw - 3;
+          maxX = camC.x + hw + 3;
+          minY = camC.y - hh - 3;
+          maxY = camC.y + hh + 3;
+          if (skidMaxX < minX || skidMinX > maxX || skidMaxY < minY || skidMinY > maxY) return;
         }
 
-        if (!camC) {
-          ctx.drawImage(skidLayerCanvas, 0, 0);
-          return;
+        let hasOn = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] !== 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOn) { ctx.beginPath(); hasOn = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
         }
-        const rect = computeClampedWorldRect(camC.x, camC.y, hw, hh, WORLD_W, WORLD_H, worldBlitRectOut);
-        if (rect.sw > 0 && rect.sh > 0) {
-          ctx.drawImage(skidLayerCanvas, rect.sx, rect.sy, rect.sw, rect.sh, rect.sx, rect.sy, rect.sw, rect.sh);
+        if (hasOn) {
+          ctx.fillStyle = 'rgba(9, 13, 22, 0.22)';
+          ctx.fill();
+        }
+
+        let hasOff = false;
+        for (let i = 0; i < skidCount; i++) {
+          if (skidOff[i] === 0) continue;
+          const x = skidX[i], y = skidY[i];
+          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
+          if (!hasOff) { ctx.beginPath(); hasOff = true; }
+          ctx.moveTo(x + 2.3, y);
+          ctx.arc(x, y, 2.3, 0, TAU);
+        }
+        if (hasOff) {
+          ctx.fillStyle = 'rgba(60, 42, 22, 0.24)';
+          ctx.fill();
         }
       }
 
