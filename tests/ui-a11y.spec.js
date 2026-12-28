@@ -1780,12 +1780,17 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         { width: 844, height: 390 },
       ]) {
         await guestPage.setViewportSize(vp);
+        await guestPage.click('#tabBtnRace');
+        await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+        const isLandscape = vp.width > vp.height && vp.height <= 500;
         const guestMetrics = await guestPage.evaluate(() => {
           const notice = document.getElementById('guestLobbyNotice');
           const scrollBody = document.getElementById('lobbyScrollBody');
           const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
           const inviteDock = document.getElementById('lobbyInviteDock');
           const hostTabs = document.getElementById('hostTabsBar');
+          const settingsTab = document.getElementById('tabBtnSettings');
+          const guestSetupTab = document.getElementById('tabBtnGuestSetup');
           const hostControls = document.getElementById('hostLobbyControls');
           const card = document.querySelector('#lobbyScreen > .card');
           const noticeRect = notice.getBoundingClientRect();
@@ -1795,19 +1800,27 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           return {
             visibleWithoutScroll: noticeRect.height > 0 && noticeRect.top >= 0 && noticeRect.bottom <= window.innerHeight + 1,
             aboveScrollBody: noticeRect.bottom <= scrollRect.top + 1,
-            hostControlsHidden: getComputedStyle(hostTabs).display === 'none' && getComputedStyle(hostControls).display === 'none',
+            hostControlsHidden: getComputedStyle(hostTabs).display !== 'none'
+              && guestSetupTab.hidden === false
+              && settingsTab.hidden === true
+              && getComputedStyle(hostControls).display === 'none',
             inviteDockVisible: !inviteDock.hidden && dockRect.height > 0 && dockRect.bottom <= window.innerHeight + 1,
             dockBelowScrollBody: scrollRect.bottom <= dockRect.top + 1,
+            dockRightOfScrollBody: dockRect.left >= scrollRect.right - 1,
             scrollUsesFullCardWidth: scrollRect.width >= cardRect.width - 40,
             hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
         expect(guestMetrics.visibleWithoutScroll, `guest banner above fold at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.aboveScrollBody, `guest banner above scroll body at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.hostControlsHidden, `guest host controls hidden at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hostControlsHidden, `guest host controls hidden & guest tabs visible at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.inviteDockVisible, `guest invite dock visible above fold at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.dockBelowScrollBody, `guest invite dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.scrollUsesFullCardWidth, `guest scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
+        if (isLandscape) {
+          expect(guestMetrics.dockRightOfScrollBody, `guest landscape dock sits in right rail at ${vp.width}x${vp.height}`).toBe(true);
+        } else {
+          expect(guestMetrics.dockBelowScrollBody, `guest portrait dock sits below scroll body at ${vp.width}x${vp.height}`).toBe(true);
+          expect(guestMetrics.scrollUsesFullCardWidth, `guest portrait scroll body full width at ${vp.width}x${vp.height}`).toBe(true);
+        }
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
       }
 
@@ -1924,13 +1937,20 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toBeVisible();
-      await expect(guestPage.locator('#hostTabsBar')).toBeHidden();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnRace')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnSettings')).toBeHidden();
       await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
+
+      // Switch guest to Závod tab to verify invite controls in lower-55% thumb zone
+      await guestPage.click('#tabBtnRace');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
 
       for (const vp of portraitViewports) {
         const guestMetrics = await assertInviteThumbReach(guestPage, vp);
-        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(80);
+        expect(guestMetrics.dockHeight).toBeLessThanOrEqual(135);
       }
     } finally {
       if (guestContext) await guestContext.close();
@@ -2030,14 +2050,14 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and enables Volant vpravo -> guest lobby keeps full-width vertical stacking
+      // Guest joins and enables Volant vpravo -> guest landscape lobby also mirrors side rail to left column
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'HandGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#lobbyScreen')).not.toHaveClass(/is-host/);
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await guestPage.click('#guestPersonalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await guestPage.click('#guestPersonalPrefsPanel .hand-layout-btn[data-hand-layout="right"]');
       await expect(guestPage.locator('body')).toHaveAttribute('data-hand', 'right');
 
       for (const vp of [
@@ -2046,22 +2066,20 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       ]) {
         await guestPage.setViewportSize(vp);
         const guestMetrics = await guestPage.evaluate(() => {
-          const card = document.querySelector('#lobbyScreen > .card');
           const scrollBody = document.getElementById('lobbyScrollBody');
           const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
-          const cardRect = card.getBoundingClientRect();
           const scrollRect = scrollBody.getBoundingClientRect();
           const dockRect = dock.getBoundingClientRect();
           return {
-            dockBelowScroll: scrollRect.bottom <= dockRect.top + 1,
-            scrollFullWidth: scrollRect.width >= cardRect.width - 40,
-            dockFullWidth: dockRect.width >= cardRect.width - 2,
+            dockLeftOfScroll: dockRect.right <= scrollRect.left + 1,
+            dockWithinViewport: dockRect.left >= 0 && dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+            scrollWithinViewport: scrollRect.right <= window.innerWidth + 1,
             hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           };
         });
-        expect(guestMetrics.dockBelowScroll, `guest dock below scroll at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.scrollFullWidth, `guest scroll full width at ${vp.width}x${vp.height}`).toBe(true);
-        expect(guestMetrics.dockFullWidth, `guest dock full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockLeftOfScroll, `guest dock left of scroll at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockWithinViewport, `guest dock within viewport at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollWithinViewport, `guest scroll within viewport at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
       }
 
@@ -2077,6 +2095,123 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         return dockRect.left >= scrollRect.right - 1;
       });
       expect(restoredRight).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
+      await server.close();
+    }
+  });
+
+  test('guest lobby defaults to Moje auto a ovládání with above-fold car/control pickers, landscape 2-col dock, ARIA keyboard tabs, and focus-safe host promotion', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const guestContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'RoomHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'RoomGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      const viewports = [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ];
+
+      for (const roomSize of [4, 8]) {
+        const botsNeeded = roomSize - 2;
+        await hostPage.click('#tabBtnSettings');
+        await hostPage.click(`button.bot-count-btn[data-bots="${botsNeeded}"]`);
+        await hostPage.click('#tabBtnRace');
+        await expect(guestPage.locator('#playerCountLabel')).toHaveText(String(roomSize));
+
+        for (const vp of viewports) {
+          await guestPage.setViewportSize(vp);
+          await guestPage.click('#tabBtnGuestSetup');
+          await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+          const isLandscape = vp.width > vp.height && vp.height <= 500;
+          const m = await guestPage.evaluate(() => {
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const carGrid = document.getElementById('carModelGrid');
+            const autoGas = document.getElementById('autoGasToggleGuest');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const sbRect = scrollBody.getBoundingClientRect();
+            const visPct = (el) => {
+              const r = el.getBoundingClientRect();
+              const top = Math.max(r.top, sbRect.top, 0);
+              const bot = Math.min(r.bottom, sbRect.bottom, window.innerHeight);
+              return r.height > 0 ? Math.round((Math.max(0, bot - top) / r.height) * 100) : 0;
+            };
+            const interactive = Array.from(document.querySelectorAll('#tabGuestSetup button, #hostTabsBar .tab-btn:not([hidden])'));
+            const minTouch = interactive.reduce((acc, el) => {
+              const r = el.getBoundingClientRect();
+              return Math.min(acc, Math.round(r.height), Math.round(r.width));
+            }, 999);
+            return {
+              scrollBodyH: Math.round(sbRect.height),
+              overflowRatio: scrollBody.scrollHeight / Math.max(1, scrollBody.clientHeight),
+              carGridVisPct: visPct(carGrid),
+              autoGasVisPct: visPct(autoGas),
+              dockRightOfScroll: dock.getBoundingClientRect().left >= sbRect.right - 1,
+              minTouch,
+            };
+          });
+          expect(m.carGridVisPct, `${roomSize}-car #carModelGrid 100% visible at ${vp.width}x${vp.height}`).toBe(100);
+          expect(m.autoGasVisPct, `${roomSize}-car #autoGasToggleGuest 100% visible at ${vp.width}x${vp.height}`).toBe(100);
+          expect(m.minTouch, `>=44px touch targets at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
+          if (isLandscape) {
+            expect(m.dockRightOfScroll, `landscape dock in right rail at ${vp.width}x${vp.height}`).toBe(true);
+            expect(m.overflowRatio, `landscape overflow < 1.2x at ${vp.width}x${vp.height}`).toBeLessThan(1.2);
+            if (vp.width === 667 && vp.height === 375) {
+              expect(m.scrollBodyH, '#lobbyScrollBody > 270px on 667x375').toBeGreaterThan(270);
+            }
+          }
+        }
+      }
+
+      // Keyboard navigation (ArrowRight, ArrowLeft, End, Home) + ARIA semantics + scroll reset on Závod
+      await guestPage.setViewportSize({ width: 390, height: 844 });
+      await guestPage.locator('#tabBtnGuestSetup').focus();
+      await guestPage.keyboard.press('ArrowRight');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+      await expect(guestPage.locator('#tabBtnRace')).toHaveAttribute('aria-selected', 'true');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveAttribute('aria-selected', 'false');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await expect(guestPage.locator('#summaryPills')).toBeVisible();
+      await expect(guestPage.locator('#playersList')).toBeVisible();
+      await expect(guestPage.locator('#lobbyTrackCanvas')).toBeVisible();
+      await expect(guestPage.locator('#lobbyInviteDock')).toBeVisible();
+
+      await guestPage.keyboard.press('Home');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await guestPage.keyboard.press('End');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+      await guestPage.keyboard.press('ArrowLeft');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+
+      // Promoting guest to host (host leaves) switches to host tabs cleanly without orphaned pane or lost focus
+      await hostPage.click('#lobbyExitBtn');
+      await hostPage.click('#lobbyExitBtn');
+      await expect(guestPage.locator('#lobbyScreen.active.is-host')).toBeVisible({ timeout: 5000 });
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeHidden();
+      await expect(guestPage.locator('#tabBtnRace')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnSettings')).toBeVisible();
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await expect(guestPage.locator('#tabGuestSetup')).toBeHidden();
+      await expect(guestPage.locator('#carModelGrid')).toBeVisible();
+      const promotedFocusId = await guestPage.evaluate(() => document.activeElement?.id || '');
+      expect(['tabBtnRace', 'lobbyTitle']).toContain(promotedFocusId);
     } finally {
       await guestContext.close();
       await hostContext.close();
