@@ -3460,13 +3460,13 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     lobbySandbox
   );
 
-  // Guest mode strips role and aria-labelledby from #tabRace; host handoff restores them
+  // Both guest and host modes expose tabpanel semantics on #tabRace (guest has 2 tabs: #tabGuestSetup and #tabRace)
   lobbySandbox.syncLobbyTabSemantics(false);
-  assert.equal(tabRaceNode.getAttribute('role'), null, 'Guest mode must remove role="tabpanel" from #tabRace');
-  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), null, 'Guest mode must remove aria-labelledby from #tabRace');
+  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Guest mode must expose role="tabpanel" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Guest mode must expose aria-labelledby="tabBtnRace" on #tabRace');
   lobbySandbox.syncLobbyTabSemantics(true);
-  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Host mode must restore role="tabpanel" on #tabRace');
-  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Host mode must restore aria-labelledby="tabBtnRace" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('role'), 'tabpanel', 'Host mode must expose role="tabpanel" on #tabRace');
+  assert.equal(tabRaceNode.getAttribute('aria-labelledby'), 'tabBtnRace', 'Host mode must expose aria-labelledby="tabBtnRace" on #tabRace');
 
   // Background lobby updates while lobby screen is inactive must not announce
   const writesBeforeLobby = statusWrites.length;
@@ -3661,8 +3661,8 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only" id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest control mode selector must exist inside .guest-only in #tabRace'
+    /<div id="tabGuestSetup"[\s\S]*?<div id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabRace"/.test(INDEX_HTML),
+    'Guest control mode selector must exist inside #tabGuestSetup'
   );
   assert.ok(
     /<div id="tabSettings"[\s\S]*?<div id="autoGasToggleHost"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
@@ -8375,8 +8375,8 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
-    /<div id="tabRace"[\s\S]*?<div class="guest-only"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?role="group" aria-labelledby="guestHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabSettings"/.test(INDEX_HTML),
-    'Guest three-state haptics segmented control must exist inside .guest-only in #tabRace'
+    /<div id="tabGuestSetup"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?role="group" aria-labelledby="guestHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabRace"/.test(INDEX_HTML),
+    'Guest three-state haptics segmented control must exist inside #tabGuestSetup'
   );
   assert.ok(
     /<div id="tabSettings"[\s\S]*?<div id="hapticsToggleHost">[\s\S]*?role="group" aria-labelledby="hostHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
@@ -11241,7 +11241,7 @@ test('PROP-30 [mobile lobby]: Inline Race-tab invite controls, inline solo bot a
     /lobbyInviteDock\.hidden\s*=\s*\(target !== 'race'\)/.test(activateTabMatch[0]),
     'activateLobbyTab must scope #lobbyInviteDock visibility to the race tab'
   );
-  assert.ok(/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must be hidden when host controls are absent');
+  assert.ok(!/#lobbyScreen:not\(\.is-host\)\s+\.lobby-bottom-dock\s*\{[^}]*display:\s*none/.test(styleBlock), 'Guest .lobby-bottom-dock must remain visible to host the guest 2-tab switcher');
   const narrowMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{([\s\S]*?)\n    \}/);
   assert.ok(narrowMatch, '@media (max-width: 440px) block must exist');
   assert.ok(/#lobbyTitle\s*\{[^}]*justify-content:\s*flex-start[^}]*padding:\s*0\s+\d+px\s+0\s+0/.test(narrowMatch[1]), 'Narrow #lobbyTitle must left-align with right-only padding for #lobbyExitBtn');
@@ -11265,12 +11265,13 @@ test('PROP-30 [mobile lobby]: Inline Race-tab invite controls, inline solo bot a
   assert.ok(showScreenMatch[0].includes('screens.lobby.scrollTop = 0;'), 'showScreen must reset screens.lobby.scrollTop = 0 on lobby entry');
   assert.ok(showScreenMatch[0].includes('target.focus({ preventScroll: true })'), 'showScreen must call target.focus({ preventScroll: true })');
 
-  // 4. Guest personal preferences are collapsed inside <details class="settings-details guest-only"> and synced by updatePersonalPrefsSummary
-  const guestDetailsMatch = tabRaceMatch[0].match(/<details\s+id="guestPersonalPrefsDetails"\s+class="settings-details guest-only">[\s\S]*?<\/details>/);
-  assert.ok(guestDetailsMatch, '#tabRace must wrap guest personal preferences inside <details id="guestPersonalPrefsDetails" class="settings-details guest-only">');
-  assert.ok(!/<details\s+id="guestPersonalPrefsDetails"[^>]*\bopen\b/.test(guestDetailsMatch[0]), 'Guest personal preferences <details> must start collapsed');
-  for (const id of ['guestPersonalPrefsSummary', 'guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
-    assert.ok(guestDetailsMatch[0].includes(`id="${id}"`), `Guest <details> must include #${id}`);
+  // 4. Guest personal preferences are expanded inside #tabGuestSetup (#guestPersonalPrefsPanel) and synced by updatePersonalPrefsSummary
+  const tabGuestSetupMatch = INDEX_HTML.match(/<div id="tabGuestSetup"[\s\S]*?(?=\n\s*<!-- TAB 1:)/);
+  assert.ok(tabGuestSetupMatch, '#tabGuestSetup must exist');
+  const guestPanelMatch = tabGuestSetupMatch[0].match(/<section id="guestPersonalPrefsPanel"[^>]*>[\s\S]*?<\/section>/);
+  assert.ok(guestPanelMatch, '#tabGuestSetup must contain expanded <section id="guestPersonalPrefsPanel">');
+  for (const id of ['guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
+    assert.ok(guestPanelMatch[0].includes(`id="${id}"`), `Guest personal prefs panel must include #${id}`);
   }
   const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
@@ -12438,9 +12439,9 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
   };
 
   // 1. Lobby markup: #soundToggleGuest and #soundToggleHost exist inside personal prefs above engine sound presets
-  const guestPrefsMatch = INDEX_HTML.match(/<details id="guestPersonalPrefsDetails"[\s\S]*?<\/details>/);
+  const guestPrefsMatch = INDEX_HTML.match(/<section id="guestPersonalPrefsPanel"[\s\S]*?<\/section>/);
   const hostPrefsMatch = INDEX_HTML.match(/<details id="personalPrefsDetails"[\s\S]*?<\/details>/);
-  assert.ok(guestPrefsMatch, '#guestPersonalPrefsDetails must exist');
+  assert.ok(guestPrefsMatch, '#guestPersonalPrefsPanel must exist');
   assert.ok(hostPrefsMatch, '#personalPrefsDetails must exist');
   assert.ok(
     /<input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="guestSoundPresetTitle"/.test(guestPrefsMatch[0]),
