@@ -2118,6 +2118,8 @@
       const lapTrackState = { carId: null, lap: null, bestLap: null, lastLapTime: 0, finished: false };
       let lapToastTimer = null;
       const arrowPosOut = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+      const arrowObstacleRects = [];
+      const arrowObstaclePool = [];
       let wasMyCarOff = false, wasMyCarSlip = false, wasMyCarKerb = false;
       const WRONG_WAY_CUE_INTERVAL_MS = 1500;
       let wasMyCarWrongWay = false, lastWrongWayCueAt = 0;
@@ -3423,6 +3425,7 @@
           });
         }
         updateGasVisual();
+        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
         if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
@@ -3551,6 +3554,7 @@
         if (resetSteering && typeof resetSteeringInput === 'function') {
           resetSteeringInput();
         }
+        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
@@ -10637,6 +10641,66 @@
         const rect = bar.getBoundingClientRect();
         return (Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
       }
+      function refreshArrowObstacleRects() {
+        if (typeof arrowObstacleRects === 'undefined') return [];
+        if (typeof screens === 'undefined' || !screens || !screens.race || !screens.race.classList || !screens.race.classList.contains('active')) {
+          arrowObstacleRects.length = 0;
+          return arrowObstacleRects;
+        }
+        const canvasEl = typeof raceCanvas !== 'undefined'
+          ? raceCanvas
+          : (typeof document !== 'undefined' && typeof document.getElementById === 'function' ? document.getElementById('raceCanvas') : null);
+        if (!canvasEl || typeof canvasEl.getBoundingClientRect !== 'function') {
+          arrowObstacleRects.length = 0;
+          return arrowObstacleRects;
+        }
+        const canvasRect = canvasEl.getBoundingClientRect();
+        if (!canvasRect || !Number.isFinite(canvasRect.width) || !Number.isFinite(canvasRect.height) || canvasRect.width <= 0 || canvasRect.height <= 0) {
+          arrowObstacleRects.length = 0;
+          return arrowObstacleRects;
+        }
+        const cw = canvasRect.width;
+        const ch = canvasRect.height;
+        const hudTopEl = typeof screens.race.querySelector === 'function'
+          ? screens.race.querySelector('.hud-top')
+          : (typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector('#raceScreen .hud-top') : null);
+        const byId = (id) => (typeof document !== 'undefined' && typeof document.getElementById === 'function' ? document.getElementById(id) : null);
+        const minimapEl = typeof minimapCanvas !== 'undefined' ? minimapCanvas : byId('minimapCanvas');
+        const lbEl = typeof leaderboardEl !== 'undefined' ? leaderboardEl : byId('leaderboard');
+        const menuBtnEl = typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : byId('raceMenuBtn');
+        const wheelEl = typeof steeringWheel !== 'undefined' ? steeringWheel : byId('steeringWheel');
+        const gasEl = typeof gasPedal !== 'undefined' ? gasPedal : byId('gasPedal');
+        const candidates = [hudTopEl, minimapEl, lbEl, menuBtnEl, wheelEl, gasEl];
+        const getStyle = typeof getComputedStyle === 'function' ? getComputedStyle : null;
+        let count = 0;
+        for (let i = 0; i < candidates.length; i++) {
+          const el = candidates[i];
+          if (!el || el.hidden || typeof el.getBoundingClientRect !== 'function') continue;
+          if (getStyle) {
+            const cs = getStyle(el);
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) continue;
+          }
+          const rect = el.getBoundingClientRect();
+          if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) continue;
+          const left = Math.max(0, rect.left - canvasRect.left);
+          const top = Math.max(0, rect.top - canvasRect.top);
+          const right = Math.min(cw, rect.right - canvasRect.left);
+          const bottom = Math.min(ch, rect.bottom - canvasRect.top);
+          if (!(right > left) || !(bottom > top)) continue;
+          let slot = arrowObstaclePool[count];
+          if (!slot) {
+            slot = { left: 0, top: 0, right: 0, bottom: 0 };
+            arrowObstaclePool[count] = slot;
+          }
+          slot.left = left;
+          slot.top = top;
+          slot.right = right;
+          slot.bottom = bottom;
+          arrowObstacleRects[count++] = slot;
+        }
+        arrowObstacleRects.length = count;
+        return arrowObstacleRects;
+      }
       function refreshSteeringLayoutCache() {
         if (!steeringLayoutCache) return null;
         if (screens && screens.race && screens.race.classList && !screens.race.classList.contains('active')) {
@@ -10693,30 +10757,45 @@
           lastSteeringZoneTopPx = nextTopPx;
           screens.race.style.setProperty('--steering-zone-top', `${nextTopPx}px`);
         }
+        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (steeringLayoutCache) {
           steeringLayoutCache.hudBottom = hudBottom;
         }
       }
       if (typeof ResizeObserver === 'function' && screens.race) {
         const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
-        if (hudBarObserveTarget) {
+        const hudTopObserveTarget = screens.race.querySelector('.hud-top');
+        const lbObserveTarget = typeof leaderboardEl !== 'undefined' ? leaderboardEl : null;
+        if (hudBarObserveTarget || hudTopObserveTarget || lbObserveTarget) {
+          const lastHudBlockSizes = new WeakMap();
           let lastHudBarBlockSize = -1;
           const hudBarResizeObserver = new ResizeObserver((entries) => {
-            let nextBlockSize = -1;
+            let changed = false;
             for (let i = 0; i < entries.length; i++) {
               const entry = entries[i];
+              let nextBlockSize = -1;
               if (entry.borderBoxSize && entry.borderBoxSize.length > 0) {
                 nextBlockSize = Math.round(entry.borderBoxSize[0].blockSize);
               } else if (entry.contentRect) {
                 nextBlockSize = Math.round(entry.contentRect.height);
               }
+              const target = entry.target || hudBarObserveTarget;
+              const prevSize = target ? (lastHudBlockSizes.has(target) ? lastHudBlockSizes.get(target) : -1) : lastHudBarBlockSize;
+              if (nextBlockSize > 0 && nextBlockSize === prevSize) continue;
+              if (nextBlockSize > 0) {
+                if (target) lastHudBlockSizes.set(target, nextBlockSize);
+                if (!target || target === hudBarObserveTarget) lastHudBarBlockSize = nextBlockSize;
+              }
+              changed = true;
             }
-            if (nextBlockSize > 0 && nextBlockSize === lastHudBarBlockSize) return;
-            if (nextBlockSize > 0) lastHudBarBlockSize = nextBlockSize;
+            if (!changed) return;
             syncSteeringZoneTop();
+            if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
             if (steeringPointerId === null) refreshSteeringLayoutCache();
           });
-          hudBarResizeObserver.observe(hudBarObserveTarget);
+          if (hudBarObserveTarget) hudBarResizeObserver.observe(hudBarObserveTarget);
+          if (hudTopObserveTarget) hudBarResizeObserver.observe(hudTopObserveTarget);
+          if (lbObserveTarget) hudBarResizeObserver.observe(lbObserveTarget);
         }
       }
       function positionFloatingWheel(cx, cy) {
@@ -11908,6 +11987,8 @@
           });
         }
 
+        const prevCount = leaderboardActiveCount;
+        const hadCutline = Boolean(leaderboardCutlineEl && leaderboardCutlineEl.parentNode);
         if (count > leaderboardActiveCount) {
           for (let i = leaderboardActiveCount; i < count; i++) {
             lbList.appendChild(leaderboardRowPool[i].row);
@@ -12006,6 +12087,10 @@
           }
         } else if (leaderboardCutlineEl && leaderboardCutlineEl.parentNode) {
           leaderboardCutlineEl.remove();
+        }
+        const hasCutline = Boolean(leaderboardCutlineEl && leaderboardCutlineEl.parentNode);
+        if ((count !== prevCount || hasCutline !== hadCutline || (typeof arrowObstacleRects !== 'undefined' && arrowObstacleRects.length === 0)) && typeof refreshArrowObstacleRects === 'function') {
+          refreshArrowObstacleRects();
         }
       }
 
@@ -13260,6 +13345,7 @@
             if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) wheelModeCue.style.transform = '';
             if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) wheelCompassCue.style.transform = '';
           }
+          if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
         if (screens.lobby.classList.contains('active') && typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
@@ -13431,7 +13517,7 @@
         return computeClampedWorldRect(cullX, cullY, halfW, halfH, worldW, worldH, target);
       }
 
-      function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out) {
+      function computeClampedOffTrackArrow(cw, ch, anchorY, ang, textWidth, out, exclusions) {
         const isPortrait = ch > cw;
         const isCompactLandscape = !isPortrait && ch <= 500;
         const minX = Math.min(36, cw / 2);
@@ -13449,19 +13535,144 @@
         else if (dx < -1e-6) r = Math.min(r, (minX - originX) / dx);
         if (dy > 1e-6) r = Math.min(r, (maxY - originY) / dy);
         else if (dy < -1e-6) r = Math.min(r, (minY - originY) / dy);
+        const hasExclusions = Array.isArray(exclusions) && exclusions.length > 0;
+        if (hasExclusions && r > 0) {
+          const ARROW_PAD = 28;
+          for (let i = 0; i < exclusions.length; i++) {
+            const e = exclusions[i];
+            if (!e || !(e.right > e.left) || !(e.bottom > e.top)) continue;
+            const el = e.left - ARROW_PAD;
+            const et = e.top - ARROW_PAD;
+            const er = e.right + ARROW_PAD;
+            const eb = e.bottom + ARROW_PAD;
+            let txMin, txMax;
+            if (Math.abs(dx) < 1e-6) {
+              if (originX <= el || originX >= er) continue;
+              txMin = -Infinity;
+              txMax = Infinity;
+            } else {
+              const t1 = (el - originX) / dx;
+              const t2 = (er - originX) / dx;
+              txMin = t1 < t2 ? t1 : t2;
+              txMax = t1 < t2 ? t2 : t1;
+            }
+            let tyMin, tyMax;
+            if (Math.abs(dy) < 1e-6) {
+              if (originY <= et || originY >= eb) continue;
+              tyMin = -Infinity;
+              tyMax = Infinity;
+            } else {
+              const t1 = (et - originY) / dy;
+              const t2 = (eb - originY) / dy;
+              tyMin = t1 < t2 ? t1 : t2;
+              tyMax = t1 < t2 ? t2 : t1;
+            }
+            const tEnter = txMin > tyMin ? txMin : tyMin;
+            const tExit = txMax < tyMax ? txMax : tyMax;
+            if (tExit > 0 && tEnter < r && tEnter <= tExit) {
+              r = tEnter <= 0 ? 0 : tEnter;
+              if (r <= 0) break;
+            }
+          }
+        }
         if (r < 0) r = 0;
-        const ax = Math.max(minX, Math.min(maxX, originX + dx * r));
-        const ay = Math.max(minY, Math.min(maxY, originY + dy * r));
+        let ax = Math.max(minX, Math.min(maxX, originX + dx * r));
+        let ay = Math.max(minY, Math.min(maxY, originY + dy * r));
         const flipThreshold = isPortrait ? 178 : (isCompactLandscape ? minY + 48 : 76);
-        const flipped = ay < flipThreshold;
+        let flipped = ay < flipThreshold;
         const halfTextW = Math.ceil(textWidth / 2) + 8;
         const minLabelX = Math.min(halfTextW, cw / 2);
         const rightLabelBound = isCompactLandscape ? Math.max(0, cw - 146) : cw;
         const maxLabelX = Math.max(minLabelX, Math.min(cw - halfTextW, rightLabelBound - halfTextW));
+        let labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
+        let labelY = flipped ? Math.min(ch - 10, ay + 44) : Math.max(20, ay - 30);
+
+        if (hasExclusions) {
+          const hitExclusion = (lx, ly) => {
+            const lLeft = lx - halfTextW;
+            const lRight = lx + halfTextW;
+            const lTop = ly - 16;
+            const lBottom = ly + 4;
+            for (let i = 0; i < exclusions.length; i++) {
+              const e = exclusions[i];
+              if (!e || !(e.right > e.left) || !(e.bottom > e.top)) continue;
+              if (lRight >= e.left && lLeft <= e.right && lBottom >= e.top && lTop <= e.bottom) {
+                return i;
+              }
+            }
+            return -1;
+          };
+
+          const tryResolveLabel = (candAx, candAy) => {
+            const baseFlipped = candAy < flipThreshold;
+            const baseLx = Math.max(minLabelX, Math.min(maxLabelX, candAx));
+            const baseLy = baseFlipped ? Math.min(ch - 10, candAy + 44) : Math.max(20, candAy - 30);
+            if (hitExclusion(baseLx, baseLy) < 0) {
+              ax = candAx; ay = candAy; labelX = baseLx; labelY = baseLy; flipped = baseFlipped;
+              return true;
+            }
+            const altFlipped = !baseFlipped;
+            const altLy = altFlipped ? Math.min(ch - 10, candAy + 44) : Math.max(20, candAy - 30);
+            if (hitExclusion(baseLx, altLy) < 0) {
+              ax = candAx; ay = candAy; labelX = baseLx; labelY = altLy; flipped = altFlipped;
+              return true;
+            }
+            let bestDist = Infinity;
+            let bestLx = baseLx, bestLy = baseLy, bestFlipped = baseFlipped;
+            let found = false;
+            const maxIters = exclusions.length + 1;
+            for (let side = 0; side < 2; side++) {
+              const candLy = side === 0 ? baseLy : altLy;
+              const candFl = side === 0 ? baseFlipped : altFlipped;
+              // Shift left
+              let lx = baseLx;
+              for (let iter = 0; iter < maxIters; iter++) {
+                const hit = hitExclusion(lx, candLy);
+                if (hit < 0) {
+                  const d = Math.abs(lx - candAx) + side * 0.01;
+                  if (d < bestDist) { bestDist = d; bestLx = lx; bestLy = candLy; bestFlipped = candFl; found = true; }
+                  break;
+                }
+                const nextLx = exclusions[hit].left - halfTextW - 1;
+                if (nextLx < minLabelX || nextLx >= lx) break;
+                lx = nextLx;
+              }
+              // Shift right
+              lx = baseLx;
+              for (let iter = 0; iter < maxIters; iter++) {
+                const hit = hitExclusion(lx, candLy);
+                if (hit < 0) {
+                  const d = Math.abs(lx - candAx) + side * 0.01;
+                  if (d < bestDist) { bestDist = d; bestLx = lx; bestLy = candLy; bestFlipped = candFl; found = true; }
+                  break;
+                }
+                const nextLx = exclusions[hit].right + halfTextW + 1;
+                if (nextLx > maxLabelX || nextLx <= lx) break;
+                lx = nextLx;
+              }
+            }
+            if (found) {
+              ax = candAx; ay = candAy; labelX = bestLx; labelY = bestLy; flipped = bestFlipped;
+              return true;
+            }
+            return false;
+          };
+
+          if (!tryResolveLabel(ax, ay) && r > 0) {
+            const steps = 8;
+            for (let s = steps - 1; s >= 0; s--) {
+              const rStep = r * (s / steps);
+              const candAx = Math.max(minX, Math.min(maxX, originX + dx * rStep));
+              const candAy = Math.max(minY, Math.min(maxY, originY + dy * rStep));
+              if (tryResolveLabel(candAx, candAy)) break;
+            }
+          }
+        }
+
         out.ax = ax;
         out.ay = ay;
-        out.labelX = Math.max(minLabelX, Math.min(maxLabelX, ax));
-        out.labelY = flipped ? Math.min(ch - 10, ay + 44) : Math.max(20, ay - 30);
+        out.labelX = Math.max(0, Math.min(cw, labelX));
+        out.labelY = Math.max(0, Math.min(ch, labelY));
         out.flipped = flipped;
         return out;
       }
@@ -13673,7 +13884,7 @@
             const ang = Math.atan2(offTrackNearest.y - focusCar.y, offTrackNearest.x - focusCar.x);
             const distTxt = `Trať ${Math.round(offTrackNearest.dist)} m`;
             ctx.save(); ctx.font = 'bold 16px sans-serif';
-            const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, ang, ctx.measureText(distTxt).width, arrowPosOut);
+            const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, ang, ctx.measureText(distTxt).width, arrowPosOut, arrowObstacleRects);
             ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(ang);
             ctx.fillStyle = '#f5c518'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
             poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
@@ -13685,7 +13896,7 @@
             if (fwdAng !== null) {
               const turnTxt = 'OTOČ SE';
               ctx.save(); ctx.font = 'bold 16px sans-serif';
-              const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, fwdAng, ctx.measureText(turnTxt).width, arrowPosOut);
+              const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, fwdAng, ctx.measureText(turnTxt).width, arrowPosOut, arrowObstacleRects);
               ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(fwdAng);
               ctx.fillStyle = '#ff4d5a'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
               poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();

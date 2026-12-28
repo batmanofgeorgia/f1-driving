@@ -6669,3 +6669,188 @@ test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () =
     }
   });
 });
+
+test.describe('Off-track and wrong-way arrow live HUD exclusion on mobile viewports', () => {
+  async function startFreshServer() {
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('[]');
+    });
+    await new Promise((resolve, reject) => {
+      mockSb.once('error', reject);
+      mockSb.listen(0, '127.0.0.1', () => resolve());
+    });
+    const sbAddr = mockSb.address();
+    const app = createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbAddr.port}`,
+      SUPABASE_ANON_KEY: 'test-anon-key',
+    });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const wsUrl = `ws://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
+    };
+    return { app, baseUrl, wsUrl, close };
+  }
+
+  test('Zero arrow or label collisions for Trať 120 m and OTOČ SE across 16 compass angles on 4 mobile viewports', async ({ page }) => {
+    const WebSocket = require('ws');
+    const server = await startFreshServer();
+    const botSockets = [];
+    try {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HostDriver');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Join 7 additional racers so #leaderboard renders an 8-car stack
+      for (let i = 0; i < 7; i++) {
+        const ws = new WebSocket(server.wsUrl);
+        botSockets.push(ws);
+        await new Promise((resolve, reject) => {
+          ws.once('open', () => {
+            ws.send(JSON.stringify({ type: 'join', name: `Racer${i + 2}`, color: '#38bdf8', carModel: 'classic' }));
+            resolve();
+          });
+          ws.once('error', reject);
+        });
+      }
+      await expect.poll(async () => page.locator('#playersList .player-item').count()).toBeGreaterThanOrEqual(8);
+
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(8);
+
+      const indexSource = fs.readFileSync(path.join(ROOT_DIR, 'index.html'), 'utf8');
+      const extractFn = (name) => {
+        const m = indexSource.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+        if (!m) throw new Error(`Missing ${name} in index.html`);
+        return m[0];
+      };
+      const helpers = new Function(`
+        ${extractFn('computePortraitBiasPx')}
+        ${extractFn('computeClampedOffTrackArrow')}
+        return { computePortraitBiasPx, computeClampedOffTrackArrow };
+      `)();
+
+      const viewports = [
+        { width: 360, height: 640 },
+        { width: 390, height: 844 },
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ];
+      const arrowVerts = [[26, 0], [-14, -18], [-6, 0], [-14, 18]];
+      const labels = ['Trať 120 m', 'OTOČ SE'];
+      const out = { ax: 0, ay: 0, labelX: 0, labelY: 0, flipped: false };
+
+      const verifyLiveViewport = async (vpLabel) => {
+        const measurement = await page.evaluate((labelTexts) => {
+          const canvas = document.getElementById('raceCanvas');
+          const cRect = canvas.getBoundingClientRect();
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          ctx.font = 'bold 16px sans-serif';
+          const textWidths = {};
+          for (const t of labelTexts) textWidths[t] = ctx.measureText(t).width;
+          ctx.restore();
+
+          const selectors = ['.hud-top', '#minimapCanvas', '#leaderboard', '#raceMenuBtn', '#steeringWheel', '#gasPedal'];
+          const rects = [];
+          for (const sel of selectors) {
+            const el = sel.startsWith('.') ? document.querySelector(`#raceScreen ${sel}`) : document.querySelector(sel);
+            if (!el || el.hidden) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            const r = el.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) continue;
+            const left = Math.max(0, r.left - cRect.left);
+            const top = Math.max(0, r.top - cRect.top);
+            const right = Math.min(cRect.width, r.right - cRect.left);
+            const bottom = Math.min(cRect.height, r.bottom - cRect.top);
+            if (right > left && bottom > top) {
+              rects.push({ name: sel, left, top, right, bottom });
+            }
+          }
+          return { cw: cRect.width, ch: cRect.height, rects, textWidths };
+        }, labels);
+
+        expect(measurement.rects.length, `Expected live HUD rects at ${vpLabel}`).toBeGreaterThanOrEqual(4);
+        const anchorY = measurement.ch / 2 - helpers.computePortraitBiasPx(measurement.cw, measurement.ch);
+
+        for (const labelTxt of labels) {
+          const textW = measurement.textWidths[labelTxt];
+          for (let i = 0; i < 16; i++) {
+            const ang = (i * 2 * Math.PI) / 16;
+            const res = helpers.computeClampedOffTrackArrow(measurement.cw, measurement.ch, anchorY, ang, textW, out, measurement.rects);
+            const c = Math.cos(ang), s = Math.sin(ang);
+            for (const [vx, vy] of arrowVerts) {
+              const px = res.ax + vx * c - vy * s;
+              const py = res.ay + vx * s + vy * c;
+              for (const ex of measurement.rects) {
+                const hitsVert = px >= ex.left && px <= ex.right && py >= ex.top && py <= ex.bottom;
+                expect(hitsVert, `${labelTxt} arrow vertex (${px.toFixed(1)},${py.toFixed(1)}) hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+              }
+            }
+            const lLeft = res.labelX - textW / 2;
+            const lRight = res.labelX + textW / 2;
+            const lTop = res.labelY - 16;
+            const lBottom = res.labelY + 4;
+            for (const ex of measurement.rects) {
+              const hitsLabel = lRight > ex.left && lLeft < ex.right && lBottom > ex.top && lTop < ex.bottom;
+              expect(hitsLabel, `${labelTxt} label hit ${ex.name} at ${vpLabel} angle=${i * 22.5}°`).toBe(false);
+            }
+          }
+        }
+        return measurement;
+      };
+
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        await page.waitForTimeout(120);
+        await verifyLiveViewport(`${vp.width}x${vp.height}`);
+      }
+
+      // Also verify one-thumb-active (hides #gasPedal) and controls-swapped (swaps #steeringWheel/#gasPedal)
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.waitForTimeout(100);
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('handLayoutBtn').click();
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      await verifyLiveViewport('360x640 controls-swapped');
+
+      await page.evaluate(() => {
+        document.getElementById('raceMenuBtn').click();
+        document.getElementById('autoGasBtn').click(); // manual -> auto_gas
+        document.getElementById('autoGasBtn').click(); // auto_gas -> one_thumb
+      });
+      await expect(page.locator('#raceScreen')).toHaveClass(/one-thumb-active/);
+      await page.evaluate(() => document.getElementById('raceMenuBtn').click());
+      const oneThumbMeasurement = await verifyLiveViewport('360x640 one-thumb-active');
+      expect(oneThumbMeasurement.rects.some((r) => r.name === '#gasPedal')).toBe(false);
+    } finally {
+      for (const ws of botSockets) {
+        try { ws.terminate(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
