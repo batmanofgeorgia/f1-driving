@@ -1931,7 +1931,7 @@
         oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
       };
       const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';
-      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left';
+      let steeringHeading = 0, gasPressed = false, gasButtonKeyHeld = false, steeringPointerId = null, controlMode = 'manual', autoGasEnabled = false, hapticsEnabled = true, handLayout = 'left', windowBlurred = false;
       let steeringOriginX = null, steeringOriginY = null;
       let oneThumbThrottleActive = false, oneThumbCoastSteering = false, steeringCueSeen = false;
       let cachedWheelSize = 140;
@@ -8877,6 +8877,7 @@
       steeringZone.addEventListener('pointerdown', (e) => {
         if (steeringPointerId !== null) return;
         if (typeof isLocalSpectating === 'function' && isLocalSpectating()) return;
+        windowBlurred = false;
         ensureAudio();
         e.preventDefault();
         steeringPointerId = e.pointerId;
@@ -8903,6 +8904,12 @@
       window.addEventListener('pointercancel', endSteering);
 
       function isRaceInputActive() {
+        if (
+          (typeof windowBlurred !== 'undefined' && windowBlurred) ||
+          (typeof document !== 'undefined' && document && document.hidden)
+        ) {
+          return false;
+        }
         if (!(
           screens.race &&
           screens.race.classList.contains('active') &&
@@ -9034,6 +9041,7 @@
         return null;
       }
       gasPedal.addEventListener('pointerdown', (e) => {
+        windowBlurred = false;
         ensureAudio(); e.preventDefault(); e.stopPropagation(); gasPointerIds.add(e.pointerId);
         try { gasPedal.setPointerCapture(e.pointerId); } catch {}
         updateGasVisual();
@@ -9056,6 +9064,7 @@
         if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
+          windowBlurred = false;
           ensureAudio();
           gasButtonKeyHeld = true;
           updateGasVisual();
@@ -9111,9 +9120,11 @@
         if ((isInteractiveControl(e.target) || isInteractiveControl(document.activeElement)) && isSingleCharacterDrivingKey(e)) return;
         const action = getDrivingAction(e);
         if (!action) return;
+        const wasBlurred = windowBlurred;
+        windowBlurred = false;
         e.preventDefault();
-        if (action === 'left') keysDown.left = true;
-        else if (action === 'right') keysDown.right = true;
+        if (action === 'left') { keysDown.left = true; if (wasBlurred) updateGasVisual(); }
+        else if (action === 'right') { keysDown.right = true; if (wasBlurred) updateGasVisual(); }
         else if (action === 'up') { ensureAudio(); keysDown.up = true; updateGasVisual(); }
       });
       window.addEventListener('keyup', (e) => {
@@ -9127,23 +9138,42 @@
         else if (action === 'right' && keysDown.right) keysDown.right = false;
         else if (action === 'up' && keysDown.up) { keysDown.up = false; updateGasVisual(); }
       });
-      window.addEventListener('blur', clearDrivingInputs);
+      window.addEventListener('blur', () => {
+        windowBlurred = true;
+        clearDrivingInputs();
+        sendInputTick();
+        syncClientLoops();
+      });
+      window.addEventListener('focus', () => {
+        windowBlurred = false;
+        updateGasVisual();
+        syncClientLoops();
+        sendInputTick();
+      });
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+          windowBlurred = true;
           clearDrivingInputs();
+          sendInputTick();
           handleAudioLifecycle(true);
           Haptics.stop();
         } else {
+          windowBlurred = false;
+          updateGasVisual();
           handleAudioLifecycle(false);
           recoverConnectionIfNeeded();
           refreshJoinLobbyStatusIfActive();
         }
         syncClientLoops();
+        if (!document.hidden) sendInputTick();
       });
       window.addEventListener('pagehide', () => {
+        windowBlurred = true;
         clearDrivingInputs();
+        sendInputTick();
         handleAudioLifecycle(true);
         Haptics.stop();
+        syncClientLoops();
       });
 
       function getLocalSpectatorReason(state, localId) {
@@ -9464,7 +9494,7 @@
         const isSpectating = typeof isLocalSpectating === 'function'
           ? isLocalSpectating(serverState)
           : Boolean(serverState && serverState.phase === 'race' && typeof myId !== 'undefined' && myId !== null && Array.isArray(serverState.cars) && serverState.cars.some(c => c && c.id === myId && (c.finished || c.eliminated || c.exploded)));
-        if (raceActive && phaseActive && wsOpen && !isSpectating) {
+        if (raceActive && phaseActive && wsOpen && !isSpectating && !document.hidden) {
           startInputLoop();
         } else {
           stopInputLoop();
