@@ -19708,3 +19708,461 @@ test('PROP-34 [perf]: Draw editor coalesces renders to rAF, caches coarse-pointe
   assert.equal(matchMediaCalls, 0, 'Repeated updateZoomPillUI calls must perform 0 matchMedia calls');
   assert.equal(matchesCalls, 0, 'Repeated 1x updateZoomPillUI calls must perform 0 selector matches calls');
 });
+
+// PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery
+test('PROP-34 [auth/robust]: PKCE refresh token rotation, single-flight 401 retry, startup transient error resilience, cross-tab sync, and lobby 401 recovery', async () => {
+  const vm = require('node:vm');
+
+  const authAndCloudMatch = INDEX_HTML.match(
+    /\/\/ Supabase Google OAuth \(PKCE S256 \+ state validation, zero external SDK\)[\s\S]*?(?=\n\s*\/\/ Pure-JS QR Code SVG generator)/
+  );
+  assert.ok(authAndCloudMatch, 'Auth + Cloud tracks block must exist in index.html');
+
+  function makeEl(tag = 'div', className = '', text = '') {
+    const listeners = new Map();
+    const attrs = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className,
+      textContent: text,
+      value: '',
+      checked: false,
+      hidden: false,
+      disabled: false,
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        _set: new Set(String(className).split(/\s+/).filter(Boolean)),
+        add(c) { this._set.add(c); },
+        remove(c) { this._set.delete(c); },
+        contains(c) { return this._set.has(c); }
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      appendChild(node) { this.children.push(node); return node; },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      removeAttribute(k) { attrs.delete(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async trigger(type, ev = {}) {
+        const list = listeners.get(type) || [];
+        let last;
+        for (const fn of list) last = await fn(ev);
+        return last;
+      },
+      querySelectorAll() { return []; },
+      contains() { return false; },
+      closest() { return null; },
+      focus() {}
+    };
+    return el;
+  }
+
+  function createAuthTracksHarness({
+    initialUrl = 'http://127.0.0.1/',
+    localInit = {},
+    sessionInit = {},
+    appConfigInit = { authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' },
+    authTokenInit = null,
+    authUserInit = null,
+    fetchImpl
+  }) {
+    const lsMap = new Map(Object.entries(localInit));
+    const ssMap = new Map(Object.entries(sessionInit));
+    const windowListeners = new Map();
+    const bannerCalls = [];
+    let currentUrl = new URL(initialUrl);
+
+    const elements = {
+      googleLoginBtn: makeEl('button'),
+      tracksGoogleLoginBtn: makeEl('button'),
+      logoutBtn: makeEl('button'),
+      authStatusRow: makeEl('div'),
+      authStatusText: makeEl('span'),
+      tabBtnTracks: makeEl('button'),
+      tabTracks: makeEl('div'),
+      cloudTracksSection: makeEl('div'),
+      cloudTracksOfflineNote: makeEl('div'),
+      tracksSignInCard: makeEl('section'),
+      cloudTrackSaveBlock: makeEl('div'),
+      myTracksBlock: makeEl('div'),
+      playerNameInput: makeEl('input'),
+      favTrackName: makeEl('input'),
+      favTrackPublic: makeEl('input'),
+      joinError: makeEl('div'),
+      lobbyError: makeEl('div')
+    };
+    elements.playerNameInput.value = 'HostDriver';
+    elements.favTrackName.value = 'Monza Draft';
+    elements.favTrackPublic.checked = true;
+    const myTracksListEl = makeEl('ul');
+    const publicTracksListEl = makeEl('ul');
+    const saveFavBtn = makeEl('button');
+
+    const sandbox = {
+      localStorage: {
+        getItem: (k) => (lsMap.has(k) ? lsMap.get(k) : null),
+        setItem: (k, v) => { lsMap.set(String(k), String(v)); },
+        removeItem: (k) => { lsMap.delete(k); }
+      },
+      sessionStorage: {
+        getItem: (k) => (ssMap.has(k) ? ssMap.get(k) : null),
+        setItem: (k, v) => { ssMap.set(String(k), String(v)); },
+        removeItem: (k) => { ssMap.delete(k); }
+      },
+      window: {
+        location: {
+          get origin() { return currentUrl.origin; },
+          get pathname() { return currentUrl.pathname; },
+          get search() { return currentUrl.search; },
+          get hash() { return currentUrl.hash; },
+          get href() { return currentUrl.href; },
+          set href(v) { currentUrl = new URL(v, 'http://127.0.0.1/'); }
+        },
+        history: { replaceState(_s, _t, u) { currentUrl = new URL(u, 'http://127.0.0.1/'); } },
+        crypto: globalThis.crypto,
+        addEventListener(type, fn) {
+          if (!windowListeners.has(type)) windowListeners.set(type, []);
+          windowListeners.get(type).push(fn);
+        },
+        dispatchEvent(ev) {
+          const list = windowListeners.get(ev.type) || [];
+          for (const fn of list) fn(ev);
+        }
+      },
+      document: { activeElement: null },
+      navigator: { onLine: true },
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      btoa,
+      crypto: globalThis.crypto,
+      $: (id) => elements[id] || makeEl('div'),
+      mkEl: (tag, cls, txt) => makeEl(tag, cls, txt),
+      appConfig: { ...appConfigInit },
+      authToken: authTokenInit,
+      authUser: authUserInit,
+      isHost: true,
+      lobbyState: { biome: 'europe', mapSize: 'standard' },
+      trackData: {
+        center: [
+          { x: 10, y: 20 }, { x: 30, y: 40 }, { x: 50, y: 60 },
+          { x: 70, y: 80 }, { x: 90, y: 100 }, { x: 110, y: 120 }
+        ]
+      },
+      playerNameInput: elements.playerNameInput,
+      favTrackNameEl: elements.favTrackName,
+      favTrackPublicEl: elements.favTrackPublic,
+      joinError: elements.joinError,
+      lobbyError: elements.lobbyError,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      CAR_MODEL_BY_ID: { f1: { id: 'f1' }, gt3: { id: 'gt3' } },
+      SOUND_PRESETS: { f1: {}, v8: {} },
+      MAP_NAMES: { standard: 'Standard' },
+      BIOME_NAMES: { europe: 'Evropa' },
+      myCarModel: 'f1',
+      soundPreset: 'f1',
+      applySoundPreset() {},
+      applyFocusSafeState: (_target, mutate) => { if (typeof mutate === 'function') mutate(); return false; },
+      showBannerError: (el, msg, opts) => { bannerCalls.push({ el, msg, opts }); },
+      showLobbyInfo() {},
+      announceStatus() {},
+      isElementFocusable: () => false,
+      sendMsg() {},
+      activateLobbyTab() {},
+      fetch: fetchImpl
+    };
+
+    vm.runInNewContext(
+      `${authAndCloudMatch[0]}
+      this.__api = {
+        handleOAuthCallback,
+        refreshAuthSession,
+        handleExpiredAuthSession,
+        apiFetch,
+        initConfigAndAuth,
+        updateAuthUI,
+        fetchCloudTracks,
+        renderTrackList,
+        startGoogleOAuthLogin,
+        getState: () => ({
+          authToken,
+          authRefreshToken,
+          authExpiresAt,
+          authUser,
+          cloudMyTracks,
+          cloudPublicTracks
+        })
+      };`,
+      sandbox
+    );
+
+    return {
+      api: sandbox.__api,
+      sandbox,
+      lsMap,
+      ssMap,
+      elements,
+      myTracksListEl,
+      publicTracksListEl,
+      saveFavBtn,
+      bannerCalls,
+      getCurrentUrl: () => currentUrl.href
+    };
+  }
+
+  // 1. PKCE callback persists access_token, refresh_token, and expiry metadata
+  const hPkce = createAuthTracksHarness({
+    initialUrl: 'http://127.0.0.1/?code=pkce-code-1&state=st-1',
+    sessionInit: {
+      f1DrivingOAuthStateV11: 'st-1',
+      f1DrivingOAuthPkceVerifierV11: 'ver-1'
+    },
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://sb.test/auth/v1/token?grant_type=pkce');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          access_token: 'acc-1',
+          refresh_token: 'ref-1',
+          expires_in: 3600
+        })
+      };
+    }
+  });
+  const pkceStatus = await hPkce.api.handleOAuthCallback();
+  assert.equal(pkceStatus, 'exchanged');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthTokenV11'), 'acc-1');
+  assert.equal(hPkce.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-1');
+  assert.ok(Number(hPkce.lsMap.get('f1DrivingAuthExpiresAtV11')) > Date.now(), 'Expiry metadata must be persisted in localStorage');
+
+  // 2. Single-flight refreshAuthSession deduplicates concurrent 401s and retries mutations once to succeed
+  let refreshCalls = 0;
+  let resolveRefresh;
+  const trackCalls = [];
+  const hRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-acc',
+      f1DrivingAuthRefreshTokenV11: 'ref-old'
+    },
+    authTokenInit: 'expired-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: (url, opts = {}) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        refreshCalls++;
+        assert.equal(opts.headers.apikey, 'anon-key-123');
+        assert.deepEqual(JSON.parse(opts.body), { refresh_token: 'ref-old' });
+        return new Promise((resolve) => { resolveRefresh = resolve; });
+      }
+      trackCalls.push({ url, auth: opts.headers && opts.headers.Authorization });
+      if (opts.headers && opts.headers.Authorization === 'Bearer expired-acc') {
+        return Promise.resolve({ ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) });
+      }
+      if (opts.headers && opts.headers.Authorization === 'Bearer rotated-acc') {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true, url }) });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  const reqA = hRefresh.api.apiFetch('/api/tracks', { method: 'POST', body: '{}' });
+  const reqB = hRefresh.api.apiFetch('/api/tracks/t1', { method: 'PATCH', body: '{}' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(refreshCalls, 1, 'Concurrent 401s must share one single-flight refresh request');
+  resolveRefresh({
+    ok: true,
+    status: 200,
+    json: async () => ({ access_token: 'rotated-acc', refresh_token: 'ref-new', expires_in: 3600 })
+  });
+  const [resA, resB] = await Promise.all([reqA, reqB]);
+  assert.equal(resA.ok, true);
+  assert.equal(resB.ok, true);
+  assert.equal(refreshCalls, 1, 'No second refresh request should be sent for concurrent 401s');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'rotated-acc');
+  assert.equal(hRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'ref-new');
+  assert.equal(trackCalls.length, 4, 'Each of the 2 requests should be sent once with expired token and retried once with rotated token');
+
+  // 3. Cross-tab sync: pre-refresh localStorage re-read adopts another tab's rotated token + storage event logout
+  let crossTabRefreshCalls = 0;
+  const hCrossTab = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'tab2-rotated-acc',
+      f1DrivingAuthRefreshTokenV11: 'tab2-rotated-ref'
+    },
+    authTokenInit: 'tab1-stale-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => {
+      crossTabRefreshCalls++;
+      return { ok: false, status: 400, json: async () => ({}) };
+    }
+  });
+  const adopted = await hCrossTab.api.refreshAuthSession('tab1-stale-acc');
+  assert.equal(adopted, true, 'Must adopt rotated token written by another tab');
+  assert.equal(crossTabRefreshCalls, 0, 'Must not send duplicate refresh request when localStorage already has rotated token');
+  assert.equal(hCrossTab.api.getState().authToken, 'tab2-rotated-acc');
+  // Simulate logout from another tab via storage event
+  hCrossTab.lsMap.delete('f1DrivingAuthTokenV11');
+  hCrossTab.lsMap.delete('f1DrivingAuthRefreshTokenV11');
+  hCrossTab.sandbox.window.dispatchEvent({ type: 'storage', key: 'f1DrivingAuthTokenV11' });
+  assert.equal(hCrossTab.api.getState().authToken, null);
+  assert.equal(hCrossTab.api.getState().authUser, null);
+  assert.equal(hCrossTab.elements.tracksSignInCard.hidden, false);
+
+  // 4. initConfigAndAuth preserves tokens on status 0 (network error) and HTTP 503, refreshes on 401
+  for (const mode of ['offline', '503']) {
+    const hTransient = createAuthTracksHarness({
+      localInit: {
+        f1DrivingAuthTokenV11: 'valid-acc',
+        f1DrivingAuthRefreshTokenV11: 'valid-ref'
+      },
+      fetchImpl: async (url) => {
+        if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+        if (url === '/api/profile') {
+          if (mode === 'offline') throw new TypeError('Failed to fetch');
+          return { ok: false, status: 503, json: async () => ({ error: 'Service Unavailable' }) };
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+    });
+    await hTransient.api.initConfigAndAuth();
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthTokenV11'), 'valid-acc', `Access token must remain stored on ${mode} startup error`);
+    assert.equal(hTransient.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'valid-ref', `Refresh token must remain stored on ${mode} startup error`);
+  }
+
+  // 4b. initConfigAndAuth refreshes on 401 and loads profile with rotated token
+  let startupProfileAttempts = 0;
+  const hStartupRefresh = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'expired-startup-acc',
+      f1DrivingAuthRefreshTokenV11: 'startup-ref-1'
+    },
+    fetchImpl: async (url, opts = {}) => {
+      if (url === '/api/config') return { ok: true, status: 200, json: async () => ({ authEnabled: true, supabaseUrl: 'https://sb.test', supabaseAnonKey: 'anon-key-123' }) };
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fresh-startup-acc', refresh_token: 'startup-ref-2', expires_in: 3600 }) };
+      }
+      if (url === '/api/profile') {
+        startupProfileAttempts++;
+        if (opts.headers && opts.headers.Authorization === 'Bearer expired-startup-acc') {
+          return { ok: false, status: 401, json: async () => ({ error: 'JWT expired' }) };
+        }
+        if (opts.headers && opts.headers.Authorization === 'Bearer fresh-startup-acc') {
+          return { ok: true, status: 200, json: async () => ({ id: 'u7', display_name: 'RefreshedHost', car_model: 'gt3', sound_preset: 'v8' }) };
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }
+  });
+  await hStartupRefresh.api.initConfigAndAuth();
+  assert.equal(startupProfileAttempts, 2);
+  assert.equal(hStartupRefresh.api.getState().authUser.display_name, 'RefreshedHost');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthTokenV11'), 'fresh-startup-acc');
+  assert.equal(hStartupRefresh.lsMap.get('f1DrivingAuthRefreshTokenV11'), 'startup-ref-2');
+
+  // 5. Unrecoverable 401 on POST /api/tracks, PATCH /api/tracks/:id, DELETE /api/tracks/:id, and GET /api/tracks
+  //    clears authUser + tokens, reveals #tracksSignInCard, hides #cloudTrackSaveBlock, and shows #lobbyError with re-sign-in action
+  const hLobby401 = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'dead-acc',
+      f1DrivingAuthRefreshTokenV11: 'revoked-ref'
+    },
+    authTokenInit: 'dead-acc',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async (url) => {
+      if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+        return { ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) };
+      }
+      return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+    }
+  });
+  hLobby401.api.updateAuthUI();
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, true);
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, false);
+
+  await hLobby401.saveFavBtn.trigger('click');
+  assert.equal(hLobby401.api.getState().authUser, null, 'authUser must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.api.getState().authToken, null, 'authToken must be cleared on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthTokenV11'), false, 'access token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, 'refresh token must be removed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.hidden, false, '#tracksSignInCard must be revealed on unrecoverable 401');
+  assert.equal(hLobby401.elements.tracksSignInCard.style.display, 'flex');
+  assert.equal(hLobby401.elements.cloudTrackSaveBlock.hidden, true, '#cloudTrackSaveBlock must be hidden on unrecoverable 401');
+  assert.equal(hLobby401.elements.myTracksBlock.hidden, true, '#myTracksBlock must be hidden on unrecoverable 401');
+
+  const lastBanner = hLobby401.bannerCalls.filter((c) => c.msg).pop();
+  assert.ok(lastBanner, '#lobbyError banner must be shown on unrecoverable 401');
+  assert.equal(lastBanner.el, hLobby401.elements.lobbyError);
+  assert.equal(lastBanner.opts && lastBanner.opts.actionLabel, 'Přihlásit se přes Google');
+  assert.equal(typeof (lastBanner.opts && lastBanner.opts.onAction), 'function');
+
+  // Clicking the inline re-sign-in action saves the track draft and starts PKCE OAuth
+  await lastBanner.opts.onAction();
+  const savedDraft = JSON.parse(hLobby401.ssMap.get('f1DrivingOAuthReturnDraftV11'));
+  assert.equal(savedDraft.tab, 'tracks');
+  assert.equal(savedDraft.name, 'Monza Draft');
+  assert.equal(savedDraft.isPublic, true);
+  assert.ok(savedDraft.track && savedDraft.track.points.length === 6);
+  assert.match(hLobby401.getCurrentUrl(), /^https:\/\/sb\.test\/auth\/v1\/authorize\?/);
+
+  // Also verify PATCH, DELETE, and GET /api/tracks surface the inline re-sign-in action on 401
+  for (const actionKind of ['toggle-public', 'delete', 'fetch']) {
+    const hMut = createAuthTracksHarness({
+      localInit: { f1DrivingAuthTokenV11: 'dead-acc', f1DrivingAuthRefreshTokenV11: 'revoked-ref' },
+      authTokenInit: 'dead-acc',
+      authUserInit: { id: 'u1', display_name: 'HostDriver' },
+      fetchImpl: async (url) => {
+        if (url === 'https://sb.test/auth/v1/token?grant_type=refresh_token') {
+          return { ok: false, status: 401, json: async () => ({ error: 'invalid_grant' }) };
+        }
+        return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+      }
+    });
+    if (actionKind === 'fetch') {
+      await hMut.api.fetchCloudTracks();
+    } else {
+      hMut.api.renderTrackList(hMut.myTracksListEl, [{ id: 'tr-1', name: 'Test Track', map_size: 'standard', biome: 'europe', length: 1200, is_public: false }], true);
+      const row = hMut.myTracksListEl.children[0];
+      const findActionBtn = (node) => {
+        for (const c of (node && node.children) || []) {
+          if (c.dataset && c.dataset.action === actionKind) return c;
+          const nested = findActionBtn(c);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      const btn = findActionBtn(row);
+      assert.ok(btn, `Expected ${actionKind} button in owner track row`);
+      await btn.trigger('click');
+    }
+    assert.equal(hMut.api.getState().authUser, null, `${actionKind}: authUser must be cleared on 401`);
+    assert.equal(hMut.elements.tracksSignInCard.hidden, false, `${actionKind}: #tracksSignInCard must appear on 401`);
+    assert.equal(hMut.elements.cloudTrackSaveBlock.hidden, true, `${actionKind}: #cloudTrackSaveBlock must hide on 401`);
+    const b = hMut.bannerCalls.filter((c) => c.msg).pop();
+    assert.equal(b && b.opts && b.opts.actionLabel, 'Přihlásit se přes Google', `${actionKind}: #lobbyError must include re-sign-in action`);
+  }
+
+  // 6. Clicking #logoutBtn removes both access and refresh tokens (and expiry metadata) from localStorage
+  const hLogout = createAuthTracksHarness({
+    localInit: {
+      f1DrivingAuthTokenV11: 'acc-logout',
+      f1DrivingAuthRefreshTokenV11: 'ref-logout',
+      f1DrivingAuthExpiresAtV11: String(Date.now() + 3600_000)
+    },
+    authTokenInit: 'acc-logout',
+    authUserInit: { id: 'u1', display_name: 'HostDriver' },
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) })
+  });
+  await hLogout.elements.logoutBtn.trigger('click');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthTokenV11'), false, '#logoutBtn must clear access token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthRefreshTokenV11'), false, '#logoutBtn must clear refresh token');
+  assert.equal(hLogout.lsMap.has('f1DrivingAuthExpiresAtV11'), false, '#logoutBtn must clear expiry metadata');
+  assert.equal(hLogout.api.getState().authToken, null);
+  assert.equal(hLogout.api.getState().authRefreshToken, null);
+  assert.equal(hLogout.api.getState().authUser, null);
+});
