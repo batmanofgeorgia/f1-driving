@@ -1774,7 +1774,7 @@
           sessionStorage.setItem(DRAW_DRAFT_KEY, JSON.stringify({
             mapSize: lobbyState.mapSize || 'standard',
             points: capped,
-            strokeState: drawStrokeState === 'open' ? 'open' : 'closed'
+            strokeState: (typeof drawStrokeState !== 'undefined' && drawStrokeState === 'open') ? 'open' : 'closed'
           }));
         } catch {}
       }
