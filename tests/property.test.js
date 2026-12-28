@@ -12308,6 +12308,259 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
   for (const ev of ['pointerdown', 'touchstart', 'keydown']) {
     assert.equal(windowListeners.get(ev)?.size || 0, 0, `Gesture listener must be removed from ${ev}`);
   }
+
+  // 7. applySoundPref calls audioCtx.suspend() on mute and safely ignores rejected promises
+  let muteSuspendCalls = 0;
+  const suspendSandbox = {
+    soundOn: false,
+    soundPreset: 'f1',
+    handLayout: 'left',
+    hapticsEnabled: true,
+    controlMode: 'manual',
+    autoGasEnabled: false,
+    SOUND_PRESET_LABELS: { f1: 'F1', v8: 'V8', electro: 'Elektro' },
+    CONTROL_MODE_LABELS: { manual: 'Manuální', auto_gas: 'Auto-plyn', one_thumb: 'Jedním palcem' },
+    $: () => null,
+    soundToggleBtn: {
+      querySelector: () => ({ textContent: '' }),
+      setAttribute: () => {}
+    },
+    document: { querySelectorAll: () => [] },
+    audioCtx: {
+      state: 'running',
+      currentTime: 10,
+      suspend: () => {
+        muteSuspendCalls++;
+        suspendSandbox.audioCtx.state = 'suspended';
+        return Promise.reject(new Error('Simulated suspend rejection'));
+      }
+    },
+    engineGain: { gain: { setTargetAtTime: () => {} } },
+    rainGain: { gain: { setTargetAtTime: () => {} } },
+    clearAudioGestureResume: () => {},
+    stopSoundPresetPreview: () => {},
+    ensureAudio: () => {},
+    writeLocalPrefs: () => {},
+    getHapticsCopy: () => ({ fullLabel: 'Vibrace: Plné' }),
+    announceStatus: () => {}
+  };
+  vm.runInNewContext(
+    `${extractFn('updatePersonalPrefsSummary')}\n${extractFn('applySoundPref')}\nthis.applySoundPref = applySoundPref;`,
+    suspendSandbox
+  );
+  suspendSandbox.applySoundPref(false, { unlock: false });
+  await new Promise(r => setImmediate(r));
+  assert.equal(muteSuspendCalls, 1, 'Muting via applySoundPref must call audioCtx.suspend()');
+  assert.equal(suspendSandbox.audioCtx.state, 'suspended', 'AudioContext must transition to suspended on mute');
+
+  // 8. Lazy rain start/stop, dirty-checked updateEngineSound/updateRainSound, cancelScheduledValues, and shared noise buffer reuse
+  const makeTrackedParam = (initVal = 0) => ({
+    value: initVal,
+    targets: [],
+    cancels: [],
+    ramps: [],
+    sets: [],
+    cancelScheduledValues(t) { this.cancels.push(t); },
+    setTargetAtTime(v, t, tc) { this.targets.push([v, t, tc]); },
+    setValueAtTime(v, t) { this.sets.push([v, t]); },
+    linearRampToValueAtTime(v, t) { this.ramps.push([v, t]); },
+    exponentialRampToValueAtTime(v, t) { this.ramps.push(['exp', v, t]); }
+  });
+  let createBufferCalls = 0;
+  let bufferSourcesCreated = [];
+  const audioTimers = new Map();
+  let nextAudioTimerId = 1;
+  const raceClasses = new Set(['active']);
+  function makeMockAudioCtx() {
+    return {
+      sampleRate: 48000,
+      currentTime: 5,
+      state: 'running',
+      destination: {},
+      suspendCalls: 0,
+      resumeCalls: 0,
+      suspend() { this.suspendCalls++; this.state = 'suspended'; return Promise.resolve(); },
+      resume() { this.resumeCalls++; this.state = 'running'; return Promise.resolve(); },
+      createWaveShaper() { return { curve: null, connect() {} }; },
+      createBiquadFilter() { return { type: 'lowpass', frequency: makeTrackedParam(500), connect() {} }; },
+      createGain() { return { gain: makeTrackedParam(0), connect() {} }; },
+      createDynamicsCompressor() { return { threshold: { value: 0 }, ratio: { value: 1 }, connect() {} }; },
+      createOscillator() { return { type: 'sine', frequency: makeTrackedParam(100), connect() {}, start() {}, stop() {} }; },
+      createBuffer(ch, len, sr) {
+        createBufferCalls++;
+        const data = new Float32Array(len);
+        return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: () => data };
+      },
+      createBufferSource() {
+        const src = {
+          buffer: null,
+          loop: false,
+          started: false,
+          stopped: false,
+          disconnected: false,
+          startArgs: null,
+          connect() {},
+          start(...args) { this.started = true; this.startArgs = args; },
+          stop() { this.stopped = true; },
+          disconnect() { this.disconnected = true; }
+        };
+        bufferSourcesCreated.push(src);
+        return src;
+      }
+    };
+  }
+  const graphSandbox = {
+    SOUND_PRESETS: {
+      f1: { base: 55, speedCoeff: 0.85, gasBoost: 25, filterBase: 400, filterCoeff: 4, gainGas: 0.22, gainIdle: 0.10, dist: 2.5, gears: true, w: ['sawtooth', 'sawtooth', 'square'] },
+      electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
+    },
+    soundPreset: 'f1',
+    soundOn: true,
+    audioCtx: null,
+    engineOscs: null,
+    engineGain: null,
+    engineFilter: null,
+    engineShaper: null,
+    rainGain: null,
+    rainFilter: null,
+    rainSrc: null,
+    sharedNoiseBuffer: null,
+    sharedNoiseBufferCtx: null,
+    rainStopTimer: null,
+    audioIdleSuspendTimer: null,
+    AUDIO_IDLE_SUSPEND_MS: 400,
+    lastEngineFreq: null,
+    lastEngineFilterFreq: null,
+    lastEngineGain: null,
+    lastRainGain: null,
+    soundPreviewTimer: null,
+    soundPreviewActive: false,
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c) } } },
+    window: { AudioContext: makeMockAudioCtx },
+    setTimeout(fn, ms) { const id = nextAudioTimerId++; audioTimers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { audioTimers.delete(id); },
+    Math,
+    Float32Array
+  };
+  vm.runInNewContext(
+    [
+      extractFn('makeDistortionCurve'),
+      extractFn('resetAudioTargetCache'),
+      extractFn('cancelIdleAudioSuspend'),
+      extractFn('suspendAudioContextSafely'),
+      extractFn('scheduleIdleAudioSuspend'),
+      extractFn('getSharedNoiseBuffer'),
+      extractFn('stopRainSource'),
+      extractFn('ensureAudio'),
+      extractFn('playNoiseBurst'),
+      extractFn('stopSoundPresetPreview'),
+      extractFn('playSoundPresetPreview'),
+      extractFn('updateEngineSound'),
+      extractFn('updateRainSound'),
+      'this.ensureAudio = ensureAudio;',
+      'this.playNoiseBurst = playNoiseBurst;',
+      'this.stopSoundPresetPreview = stopSoundPresetPreview;',
+      'this.playSoundPresetPreview = playSoundPresetPreview;',
+      'this.updateEngineSound = updateEngineSound;',
+      'this.updateRainSound = updateRainSound;',
+      'this.scheduleIdleAudioSuspend = scheduleIdleAudioSuspend;',
+      'this.cancelIdleAudioSuspend = cancelIdleAudioSuspend;',
+      'this.stopRainSource = stopRainSource;'
+    ].join('\n'),
+    graphSandbox
+  );
+
+  // 8a. ensureAudio must not eagerly allocate a noise buffer or start rainSrc
+  graphSandbox.ensureAudio();
+  assert.equal(createBufferCalls, 0, 'ensureAudio must not eagerly allocate a rain noise buffer');
+  assert.equal(bufferSourcesCreated.length, 0, 'ensureAudio must not eagerly start rainSrc');
+  assert.equal(graphSandbox.rainSrc, null, 'rainSrc must remain null until rain begins');
+
+  // 8b. Idle ticks and sunny ticks must schedule zero redundant setTargetAtTime calls
+  for (let i = 0; i < 20; i++) {
+    graphSandbox.updateEngineSound(0, false, false);
+    graphSandbox.updateRainSound('sunny', true);
+  }
+  assert.equal(graphSandbox.engineGain.gain.targets.length, 0, 'Idle updateEngineSound must skip redundant zero-gain writes');
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 0, 'Sunny updateRainSound must skip redundant zero-gain writes');
+  assert.equal(bufferSourcesCreated.length, 0, 'Sunny race must not start rainSrc');
+
+  // 8c. Constant racing schedules once and skips all subsequent identical 100ms ticks
+  graphSandbox.updateEngineSound(140, true, true);
+  const initialOscTargets = graphSandbox.engineOscs[0].frequency.targets.length;
+  const initialFilterTargets = graphSandbox.engineFilter.frequency.targets.length;
+  const initialGainTargets = graphSandbox.engineGain.gain.targets.length;
+  assert.equal(initialOscTargets, 1);
+  assert.equal(initialFilterTargets, 1);
+  assert.equal(initialGainTargets, 1);
+  assert.equal(graphSandbox.engineOscs[0].frequency.cancels.length, 1, 'updateEngineSound must call cancelScheduledValues before scheduling');
+  for (let i = 0; i < 50; i++) {
+    graphSandbox.audioCtx.currentTime += 0.1;
+    graphSandbox.updateEngineSound(140, true, true);
+  }
+  assert.equal(graphSandbox.engineOscs[0].frequency.targets.length, 1, 'Steady-state racing must produce zero redundant oscillator setTargetAtTime calls');
+  assert.equal(graphSandbox.engineFilter.frequency.targets.length, 1, 'Steady-state racing must produce zero redundant filter setTargetAtTime calls');
+  assert.equal(graphSandbox.engineGain.gain.targets.length, 1, 'Steady-state racing must produce zero redundant gain setTargetAtTime calls');
+
+  // 8d. Lazy rain start on entering rain, dirty-check during rain, and fade-out stop when rain ends
+  graphSandbox.updateRainSound('rain', true);
+  assert.equal(createBufferCalls, 1, 'Entering rain must lazily allocate one shared noise buffer');
+  assert.equal(bufferSourcesCreated.length, 1, 'Entering rain must start one rainSrc');
+  assert.equal(bufferSourcesCreated[0].loop, true);
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 1);
+  assert.equal(graphSandbox.rainGain.gain.targets[0][0], 0.10);
+  assert.equal(graphSandbox.rainGain.gain.cancels.length, 1);
+  for (let i = 0; i < 20; i++) {
+    graphSandbox.audioCtx.currentTime += 0.1;
+    graphSandbox.updateRainSound('rain', true);
+  }
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 1, 'Steady rain must produce zero redundant rain setTargetAtTime calls');
+  assert.equal(bufferSourcesCreated.length, 1, 'Steady rain must not recreate rainSrc');
+
+  graphSandbox.updateRainSound('sunny', false);
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 2);
+  assert.equal(graphSandbox.rainGain.gain.targets[1][0], 0);
+  assert.ok(graphSandbox.rainStopTimer !== null, 'Ending rain must schedule rainSrc stop after fade-out');
+  // Calling updateRainSound('sunny', false) again must not reset the pending stop timer or reschedule gain
+  const pendingRainTimerId = graphSandbox.rainStopTimer;
+  graphSandbox.updateRainSound('sunny', false);
+  assert.equal(graphSandbox.rainStopTimer, pendingRainTimerId, 'Repeated non-rain ticks must not reset rainStopTimer');
+  assert.equal(graphSandbox.rainGain.gain.targets.length, 2);
+  audioTimers.get(pendingRainTimerId).fn();
+  assert.equal(bufferSourcesCreated[0].stopped, true, 'rainSrc must stop after fade-out timer fires');
+  assert.equal(bufferSourcesCreated[0].disconnected, true, 'rainSrc must disconnect after fade-out timer fires');
+  assert.equal(graphSandbox.rainSrc, null);
+
+  // 9. playNoiseBurst reuses the shared noise buffer with zero per-event createBuffer calls and loops if dur >= bufDur
+  const bufCallsBeforeBursts = createBufferCalls;
+  for (let i = 0; i < 25; i++) {
+    graphSandbox.playNoiseBurst(0.15, 0.22, 700);
+  }
+  assert.equal(createBufferCalls, bufCallsBeforeBursts, 'playNoiseBurst must make zero per-event createBuffer calls');
+  const lastBurstSrc = bufferSourcesCreated[bufferSourcesCreated.length - 1];
+  assert.equal(lastBurstSrc.buffer, graphSandbox.sharedNoiseBuffer, 'playNoiseBurst must reuse sharedNoiseBuffer');
+  assert.equal(lastBurstSrc.loop, false, 'Short noise burst must not loop');
+  assert.equal(lastBurstSrc.startArgs.length, 3, 'playNoiseBurst must start with (t0, offset, dur)');
+  assert.ok(lastBurstSrc.startArgs[1] >= 0 && lastBurstSrc.startArgs[1] <= 2 - 0.15, 'Noise burst offset must stay within buffer bounds');
+
+  graphSandbox.playNoiseBurst(3.5, 0.3, 500);
+  const longBurstSrc = bufferSourcesCreated[bufferSourcesCreated.length - 1];
+  assert.equal(longBurstSrc.loop, true, 'Noise burst longer than shared buffer must enable src.loop = true');
+
+  // 10. Idle suspend timer off race screen, resume on playSoundPresetPreview, and reschedule on stopSoundPresetPreview
+  raceClasses.delete('active');
+  graphSandbox.scheduleIdleAudioSuspend();
+  assert.ok(graphSandbox.audioIdleSuspendTimer !== null, 'Leaving race screen must schedule idle suspend timer');
+  const idleTimerId = graphSandbox.audioIdleSuspendTimer;
+  audioTimers.get(idleTimerId).fn();
+  assert.equal(graphSandbox.audioCtx.state, 'suspended', 'Idle timer must suspend audioCtx off race screen');
+  assert.equal(graphSandbox.audioCtx.suspendCalls, 1);
+
+  graphSandbox.playSoundPresetPreview('electro');
+  assert.equal(graphSandbox.audioCtx.resumeCalls, 1, 'playSoundPresetPreview must resume suspended audioCtx');
+  assert.equal(graphSandbox.audioCtx.state, 'running');
+  graphSandbox.stopSoundPresetPreview();
+  assert.ok(graphSandbox.audioIdleSuspendTimer !== null, 'stopSoundPresetPreview off race screen must reschedule idle suspend');
 });
 
 

@@ -1638,9 +1638,14 @@
           if (typeof resetLeaderboard === 'function') resetLeaderboard();
           if (typeof updateEngineSound === 'function') updateEngineSound(0, false, false);
           if (typeof updateRainSound === 'function') updateRainSound('sunny', false);
+          if (typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
           if (hudWrongWay) hudWrongWay.style.display = 'none';
         } else {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
+          if (typeof soundOn !== 'undefined' && soundOn && typeof audioCtx !== 'undefined' && audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof ensureAudio === 'function') {
+            ensureAudio();
+          }
           if (typeof syncSteeringZoneTop === 'function') syncSteeringZoneTop();
         }
         if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
@@ -4330,9 +4335,81 @@
         electro: { base: 80, speedCoeff: 1.1, gasBoost: 30, filterBase: 600, filterCoeff: 5, gainGas: 0.14, gainIdle: 0.05, dist: 0, gears: false, w: ['sine', 'sine', 'triangle'] }
       };
       let soundPreset = 'f1', soundOn = true, lastCountdownNum = null;
-      let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null;
+      let audioCtx = null, engineOscs = null, engineGain = null, engineFilter = null, engineShaper = null, rainGain = null, rainFilter = null, rainSrc = null;
+      let sharedNoiseBuffer = null, sharedNoiseBufferCtx = null;
+      let rainStopTimer = null, audioIdleSuspendTimer = null;
+      const AUDIO_IDLE_SUSPEND_MS = 400;
+      let lastEngineFreq = null, lastEngineFilterFreq = null, lastEngineGain = null, lastRainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
       const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
+
+      function resetAudioTargetCache(engineGainVal = null, rainGainVal = null) {
+        lastEngineFreq = null;
+        lastEngineFilterFreq = null;
+        lastEngineGain = engineGainVal;
+        lastRainGain = rainGainVal;
+      }
+      function cancelIdleAudioSuspend() {
+        if (audioIdleSuspendTimer !== null) {
+          clearTimeout(audioIdleSuspendTimer);
+          audioIdleSuspendTimer = null;
+        }
+      }
+      function suspendAudioContextSafely() {
+        if (audioCtx && audioCtx.state !== 'suspended' && audioCtx.state !== 'closed' && typeof audioCtx.suspend === 'function') {
+          try {
+            const p = audioCtx.suspend();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+      }
+      function scheduleIdleAudioSuspend(delayMs = AUDIO_IDLE_SUSPEND_MS) {
+        cancelIdleAudioSuspend();
+        if (!audioCtx || audioCtx.state === 'suspended' || audioCtx.state === 'closed') return;
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active')) return;
+        if (typeof soundPreviewActive !== 'undefined' && soundPreviewActive) return;
+        audioIdleSuspendTimer = setTimeout(() => {
+          audioIdleSuspendTimer = null;
+          if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active')) return;
+          if (typeof soundPreviewActive !== 'undefined' && soundPreviewActive) return;
+          suspendAudioContextSafely();
+          if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
+        }, delayMs);
+      }
+      function getSharedNoiseBuffer() {
+        if (!audioCtx || typeof audioCtx.createBuffer !== 'function') return null;
+        if (sharedNoiseBuffer && sharedNoiseBufferCtx === audioCtx) return sharedNoiseBuffer;
+        const sampleRate = audioCtx.sampleRate || 48000;
+        const len = Math.max(1, Math.floor(sampleRate * 2));
+        const buf = audioCtx.createBuffer(1, len, sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        sharedNoiseBuffer = buf;
+        sharedNoiseBufferCtx = audioCtx;
+        return buf;
+      }
+      function stopRainSource(immediate = false) {
+        if (rainStopTimer !== null) {
+          clearTimeout(rainStopTimer);
+          rainStopTimer = null;
+        }
+        if (!rainSrc) return;
+        const stopNow = () => {
+          if (!rainSrc) return;
+          const src = rainSrc;
+          rainSrc = null;
+          try { if (typeof src.stop === 'function') src.stop(); } catch {}
+          try { if (typeof src.disconnect === 'function') src.disconnect(); } catch {}
+        };
+        if (immediate) {
+          stopNow();
+        } else {
+          rainStopTimer = setTimeout(() => {
+            rainStopTimer = null;
+            stopNow();
+          }, 1000);
+        }
+      }
 
       function makeDistortionCurve(k = 2.5) {
         const curve = new Float32Array(256);
@@ -4343,6 +4420,7 @@
         const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1;
         if (engineOscs) engineOscs.forEach((o, idx) => { o.type = p.w[idx]; });
         if (engineShaper && audioCtx) engineShaper.curve = makeDistortionCurve(p.dist);
+        if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(null, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
         document.querySelectorAll('.sound-preset-btn').forEach(b => setPressedState(b, b.dataset.soundPreset === soundPreset));
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
       }
@@ -4494,6 +4572,7 @@
       }
       function ensureAudio() {
         if (!soundOn) return;
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         if (!audioCtx) {
           try {
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -4502,7 +4581,7 @@
                 if (audioCtx && audioCtx.state === 'running') {
                   if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
                   if (typeof syncActiveRaceAudio === 'function') syncActiveRaceAudio();
-                } else if (soundOn && typeof armAudioGestureResume === 'function') {
+                } else if (soundOn && (typeof isRaceAudioActivePhase !== 'function' || isRaceAudioActivePhase()) && typeof armAudioGestureResume === 'function') {
                   armAudioGestureResume();
                 }
                 if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
@@ -4549,12 +4628,15 @@
             return osc;
           });
           engineShaper.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(comp); comp.connect(audioCtx.destination);
-          const len = audioCtx.sampleRate * 2, buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-          for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-          const rainSrc = audioCtx.createBufferSource(), rf = audioCtx.createBiquadFilter();
-          rainSrc.buffer = buf; rainSrc.loop = true; rf.type = 'lowpass'; rf.frequency.value = 1400;
-          rainGain = audioCtx.createGain(); rainGain.gain.value = 0;
-          rainSrc.connect(rf); rf.connect(rainGain); rainGain.connect(audioCtx.destination); rainSrc.start();
+          rainFilter = audioCtx.createBiquadFilter();
+          rainFilter.type = 'lowpass';
+          rainFilter.frequency.value = 1400;
+          rainGain = audioCtx.createGain();
+          rainGain.gain.value = 0;
+          rainFilter.connect(rainGain);
+          rainGain.connect(audioCtx.destination);
+          rainSrc = null;
+          if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, 0);
         }
         if (audioCtx && audioCtx.state === 'running' && typeof syncActiveRaceAudio === 'function') {
           syncActiveRaceAudio();
@@ -4563,18 +4645,45 @@
       }
       function playTone(freq, dur, type = 'sine', vol = 0.15, delay = 0) {
         if (!soundOn || !audioCtx) return;
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         const t0 = audioCtx.currentTime + delay, osc = audioCtx.createOscillator(), g = audioCtx.createGain();
         osc.type = type; osc.frequency.value = freq;
         g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
         osc.connect(g); g.connect(audioCtx.destination); osc.start(t0); osc.stop(t0 + dur + 0.05);
+        if (typeof scheduleIdleAudioSuspend === 'function' && !(typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active'))) {
+          scheduleIdleAudioSuspend(Math.max(AUDIO_IDLE_SUSPEND_MS, Math.ceil((delay + dur + 0.1) * 1000)));
+        }
       }
       function playNoiseBurst(dur, vol = 0.2, filterFreq = 800) {
         if (!soundOn || !audioCtx) return;
-        const len = Math.max(1, Math.floor(audioCtx.sampleRate * dur)), buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+        const safeDur = Math.max(0.005, Number(dur) || 0.05);
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
+        const buf = typeof getSharedNoiseBuffer === 'function' ? getSharedNoiseBuffer() : null;
+        if (!buf) return;
+        const t0 = audioCtx.currentTime;
+        const bufDur = buf.duration || (buf.length / (audioCtx.sampleRate || 48000));
         const src = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
-        src.buffer = buf; f.type = 'lowpass'; f.frequency.value = filterFreq; g.gain.value = vol;
-        src.connect(f); f.connect(g); g.connect(audioCtx.destination); src.start();
+        src.buffer = buf;
+        let offset = 0;
+        if (safeDur >= bufDur) {
+          src.loop = true;
+          offset = bufDur > 0 ? Math.random() * bufDur : 0;
+        } else {
+          const maxOffset = Math.max(0, bufDur - safeDur);
+          offset = maxOffset > 0 ? Math.random() * maxOffset : 0;
+        }
+        f.type = 'lowpass'; f.frequency.value = filterFreq;
+        if (typeof g.gain.setValueAtTime === 'function' && typeof g.gain.linearRampToValueAtTime === 'function') {
+          g.gain.setValueAtTime(vol, t0);
+          g.gain.linearRampToValueAtTime(0.0001, t0 + safeDur);
+        } else {
+          g.gain.value = vol;
+        }
+        src.connect(f); f.connect(g); g.connect(audioCtx.destination);
+        src.start(t0, offset, safeDur);
+        if (typeof scheduleIdleAudioSuspend === 'function' && !(typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('active'))) {
+          scheduleIdleAudioSuspend(Math.max(AUDIO_IDLE_SUSPEND_MS, Math.ceil((safeDur + 0.1) * 1000)));
+        }
       }
       function playCollisionSound() { playNoiseBurst(0.15, 0.22, 700); playTone(90, 0.15, 'sine', 0.18, 0); }
       function playExplosionSound() { playNoiseBurst(0.6, 0.32, 500); playTone(60, 0.5, 'sine', 0.25, 0); playTone(45, 0.6, 'sine', 0.2, 0.1); }
@@ -4603,16 +4712,27 @@
           soundPreviewTimer = null;
         }
         soundPreviewActive = false;
-        if (audioCtx && engineGain && !(screens.race && screens.race.classList.contains('active'))) {
+        const offRace = !(screens.race && screens.race.classList.contains('active'));
+        if (audioCtx && engineGain && offRace) {
           const t = audioCtx.currentTime;
           if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
           engineGain.gain.setTargetAtTime(0, t, 0.02);
+          if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
+          if (soundOn && typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
         }
       }
       function playSoundPresetPreview(presetId) {
         stopSoundPresetPreview();
+        if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
         if (!soundOn || !audioCtx || !engineOscs || !engineGain || !engineFilter) return;
         if (screens.race && screens.race.classList.contains('active')) return;
+        if ((audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof audioCtx.resume === 'function') {
+          try {
+            const p = audioCtx.resume();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {}
+        }
+        if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(null, typeof lastRainGain !== 'undefined' ? lastRainGain : null);
         const p = SOUND_PRESETS[presetId] || SOUND_PRESETS.f1;
         const t = audioCtx.currentTime;
         const fStart = p.base + 15;
@@ -4639,6 +4759,7 @@
       }
       function handleAudioLifecycle(hidden) {
         if (hidden) {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
           stopSoundPresetPreview();
           if (audioCtx && audioCtx.state === 'running' && typeof audioCtx.suspend === 'function') {
@@ -4848,18 +4969,68 @@
       }
       function updateEngineSound(speedKmh, gas, racing) {
         if (!audioCtx || !engineGain || !engineOscs) return;
-        if (!soundOn || !racing) { engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1); return; }
+        const t = audioCtx.currentTime;
+        if (!soundOn || !racing) {
+          if (lastEngineGain === 0) return;
+          if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+          engineGain.gain.setTargetAtTime(0, t, 0.1);
+          lastEngineGain = 0;
+          lastEngineFreq = null;
+          lastEngineFilterFreq = null;
+          return;
+        }
         const p = SOUND_PRESETS[soundPreset] || SOUND_PRESETS.f1, spd = Math.max(0, Number(speedKmh) || 0);
         const f = p.gears ? p.base + ((spd % 35) / 35) * 90 + (gas ? p.gasBoost : 0) : p.base + spd * p.speedCoeff + (gas ? p.gasBoost : 0);
-        const t = audioCtx.currentTime;
-        engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
-        engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
-        engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
-        engineFilter.frequency.setTargetAtTime(p.filterBase + spd * p.filterCoeff, t, 0.08);
-        engineGain.gain.setTargetAtTime(gas ? p.gainGas : p.gainIdle, t, 0.08);
+        const filterFreq = p.filterBase + spd * p.filterCoeff;
+        const targetGain = gas ? p.gainGas : p.gainIdle;
+        if (lastEngineFreq === null || Math.abs(f - lastEngineFreq) >= 0.05) {
+          if (typeof engineOscs[0].frequency.cancelScheduledValues === 'function') engineOscs[0].frequency.cancelScheduledValues(t);
+          if (typeof engineOscs[1].frequency.cancelScheduledValues === 'function') engineOscs[1].frequency.cancelScheduledValues(t);
+          if (typeof engineOscs[2].frequency.cancelScheduledValues === 'function') engineOscs[2].frequency.cancelScheduledValues(t);
+          engineOscs[0].frequency.setTargetAtTime(f, t, 0.08);
+          engineOscs[1].frequency.setTargetAtTime(f * 2, t, 0.08);
+          engineOscs[2].frequency.setTargetAtTime(f * 0.5, t, 0.08);
+          lastEngineFreq = f;
+        }
+        if (engineFilter && (lastEngineFilterFreq === null || Math.abs(filterFreq - lastEngineFilterFreq) >= 0.5)) {
+          if (typeof engineFilter.frequency.cancelScheduledValues === 'function') engineFilter.frequency.cancelScheduledValues(t);
+          engineFilter.frequency.setTargetAtTime(filterFreq, t, 0.08);
+          lastEngineFilterFreq = filterFreq;
+        }
+        if (lastEngineGain === null || Math.abs(targetGain - lastEngineGain) >= 0.0005) {
+          if (typeof engineGain.gain.cancelScheduledValues === 'function') engineGain.gain.cancelScheduledValues(t);
+          engineGain.gain.setTargetAtTime(targetGain, t, 0.08);
+          lastEngineGain = targetGain;
+        }
       }
       function updateRainSound(weather, active) {
-        if (audioCtx && rainGain) rainGain.gain.setTargetAtTime(soundOn && active && weather === 'rain' ? 0.10 : 0, audioCtx.currentTime, 0.3);
+        if (!audioCtx || !rainGain) return;
+        const wantRain = Boolean(soundOn && active && weather === 'rain');
+        const target = wantRain ? 0.10 : 0;
+        if (wantRain) {
+          if (typeof rainStopTimer !== 'undefined' && rainStopTimer !== null) {
+            clearTimeout(rainStopTimer);
+            rainStopTimer = null;
+          }
+          if (!rainSrc && typeof audioCtx.createBufferSource === 'function') {
+            const buf = typeof getSharedNoiseBuffer === 'function' ? getSharedNoiseBuffer() : null;
+            if (buf) {
+              const src = audioCtx.createBufferSource();
+              src.buffer = buf;
+              src.loop = true;
+              src.connect(rainFilter || rainGain);
+              src.start();
+              rainSrc = src;
+            }
+          }
+        } else if (rainSrc && (typeof rainStopTimer === 'undefined' || rainStopTimer === null) && typeof stopRainSource === 'function') {
+          stopRainSource(false);
+        }
+        if (lastRainGain !== null && Math.abs(target - lastRainGain) < 0.0005) return;
+        const t = audioCtx.currentTime;
+        if (typeof rainGain.gain.cancelScheduledValues === 'function') rainGain.gain.cancelScheduledValues(t);
+        rainGain.gain.setTargetAtTime(target, t, 0.3);
+        lastRainGain = target;
       }
       let wheelModeCuePulseTimer = null;
       function triggerWheelModeCueHighlight() {
@@ -4943,11 +5114,20 @@
           cb.checked = soundOn;
         });
         if (!soundOn) {
+          if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof clearAudioGestureResume === 'function') clearAudioGestureResume();
           stopSoundPresetPreview();
           if (audioCtx) {
             if (engineGain) engineGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
             if (rainGain) rainGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+            if (typeof stopRainSource === 'function') stopRainSource(true);
+            if (typeof resetAudioTargetCache === 'function') resetAudioTargetCache(0, 0);
+            if (typeof audioCtx.suspend === 'function') {
+              try {
+                const p = audioCtx.suspend();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+              } catch {}
+            }
           }
         } else if (unlock) {
           ensureAudio();
