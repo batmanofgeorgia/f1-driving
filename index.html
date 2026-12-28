@@ -169,13 +169,46 @@
     .sticky-footer { position: sticky; bottom: 0; background: #0f172a; padding: 10px 18px calc(14px + env(safe-area-inset-bottom, 0px)); margin: 10px -18px -18px; border-top: 1px solid rgba(255, 255, 255, 0.1); border-radius: 0 0 16px 16px; display: flex; gap: 8px; z-index: 5; }
     .lobby-bottom-dock > .sticky-footer { position: static; margin: 0 -18px; padding: 0 18px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: none; background: transparent; }
     .track-list { list-style: none; margin: 0; padding: 0; }
-    .track-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; }
-    .track-row-info { flex: 1 1 100%; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
-    .track-row-sub { font-size: 11px; color: #94a3b8; overflow-wrap: anywhere; line-height: 1.35; }
-    .track-row-actions { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-save-card { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .track-save-card .section-title { margin-bottom: 0; }
+    .track-save-card label[for="favTrackName"] { margin-bottom: 0; font-size: 11.5px; color: #94a3b8; }
+    .track-save-card #favTrackName { margin-bottom: 0; }
+    .track-save-card .checkbox-row { margin-bottom: 0; padding: 4px 2px; }
+    .save-mode-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #090d16; border: 1px solid #242f45; border-radius: 10px; }
+    .save-mode-group[hidden] { display: none; }
+    .save-mode-btn { min-height: var(--touch-min); padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; touch-action: manipulation; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .save-mode-btn:hover { color: #e2e8f0; }
+    .save-mode-btn.active { background: #1e293b; border-color: #475569; color: #ffffff; font-weight: 700; }
+    .track-discovery-bar { display: flex; flex-direction: column; gap: 8px; }
+    .track-search-wrap { position: relative; display: flex; align-items: center; }
+    .track-search-icon { position: absolute; left: 11px; width: 16px; height: 16px; color: #94a3b8; pointer-events: none; }
+    .track-search-input { width: 100%; min-height: var(--touch-min); margin-bottom: 0; padding: 8px 12px 8px 34px; border-radius: 10px; border: 1px solid #334155; background: #0c1220; color: #f8fafc; font-size: 13px; }
+    .track-search-input::placeholder { color: var(--text-placeholder); opacity: 1; }
+    .track-filter-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
+    .track-filter-chips::-webkit-scrollbar { display: none; }
+    .track-filter-chip { flex-shrink: 0; min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; border: 1px solid #334155; background: #0c1220; color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .track-filter-chip:hover { color: #ffffff; border-color: #475569; }
+    .track-filter-chip.active { background: #f5c518; border-color: #f5c518; color: #0b0f19; font-weight: 800; }
+    .track-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 10px; margin-bottom: 8px; font-size: 12.5px; }
+    .track-row.is-active { border-color: rgba(245, 197, 24, 0.72); box-shadow: 0 0 14px rgba(245, 197, 24, 0.12); }
+    .track-row.track-row-public { flex-direction: row; align-items: center; gap: 10px; }
+    .track-row-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .track-row-preview { width: 58px; height: 58px; flex-shrink: 0; border-radius: 10px; background: #090d16; border: 1px solid #242f45; display: flex; align-items: center; justify-content: center; padding: 5px; }
+    .track-row-preview svg { width: 100%; height: 100%; display: block; }
+    .track-row-info { flex: 1; min-width: 0; }
+    .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
+    .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
+    .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
+    .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
+    .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
     .track-loading-row { display: flex; align-items: center; gap: 8px; background: #090d16; border: 1px solid #334155; border-radius: 8px; padding: 10px 12px; font-size: 12.5px; color: #cbd5e1; }
-    .track-error-row { justify-content: space-between; gap: 10px; padding: 10px 12px; }
+    .track-error-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
     .track-error-text { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.35; color: #cbd5e1; }
     .track-retry-btn { flex-shrink: 0; }
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
@@ -300,16 +333,19 @@
     .hud-center-band { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; pointer-events: none; z-index: 25; }
     .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar > * { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    #hudLapTime { min-width: 6ch; }
+    #hudSpeed { min-width: 8ch; text-align: right; }
     .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: 1px solid rgba(255, 255, 255, 0.2); padding-left: 8px; }
     .hud-bar.spectator-telemetry { background: rgba(15, 18, 28, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.85); box-shadow: 0 0 12px rgba(245, 158, 11, 0.24), 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar.spectator-overview { background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.65); box-shadow: 0 0 10px rgba(245, 158, 11, 0.16), 0 6px 16px rgba(0, 0, 0, 0.6); }
+    .hud-bar.spectator-overview #hudPos,
     .hud-bar.spectator-overview #hudLapTime,
     .hud-bar.spectator-overview .hud-speed-wrap { display: none; }
     .hud-spectator-tag { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; background: rgba(245, 158, 11, 0.2); border: 1px solid rgba(245, 158, 11, 0.7); color: #fbbf24; font-size: 10px; font-weight: 800; letter-spacing: 0.45px; line-height: 1.3; }
     .hud-spectator-tag[hidden] { display: none; }
     .hud-speed-wrap { display: inline-flex; align-items: center; gap: 6px; }
     .hud-speed-track { width: 46px; height: 8px; background: #1e293b; border: 1px solid #94a3b8; border-radius: 99px; overflow: hidden; }
-    .hud-speed-fill { display: block; height: 100%; width: 0%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transition: width 0.08s linear; }
+    .hud-speed-fill { display: block; height: 100%; width: 100%; background-color: #22c55e; background-image: linear-gradient(90deg, #22c55e, #f5c518, #ef4444); transform-origin: left center; transform: scaleX(0); transition: transform 0.08s linear; }
     .hud-sound-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--touch-min); min-width: var(--touch-min); background: #1e293b; border: 1.5px solid var(--hud-control-border); color: #f8fafc; border-radius: var(--radius-hud-sm); padding: 0 12px; font-size: 12.5px; font-weight: 700; cursor: pointer; pointer-events: auto; }
     #autoGasBtn[data-control-mode="auto_gas"] { background: #14532d; border-color: #22c55e; color: #f8fafc; }
     #autoGasBtn[data-control-mode="one_thumb"] { background: #0c3b2e; border-color: #22c55e; color: #f8fafc; }
@@ -362,6 +398,8 @@
     #spectatorPrevBtn:focus-visible,
     #spectatorNextBtn:focus-visible,
     #spectatorOverviewBtn:focus-visible,
+    #spectatorLeaveBtn:focus-visible,
+    #finishSpectatorLeaveBtn:focus-visible,
     #audioUnlockPill:focus-visible,
     #gasPedal:focus-visible,
     #summaryPills:focus-visible,
@@ -397,16 +435,26 @@
     .reconnect-banner { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); background: rgba(153, 27, 27, 0.94); border: 1px solid #fca5a5; color: #fef2f2; padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 700; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65); z-index: 55; pointer-events: none; max-width: calc(100vw - 24px); text-align: center; }
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
-    #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 6px 8px; font-size: 11.5px; font-weight: 700; color: #f8fafc; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 5px; padding: 2px 3px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
-    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; color: #fee2e2; }
-    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; }
+    #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 5px 5px; font-size: 10px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 20; }
+    #leaderboard .lb-row { display: flex; align-items: center; gap: 3px; padding: 1.5px 2px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row.is-me { background: rgba(245, 184, 0, 0.16); box-shadow: inset 2px 0 0 #f5b800; }
+    #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; box-shadow: none; color: #fee2e2; }
+    #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; box-shadow: none; }
     #leaderboard .lb-cutline { list-style: none; display: flex; align-items: center; gap: 4px; margin: 2px 0; padding: 0; font-size: 9px; font-weight: 800; letter-spacing: 0.45px; color: #fca5a5; text-transform: uppercase; line-height: 1.1; }
     #leaderboard .lb-cutline::before,
     #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
-    #leaderboard .lb-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-    #leaderboard .lb-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-rank { flex: 0 0 auto; min-width: 10px; text-align: center; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    #leaderboard .lb-row.is-me .lb-rank { color: #f5b800; }
+    #leaderboard .lb-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    #leaderboard .lb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #leaderboard .lb-code { display: none; letter-spacing: 0.04em; }
+    #leaderboard .lb-full { display: inline; }
+    #leaderboard .lb-ai { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding: 1px 2.5px; border-radius: 3px; background: #7bd0ff; color: #00354a; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
+    #leaderboard .lb-ai[hidden] { display: none; }
+    #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #leaderboard .lb-row.is-me .lb-status { color: #f8fafc; font-weight: 800; }
+    #leaderboard .lb-status.is-leader { color: #ffd98b; font-weight: 800; }
+    #leaderboard .lb-status.is-terminal { color: #e2e8f0; }
     #leaderboard .lb-status.is-off-target { color: #fde047; font-weight: 800; }
     #leaderboard .lb-status.is-off-self-danger { color: #fca5a5; font-weight: 800; }
     #startLights { position: relative; display: none; flex-direction: column; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--radius-hud-md); background: rgba(9, 13, 22, 0.92); border: 1px solid rgba(148, 163, 184, 0.35); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.72); pointer-events: none; z-index: 25; }
@@ -487,11 +535,25 @@
     #raceScreen.spectator-mode #autoGasBtn,
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
-    #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 122px); }
-    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: column; align-items: stretch; gap: 2px; width: min(344px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 4px 6px; border-radius: 18px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
+    .race-bottom-dock { display: contents; }
+    #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 72px); }
+    #raceScreen.late-spectator-mode .race-hud-grid { grid-template-rows: auto auto auto minmax(0, 1fr); }
+    #raceScreen.late-spectator-mode .hud-top { grid-row: 2; }
+    #raceScreen.late-spectator-mode .hud-right-stack { grid-row: 2; }
+    #raceScreen.late-spectator-mode .hud-center-band { grid-row: 3; }
+    .late-spectator-bar { grid-column: 1 / -1; grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 12px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.65); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); pointer-events: auto; z-index: 38; min-width: 0; }
+    .late-spectator-bar[hidden] { display: none; }
+    .late-spectator-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+    .late-spectator-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.8); flex-shrink: 0; }
+    .late-spectator-bar.is-watch-only .late-spectator-dot { background: #f59e0b; box-shadow: 0 0 8px rgba(245, 158, 11, 0.75); }
+    .late-spectator-text { font-size: 11.5px; font-weight: 700; color: #f1f5f9; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .late-spectator-lap { font-size: 11.5px; font-weight: 700; color: #facc15; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    .late-spectator-leave-btn { flex-shrink: 0; min-height: 32px; padding: 5px 10px; border-radius: 8px; background: #1e293b; border: 1px solid rgba(148, 163, 184, 0.55); color: #f8fafc; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; transition: background-color 0.12s ease, border-color 0.12s ease; }
+    .late-spectator-leave-btn:hover { background: #334155; border-color: #cbd5e1; }
+    .finish-spectator-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(15, 22, 36, 0.92); border: 1px solid rgba(100, 116, 139, 0.6); }
+    .finish-spectator-bar[hidden] { display: none; }
+    .spectator-pill { position: fixed; left: 50%; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 34; display: inline-flex; flex-direction: row; align-items: center; gap: 2px; width: min(352px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 3px 5px; border-radius: 999px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid var(--hud-control-border); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.65); pointer-events: auto; }
     .spectator-pill[hidden] { display: none; }
-    .spectator-nav-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
-    .spectator-actions-row { display: flex; align-items: center; justify-content: center; width: 100%; }
     .spectator-nav-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border: 0; border-radius: 999px; background: transparent; color: #f8fafc; font-size: 20px; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
     .spectator-nav-btn:hover:not(:disabled) { background: rgba(51, 65, 85, 0.85); color: #facc15; }
     .spectator-nav-btn:disabled { opacity: 0.4; cursor: default; }
@@ -499,8 +561,7 @@
     .spectator-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; flex-shrink: 0; }
     .spectator-dot[hidden] { display: none; }
     .spectator-label { font-size: 12.5px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-    .spectator-sep { display: block; width: 100%; height: 1px; background: var(--divider-border); flex-shrink: 0; }
-    .spectator-overview-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
+    .spectator-overview-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: #cbd5e1; font-size: 12px; font-weight: 800; letter-spacing: 0.2px; white-space: nowrap; cursor: pointer; flex-shrink: 0; transition: background-color 0.12s ease, color 0.12s ease; }
     .spectator-overview-btn:hover { background: rgba(51, 65, 85, 0.85); color: #f8fafc; }
     .spectator-overview-btn[aria-pressed="true"] { background: #f59e0b; color: #090d16; }
     .finish-checkered-divider { width: 112px; height: 6px; margin: 8px auto 12px; border-radius: 999px; opacity: 0.8; background-image: linear-gradient(45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(-45deg, rgba(220, 226, 247, 0.28) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%), linear-gradient(-45deg, transparent 75%, rgba(220, 226, 247, 0.28) 75%); background-size: 8px 8px; background-position: 0 0, 0 4px, 4px -4px, -4px 0; }
@@ -584,9 +645,18 @@
       .preset-row .preset-track-btn { min-width: 0; min-height: var(--touch-min); padding: 6px 5px; border-radius: 999px; font-size: 11.5px; line-height: 1.15; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
+      #leaderboard { padding: 4px 4px; font-size: 9.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 2px; padding: 1.5px 2px; }
+      #leaderboard .lb-rank { min-width: 8px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
       .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
-      .hud-spectator-tag { display: none; }
+      .hud-spectator-tag { padding: 1px 5px; font-size: 9px; letter-spacing: 0.3px; }
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
@@ -608,16 +678,24 @@
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       .hud-top { gap: 4px; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
       .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
-      .hud-spectator-tag { display: none; }
+      .hud-spectator-tag { padding: 1px 5px; font-size: 9px; letter-spacing: 0.3px; }
+      #hudLapTime { min-width: 5ch; }
+      #hudSpeed { min-width: 6.5ch; }
       .hud-speed-track { display: none; }
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
-      #leaderboard { padding: 4px 6px; font-size: 10.5px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard { padding: 4px 4px; font-size: 9.5px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 2px; padding: 1.5px 2px; }
       #leaderboard .lb-cutline { font-size: 8.5px; margin: 1.5px 0; }
-      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #leaderboard .lb-rank { min-width: 8px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
@@ -669,19 +747,26 @@
       .hud-right-stack { grid-row: 1 / 3; gap: 4px; }
       .hud-center-band { grid-column: 1 / -1; grid-row: 2; gap: 4px; }
       .race-quick-menu { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
-      .spectator-pill { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); }
-      #raceScreen.spectator-mode .hud-chip.audio-unlock-pill { bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
-      #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 118px); display: inline-flex; flex-direction: row; align-items: center; width: max-content; max-width: calc(100vw - 16px); }
+      #raceScreen.spectator-mode .race-bottom-dock { position: fixed; left: 50%; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 35; display: inline-flex; flex-direction: row; align-items: center; gap: 8px; max-width: calc(100vw - 16px); pointer-events: none; }
+      #raceScreen.spectator-mode .spectator-pill { position: static; left: auto; bottom: auto; transform: none; width: auto; min-width: 0; max-width: min(352px, calc(100vw - 112px)); flex: 0 1 auto; }
+      #raceScreen.spectator-mode .race-quick-menu { position: relative; left: auto; bottom: auto; transform: none; flex: 0 0 auto; }
+      #raceScreen.spectator-mode .hud-chip.audio-unlock-pill { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
+      #raceScreen.spectator-mode .race-menu-popover:not([hidden]) { bottom: calc(100% + 12px); left: auto; right: 0; transform: none; display: inline-flex; flex-direction: row; align-items: center; width: max-content; max-width: calc(100vw - 16px); }
       #raceScreen.spectator-mode .race-menu-popover .hud-exit-btn { grid-column: auto; }
       .race-menu-popover { display: grid; grid-template-columns: repeat(3, auto); justify-content: center; align-items: stretch; gap: 6px; width: max-content; max-width: calc(100vw - 2 * max(calc(var(--wheel-size) + max(var(--wheel-left), var(--wheel-right))), calc(var(--gas-w) + max(var(--gas-left), var(--gas-right)))) - 16px); min-width: 0; }
       .race-menu-popover .hud-sound-btn,
       .race-menu-popover .hud-exit-btn { width: 100%; min-height: var(--touch-min); padding: 0 10px; font-size: 11.5px; white-space: nowrap; }
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
       #minimapCanvas { width: 112px; height: 63px; }
-      #leaderboard { padding: 4px 6px; font-size: 10px; line-height: 1.2; }
-      #leaderboard .lb-row { gap: 4px; padding: 1px 2px; }
+      #leaderboard { padding: 4px 5px; font-size: 10px; line-height: 1.2; }
+      #leaderboard .lb-row { gap: 3px; padding: 1.5px 2px; }
       #leaderboard .lb-cutline { font-size: 8px; margin: 1.5px 0; }
-      #leaderboard .lb-dot { width: 7px; height: 7px; }
+      #leaderboard .lb-rank { min-width: 9px; }
+      #leaderboard .lb-dot { width: 6px; height: 6px; }
+      #leaderboard .lb-code { display: inline; }
+      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-ai { padding: 1px 2.5px; font-size: 7.5px; }
+      #leaderboard .lb-status.is-terminal { font-size: 8.5px; letter-spacing: -0.02em; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
       #startLights .light { width: clamp(16px, 5.5vh, 24px); width: clamp(16px, 5.5dvh, 24px); height: clamp(16px, 5.5vh, 24px); height: clamp(16px, 5.5dvh, 24px); }
@@ -844,6 +929,8 @@
       #spectatorPrevBtn:focus-visible,
       #spectatorNextBtn:focus-visible,
       #spectatorOverviewBtn:focus-visible,
+      #spectatorLeaveBtn:focus-visible,
+      #finishSpectatorLeaveBtn:focus-visible,
       #hapticsToggleBtn:focus-visible,
       #handLayoutBtn:focus-visible,
       #audioUnlockPill:focus-visible,
@@ -864,9 +951,16 @@
       #leaderboard .lb-cutline { color: CanvasText; }
       #leaderboard .lb-cutline::before,
       #leaderboard .lb-cutline::after { border-top-color: CanvasText; }
+      #leaderboard .lb-row.is-me { border-left: 3px solid Highlight; box-shadow: none; }
       #leaderboard .lb-row.is-drop-zone,
       #leaderboard .lb-row.is-rival-vulnerable { border-left: 3px solid Highlight; }
+      #leaderboard .lb-ai { forced-color-adjust: none; background: Highlight; color: HighlightText; }
       .spectator-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .late-spectator-bar,
+      .finish-spectator-bar { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
+      .late-spectator-text,
+      .late-spectator-lap { color: CanvasText; }
+      .late-spectator-leave-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn,
       .spectator-overview-btn { background: ButtonFace; color: ButtonText; border: 1.5px solid ButtonText; }
       .spectator-nav-btn:disabled { color: GrayText; border-color: GrayText; opacity: 1; }
@@ -1164,15 +1258,35 @@
               <span>Přihlásit se přes Google</span>
             </button>
           </section>
-          <div id="cloudTrackSaveBlock">
+          <div id="cloudTrackSaveBlock" class="track-save-card">
             <h2 class="section-title">Uložit aktuální trať do účtu</h2>
             <label for="favTrackName">Název tratě:</label>
             <input id="favTrackName" type="text" maxlength="30" placeholder="Název tratě (např. Moje Monza)">
+            <div id="saveTrackModeGroup" class="save-mode-group" role="group" aria-label="Režim uložení" hidden>
+              <button id="saveModeNewBtn" type="button" class="save-mode-btn active" aria-pressed="true">Uložit jako novou</button>
+              <button id="saveModeOverwriteBtn" type="button" class="save-mode-btn" aria-pressed="false">Přepsat trať</button>
+            </div>
             <label class="checkbox-row">
               <input type="checkbox" id="favTrackPublic">
               <span>Zveřejnit do společné galerie tratí</span>
             </label>
             <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
+          </div>
+          <div id="trackDiscoveryBar" class="track-discovery-bar">
+            <div class="track-search-wrap">
+              <svg class="track-search-icon" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"></path>
+              </svg>
+              <input id="trackSearchInput" class="track-search-input" type="search" aria-label="Hledat trať" placeholder="Hledat trať…">
+            </div>
+            <div id="trackFilterChips" class="track-filter-chips" role="group" aria-label="Filtrovat tratě">
+              <button type="button" class="track-filter-chip active" data-filter-reset="all" aria-pressed="true">Vše</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="europe" aria-pressed="false">Evropa</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="desert" aria-pressed="false">Poušť (Noc)</button>
+              <button type="button" class="track-filter-chip" data-filter-biome="monaco" aria-pressed="false">Monako</button>
+              <button type="button" class="track-filter-chip" data-filter-size="standard" aria-pressed="false">Standardní</button>
+              <button type="button" class="track-filter-chip" data-filter-size="large" aria-pressed="false">Velká</button>
+            </div>
           </div>
           <div id="myTracksBlock">
             <h2 class="section-title" id="myTracksTitle">Moje uložené tratě</h2>
@@ -1278,6 +1392,14 @@
     <canvas id="raceCanvas" role="img" aria-label="Závodní plocha s tratí a formulovými vozy"></canvas>
     <div id="steeringZone" aria-hidden="true"></div>
     <div class="race-hud-grid">
+      <div id="lateSpectatorBar" class="late-spectator-bar" role="region" aria-label="Stav fronty pro další závod" hidden>
+        <div class="late-spectator-info">
+          <span class="late-spectator-dot" aria-hidden="true"></span>
+          <span id="lateSpectatorText" class="late-spectator-text">Ve frontě na další závod</span>
+          <span id="lateSpectatorLap" class="late-spectator-lap" hidden></span>
+        </div>
+        <button id="spectatorLeaveBtn" type="button" class="late-spectator-leave-btn" aria-label="Odejít ze sledování">Odejít</button>
+      </div>
       <div class="hud-top">
         <div id="hudBar" class="hud-bar">
           <span id="hudSpectatorTag" class="hud-spectator-tag" hidden>SLEDUJEŠ</span>
@@ -1361,31 +1483,28 @@
       <svg class="wheel-compass-arrow arrow-w" viewBox="0 0 16 16" fill="none"><path d="M10.5 3.5L6 8l4.5 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span class="wheel-compass-hint">Táhni ve směru jízdy</span>
     </div>
-    <div id="spectatorPill" class="spectator-pill" role="region" aria-label="Přepínání sledovaného jezdce" hidden>
-      <div class="spectator-nav-row">
+    <div class="race-bottom-dock">
+      <div id="spectatorPill" class="spectator-pill" role="region" aria-label="Přepínání sledovaného jezdce" hidden>
         <button id="spectatorPrevBtn" type="button" class="spectator-nav-btn" aria-label="Předchozí jezdec">‹</button>
         <div class="spectator-target">
           <span id="spectatorDot" class="spectator-dot" aria-hidden="true"></span>
           <span id="spectatorLabel" class="spectator-label">—</span>
         </div>
         <button id="spectatorNextBtn" type="button" class="spectator-nav-btn" aria-label="Další jezdec">›</button>
-      </div>
-      <span class="spectator-sep" aria-hidden="true"></span>
-      <div class="spectator-actions-row">
         <button id="spectatorOverviewBtn" type="button" class="spectator-overview-btn" aria-pressed="false">Celá trať</button>
+      </div>
+      <div id="raceQuickMenu" class="race-quick-menu">
+        <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
+        <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
+          <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
+          <button id="autoGasBtn" type="button" class="hud-sound-btn" data-state="manual" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
+          <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" data-state="full" data-haptics-mode="full" aria-label="Vibrace: Plné — přepnout intenzitu" style="pointer-events:auto;">Vibrace: Plné</button>
+          <button id="handLayoutBtn" type="button" class="hud-sound-btn" data-state="left" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
+          <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
+        </div>
       </div>
     </div>
     <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" data-focus-fallback="#soundToggleBtn, #raceScreen" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
-    <div id="raceQuickMenu" class="race-quick-menu">
-      <button id="raceMenuBtn" type="button" class="race-menu-pill" aria-expanded="false" aria-controls="raceMenuPopover">Ovládání</button>
-      <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
-        <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
-        <button id="autoGasBtn" type="button" class="hud-sound-btn" data-state="manual" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
-        <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" data-state="full" data-haptics-mode="full" aria-label="Vibrace: Plné — přepnout intenzitu" style="pointer-events:auto;">Vibrace: Plné</button>
-        <button id="handLayoutBtn" type="button" class="hud-sound-btn" data-state="left" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
-        <button id="hudExitBtn" type="button" class="hud-exit-btn" style="pointer-events:auto;" aria-label="Zpět do lobby">Zpět do lobby</button>
-      </div>
-    </div>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
   </section>
 
@@ -1399,6 +1518,13 @@
         <div id="finishCancelHint" class="finish-cancel-hint" style="display:none;">Vyžaduje potvrzení dalším stiskem</div>
         <button id="backToLobbyBtn" type="button" class="btn btn-green" style="display:none;">Zpět do lobby</button>
         <div id="finishGuestWait" style="text-align:center; font-size:13px; color:#94a3b8; display:none;">Čeká se na hostitele pro návrat do lobby…</div>
+        <div id="finishSpectatorBar" class="finish-spectator-bar" role="region" aria-label="Stav fronty pro další závod" hidden>
+          <div class="late-spectator-info">
+            <span class="late-spectator-dot" aria-hidden="true"></span>
+            <span id="finishSpectatorText" class="late-spectator-text">Ve frontě na další závod</span>
+          </div>
+          <button id="finishSpectatorLeaveBtn" type="button" class="late-spectator-leave-btn" aria-label="Odejít ze sledování">Odejít</button>
+        </div>
       </div>
     </div>
   </section>
@@ -1702,6 +1828,7 @@
           if (typeof scheduleIdleAudioSuspend === 'function') scheduleIdleAudioSuspend();
           if (hudWrongWay) hudWrongWay.style.display = 'none';
         } else {
+          if (typeof resetHudCache === 'function') resetHudCache();
           if (typeof cancelIdleAudioSuspend === 'function') cancelIdleAudioSuspend();
           if (typeof stopSoundPresetPreview === 'function') stopSoundPresetPreview();
           if (typeof soundOn !== 'undefined' && soundOn && typeof audioCtx !== 'undefined' && audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') && typeof ensureAudio === 'function') {
@@ -1734,6 +1861,7 @@
           renderCarModelGrid();
           if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
         } else if (name === 'draw') {
+          if (typeof syncDrawWorkspaceOrder === 'function') syncDrawWorkspaceOrder();
           if (typeof clampDrawCursor === 'function') clampDrawCursor();
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
           if (typeof refreshDrawValidationAndUI === 'function') refreshDrawValidationAndUI();
@@ -1862,7 +1990,7 @@
       let backToLobbyConfirm = null;
       let finishScreenMode = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
-      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, hostEditingTrack: false, phase: 'lobby' };
+      let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, activeTrack: null, hostEditingTrack: false, phase: 'lobby' };
       let raceMeta = { mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', worldW: 1600, worldH: 900, isQualifying: false, lapsTarget: 3, players: new Map() };
       const knownCars = new Map();
       let lastStateQual = null;
@@ -2045,14 +2173,20 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudBar = $('hudBar'), hudSpectatorTag = $('hudSpectatorTag'), hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), audioUnlockPill = $('audioUnlockPill');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), hudQual = $('hudQual'), hudSlipBadge = $('hudSlipBadge'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), resultsList = $('resultsList');
+      const startLightNodes = startLightsEl ? Array.from(startLightsEl.querySelectorAll('.light')) : [];
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
+      const lateSpectatorBar = $('lateSpectatorBar'), lateSpectatorText = $('lateSpectatorText'), lateSpectatorLap = $('lateSpectatorLap'), spectatorLeaveBtn = $('spectatorLeaveBtn');
+      const finishSpectatorBar = $('finishSpectatorBar'), finishSpectatorText = $('finishSpectatorText'), finishSpectatorLeaveBtn = $('finishSpectatorLeaveBtn');
       let raceMenuOpen = false;
       const spectatorState = { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null };
+      const lateSpectator = { active: false, queued: false, queuePosition: null, roomFull: false };
       const favTrackNameEl = $('favTrackName'), favTrackPublicEl = $('favTrackPublic'), saveFavBtn = $('saveFavBtn');
+      const saveTrackModeGroup = $('saveTrackModeGroup'), saveModeNewBtn = $('saveModeNewBtn'), saveModeOverwriteBtn = $('saveModeOverwriteBtn');
+      const trackSearchInput = $('trackSearchInput'), trackFilterChipsEl = $('trackFilterChips');
       const myTracksListEl = $('myTracksList'), publicTracksListEl = $('publicTracksList');
 
       function normalizeAngle(a) {
@@ -2170,6 +2304,13 @@
 
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
+        if (typeof hudCache !== 'undefined' && hudCache) {
+          for (const k of Object.keys(hudCache)) delete hudCache[k];
+        }
+      }
+      const hudCache = {};
+      function resetHudCache() {
+        for (const k of Object.keys(hudCache)) delete hudCache[k];
       }
 
       const busyButtons = new WeakSet();
@@ -3247,20 +3388,33 @@
           ? screens.draw.querySelector('.draw-workspace')
           : (typeof document !== 'undefined' ? document.querySelector('#drawScreen .draw-workspace') : null);
         if (!workspace) return;
-        const mainEl = workspace.querySelector('.draw-main');
-        const sideRailEl = workspace.querySelector('.draw-side-rail');
-        if (!mainEl || !sideRailEl) return;
-        const wantSideRailFirst = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
-        const targetFirst = wantSideRailFirst ? sideRailEl : mainEl;
-        if (workspace.firstElementChild === targetFirst) return;
-        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-        const hadFocusInWorkspace = Boolean(activeEl && activeEl !== document.body && workspace.contains(activeEl));
-        workspace.insertBefore(targetFirst, workspace.firstElementChild);
-        if (hadFocusInWorkspace && document.activeElement !== activeEl && typeof activeEl.focus === 'function') {
+        const drawMain = workspace.querySelector('.draw-main');
+        const drawSideRail = workspace.querySelector('.draw-side-rail');
+        if (!drawMain || !drawSideRail) return;
+        const shouldRailLead = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const railLeadsNow = workspace.firstElementChild === drawSideRail;
+        if (shouldRailLead === railLeadsNow) return;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        const focusInMain = Boolean(active && drawMain.contains(active));
+        const focusInRail = Boolean(active && drawSideRail.contains(active));
+        if (shouldRailLead) {
+          if (focusInRail && !focusInMain) {
+            workspace.appendChild(drawMain);
+          } else {
+            workspace.insertBefore(drawSideRail, drawMain);
+          }
+        } else {
+          if (focusInRail && !focusInMain) {
+            workspace.insertBefore(drawMain, drawSideRail);
+          } else {
+            workspace.appendChild(drawSideRail);
+          }
+        }
+        if ((focusInMain || focusInRail) && active && document.activeElement !== active && typeof active.focus === 'function') {
           try {
-            activeEl.focus({ preventScroll: true });
+            active.focus({ preventScroll: true });
           } catch {
-            activeEl.focus();
+            active.focus();
           }
         }
       }
@@ -3312,10 +3466,203 @@
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
       const AUTH_TOKEN_KEY = 'f1DrivingAuthTokenV11';
+      const AUTH_REFRESH_TOKEN_KEY = 'f1DrivingAuthRefreshTokenV11';
+      const AUTH_EXPIRES_AT_KEY = 'f1DrivingAuthExpiresAtV11';
       const PKCE_VERIFIER_KEY = 'f1DrivingOAuthPkceVerifierV11';
       const OAUTH_STATE_KEY = 'f1DrivingOAuthStateV11';
       const OAUTH_RETURN_DRAFT_KEY = 'f1DrivingOAuthReturnDraftV11';
       const OAUTH_RETURN_DRAFT_TTL_MS = 15 * 60 * 1000;
+      let authRefreshToken = null;
+      let authExpiresAt = 0;
+      let authRefreshInFlight = null;
+      let lastAuthRefreshTransient = false;
+
+      function readStoredAuthToken() {
+        try {
+          const val = localStorage.getItem(AUTH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredRefreshToken() {
+        try {
+          const val = localStorage.getItem(AUTH_REFRESH_TOKEN_KEY);
+          return typeof val === 'string' && val ? val : null;
+        } catch {
+          return null;
+        }
+      }
+
+      function readStoredAuthExpiresAt() {
+        try {
+          const raw = Number(localStorage.getItem(AUTH_EXPIRES_AT_KEY));
+          return Number.isFinite(raw) && raw > 0 ? raw : 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function computeAuthExpiresAt(data) {
+        if (!data || typeof data !== 'object') return 0;
+        const expAt = Number(data.expires_at);
+        if (Number.isFinite(expAt) && expAt > 0) {
+          return expAt > 1e12 ? Math.floor(expAt) : Math.floor(expAt * 1000);
+        }
+        const expIn = Number(data.expires_in);
+        if (Number.isFinite(expIn) && expIn > 0) {
+          return Math.floor(Date.now() + expIn * 1000);
+        }
+        return 0;
+      }
+
+      function persistAuthSession(data, options = {}) {
+        if (!data || typeof data.access_token !== 'string' || !data.access_token) return false;
+        const replaceRefreshIfMissing = Boolean(options && options.replaceRefreshIfMissing);
+        authToken = data.access_token;
+        try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+        if (typeof data.refresh_token === 'string' && data.refresh_token) {
+          authRefreshToken = data.refresh_token;
+          try { localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, authRefreshToken); } catch {}
+        } else if (replaceRefreshIfMissing) {
+          authRefreshToken = null;
+          try { localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY); } catch {}
+        }
+        const nextExpiresAt = computeAuthExpiresAt(data);
+        if (nextExpiresAt > 0) {
+          authExpiresAt = nextExpiresAt;
+          try { localStorage.setItem(AUTH_EXPIRES_AT_KEY, String(nextExpiresAt)); } catch {}
+        } else {
+          authExpiresAt = 0;
+          try { localStorage.removeItem(AUTH_EXPIRES_AT_KEY); } catch {}
+        }
+        return true;
+      }
+
+      function clearStoredAuthCredentials() {
+        authToken = null;
+        authRefreshToken = null;
+        authExpiresAt = 0;
+        try {
+          localStorage.removeItem(AUTH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
+          localStorage.removeItem(AUTH_EXPIRES_AT_KEY);
+        } catch {}
+      }
+
+      function clearCachedPrivateTracks() {
+        try {
+          if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+          if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = null;
+          if (typeof trackPointsCache !== 'undefined' && trackPointsCache && typeof trackPointsCache.clear === 'function') {
+            trackPointsCache.clear();
+          }
+          if (typeof renderTrackList === 'function' && typeof myTracksListEl !== 'undefined' && myTracksListEl) {
+            renderTrackList(myTracksListEl, [], true);
+          }
+        } catch {}
+      }
+
+      function handleExpiredAuthSession() {
+        clearStoredAuthCredentials();
+        authUser = null;
+        clearCachedPrivateTracks();
+        if (typeof updateAuthUI === 'function') updateAuthUI();
+      }
+
+      async function refreshAuthSession(failedAccessToken = null) {
+        lastAuthRefreshTransient = false;
+        if (!appConfig || !appConfig.authEnabled || !appConfig.supabaseUrl || !appConfig.supabaseAnonKey) {
+          return false;
+        }
+        if (authRefreshInFlight) {
+          return authRefreshInFlight;
+        }
+        const run = (async () => {
+          const storedAccess = readStoredAuthToken();
+          const storedRefresh = readStoredRefreshToken();
+          const storedExpiresAt = readStoredAuthExpiresAt();
+          if (failedAccessToken && storedAccess && storedAccess !== failedAccessToken) {
+            authToken = storedAccess;
+            if (storedRefresh) authRefreshToken = storedRefresh;
+            authExpiresAt = storedExpiresAt;
+            return true;
+          }
+          if (failedAccessToken && authToken && authToken !== failedAccessToken) {
+            return true;
+          }
+          const refreshToken = storedRefresh || authRefreshToken;
+          if (!refreshToken) {
+            return false;
+          }
+          let res;
+          try {
+            res = await fetch(`${appConfig.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                apikey: appConfig.supabaseAnonKey
+              },
+              body: JSON.stringify({ refresh_token: refreshToken })
+            });
+          } catch {
+            lastAuthRefreshTransient = true;
+            return false;
+          }
+          if (!res.ok) {
+            if (res.status >= 500 || res.status === 0) {
+              lastAuthRefreshTransient = true;
+              return false;
+            }
+            const latestAccess = readStoredAuthToken();
+            const latestRefresh = readStoredRefreshToken();
+            if (failedAccessToken && latestAccess && latestAccess !== failedAccessToken) {
+              authToken = latestAccess;
+              if (latestRefresh) authRefreshToken = latestRefresh;
+              authExpiresAt = readStoredAuthExpiresAt();
+              return true;
+            }
+            return false;
+          }
+          const data = await res.json().catch(() => ({}));
+          if (persistAuthSession(data, { replaceRefreshIfMissing: false })) {
+            return true;
+          }
+          return false;
+        })();
+        authRefreshInFlight = run;
+        try {
+          return await run;
+        } finally {
+          if (authRefreshInFlight === run) authRefreshInFlight = null;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('storage', (ev) => {
+          if (!ev || (ev.key !== null && ev.key !== AUTH_TOKEN_KEY && ev.key !== AUTH_REFRESH_TOKEN_KEY && ev.key !== AUTH_EXPIRES_AT_KEY)) {
+            return;
+          }
+          const nextAccess = readStoredAuthToken();
+          const nextRefresh = readStoredRefreshToken();
+          const nextExpiresAt = readStoredAuthExpiresAt();
+          if (!nextAccess) {
+            authToken = null;
+            authRefreshToken = null;
+            authExpiresAt = 0;
+            if (authUser) {
+              authUser = null;
+              clearCachedPrivateTracks();
+              if (typeof updateAuthUI === 'function') updateAuthUI();
+            }
+          } else {
+            authToken = nextAccess;
+            authRefreshToken = nextRefresh;
+            authExpiresAt = nextExpiresAt;
+          }
+        });
+      }
 
       function clearOAuthReturnDraft() {
         try { sessionStorage.removeItem(OAUTH_RETURN_DRAFT_KEY); } catch {}
@@ -3439,9 +3786,7 @@
             return 'rejected';
           }
           const data = await res.json().catch(() => ({}));
-          if (data && typeof data.access_token === 'string' && data.access_token) {
-            authToken = data.access_token;
-            try { localStorage.setItem(AUTH_TOKEN_KEY, authToken); } catch {}
+          if (persistAuthSession(data, { replaceRefreshIfMissing: true })) {
             return 'exchanged';
           }
         } catch {}
@@ -3587,17 +3932,59 @@
       }
 
       async function apiFetch(url, opts = {}) {
-        const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
-        if (authToken) headers.Authorization = `Bearer ${authToken}`;
-        let res;
-        try {
-          res = await fetch(url, { ...opts, headers });
-        } catch (err) {
-          const mapped = new Error(mapApiErrorMessage(err, 0));
-          mapped.isUserMessage = true;
-          throw mapped;
+        const {
+          skipAuthRefresh = false,
+          skipExpiredAuthHandler = false,
+          ...fetchOpts
+        } = opts || {};
+        const baseHeaders = { 'Content-Type': 'application/json', ...(fetchOpts.headers || {}) };
+        const explicitAuth = baseHeaders.Authorization || baseHeaders.authorization || '';
+        let requestToken = null;
+        if (explicitAuth) {
+          const bearerMatch = String(explicitAuth).match(/^Bearer\s+(.+)$/i);
+          requestToken = bearerMatch ? bearerMatch[1].trim() : null;
+        } else if (authToken) {
+          requestToken = authToken;
+          baseHeaders.Authorization = `Bearer ${authToken}`;
         }
-        const data = await res.json().catch(() => ({}));
+        const isAuthenticated = Boolean(explicitAuth || authToken);
+        const executeRequest = async (headers) => {
+          let res;
+          try {
+            res = await fetch(url, { ...fetchOpts, headers });
+          } catch (err) {
+            const mapped = new Error(mapApiErrorMessage(err, 0));
+            mapped.status = 0;
+            mapped.isUserMessage = true;
+            throw mapped;
+          }
+          const data = await res.json().catch(() => ({}));
+          return { res, data };
+        };
+
+        let { res, data } = await executeRequest(baseHeaders);
+        if (!res.ok && res.status === 401 && isAuthenticated) {
+          if (!skipAuthRefresh && typeof refreshAuthSession === 'function') {
+            const refreshed = await refreshAuthSession(requestToken);
+            if (refreshed && authToken) {
+              const retryHeaders = { ...baseHeaders };
+              delete retryHeaders.authorization;
+              retryHeaders.Authorization = `Bearer ${authToken}`;
+              ({ res, data } = await executeRequest(retryHeaders));
+              if (res.ok) return data;
+              if (res.status === 401 && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            } else {
+              const isTransientRefreshFailure = typeof lastAuthRefreshTransient !== 'undefined' && Boolean(lastAuthRefreshTransient);
+              if (!isTransientRefreshFailure && !skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+                handleExpiredAuthSession();
+              }
+            }
+          } else if (!skipExpiredAuthHandler && typeof handleExpiredAuthSession === 'function') {
+            handleExpiredAuthSession();
+          }
+        }
         if (!res.ok) {
           const mapped = new Error(mapApiErrorMessage(data && data.error, res.status));
           mapped.status = res.status;
@@ -3682,13 +4069,15 @@
         const hasOAuthParams = Boolean(searchParams.get('code') || searchParams.get('state') || searchParams.get('error'));
         let initialToken = authToken;
         if (!initialToken && !hasOAuthParams) {
-          try { initialToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+          initialToken = readStoredAuthToken();
         }
         const configPromise = apiFetch('/api/config');
         let profilePromise = null;
         if (!hasOAuthParams && initialToken) {
           profilePromise = apiFetch('/api/profile', {
-            headers: { Authorization: `Bearer ${initialToken}` }
+            headers: { Authorization: `Bearer ${initialToken}` },
+            skipAuthRefresh: true,
+            skipExpiredAuthHandler: true
           }).then(
             (prof) => ({ ok: true, prof }),
             (err) => ({ ok: false, err })
@@ -3700,29 +4089,81 @@
           if (initialToken) {
             authToken = initialToken;
           } else {
-            try { authToken = localStorage.getItem(AUTH_TOKEN_KEY); } catch {}
+            authToken = readStoredAuthToken();
           }
         }
-        if (appConfig.authEnabled && authToken) {
+        if (!authRefreshToken && callbackStatus !== 'error') {
+          authRefreshToken = readStoredRefreshToken();
+        }
+        if (!authExpiresAt && callbackStatus !== 'error') {
+          authExpiresAt = readStoredAuthExpiresAt();
+        }
+        if (appConfig.authEnabled && (authToken || authRefreshToken)) {
           try {
-            let prof;
-            if (profilePromise && authToken === initialToken) {
+            let prof = null;
+            if (!authToken && authRefreshToken) {
+              const refreshed = await refreshAuthSession(null);
+              if (refreshed && authToken) {
+                prof = await apiFetch('/api/profile', {
+                  skipAuthRefresh: true,
+                  skipExpiredAuthHandler: true
+                });
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              }
+            } else if (profilePromise && authToken === initialToken) {
               const result = await profilePromise;
               if (!result.ok) throw result.err;
               prof = result.prof;
             } else {
-              prof = await apiFetch('/api/profile');
+              prof = await apiFetch('/api/profile', {
+                skipAuthRefresh: true,
+                skipExpiredAuthHandler: true
+              });
             }
-            authUser = prof;
-            if (prof.display_name) playerNameInput.value = prof.display_name;
-            if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
-              myCarModel = prof.car_model;
-              try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+            if (prof) {
+              authUser = prof;
+              if (prof.display_name) playerNameInput.value = prof.display_name;
+              if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+                myCarModel = prof.car_model;
+                try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+              }
+              if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
             }
-            if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
-          } catch {
-            authToken = null; authUser = null;
-            try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+          } catch (err) {
+            const errStatus = err && Number.isInteger(err.status) ? err.status : 0;
+            if (errStatus === 401) {
+              const refreshed = await refreshAuthSession(authToken);
+              if (refreshed && authToken) {
+                try {
+                  const prof = await apiFetch('/api/profile', {
+                    skipAuthRefresh: true,
+                    skipExpiredAuthHandler: true
+                  });
+                  authUser = prof;
+                  if (prof.display_name) playerNameInput.value = prof.display_name;
+                  if (prof.car_model && CAR_MODEL_BY_ID[prof.car_model]) {
+                    myCarModel = prof.car_model;
+                    try { if (typeof hasExplicitCarModel === 'boolean') hasExplicitCarModel = true; } catch {}
+                  }
+                  if (prof.sound_preset && SOUND_PRESETS[prof.sound_preset]) { soundPreset = prof.sound_preset; applySoundPreset(); }
+                } catch (retryErr) {
+                  const retryStatus = retryErr && Number.isInteger(retryErr.status) ? retryErr.status : 0;
+                  if (retryStatus === 401) {
+                    handleExpiredAuthSession();
+                  } else {
+                    authUser = null;
+                  }
+                }
+              } else if (!lastAuthRefreshTransient) {
+                handleExpiredAuthSession();
+              } else {
+                authUser = null;
+              }
+            } else {
+              // Preserve stored tokens on transient network (status 0) or 5xx startup failures
+              authUser = null;
+            }
           }
         }
         updateAuthUI();
@@ -3758,17 +4199,27 @@
         const humanCount = Number.isFinite(status.humanCount) && status.humanCount >= 0 ? status.humanCount : 0;
         const totalPlayers = Number.isFinite(status.totalPlayers) && status.totalPlayers >= humanCount ? status.totalPlayers : humanCount;
         const botCount = Math.max(0, totalPlayers - humanCount);
+        const queuedCount = Number.isFinite(status.queuedCount) && status.queuedCount >= 0 ? status.queuedCount : 0;
         const phase = typeof status.phase === 'string' ? status.phase : 'lobby';
         const phaseLabel = LOBBY_PHASE_LABELS[phase] || 'Lobby';
         const canJoin = Boolean(status.canJoin);
+        const canSpectate = Boolean(status.canSpectate);
+        const canQueueNext = phase !== 'lobby' && (humanCount + queuedCount) < maxPlayers;
         const countLabel = botCount > 0
           ? `${humanCount}/${maxPlayers} hráčů (+${botCount} AI)`
           : `${humanCount}/${maxPlayers} hráčů`;
-        const availLabel = canJoin
-          ? 'Volno k připojení'
-          : (phase === 'lobby' ? 'Lobby je plná' : 'Připojení po dojezdu');
+        let availLabel;
+        let joinBtnText = 'Připojit se do lobby';
+        if (phase === 'lobby') {
+          availLabel = canJoin ? 'Volno k připojení' : 'Lobby je plná';
+        } else if (canSpectate) {
+          availLabel = canQueueNext ? 'Sledovat živě + fronta' : 'Pouze sledování (lobby plná)';
+          joinBtnText = canQueueNext ? 'Sledovat a zařadit se' : 'Sledovat závod';
+        } else {
+          availLabel = 'Připojení po dojezdu';
+        }
         const stateClass = canJoin ? '' : (phase === 'lobby' ? 'is-full' : 'is-busy');
-        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass };
+        return { text: `${phaseLabel} · ${countLabel} · ${availLabel}`, stateClass, joinBtnText };
       }
 
       let lobbyStatusInFlight = false;
@@ -3791,6 +4242,10 @@
           if (formatted.stateClass) pill.classList.add(formatted.stateClass);
           pill.replaceChildren(dot, mkEl('span', '', formatted.text));
           pill.hidden = false;
+          const joinBtnEl = $('joinBtn');
+          if (joinBtnEl && formatted.joinBtnText && !(typeof isButtonBusy === 'function' && isButtonBusy(joinBtnEl))) {
+            joinBtnEl.textContent = formatted.joinBtnText;
+          }
           announceStatus(formatted.text, 'polite', { key: 'lobbyStatusPill' });
         } catch {} finally {
           lobbyStatusInFlight = false;
@@ -3871,13 +4326,13 @@
         tracksGoogleLoginBtn.addEventListener('click', () => startGoogleOAuthLogin({ fromTracksTab: true }));
       }
       $('logoutBtn').addEventListener('click', () => {
-        authToken = null; authUser = null;
-        trackPointsCache.clear();
-        cloudMyTracks = [];
-        cloudPublicTracks = [];
-        cloudTracksLoadedAt = 0;
-        cloudTracksLoadedAuthKey = null;
-        try { localStorage.removeItem(AUTH_TOKEN_KEY); } catch {}
+        clearStoredAuthCredentials();
+        authUser = null;
+        if (typeof trackPointsCache !== 'undefined' && trackPointsCache && typeof trackPointsCache.clear === 'function') trackPointsCache.clear();
+        if (typeof cloudMyTracks !== 'undefined') cloudMyTracks = [];
+        if (typeof cloudPublicTracks !== 'undefined') cloudPublicTracks = [];
+        if (typeof cloudTracksLoadedAt !== 'undefined') cloudTracksLoadedAt = 0;
+        if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = null;
         clearOAuthSessionState();
         clearOAuthReturnDraft();
         if (typeof hideTrackDraftRecoveryBanner === 'function') hideTrackDraftRecoveryBanner();
@@ -3886,16 +4341,300 @@
 
       // Cloud tracks (myTracks + publicTracks gallery)
       const trackPointsCache = new Map();
+      const trackPreviewPathCache = new Map();
+      const trackPreviewRequested = new Set();
+      const trackPreviewQueue = [];
+      let trackPreviewInFlight = 0;
       const CLOUD_TRACKS_MIN_REFRESH_MS = 15000;
       let cloudMyTracks = [];
       let cloudPublicTracks = [];
       let cloudTracksLoadedAt = 0;
       let cloudTracksLoadedAuthKey = null;
       let cloudTracksInFlight = null;
+      const trackFilterState = { query: '', biome: '', mapSize: '' };
+      let renamingTrackId = null;
+      let saveTrackMode = 'new';
+      let lastLoadedPersonalTrack = null;
+      let pendingCloudTrackLoad = null;
+
+      function normalizeTrackSearchText(val) {
+        return String(val || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      }
+
+      function hasActiveTrackFilters() {
+        return Boolean(trackFilterState.query.trim() || trackFilterState.biome || trackFilterState.mapSize);
+      }
+
+      function filterCloudTracks(list) {
+        if (!Array.isArray(list)) return [];
+        const q = normalizeTrackSearchText(trackFilterState.query);
+        const biome = trackFilterState.biome;
+        const mapSize = trackFilterState.mapSize;
+        if (!q && !biome && !mapSize) return list;
+        return list.filter((t) => {
+          if (!t) return false;
+          if (biome && t.biome !== biome) return false;
+          if (mapSize && t.map_size !== mapSize) return false;
+          if (q) {
+            const haystack = normalizeTrackSearchText([
+              t.name,
+              t.owner_name,
+              BIOME_NAMES[t.biome] || '',
+              MAP_NAMES[t.map_size] || ''
+            ].join(' '));
+            if (!haystack.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function syncTrackFilterChipsUI() {
+        if (typeof trackFilterChipsEl === 'undefined' || !trackFilterChipsEl) return;
+        const chips = trackFilterChipsEl.querySelectorAll('.track-filter-chip');
+        const noChipFilter = !trackFilterState.biome && !trackFilterState.mapSize;
+        chips.forEach((chip) => {
+          let active = false;
+          if (chip.dataset.filterReset === 'all') active = noChipFilter;
+          else if (chip.dataset.filterBiome) active = trackFilterState.biome === chip.dataset.filterBiome;
+          else if (chip.dataset.filterSize) active = trackFilterState.mapSize === chip.dataset.filterSize;
+          chip.classList.toggle('active', active);
+          chip.setAttribute('aria-pressed', String(active));
+        });
+      }
+
+      function resetTrackFilters(focusSearch = false) {
+        trackFilterState.query = '';
+        trackFilterState.biome = '';
+        trackFilterState.mapSize = '';
+        if (typeof trackSearchInput !== 'undefined' && trackSearchInput) trackSearchInput.value = '';
+        syncTrackFilterChipsUI();
+        renderCloudTracksState();
+        if (focusSearch && typeof trackSearchInput !== 'undefined' && trackSearchInput && isElementFocusable(trackSearchInput)) trackSearchInput.focus();
+      }
+
+      if (typeof trackSearchInput !== 'undefined' && trackSearchInput) {
+        trackSearchInput.addEventListener('input', () => {
+          trackFilterState.query = trackSearchInput.value || '';
+          renderCloudTracksState();
+        });
+      }
+      if (typeof trackFilterChipsEl !== 'undefined' && trackFilterChipsEl) {
+        trackFilterChipsEl.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('.track-filter-chip') : null;
+          if (!btn) return;
+          if (btn.dataset.filterReset === 'all') {
+            trackFilterState.biome = '';
+            trackFilterState.mapSize = '';
+          } else if (btn.dataset.filterBiome) {
+            trackFilterState.biome = trackFilterState.biome === btn.dataset.filterBiome ? '' : btn.dataset.filterBiome;
+          } else if (btn.dataset.filterSize) {
+            trackFilterState.mapSize = trackFilterState.mapSize === btn.dataset.filterSize ? '' : btn.dataset.filterSize;
+          }
+          syncTrackFilterChipsUI();
+          renderCloudTracksState();
+        });
+      }
+
+      function buildClientTrackPreviewPath(points, targetCount = 28) {
+        if (!Array.isArray(points) || points.length < 3) return '';
+        const valid = [];
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          const x = Array.isArray(p) ? Number(p[0]) : Number(p && p.x);
+          const y = Array.isArray(p) ? Number(p[1]) : Number(p && p.y);
+          if (Number.isFinite(x) && Number.isFinite(y)) valid.push({ x, y });
+        }
+        if (valid.length < 3) return '';
+        const count = Math.max(24, Math.min(36, targetCount));
+        const n = valid.length;
+        const sampleLen = Math.min(n, count);
+        const sampled = [];
+        for (let i = 0; i < sampleLen; i++) sampled.push(valid[Math.floor((i * n) / sampleLen)]);
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of sampled) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const spanX = maxX - minX, spanY = maxY - minY, span = Math.max(spanX, spanY, 1);
+        const pad = 8, inner = 48, scale = inner / span;
+        const ox = pad + (inner - spanX * scale) * 0.5;
+        const oy = pad + (inner - spanY * scale) * 0.5;
+        let d = '';
+        for (let i = 0; i < sampled.length; i++) {
+          const sx = Math.round(ox + (sampled[i].x - minX) * scale);
+          const sy = Math.round(oy + (sampled[i].y - minY) * scale);
+          d += (i === 0 ? 'M' : 'L') + sx + ' ' + sy;
+        }
+        return d + 'Z';
+      }
+
+      const FALLBACK_SILHOUETTE_PATHS = [
+        'M14 44L10 36L16 24L26 16L40 15L52 21L53 31L43 36L45 47L33 50L21 48Z',
+        'M15 20L42 15L52 23L46 32L35 35L47 45L39 51L19 48L13 38L19 30L13 24Z',
+        'M13 36L17 22L31 15L47 18L53 30L46 42L35 39L28 49L15 46Z',
+        'M15 46L14 26L26 16L46 16L54 28L47 42L34 38L24 49Z'
+      ];
+
+      function getFallbackPreviewPath(track) {
+        const key = String((track && (track.id || track.name)) || '');
+        let hash = 0;
+        for (let i = 0; i < key.length; i++) hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;
+        return FALLBACK_SILHOUETTE_PATHS[hash % FALLBACK_SILHOUETTE_PATHS.length];
+      }
+
+      function pumpTrackPreviewQueue() {
+        while (trackPreviewInFlight < 3 && trackPreviewQueue.length > 0) {
+          const job = trackPreviewQueue.shift();
+          if (!job || !job.id) continue;
+          trackPreviewInFlight++;
+          apiFetch(`/api/tracks/${encodeURIComponent(job.id)}/preview`).then((data) => {
+            const p = data && typeof data.preview_path === 'string' ? data.preview_path : '';
+            if (p) {
+              trackPreviewPathCache.set(job.id, p);
+              for (const el of job.pathEls) {
+                if (el && el.isConnected) el.setAttribute('d', p);
+              }
+            }
+          }).catch(() => {}).finally(() => {
+            trackPreviewInFlight--;
+            pumpTrackPreviewQueue();
+          });
+        }
+      }
+
+      function buildTrackPreviewBox(track) {
+        if (typeof document === 'undefined' || typeof document.createElementNS !== 'function') return null;
+        const box = mkEl('div', 'track-row-preview');
+        box.setAttribute('aria-hidden', 'true');
+        const svgNS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 64 64');
+        svg.setAttribute('fill', 'none');
+        let pathD = '';
+        if (track && typeof track.preview_path === 'string' && track.preview_path) {
+          pathD = track.preview_path;
+          if (track.id) trackPreviewPathCache.set(String(track.id), pathD);
+        } else if (track && track.id && trackPreviewPathCache.has(String(track.id))) {
+          pathD = trackPreviewPathCache.get(String(track.id));
+        } else if (track && track.id && trackPointsCache.has(track.id)) {
+          pathD = buildClientTrackPreviewPath(trackPointsCache.get(track.id));
+          if (pathD) trackPreviewPathCache.set(String(track.id), pathD);
+        }
+        const needsFetch = !pathD && track && typeof track.id === 'string' && /^[0-9a-f-]{36}$/i.test(track.id) && !trackPreviewRequested.has(track.id);
+        if (!pathD) pathD = getFallbackPreviewPath(track);
+
+        const glowPath = document.createElementNS(svgNS, 'path');
+        glowPath.setAttribute('d', pathD);
+        glowPath.setAttribute('stroke', '#2d6df6');
+        glowPath.setAttribute('stroke-width', '5');
+        glowPath.setAttribute('stroke-linecap', 'round');
+        glowPath.setAttribute('stroke-linejoin', 'round');
+        glowPath.setAttribute('opacity', '0.45');
+
+        const strokePath = document.createElementNS(svgNS, 'path');
+        strokePath.setAttribute('d', pathD);
+        strokePath.setAttribute('stroke', '#ffffff');
+        strokePath.setAttribute('stroke-width', '2.2');
+        strokePath.setAttribute('stroke-linecap', 'round');
+        strokePath.setAttribute('stroke-linejoin', 'round');
+
+        svg.appendChild(glowPath);
+        svg.appendChild(strokePath);
+        box.appendChild(svg);
+
+        if (needsFetch) {
+          trackPreviewRequested.add(track.id);
+          trackPreviewQueue.push({ id: track.id, pathEls: [glowPath, strokePath] });
+          pumpTrackPreviewQueue();
+        }
+        return box;
+      }
+
+      function getOverwriteTargetTrack() {
+        if (!authUser) return null;
+        const activeId = lobbyState && lobbyState.activeTrack && lobbyState.activeTrack.id
+          ? String(lobbyState.activeTrack.id)
+          : (lastLoadedPersonalTrack && lastLoadedPersonalTrack.id ? String(lastLoadedPersonalTrack.id) : '');
+        if (!activeId) return null;
+        return cloudMyTracks.find((item) => item && String(item.id) === activeId) || null;
+      }
+
+      function syncSaveTrackModeUI(preferOverwrite = false) {
+        if (typeof saveTrackModeGroup === 'undefined' || !saveTrackModeGroup || typeof saveModeNewBtn === 'undefined' || !saveModeNewBtn || typeof saveModeOverwriteBtn === 'undefined' || !saveModeOverwriteBtn || typeof saveFavBtn === 'undefined' || !saveFavBtn) return;
+        const target = getOverwriteTargetTrack();
+        if (!target) {
+          saveTrackMode = 'new';
+          saveTrackModeGroup.hidden = true;
+          saveFavBtn.textContent = 'Uložit trať';
+          return;
+        }
+        if (preferOverwrite) saveTrackMode = 'overwrite';
+        saveTrackModeGroup.hidden = false;
+        const labelName = String(target.name || 'trať').trim();
+        saveModeOverwriteBtn.textContent = `Přepsat „${labelName}“`;
+        const isOverwrite = saveTrackMode === 'overwrite';
+        saveModeNewBtn.classList.toggle('active', !isOverwrite);
+        saveModeNewBtn.setAttribute('aria-pressed', String(!isOverwrite));
+        saveModeOverwriteBtn.classList.toggle('active', isOverwrite);
+        saveModeOverwriteBtn.setAttribute('aria-pressed', String(isOverwrite));
+        saveFavBtn.textContent = isOverwrite ? 'Uložit změny' : 'Uložit trať';
+      }
+
+      if (typeof saveModeNewBtn !== 'undefined' && saveModeNewBtn && typeof saveModeOverwriteBtn !== 'undefined' && saveModeOverwriteBtn) {
+        saveModeNewBtn.addEventListener('click', () => {
+          saveTrackMode = 'new';
+          syncSaveTrackModeUI(false);
+        });
+        saveModeOverwriteBtn.addEventListener('click', () => {
+          const target = getOverwriteTargetTrack();
+          if (!target) return;
+          saveTrackMode = 'overwrite';
+          if (favTrackNameEl && !favTrackNameEl.value.trim()) favTrackNameEl.value = target.name || '';
+          if (favTrackPublicEl) favTrackPublicEl.checked = Boolean(target.is_public);
+          syncSaveTrackModeUI(false);
+        });
+      }
+
+      function settlePendingCloudTrackLoad(ok, errorMessage) {
+        const pending = pendingCloudTrackLoad;
+        if (!pending) return false;
+        pendingCloudTrackLoad = null;
+        if (pending.timer) clearTimeout(pending.timer);
+        if (ok) {
+          pending.resolve();
+        } else {
+          pending.reject(new Error(errorMessage || 'Server odmítl načtení tratě.'));
+        }
+        return true;
+      }
+
+      function failPendingCloudTrackLoad(errorMessage) {
+        return settlePendingCloudTrackLoad(false, errorMessage);
+      }
+
+      function getTracksAuthErrorBannerOptions(err) {
+        if (err && err.status === 401 && typeof startGoogleOAuthLogin === 'function') {
+          return {
+            actionLabel: 'Přihlásit se přes Google',
+            onAction: () => startGoogleOAuthLogin({ fromTracksTab: true })
+          };
+        }
+        return null;
+      }
+
+      function showTracksBannerError(msg, err) {
+        if (typeof showBannerError !== 'function' || typeof lobbyError === 'undefined' || !lobbyError) return;
+        const bannerOpts = getTracksAuthErrorBannerOptions(err);
+        if (bannerOpts) showBannerError(lobbyError, msg, bannerOpts);
+        else showBannerError(lobbyError, msg);
+      }
 
       function renderCloudTracksState() {
         renderTrackList(myTracksListEl, cloudMyTracks, true);
         renderTrackList(publicTracksListEl, cloudPublicTracks, false);
+        syncSaveTrackModeUI(false);
       }
 
       function upsertTrackById(list, track) {
@@ -3927,6 +4666,12 @@
       function applyCloudTrackDelete(trackId) {
         cloudMyTracks = removeTrackById(cloudMyTracks, trackId);
         cloudPublicTracks = removeTrackById(cloudPublicTracks, trackId);
+        if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(trackId)) {
+          lastLoadedPersonalTrack = null;
+        }
+        if (renamingTrackId && String(renamingTrackId) === String(trackId)) {
+          renamingTrackId = null;
+        }
         cloudTracksLoadedAt = Date.now();
         cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
         renderCloudTracksState();
@@ -3993,6 +4738,7 @@
             if (typeof cloudTracksLoadedAuthKey !== 'undefined') cloudTracksLoadedAuthKey = authUser ? authUser.id : '';
             renderTrackList(myTracksListEl, myList, true);
             renderTrackList(publicTracksListEl, pubList, false);
+            if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(false);
           } catch (err) {
             if (typeof destroyTrackListConfirms === 'function') {
               destroyTrackListConfirms(myTracksListEl);
@@ -4001,6 +4747,9 @@
             const errDetail = typeof formatApiErrorMessage === 'function' ? formatApiErrorMessage(err) : '';
             renderErrorRow(myTracksListEl, errDetail ? `Nepodařilo se načíst tvoje uložené tratě. ${errDetail}` : 'Nepodařilo se načíst tvoje uložené tratě.');
             renderErrorRow(publicTracksListEl, errDetail ? `Nepodařilo se načíst veřejnou galerii. ${errDetail}` : 'Nepodařilo se načíst veřejnou galerii.');
+            if (err && err.status === 401) {
+              showTracksBannerError(errDetail || 'Přihlášení vypršelo. Přihlas se prosím znovu.', err);
+            }
           } finally {
             if (typeof cloudTracksInFlight !== 'undefined') cloudTracksInFlight = null;
           }
@@ -4050,21 +4799,51 @@
         if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
         container.replaceChildren();
         const rowConfirms = [];
+        const filteredList = typeof filterCloudTracks === 'function' ? filterCloudTracks(list) : list;
+        const filtersActive = typeof hasActiveTrackFilters === 'function' && hasActiveTrackFilters();
         if (isOwnerList && !authUser) {
           container.appendChild(mkEl('li', 'track-row-sub', 'Přihlas se na úvodní obrazovce přes Google pro ukládání vlastních tratí.'));
         } else if (!list.length) {
           container.appendChild(mkEl('li', 'track-row-sub', isOwnerList ? 'Zatím nemáš žádné uložené tratě.' : 'Veřejná galerie je zatím prázdná.'));
+        } else if (!filteredList.length && filtersActive) {
+          const emptyRow = mkEl('li', 'track-row track-empty-filter-row');
+          const emptyMsg = mkEl('span', 'track-error-text', 'Žádná trať neodpovídá filtru.');
+          const resetBtn = mkEl('button', 'btn btn-secondary btn-sm track-filter-reset-btn', 'Zrušit filtry');
+          resetBtn.type = 'button';
+          resetBtn.addEventListener('click', () => {
+            if (typeof resetTrackFilters === 'function') resetTrackFilters(true);
+          });
+          emptyRow.append(emptyMsg, resetBtn);
+          container.appendChild(emptyRow);
         } else {
-          for (const t of list) {
+          const activeTrackId = (lobbyState && lobbyState.activeTrack && lobbyState.activeTrack.id)
+            ? String(lobbyState.activeTrack.id)
+            : '';
+          for (const t of filteredList) {
             const trackName = t.name == null ? '' : String(t.name).trim();
             const trackActionLabel = (verb) => trackName ? `${verb} trať ${trackName}` : `${verb} trať`;
             const trackStatusMsg = (state) => trackName ? `Trať „${trackName}“ ${state}.` : `Trať ${state}.`;
-            const row = mkEl('li', 'track-row');
+            const isActiveRow = Boolean(activeTrackId && String(t.id) === activeTrackId);
+            const rowClass = isActiveRow
+              ? (isOwnerList ? 'track-row is-active' : 'track-row track-row-public is-active')
+              : (isOwnerList ? 'track-row' : 'track-row track-row-public');
+            const row = mkEl('li', rowClass);
+            const mainWrap = mkEl('div', 'track-row-main');
+            const previewEl = typeof buildTrackPreviewBox === 'function' ? buildTrackPreviewBox(t) : null;
+            if (previewEl) mainWrap.appendChild(previewEl);
             const info = mkEl('div', 'track-row-info');
+            const headEl = mkEl('div', 'track-row-head');
+            headEl.appendChild(mkEl('div', 'track-row-name', t.name));
+            if (isActiveRow) {
+              headEl.appendChild(mkEl('span', 'track-active-badge', 'Aktivní'));
+            }
             info.append(
-              mkEl('div', 'track-row-name', t.name),
+              headEl,
               mkEl('div', 'track-row-sub', `${MAP_NAMES[t.map_size] || t.map_size} · ${BIOME_NAMES[t.biome] || 'Evropa'} · ${Math.round(t.length)} m${isOwnerList ? (t.is_public ? ' · Veřejná' : ' · Soukromá') : ' · od ' + t.owner_name}`)
             );
+            mainWrap.appendChild(info);
+            row.appendChild(mainWrap);
+
             const loadBtn = mkEl('button', 'btn btn-blue btn-sm', 'Načíst');
             loadBtn.type = 'button';
             loadBtn.dataset.trackId = String(t.id);
@@ -4072,6 +4851,7 @@
             loadBtn.setAttribute('aria-label', trackActionLabel('Načíst'));
             loadBtn.addEventListener('click', async () => {
               if (!isHost || loadBtn.getAttribute('aria-disabled') === 'true' || loadBtn.disabled) return;
+              if (typeof pendingCloudTrackLoad !== 'undefined' && pendingCloudTrackLoad) return;
               showBannerError(lobbyError, '');
               const loadTrack = async () => {
                 if (!sessionToken) throw new Error('Relace vypršela. Připoj se znovu.');
@@ -4092,122 +4872,254 @@
                         loadBtn.removeAttribute('aria-busy');
                       }
                     })();
-                if (!res) return;
+                if (!res || !isHost) return;
+                if (typeof lastLoadedPersonalTrack !== 'undefined') {
+                  if (isOwnerList) {
+                    lastLoadedPersonalTrack = { id: t.id, name: t.name, is_public: Boolean(t.is_public) };
+                    if (favTrackNameEl) favTrackNameEl.value = t.name || '';
+                    if (favTrackPublicEl) favTrackPublicEl.checked = Boolean(t.is_public);
+                    if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(true);
+                  } else {
+                    lastLoadedPersonalTrack = null;
+                    if (typeof syncSaveTrackModeUI === 'function') syncSaveTrackModeUI(false);
+                  }
+                }
+                showBannerError(lobbyError, '');
+                activateLobbyTab('race');
+                if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
               } catch (e) {
                 const msg = typeof formatApiErrorMessage === 'function'
                   ? formatApiErrorMessage(e)
                   : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                showBannerError(lobbyError, msg);
-                return;
+                if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
+                else showBannerError(lobbyError, msg);
               }
-              if (!isHost) return;
-              showBannerError(lobbyError, '');
-              activateLobbyTab('race');
-              if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('načtena'));
             });
-            const actions = mkEl('div', 'track-row-actions');
-            actions.append(loadBtn);
-            if (isOwnerList) {
-              const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
-              const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
-              pubBtn.type = 'button';
-              pubBtn.dataset.trackId = String(t.id);
-              pubBtn.dataset.action = 'toggle-public';
-              pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
-              const captureFocusIntent = (btn) => {
-                if (document.activeElement === btn) {
+
+            if (!isOwnerList) {
+              row.appendChild(loadBtn);
+            } else {
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              const captureFocusIntent = (btn, actionOverride) => {
+                if (document.activeElement === btn || actionOverride) {
                   const rows = Array.from(container.querySelectorAll('.track-row'));
                   container._pendingFocus = {
-                    trackId: btn.dataset.trackId,
-                    action: btn.dataset.action || '',
+                    trackId: String(t.id),
+                    action: actionOverride || (btn && btn.dataset ? btn.dataset.action || '' : ''),
                     rowIndex: rows.indexOf(row)
                   };
                 }
               };
-              pubBtn.addEventListener('click', () => {
-                showBannerError(lobbyError, '');
-                const doToggle = async () => {
-                  try {
-                    const nextPublic = !t.is_public;
-                    const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
-                    const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
-                    const isNowPublic = Boolean(patchedTrack.is_public);
-                    showBannerError(lobbyError, '');
-                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
-                    if (typeof applyCloudTrackUpsert === 'function') {
-                      applyCloudTrackUpsert(patchedTrack);
-                    } else {
-                      fetchCloudTracks();
-                    }
-                  } catch (e) {
-                    container._pendingFocus = null;
-                    const msg = typeof formatApiErrorMessage === 'function'
-                      ? formatApiErrorMessage(e)
-                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showBannerError(lobbyError, msg);
-                  }
+
+              const isRenaming = typeof renamingTrackId !== 'undefined' && renamingTrackId === String(t.id);
+              if (isRenaming) {
+                const renameForm = mkEl('form', 'track-rename-form');
+                const renameInput = mkEl('input', 'track-rename-input');
+                renameInput.type = 'text';
+                renameInput.maxLength = 30;
+                renameInput.value = t.name || '';
+                renameInput.setAttribute('aria-label', trackActionLabel('Přejmenovat'));
+                const saveRenameBtn = mkEl('button', 'btn btn-blue btn-sm', 'Uložit');
+                saveRenameBtn.type = 'submit';
+                saveRenameBtn.dataset.trackId = String(t.id);
+                saveRenameBtn.dataset.action = 'rename-save';
+                const cancelRenameBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Zrušit');
+                cancelRenameBtn.type = 'button';
+                cancelRenameBtn.dataset.trackId = String(t.id);
+                cancelRenameBtn.dataset.action = 'rename-cancel';
+
+                const exitRename = () => {
+                  renamingTrackId = null;
+                  captureFocusIntent(null, 'rename');
+                  if (typeof renderCloudTracksState === 'function') renderCloudTracksState();
+                  else renderTrackList(container, list, isOwnerList);
                 };
-                captureFocusIntent(pubBtn);
-                return typeof runAsyncButtonAction === 'function'
-                  ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
-                  : doToggle();
-              });
-              const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
-              delBtn.type = 'button';
-              delBtn.dataset.trackId = String(t.id);
-              delBtn.dataset.action = 'delete';
-              delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
-              const runDelete = () => {
-                showBannerError(lobbyError, '');
-                const doDelete = async () => {
-                  try {
-                    await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
-                    trackPointsCache.delete(t.id);
-                    showBannerError(lobbyError, '');
-                    if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
-                    if (typeof applyCloudTrackDelete === 'function') {
-                      applyCloudTrackDelete(t.id);
-                    } else {
-                      fetchCloudTracks();
-                    }
-                  } catch (e) {
-                    container._pendingFocus = null;
-                    const msg = typeof formatApiErrorMessage === 'function'
-                      ? formatApiErrorMessage(e)
-                      : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-                    showBannerError(lobbyError, msg);
+
+                cancelRenameBtn.addEventListener('click', exitRename);
+                renameInput.addEventListener('keydown', (ev) => {
+                  if (ev.key === 'Escape') {
+                    ev.preventDefault();
+                    exitRename();
                   }
-                };
-                captureFocusIntent(delBtn);
-                return typeof runAsyncButtonAction === 'function'
-                  ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
-                  : doDelete();
-              };
-              if (typeof createInlineConfirm === 'function') {
-                const ctrl = createInlineConfirm({
-                  button: delBtn,
-                  armedClass: 'btn-confirm-danger',
-                  armedText: 'Potvrdit?',
-                  getDefaultText: () => 'Smazat',
-                  getDefaultAriaLabel: () => trackActionLabel('Smazat'),
-                  getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
-                  getArmAnnouncement: () => (trackName
-                    ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
-                    : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
-                  getCancelAnnouncement: () => (trackName
-                    ? `Smazání tratě „${trackName}“ zrušeno.`
-                    : 'Smazání tratě zrušeno.'),
-                  canArm: () => !delBtn.disabled,
-                  onConfirm: runDelete
                 });
-                (container._inlineConfirms ||= []).push(ctrl);
-                rowConfirms.push(ctrl);
+                renameForm.addEventListener('submit', (ev) => {
+                  ev.preventDefault();
+                  const nextName = String(renameInput.value || '').trim();
+                  if (!nextName) {
+                    showBannerError(lobbyError, 'Zadej název tratě.');
+                    if (isElementFocusable(renameInput)) renameInput.focus();
+                    return;
+                  }
+                  if (nextName === trackName) {
+                    showBannerError(lobbyError, '');
+                    exitRename();
+                    return;
+                  }
+                  showBannerError(lobbyError, '');
+                  const doRename = async () => {
+                    try {
+                      const updated = await apiFetch(`/api/tracks/${t.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ name: nextName })
+                      });
+                      const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, name: nextName };
+                      renamingTrackId = null;
+                      captureFocusIntent(null, 'rename');
+                      if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(t.id)) {
+                        lastLoadedPersonalTrack = { ...lastLoadedPersonalTrack, name: patchedTrack.name };
+                        if (favTrackNameEl && saveTrackMode === 'overwrite') favTrackNameEl.value = patchedTrack.name;
+                      }
+                      if (lobbyState && lobbyState.activeTrack && String(lobbyState.activeTrack.id) === String(t.id)) {
+                        sendMsg({
+                          type: 'trackMeta',
+                          trackMeta: {
+                            id: String(patchedTrack.id),
+                            name: patchedTrack.name,
+                            ownerName: patchedTrack.owner_name || ''
+                          }
+                        });
+                      }
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(`Trať přejmenována na „${patchedTrack.name}“.`);
+                      if (typeof applyCloudTrackUpsert === 'function') {
+                        applyCloudTrackUpsert(patchedTrack);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      showBannerError(lobbyError, msg);
+                    }
+                  };
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(saveRenameBtn, 'Ukládám…', doRename)
+                    : doRename();
+                });
+
+                renameForm.append(renameInput, saveRenameBtn, cancelRenameBtn);
+                actionsWrap.appendChild(renameForm);
+                if (typeof queueMicrotask === 'function') {
+                  queueMicrotask(() => {
+                    if (renameInput.isConnected && isElementFocusable(renameInput)) {
+                      renameInput.focus();
+                      if (typeof renameInput.select === 'function') renameInput.select();
+                    }
+                  });
+                }
               } else {
-                delBtn.addEventListener('click', runDelete);
+                const renameBtn = mkEl('button', 'btn btn-secondary btn-sm', 'Přejmenovat');
+                renameBtn.type = 'button';
+                renameBtn.dataset.trackId = String(t.id);
+                renameBtn.dataset.action = 'rename';
+                renameBtn.setAttribute('aria-label', trackActionLabel('Přejmenovat'));
+                renameBtn.addEventListener('click', () => {
+                  showBannerError(lobbyError, '');
+                  renamingTrackId = String(t.id);
+                  if (typeof renderCloudTracksState === 'function') renderCloudTracksState();
+                  else renderTrackList(container, list, isOwnerList);
+                });
+
+                const pubLabel = t.is_public ? 'Skrýt' : 'Zveřejnit';
+                const pubBtn = mkEl('button', 'btn btn-secondary btn-sm', pubLabel);
+                pubBtn.type = 'button';
+                pubBtn.dataset.trackId = String(t.id);
+                pubBtn.dataset.action = 'toggle-public';
+                pubBtn.setAttribute('aria-label', trackActionLabel(pubLabel));
+                pubBtn.addEventListener('click', () => {
+                  showBannerError(lobbyError, '');
+                  const doToggle = async () => {
+                    try {
+                      const nextPublic = !t.is_public;
+                      const updated = await apiFetch(`/api/tracks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ is_public: nextPublic }) });
+                      const patchedTrack = updated && updated.track && updated.track.id ? updated.track : { ...t, is_public: nextPublic };
+                      const isNowPublic = Boolean(patchedTrack.is_public);
+                      if (lastLoadedPersonalTrack && String(lastLoadedPersonalTrack.id) === String(t.id)) {
+                        lastLoadedPersonalTrack = { ...lastLoadedPersonalTrack, is_public: isNowPublic };
+                      }
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg(isNowPublic ? 'zveřejněna' : 'skryta'));
+                      if (typeof applyCloudTrackUpsert === 'function') {
+                        applyCloudTrackUpsert(patchedTrack);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
+                      else showBannerError(lobbyError, msg);
+                    }
+                  };
+                  captureFocusIntent(pubBtn);
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(pubBtn, 'Ukládám…', doToggle)
+                    : doToggle();
+                });
+
+                const delBtn = mkEl('button', 'btn btn-secondary btn-sm btn-track-del', 'Smazat');
+                delBtn.type = 'button';
+                delBtn.dataset.trackId = String(t.id);
+                delBtn.dataset.action = 'delete';
+                delBtn.setAttribute('aria-label', trackActionLabel('Smazat'));
+                const runDelete = () => {
+                  showBannerError(lobbyError, '');
+                  const doDelete = async () => {
+                    try {
+                      await apiFetch(`/api/tracks/${t.id}`, { method: 'DELETE' });
+                      trackPointsCache.delete(t.id);
+                      if (typeof trackPreviewPathCache !== 'undefined') trackPreviewPathCache.delete(String(t.id));
+                      showBannerError(lobbyError, '');
+                      if (typeof showLobbyInfo === 'function') showLobbyInfo(trackStatusMsg('smazána'));
+                      if (typeof applyCloudTrackDelete === 'function') {
+                        applyCloudTrackDelete(t.id);
+                      } else {
+                        fetchCloudTracks();
+                      }
+                    } catch (e) {
+                      container._pendingFocus = null;
+                      const msg = typeof formatApiErrorMessage === 'function'
+                        ? formatApiErrorMessage(e)
+                        : ((e && e.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
+                      if (typeof showTracksBannerError === 'function') showTracksBannerError(msg, e);
+                      else showBannerError(lobbyError, msg);
+                    }
+                  };
+                  captureFocusIntent(delBtn);
+                  return typeof runAsyncButtonAction === 'function'
+                    ? runAsyncButtonAction(delBtn, 'Mažu…', doDelete)
+                    : doDelete();
+                };
+                if (typeof createInlineConfirm === 'function') {
+                  const ctrl = createInlineConfirm({
+                    button: delBtn,
+                    armedClass: 'btn-confirm-danger',
+                    armedText: 'Potvrdit?',
+                    getDefaultText: () => 'Smazat',
+                    getDefaultAriaLabel: () => trackActionLabel('Smazat'),
+                    getArmedAriaLabel: () => (trackName ? `Potvrdit smazání tratě ${trackName}` : 'Potvrdit smazání tratě'),
+                    getArmAnnouncement: () => (trackName
+                      ? `Potvrď smazání tratě „${trackName}“ dalším stiskem, nebo zruš klávesou Escape.`
+                      : 'Potvrď smazání tratě dalším stiskem, nebo zruš klávesou Escape.'),
+                    getCancelAnnouncement: () => (trackName
+                      ? `Smazání tratě „${trackName}“ zrušeno.`
+                      : 'Smazání tratě zrušeno.'),
+                    canArm: () => !delBtn.disabled,
+                    onConfirm: runDelete
+                  });
+                  (container._inlineConfirms ||= []).push(ctrl);
+                  rowConfirms.push(ctrl);
+                } else {
+                  delBtn.addEventListener('click', runDelete);
+                }
+                actionsWrap.append(loadBtn, renameBtn, pubBtn, delBtn);
               }
-              actions.append(pubBtn, delBtn);
+              row.appendChild(actionsWrap);
             }
-            row.append(info, actions);
             container.appendChild(row);
           }
         }
@@ -4238,26 +5150,66 @@
         if (!trackData || !trackData.center) return showBannerError(lobbyError, 'Nejprve nakresli nebo vyber trať.');
         const name = (favTrackNameEl.value || '').trim();
         if (!name) return showBannerError(lobbyError, 'Zadej název tratě.', { field: favTrackNameEl, focus: true });
+        const overwriteTarget = saveTrackMode === 'overwrite' ? getOverwriteTargetTrack() : null;
         showBannerError(lobbyError, '');
         const doSave = async () => {
           try {
-            const created = await apiFetch('/api/tracks', {
-              method: 'POST',
-              body: JSON.stringify({
+            let savedTrack = null;
+            if (overwriteTarget) {
+              const updated = await apiFetch(`/api/tracks/${encodeURIComponent(overwriteTarget.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  name,
+                  map_size: lobbyState.mapSize || 'standard',
+                  biome: lobbyState.biome || 'europe',
+                  points: trackData.center,
+                  is_public: Boolean(favTrackPublicEl.checked)
+                })
+              });
+              savedTrack = updated && updated.track && updated.track.id ? updated.track : {
+                ...overwriteTarget,
                 name,
                 map_size: lobbyState.mapSize || 'standard',
                 biome: lobbyState.biome || 'europe',
-                points: trackData.center,
-                is_public: Boolean(favTrackPublicEl.checked),
-                owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
-              })
-            });
-            favTrackNameEl.value = '';
-            showBannerError(lobbyError, '');
-            showLobbyInfo(`Trať „${name}“ uložena.`);
-            if (created && created.track && created.track.id) {
-              trackPointsCache.set(created.track.id, trackData.center);
-              applyCloudTrackUpsert(created.track);
+                length: trackData.length,
+                is_public: Boolean(favTrackPublicEl.checked)
+              };
+              showBannerError(lobbyError, '');
+              showLobbyInfo(`Trať „${name}“ přepsána.`);
+            } else {
+              const created = await apiFetch('/api/tracks', {
+                method: 'POST',
+                body: JSON.stringify({
+                  name,
+                  map_size: lobbyState.mapSize || 'standard',
+                  biome: lobbyState.biome || 'europe',
+                  points: trackData.center,
+                  is_public: Boolean(favTrackPublicEl.checked),
+                  owner_name: authUser.display_name || playerNameInput.value || 'Hráč'
+                })
+              });
+              savedTrack = created && created.track && created.track.id ? created.track : null;
+              favTrackNameEl.value = '';
+              showBannerError(lobbyError, '');
+              showLobbyInfo(`Trať „${name}“ uložena.`);
+            }
+            if (savedTrack && savedTrack.id) {
+              trackPointsCache.set(savedTrack.id, trackData.center);
+              const previewPath = buildClientTrackPreviewPath(trackData.center);
+              if (previewPath) {
+                trackPreviewPathCache.set(String(savedTrack.id), previewPath);
+                if (!savedTrack.preview_path) savedTrack = { ...savedTrack, preview_path: previewPath };
+              }
+              lastLoadedPersonalTrack = { id: savedTrack.id, name: savedTrack.name, is_public: Boolean(savedTrack.is_public) };
+              sendMsg({
+                type: 'trackMeta',
+                trackMeta: {
+                  id: String(savedTrack.id),
+                  name: savedTrack.name,
+                  ownerName: savedTrack.owner_name || authUser.display_name || playerNameInput.value || 'Hráč'
+                }
+              });
+              applyCloudTrackUpsert(savedTrack);
             } else {
               fetchCloudTracks();
             }
@@ -4265,7 +5217,7 @@
             const msg = typeof formatApiErrorMessage === 'function'
               ? formatApiErrorMessage(err)
               : ((err && err.message) || 'Nepodařilo se dokončit požadavek. Zkus to prosím znovu.');
-            showBannerError(lobbyError, msg);
+            showTracksBannerError(msg, err);
           }
         };
         if (typeof runAsyncButtonAction === 'function') {
@@ -4945,6 +5897,9 @@
       }
       function showLapToast(text, variant) {
         if (!hudLapToast) return;
+        if (variant === 'elimination' && typeof hudExplodedWarn !== 'undefined' && hudExplodedWarn && hudExplodedWarn.style && hudExplodedWarn.style.display !== 'none') {
+          return;
+        }
         if (lapToastTimer !== null) {
           clearTimeout(lapToastTimer);
           lapToastTimer = null;
@@ -5443,6 +6398,8 @@
         hideTrackDraftRecoveryBanner();
         myId = null;
         isHost = false;
+        if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+        if (typeof resetSpectatorState === 'function') resetSpectatorState();
         lobbyState.biome = null;
         lobbyState.hostEditingTrack = false;
         raceMeta.biome = null;
@@ -5460,6 +6417,7 @@
         }
         showBannerError(joinError, '');
         showScreen('join');
+        if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
       }
       function resetLobbyExitConfirm(announce = false) {
         if (lobbyExitConfirm) lobbyExitConfirm.reset(announce);
@@ -5649,6 +6607,8 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false;
+        if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+        if (typeof resetSpectatorState === 'function') resetSpectatorState();
         lastWelcomeReconnected = false;
         hideTrackDraftRecoveryBanner();
         clearSessionToken();
@@ -5714,6 +6674,9 @@
             releaseJoinPending();
             releaseStartRacePending();
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (typeof failPendingCloudTrackLoad === 'function') {
+              failPendingCloudTrackLoad('Spojení se serverem bylo přerušeno. Zkus trať načíst znovu.');
+            }
             clearQualCountdown();
             syncClientLoops();
             const canReconnect = isInSessionScreen() && Boolean(sessionToken);
@@ -5741,6 +6704,9 @@
             releaseJoinPending();
             releaseStartRacePending();
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
+            if (typeof failPendingCloudTrackLoad === 'function') {
+              failPendingCloudTrackLoad('Spojení se serverem selhalo. Zkus trať načíst znovu.');
+            }
             if (screens.join.classList.contains('active')) {
               setReconnectStatusVisible(false);
               showBannerError(joinError, 'Nepodařilo se připojit k serveru.', {
@@ -5868,6 +6834,7 @@
           name: meta.name || 'Hráč',
           color: meta.color || '#e11d2e',
           carModel: meta.carModel || 'f1',
+          isBot: Boolean(meta.isBot),
           x: entry[1],
           y: entry[2],
           heading: entry[3],
@@ -5882,7 +6849,8 @@
           wrongWay: Boolean(flags & 32),
           speedKmh: entry[8],
           rank: entry[9],
-          offSecondsLap: entry.length > 10 ? entry[10] : 0
+          liveGap: entry.length > 10 ? entry[10] : 0,
+          offSecondsLap: entry.length > 11 ? entry[11] : 0
         };
       }
 
@@ -5921,6 +6889,8 @@
         if (msg.type === 'welcome') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
+          if (typeof resetSpectatorState === 'function') resetSpectatorState();
           if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           myId = msg.id; isHost = Boolean(msg.isHost); myColor = msg.color || '#e11d2e';
           lastWelcomeReconnected = Boolean(msg.reconnected);
@@ -5928,8 +6898,12 @@
           if (msg.sessionToken) saveSessionToken(msg.sessionToken);
           setReconnectStatusVisible(false);
           updateLobbyUI();
-          if (screens.join.classList.contains('active')) showScreen('lobby');
-          else if (screens.draw.classList.contains('active')) {
+          if (screens.join.classList.contains('active') || screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
+            serverState = null;
+            updateEngineSound(0, false, false);
+            updateRainSound('sunny', false);
+            showScreen('lobby');
+          } else if (screens.draw.classList.contains('active')) {
             if (!isHost) {
               if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
             } else {
@@ -5939,6 +6913,35 @@
             }
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
+        } else if (msg.type === 'spectatorWelcome') {
+          if (typeof releaseJoinPending === 'function') releaseJoinPending();
+          if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
+          myId = null;
+          isHost = false;
+          lateSpectator.active = true;
+          lateSpectator.queued = Boolean(msg.queued);
+          lateSpectator.queuePosition = Number.isFinite(msg.queuePosition) ? msg.queuePosition : null;
+          lateSpectator.roomFull = Boolean(msg.roomFull || !msg.queued);
+          if (msg.sessionToken) saveSessionToken(msg.sessionToken);
+          setReconnectStatusVisible(false);
+          showBannerError(joinError, '');
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          if ((msg.phase === 'countdown' || msg.phase === 'race') && !screens.race.classList.contains('active')) {
+            finishScreenMode = null;
+            showScreen('race');
+            if (typeof syncSpectatorMode === 'function') syncSpectatorMode(serverState);
+          }
+          syncClientLoops();
+        } else if (msg.type === 'spectatorStatus') {
+          if (!lateSpectator.active) return;
+          lateSpectator.queued = Boolean(msg.queued);
+          lateSpectator.queuePosition = Number.isFinite(msg.queuePosition) ? msg.queuePosition : null;
+          lateSpectator.roomFull = Boolean(msg.roomFull || !msg.queued);
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          if (msg.phase === 'lobby' && lateSpectator.roomFull && myId === null) {
+            resetSessionToJoin('Lobby je plná (maximálně 8 hráčů).');
+            if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
+          }
         } else if (msg.type === 'error') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
@@ -5977,9 +6980,17 @@
         } else if (msg.type === 'lobby') {
           if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
+          const prevActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
           if (!lobbyState.biome) lobbyState.biome = 'europe';
+          if (lobbyState.activePreset) lastLoadedPersonalTrack = null;
+          const nextActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
+          if (prevActiveTrackId !== nextActiveTrackId && (cloudMyTracks.length > 0 || cloudPublicTracks.length > 0)) {
+            renderCloudTracksState();
+          } else if (typeof syncSaveTrackModeUI === 'function') {
+            syncSaveTrackModeUI(false);
+          }
           for (const p of (msg.players || [])) raceMeta.players.set(p.id, p);
           if (msg.worldW && msg.worldH && (msg.worldW !== prevW || msg.worldH !== prevH)) {
             WORLD_W = msg.worldW; WORLD_H = msg.worldH;
@@ -6025,6 +7036,10 @@
             if (typeof exitDrawEditorOnHostDemotion === 'function') exitDrawEditorOnHostDemotion();
           }
           if (msg.phase === 'lobby') {
+            if (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active && myId === null) {
+              if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+              return;
+            }
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             serverState = null;
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
@@ -6053,6 +7068,7 @@
           drawTrackPreview(lobbyTrackCanvas, trackData);
           renderMinimap();
           updateLobbyUI();
+          if (typeof settlePendingCloudTrackLoad === 'function') settlePendingCloudTrackLoad(true);
           if (pendingTrackSave) {
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
             else pendingTrackSave = false;
@@ -6074,8 +7090,12 @@
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();
           if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           else pendingTrackSave = false;
-          const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
-          showBannerError(errTarget, Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.');
+          const errText = Array.isArray(msg.errors) ? msg.errors.join(' ') : 'Neplatná trať.';
+          const handledByCloudLoad = typeof settlePendingCloudTrackLoad === 'function' && settlePendingCloudTrackLoad(false, errText);
+          if (!handledByCloudLoad) {
+            const errTarget = screens.draw.classList.contains('active') ? drawError : lobbyError;
+            showBannerError(errTarget, errText);
+          }
         } else if (msg.type === 'lobbyInfo') {
           if (msg.message) showLobbyInfo(msg.message);
         } else if (msg.type === 'state') {
@@ -6189,7 +7209,9 @@
               const toastText = myEliminated
                 ? (elimNames.length > 1 ? `VYŘAZEN! Vypadli: ${elimNames.join(', ')}` : 'VYŘAZEN Z KOLA!')
                 : (elimNames.length > 1 ? `VYŘAZENI: ${elimNames.join(', ')}` : `VYŘAZEN: ${elimNames[0]}`);
-              showLapToast(toastText, 'elimination');
+              if (!myEliminated) {
+                showLapToast(toastText, 'elimination');
+              }
               lastHudUpdate = 0;
             }
             if (Array.isArray(msg.col)) {
@@ -6228,6 +7250,7 @@
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
@@ -6240,13 +7263,16 @@
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           if (!msg.reconnected) {
-            [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+            if (!msg.spectating) {
+              [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
+            }
           }
           updateLobbyUI();
           renderResultsList(msg.results || [], false);
           serverState = null;
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
+          if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
           if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
           syncClientLoops();
@@ -6370,7 +7396,17 @@
           renderCarModelGrid();
           syncDocumentTitle();
         }
-        trackStatusLabel.textContent = lobbyState.hasTrack && trackData ? `připravena, ${Math.round(trackData.length)} m` : 'nenakreslena';
+        if (lobbyState.hasTrack && trackData) {
+          const activeMeta = lobbyState.activeTrack;
+          if (activeMeta && activeMeta.name) {
+            const authorPart = activeMeta.ownerName ? ` (${activeMeta.ownerName})` : '';
+            trackStatusLabel.textContent = `${activeMeta.name}${authorPart} · ${Math.round(trackData.length)} m`;
+          } else {
+            trackStatusLabel.textContent = `připravena, ${Math.round(trackData.length)} m`;
+          }
+        } else {
+          trackStatusLabel.textContent = 'nenakreslena';
+        }
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
         const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
@@ -6413,7 +7449,9 @@
         backToLobbyBtn.classList.toggle('btn-green', !isQualPauseFinish);
         if (finishCancelHint) finishCancelHint.style.display = (isHost && isQualPauseFinish) ? 'block' : 'none';
         finishGuestWait.style.display = (!isHost && !isQualPauseFinish) ? 'block' : 'none';
-        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish) ? '' : 'none';
+        if (typeof lateSpectator !== 'undefined' && lateSpectator.active) finishGuestWait.style.display = 'none';
+        if (finishBottomAction) finishBottomAction.style.display = (isHost || !isQualPauseFinish || (typeof lateSpectator !== 'undefined' && lateSpectator.active)) ? '' : 'none';
+        if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
         if (!isQualPauseFinish || !backToLobbyConfirm || !backToLobbyConfirm.isArmed()) resetBackToLobbyConfirm();
         if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
         if (!hudExitConfirm || !hudExitConfirm.isArmed()) resetHudExitConfirm();
@@ -9340,11 +10378,14 @@
         }
         return steeringLayoutCache;
       }
+      let lastSteeringZoneTopPx = -1;
       function syncSteeringZoneTop() {
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
         const hudBottom = getHudBarBottom();
-        if (hudBottom > 0) {
-          screens.race.style.setProperty('--steering-zone-top', `${Math.ceil(hudBottom)}px`);
+        const nextTopPx = Math.ceil(hudBottom);
+        if (nextTopPx > 0 && nextTopPx !== lastSteeringZoneTopPx) {
+          lastSteeringZoneTopPx = nextTopPx;
+          screens.race.style.setProperty('--steering-zone-top', `${nextTopPx}px`);
         }
         if (steeringLayoutCache) {
           steeringLayoutCache.hudBottom = hudBottom;
@@ -9353,7 +10394,19 @@
       if (typeof ResizeObserver === 'function' && screens.race) {
         const hudBarObserveTarget = screens.race.querySelector('.hud-bar');
         if (hudBarObserveTarget) {
-          const hudBarResizeObserver = new ResizeObserver(() => {
+          let lastHudBarBlockSize = -1;
+          const hudBarResizeObserver = new ResizeObserver((entries) => {
+            let nextBlockSize = -1;
+            for (let i = 0; i < entries.length; i++) {
+              const entry = entries[i];
+              if (entry.borderBoxSize && entry.borderBoxSize.length > 0) {
+                nextBlockSize = Math.round(entry.borderBoxSize[0].blockSize);
+              } else if (entry.contentRect) {
+                nextBlockSize = Math.round(entry.contentRect.height);
+              }
+            }
+            if (nextBlockSize > 0 && nextBlockSize === lastHudBarBlockSize) return;
+            if (nextBlockSize > 0) lastHudBarBlockSize = nextBlockSize;
             syncSteeringZoneTop();
             if (steeringPointerId === null) refreshSteeringLayoutCache();
           });
@@ -9800,7 +10853,66 @@
         syncClientLoops();
       });
 
+      function updateLateSpectatorBar() {
+        const isLate = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
+        const onRace = Boolean(screens && screens.race && screens.race.classList.contains('active'));
+        const onFinish = Boolean(screens && screens.finish && screens.finish.classList.contains('active'));
+        const isWatchOnly = isLate && !lateSpectator.queued;
+        const baseText = isWatchOnly
+          ? 'Lobby je plná (pouze sledování)'
+          : (lateSpectator.queuePosition && lateSpectator.queuePosition > 1
+            ? `Ve frontě na další závod (#${lateSpectator.queuePosition})`
+            : 'Ve frontě na další závod');
+        if (screens && screens.race && screens.race.classList) {
+          screens.race.classList.toggle('late-spectator-mode', isLate && onRace);
+        }
+        if (typeof lateSpectatorBar !== 'undefined' && lateSpectatorBar) {
+          lateSpectatorBar.hidden = !(isLate && onRace);
+          if (lateSpectatorBar.classList) lateSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          if (typeof lateSpectatorText !== 'undefined' && lateSpectatorText && lateSpectatorText.textContent !== baseText) {
+            lateSpectatorText.textContent = baseText;
+          }
+          if (typeof lateSpectatorLap !== 'undefined' && lateSpectatorLap) {
+            let lapText = '';
+            if (isLate && onRace && serverState) {
+              if (serverState.phase === 'countdown') {
+                lapText = '· Start';
+              } else if (serverState.phase === 'race' && Array.isArray(serverState.cars) && serverState.cars.length > 0) {
+                const lapsTarget = (raceMeta && raceMeta.lapsTarget) || serverState.lapsTarget || 3;
+                const leader = serverState.cars.find(c => c && c.rank === 1) || serverState.cars[0];
+                if (leader) lapText = `· Kolo ${Math.min(lapsTarget, Math.max(1, leader.lap || 1))}/${lapsTarget}`;
+              }
+            }
+            lateSpectatorLap.hidden = !lapText;
+            if (lateSpectatorLap.textContent !== lapText) lateSpectatorLap.textContent = lapText;
+          }
+        }
+        if (typeof finishSpectatorBar !== 'undefined' && finishSpectatorBar) {
+          finishSpectatorBar.hidden = !(isLate && onFinish);
+          if (finishSpectatorBar.classList) finishSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          if (typeof finishSpectatorText !== 'undefined' && finishSpectatorText) {
+            const finishText = isWatchOnly
+              ? 'Lobby je plná (pouze sledování)'
+              : `${baseText} — čeká se na návrat do lobby`;
+            if (finishSpectatorText.textContent !== finishText) finishSpectatorText.textContent = finishText;
+          }
+        }
+      }
+
+      function resetLateSpectatorState() {
+        if (typeof lateSpectator !== 'undefined' && lateSpectator) {
+          lateSpectator.active = false;
+          lateSpectator.queued = false;
+          lateSpectator.queuePosition = null;
+          lateSpectator.roomFull = false;
+        }
+        updateLateSpectatorBar();
+      }
+
       function getLocalSpectatorReason(state, localId) {
+        if (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) {
+          if (!state || state.phase === 'race' || state.phase === 'countdown') return 'late_join';
+        }
         if (!state || state.phase !== 'race' || !Array.isArray(state.cars)) return null;
         const id = localId !== undefined ? localId : myId;
         if (id === null || id === undefined) return null;
@@ -9868,7 +10980,7 @@
         }
         if (spectatorLabel) {
           const nextLabel = isOverview
-            ? (activeCars.length > 0 ? `Celá trať (${activeCars.length})` : 'Celá trať')
+            ? (activeCars.length > 0 ? `Přehled (${activeCars.length})` : 'Přehled')
             : `P${target.rank || '?'} · ${target.name || 'Jezdec'}`;
           if (spectatorLabel.textContent !== nextLabel) spectatorLabel.textContent = nextLabel;
         }
@@ -9961,11 +11073,13 @@
           hudBar.classList.remove('spectator-overview');
         }
         if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) hudSpectatorTag.hidden = true;
+        if (typeof hudPos !== 'undefined' && hudPos) hudPos.hidden = false;
         if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(false);
         if (hudExplodedWarn) {
           hudExplodedWarn.classList.remove('finished-banner');
           hudExplodedWarn.style.display = 'none';
         }
+        if (typeof resetHudCache === 'function') resetHudCache();
         if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
           gasPedal.hidden = isOneThumb;
@@ -9991,7 +11105,9 @@
 
         if (screens.race && screens.race.classList) {
           screens.race.classList.toggle('spectator-mode', nowActive);
+          screens.race.classList.toggle('late-spectator-mode', nowActive && reason === 'late_join');
         }
+        if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
         if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(nowActive);
 
         if (nowActive && !wasActive) {
@@ -10043,6 +11159,18 @@
           e.stopPropagation();
           toggleSpectatorOverview();
           if (e.detail > 0) spectatorOverviewBtn.blur();
+        });
+      }
+      if (spectatorLeaveBtn) {
+        spectatorLeaveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          leaveMultiplayerSession();
+        });
+      }
+      if (finishSpectatorLeaveBtn) {
+        finishSpectatorLeaveBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          leaveMultiplayerSession();
         });
       }
 
@@ -10241,6 +11369,60 @@
         leaderboardRowPool.length = 0;
       }
 
+      function stripBotPrefix(name) {
+        return String(name || 'Hráč').replace(/^\[BOT\]\s*/i, '').trim() || 'Hráč';
+      }
+
+      function buildDriverCodeMap(cars) {
+        const groups = new Map();
+        const usedCodes = new Set();
+        const codeMap = new Map();
+        for (let i = 0; i < cars.length; i++) {
+          const car = cars[i];
+          const clean = stripBotPrefix(car.name);
+          const ascii = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+          const alnum = ascii.replace(/[^A-Z0-9]/g, '');
+          const base = alnum.length > 0 ? alnum.slice(0, 3) : 'HRA';
+          let list = groups.get(base);
+          if (!list) { list = []; groups.set(base, list); }
+          list.push(car);
+        }
+        groups.forEach((list, base) => {
+          if (list.length === 1) {
+            codeMap.set(list[0].id, base);
+            usedCodes.add(base);
+          }
+        });
+        groups.forEach((list, base) => {
+          if (list.length <= 1) return;
+          const ordered = list.slice().sort((a, b) => {
+            const na = Number(a.id), nb = Number(b.id);
+            if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+            return String(a.id).localeCompare(String(b.id));
+          });
+          const prefix = (base.length >= 2 ? base.slice(0, 2) : (base + 'X').slice(0, 2));
+          let seq = 1;
+          for (let i = 0; i < ordered.length; i++) {
+            let candidate = prefix + String(seq);
+            while (usedCodes.has(candidate) && seq < 99) {
+              seq++;
+              candidate = prefix + String(seq);
+            }
+            usedCodes.add(candidate);
+            codeMap.set(ordered[i].id, candidate);
+            seq++;
+          }
+        });
+        return codeMap;
+      }
+
+      function formatLiveGap(car, isLeader) {
+        if (isLeader) return 'VED';
+        const gap = Number(car.liveGap) || 0;
+        if (gap < 0) return '+' + Math.abs(Math.round(gap)) + 'K';
+        return '+' + Math.max(0, gap).toFixed(1) + 's';
+      }
+
       function updateLeaderboard() {
         if (!leaderboardEl || !serverState || !serverState.cars) return;
         const lbList = ensureLeaderboardList();
@@ -10260,6 +11442,7 @@
         const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
         const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
         const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
+        const codeMap = buildDriverCodeMap(cars);
 
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
@@ -10268,11 +11451,21 @@
         const count = leaderboardSortBuf.length;
         while (leaderboardRowPool.length < count) {
           const row = mkEl('li', 'lb-row');
+          const rankEl = mkEl('span', 'lb-rank', '');
           const dot = mkColorDot('lb-dot', '');
-          const nameEl = mkEl('span', 'lb-name', '');
+          const nameEl = mkEl('span', 'lb-name');
+          const codeEl = mkEl('span', 'lb-code', '');
+          const fullEl = mkEl('span', 'lb-full', '');
+          nameEl.append(codeEl, fullEl);
+          const aiEl = mkEl('span', 'lb-ai', 'AI');
+          aiEl.hidden = true;
           const statusEl = mkEl('span', 'lb-status', '');
-          row.append(dot, nameEl, statusEl);
-          leaderboardRowPool.push({ row, dot, nameEl, statusEl, nameText: '', statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: '' });
+          row.append(rankEl, dot, nameEl, aiEl, statusEl);
+          leaderboardRowPool.push({
+            row, rankEl, dot, nameEl, codeEl, fullEl, aiEl, statusEl,
+            rankText: '', codeText: '', fullText: '', isBot: false,
+            statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, statusMod: ''
+          });
         }
 
         if (count > leaderboardActiveCount) {
@@ -10291,6 +11484,7 @@
           const car = leaderboardSortBuf[i];
           const entry = leaderboardRowPool[i];
           const isCarActive = !car.finished && !car.eliminated && !car.exploded;
+          const isLeader = i === 0;
           const offSec = Math.max(0, Number(car.offSecondsLap) || 0);
           const status = car.finished
             ? 'DOJEL'
@@ -10300,20 +11494,40 @@
                 ? 'VYBOUCHL'
                 : isExplosionMode
                   ? `${offSec.toFixed(1)}s`
-                  : 'K' + Math.min(lapsTarget, car.lap || 1);
-          const nameText = `${car.rank || '?'}. ${car.name}${car.id === myId ? ' (ty)' : ''}`;
+                  : formatLiveGap(car, isLeader);
+          const rankText = String(car.rank || '?');
+          const cleanName = stripBotPrefix(car.name);
+          const codeText = codeMap.get(car.id) || 'HRA';
+          const fullText = `${cleanName}${car.id === myId ? ' (ty)' : ''}`;
+          const isBot = Boolean(car.isBot);
           const color = car.color || '#fff';
           const isMe = car.id === myId;
           const isDropZone = Boolean(showElimCutline && isCarActive && elimCtx.dropIds.has(car.id));
           if (isDropZone && !firstDropRow) firstDropRow = entry.row;
           const isRivalVuln = Boolean(isExplosionMode && isCarActive && !isMe && (myCarActive ? (offSec - myOff > offThresh) : (offSec > offThresh)));
-          const statusMod = isRivalVuln
-            ? 'is-off-target'
-            : (isExplosionMode && isCarActive && isMe && expThreat && expThreat.tier === 'danger' ? 'is-off-self-danger' : '');
+          const statusMod = !isCarActive
+            ? 'is-terminal'
+            : isRivalVuln
+              ? 'is-off-target'
+              : (isExplosionMode && isMe && expThreat && expThreat.tier === 'danger')
+                ? 'is-off-self-danger'
+                : (!isExplosionMode && isLeader ? 'is-leader' : '');
 
-          if (entry.nameText !== nameText) {
-            entry.nameEl.textContent = nameText;
-            entry.nameText = nameText;
+          if (entry.rankText !== rankText) {
+            entry.rankEl.textContent = rankText;
+            entry.rankText = rankText;
+          }
+          if (entry.codeText !== codeText) {
+            entry.codeEl.textContent = codeText;
+            entry.codeText = codeText;
+          }
+          if (entry.fullText !== fullText) {
+            entry.fullEl.textContent = fullText;
+            entry.fullText = fullText;
+          }
+          if (entry.isBot !== isBot) {
+            entry.aiEl.hidden = !isBot;
+            entry.isBot = isBot;
           }
           if (entry.statusText !== status) {
             entry.statusEl.textContent = status;
@@ -10325,6 +11539,7 @@
           }
           if (entry.isMe !== isMe) {
             entry.row.style.fontWeight = isMe ? '900' : '';
+            if (entry.row.classList) entry.row.classList.toggle('is-me', isMe);
             entry.isMe = isMe;
           }
           if (entry.isDropZone !== isDropZone) {
@@ -10337,7 +11552,7 @@
           }
           if (entry.statusMod !== statusMod) {
             if (entry.statusEl.classList) {
-              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger');
+              entry.statusEl.classList.remove('is-off-target', 'is-off-self-danger', 'is-leader', 'is-terminal');
               if (statusMod) entry.statusEl.classList.add(statusMod);
             }
             entry.statusMod = statusMod;
@@ -10363,15 +11578,22 @@
         const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
         if (!myCar) return;
 
+        const hc = (typeof hudCache !== 'undefined' && hudCache) ? hudCache : (updateHUD._cache || (updateHUD._cache = {}));
         const spectatorReason = getLocalSpectatorReason(serverState, myId);
         const spectating = Boolean(spectatorReason);
         const lapsTarget = raceMeta.lapsTarget || 3;
         const showOffLap = (raceMeta.mode || lobbyState.mode) === 'explosion' && !serverState.isQualifying;
-        const hudQualEl = $('hudQual');
+        const hudQualEl = (typeof hudQual !== 'undefined' && hudQual) ? hudQual : $('hudQual');
         const showQual = Boolean(serverState.isQualifying);
-        hudQualEl.style.display = showQual ? 'block' : 'none';
-        announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
-        const hudSlipEl = $('hudSlipBadge');
+        if (hc.showQual !== showQual) {
+          hc.showQual = showQual;
+          hudQualEl.style.display = showQual ? 'block' : 'none';
+          announceStatus(showQual ? hudQualEl.textContent : '', 'polite', { key: 'hudQual' });
+        }
+        const hudSlipEl = (typeof hudSlipBadge !== 'undefined' && hudSlipBadge) ? hudSlipBadge : $('hudSlipBadge');
+        const lightNodes = (typeof startLightNodes !== 'undefined' && startLightNodes)
+          ? startLightNodes
+          : (startLightsEl && typeof startLightsEl.querySelectorAll === 'function' ? startLightsEl.querySelectorAll('.light') : []);
 
         if (spectating) {
           const activeCars = getActiveSpectatorCars(cars);
@@ -10379,70 +11601,159 @@
           const isOverviewHud = spectatorState.mode === 'overview' || !followedCar;
 
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
-            hudElimStatus.style.display = 'none';
-            if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-            if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
-            announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            if (hc.elimDisplay !== 'none') {
+              hc.elimDisplay = 'none';
+              hudElimStatus.style.display = 'none';
+            }
+            if (hc.elimZone !== '') {
+              hc.elimZone = '';
+              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
+              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+            }
           }
-          if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-          if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
-          announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          if (hc.offLapTier !== 'safe') {
+            hc.offLapTier = 'safe';
+            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
+            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+          }
 
+          const barSpectatorTelemetry = !isOverviewHud;
+          const barSpectatorOverview = isOverviewHud;
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
-            hudBar.classList.toggle('spectator-telemetry', !isOverviewHud);
-            hudBar.classList.toggle('spectator-overview', isOverviewHud);
+            if (hc.barSpectatorTelemetry !== barSpectatorTelemetry) {
+              hc.barSpectatorTelemetry = barSpectatorTelemetry;
+              hudBar.classList.toggle('spectator-telemetry', barSpectatorTelemetry);
+            }
+            if (hc.barSpectatorOverview !== barSpectatorOverview) {
+              hc.barSpectatorOverview = barSpectatorOverview;
+              hudBar.classList.toggle('spectator-overview', barSpectatorOverview);
+            }
           }
-          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
-            hudSpectatorTag.hidden = isOverviewHud;
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== false) {
+            hc.spectatorTagHidden = false;
+            hudSpectatorTag.hidden = false;
           }
 
           if (isOverviewHud) {
-            hudPos.textContent = 'Celá trať';
-            hudLap.textContent = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
-            hudLapTime.textContent = '—';
-            hudSpeed.textContent = '—';
-            hudSpeedFill.style.width = '0%';
-            hudOffLap.style.display = 'none';
+            if (hc.posHidden !== true) { hc.posHidden = true; hudPos.hidden = true; }
+            const nextPosText = '';
+            const nextLapText = activeCars.length > 0 ? `Aktivní: ${activeCars.length}/${cars.length}` : 'Závod dojíždí';
+            const nextLapTimeText = '—';
+            const nextSpeedText = '—';
+            const speedPct = 0;
+            if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+            if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
+            if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+            if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+            if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
+            if (hc.offLapDisplay !== 'none') { hc.offLapDisplay = 'none'; hudOffLap.style.display = 'none'; }
           } else {
-            hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
-            hudLap.textContent = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
-            hudLapTime.textContent = formatRaceTime(followedCar.lapTime);
-            hudSpeed.textContent = `${followedCar.speedKmh} km/h`;
-            hudSpeedFill.style.width = `${Math.min(100, Math.round((followedCar.speedKmh / 200) * 100))}%`;
-            hudOffLap.style.display = showOffLap ? 'block' : 'none';
-            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(followedCar.offSecondsLap || 0).toFixed(1)} s`;
+            if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
+            const nextPosText = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
+            const nextLapText = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
+            const nextLapTimeText = formatRaceTime(followedCar.lapTime);
+            const nextSpeedText = `${followedCar.speedKmh} km/h`;
+            const speedPct = Math.max(0, Math.min(100, Math.round(((Number(followedCar.speedKmh) || 0) / 200) * 100)));
+            const nextOffLapDisplay = showOffLap ? 'block' : 'none';
+            if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+            if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
+            if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+            if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+            if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
+            if (hc.offLapDisplay !== nextOffLapDisplay) { hc.offLapDisplay = nextOffLapDisplay; hudOffLap.style.display = nextOffLapDisplay; }
+            if (showOffLap) {
+              const nextOffLapText = `Mimo trať (výbuch): ${(followedCar.offSecondsLap || 0).toFixed(1)} s`;
+              if (hc.offLapText !== nextOffLapText) { hc.offLapText = nextOffLapText; hudOffLap.textContent = nextOffLapText; }
+            }
           }
 
           lastWrongWayCueAt = 0;
           wasMyCarWrongWay = false;
-          hudWrongWay.style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudWrongWay' });
+          if (hc.showWrongWay !== false) {
+            hc.showWrongWay = false;
+            hudWrongWay.style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudWrongWay' });
+          }
           wasMyCarSlip = false;
-          hudSlipEl.style.display = 'none';
-          announceStatus('', 'polite', { key: 'hudSlipBadge' });
+          if (hc.showSlip !== false) {
+            hc.showSlip = false;
+            hudSlipEl.style.display = 'none';
+            announceStatus('', 'polite', { key: 'hudSlipBadge' });
+          }
           wasMyCarOff = false;
-          hudOffWarn.style.display = 'none';
-          announceStatus('', 'assertive', { key: 'hudOffWarn' });
+          if (hc.isOffNow !== false) {
+            hc.isOffNow = false;
+            hudOffWarn.style.display = 'none';
+            announceStatus('', 'assertive', { key: 'hudOffWarn' });
+          }
 
-          const nextSpectatorText = spectatorReason === 'exploded'
-            ? 'VYBOUCHL JSI · SLEDUJEŠ'
-            : (spectatorReason === 'eliminated' ? 'VYŘAZEN · SLEDUJEŠ' : 'DOJEL JSI · SLEDUJEŠ');
-          if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
-          hudExplodedWarn.classList.toggle('finished-banner', spectatorReason === 'finished');
-          hudExplodedWarn.style.display = spectatorReason === 'finished' ? 'inline-flex' : 'block';
-          announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+          if (spectatorReason === 'late_join') {
+            if (hc.explodedText !== '') {
+              hc.explodedText = '';
+              if (hudExplodedWarn.textContent !== '') hudExplodedWarn.textContent = '';
+              announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+            }
+            if (hc.explodedFinished !== false) {
+              hc.explodedFinished = false;
+              hudExplodedWarn.classList.remove('finished-banner');
+            }
+            if (hc.explodedDisplay !== 'none') {
+              hc.explodedDisplay = 'none';
+              hudExplodedWarn.style.display = 'none';
+            }
+            if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
+          } else {
+            const nextSpectatorText = spectatorReason === 'exploded'
+              ? 'VYBOUCHL JSI'
+              : (spectatorReason === 'eliminated' ? 'VYŘAZEN' : 'DOJEL JSI');
+            const nextExplodedFinished = spectatorReason === 'finished';
+            const nextExplodedDisplay = nextExplodedFinished ? 'inline-flex' : 'block';
+            if (hc.explodedText !== nextSpectatorText) {
+              hc.explodedText = nextSpectatorText;
+              if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
+              announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+            }
+            if (hc.explodedFinished !== nextExplodedFinished) {
+              hc.explodedFinished = nextExplodedFinished;
+              hudExplodedWarn.classList.toggle('finished-banner', nextExplodedFinished);
+            }
+            if (hc.explodedDisplay !== nextExplodedDisplay) {
+              hc.explodedDisplay = nextExplodedDisplay;
+              hudExplodedWarn.style.display = nextExplodedDisplay;
+            }
+          }
+          if (typeof hudLapToast !== 'undefined' && hudLapToast && hudLapToast.classList && hudLapToast.classList.contains('elimination')) {
+            if (typeof lapToastTimer !== 'undefined' && lapToastTimer !== null) {
+              clearTimeout(lapToastTimer);
+              lapToastTimer = null;
+            }
+            hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
+            hudLapToast.textContent = '';
+          }
           updateSpectatorPillUI(cars);
         } else {
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
-            hudBar.classList.remove('spectator-telemetry');
-            hudBar.classList.remove('spectator-overview');
+            if (hc.barSpectatorTelemetry !== false) {
+              hc.barSpectatorTelemetry = false;
+              hudBar.classList.remove('spectator-telemetry');
+            }
+            if (hc.barSpectatorOverview !== false) {
+              hc.barSpectatorOverview = false;
+              hudBar.classList.remove('spectator-overview');
+            }
           }
-          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag) {
+          if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== true) {
+            hc.spectatorTagHidden = true;
             hudSpectatorTag.hidden = true;
           }
+          if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
 
-          hudPos.textContent = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
-          hudLap.textContent = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
+          const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
+          if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
           const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);
           if (showWrongWay) {
             if (!wasMyCarWrongWay || (hudNow - lastWrongWayCueAt) >= WRONG_WAY_CUE_INTERVAL_MS) {
@@ -10455,18 +11766,27 @@
             lastWrongWayCueAt = 0;
           }
           wasMyCarWrongWay = showWrongWay;
-          hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
-          announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
-          hudLapTime.textContent = formatRaceTime(myCar.lapTime);
-          hudSpeed.textContent = `${myCar.speedKmh} km/h`;
-          hudSpeedFill.style.width = `${Math.min(100, Math.round((myCar.speedKmh / 200) * 100))}%`;
+          if (hc.showWrongWay !== showWrongWay) {
+            hc.showWrongWay = showWrongWay;
+            hudWrongWay.style.display = showWrongWay ? 'block' : 'none';
+            announceStatus(showWrongWay ? hudWrongWay.textContent : '', 'assertive', { key: 'hudWrongWay' });
+          }
+          const nextLapTimeText = formatRaceTime(myCar.lapTime);
+          const nextSpeedText = `${myCar.speedKmh} km/h`;
+          const speedPct = Math.max(0, Math.min(100, Math.round(((Number(myCar.speedKmh) || 0) / 200) * 100)));
+          if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
+          if (hc.speedText !== nextSpeedText) { hc.speedText = nextSpeedText; hudSpeed.textContent = nextSpeedText; }
+          if (hc.speedPct !== speedPct) { hc.speedPct = speedPct; hudSpeedFill.style.transform = `scaleX(${speedPct / 100})`; }
           const showSlip = Boolean(myCar.slip && !myCar.finished && !myCar.exploded && !myCar.eliminated);
           if (showSlip && !wasMyCarSlip && serverState.phase === 'race' && !myCar.finished) {
             triggerTactileFeedback('slipstream', { now: hudNow });
           }
           wasMyCarSlip = showSlip;
-          hudSlipEl.style.display = showSlip ? 'block' : 'none';
-          announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+          if (hc.showSlip !== showSlip) {
+            hc.showSlip = showSlip;
+            hudSlipEl.style.display = showSlip ? 'block' : 'none';
+            announceStatus(showSlip ? hudSlipEl.textContent : '', 'polite', { key: 'hudSlipBadge' });
+          }
 
           const activeMode = raceMeta.mode || lobbyState.mode;
           const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
@@ -10481,48 +11801,80 @@
               const nextElimText = inDropZone
                 ? `ZÓNA VYŘAZENÍ · P${myCar.rank || (myActiveIdx + 1)}/${elimCtx.activeCount}`
                 : `BEZPEČÍ +${Math.max(1, elimCtx.safeCount - Math.max(0, myActiveIdx))}`;
-              if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
-              if (hudElimStatus.classList) {
-                hudElimStatus.classList.toggle('elim-danger', inDropZone);
-                hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+              const nextElimZone = inDropZone ? 'danger' : 'safe';
+              if (hc.elimText !== nextElimText) {
+                hc.elimText = nextElimText;
+                if (hudElimStatus.textContent !== nextElimText) hudElimStatus.textContent = nextElimText;
               }
-              if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = inDropZone ? 'danger' : 'safe';
-              hudElimStatus.style.display = 'block';
-              announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+              if (hc.elimZone !== nextElimZone) {
+                hc.elimZone = nextElimZone;
+                if (hudElimStatus.classList) {
+                  hudElimStatus.classList.toggle('elim-danger', inDropZone);
+                  hudElimStatus.classList.toggle('elim-safe', !inDropZone);
+                }
+                if (hudElimStatus.dataset) hudElimStatus.dataset.elimZone = nextElimZone;
+                announceStatus(inDropZone ? 'ZÓNA VYŘAZENÍ' : '', 'assertive', { key: 'hudElimStatus' });
+              }
+              if (hc.elimDisplay !== 'block') {
+                hc.elimDisplay = 'block';
+                hudElimStatus.style.display = 'block';
+              }
             } else {
-              hudElimStatus.style.display = 'none';
-              if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
-              if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
-              announceStatus('', 'assertive', { key: 'hudElimStatus' });
+              if (hc.elimDisplay !== 'none') {
+                hc.elimDisplay = 'none';
+                hudElimStatus.style.display = 'none';
+              }
+              if (hc.elimZone !== '') {
+                hc.elimZone = '';
+                if (hudElimStatus.classList) hudElimStatus.classList.remove('elim-danger', 'elim-safe');
+                if (hudElimStatus.dataset) delete hudElimStatus.dataset.elimZone;
+                announceStatus('', 'assertive', { key: 'hudElimStatus' });
+              }
             }
           }
 
           const expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
             ? computeExplosionThreat(myCar, cars)
             : null;
-          hudOffLap.style.display = showOffLap ? 'block' : 'none';
+          const nextOffLapDisplay = showOffLap ? 'block' : 'none';
+          if (hc.offLapDisplay !== nextOffLapDisplay) {
+            hc.offLapDisplay = nextOffLapDisplay;
+            hudOffLap.style.display = nextOffLapDisplay;
+          }
           if (showOffLap && expThreat) {
             const baseOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
             const tierSuffix = expThreat.tier === 'danger' ? ' · NEBEZPEČÍ' : (expThreat.tier === 'warn' ? ' · RIZIKO' : '');
             const nextOffLapText = baseOffLapText + tierSuffix;
-            if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
-            if (hudOffLap.classList) {
-              hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
-              hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+            if (hc.offLapText !== nextOffLapText) {
+              hc.offLapText = nextOffLapText;
+              if (hudOffLap.textContent !== nextOffLapText) hudOffLap.textContent = nextOffLapText;
             }
-            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
-            if (expThreat.tier === 'danger') {
-              announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
-            } else if (expThreat.tier === 'warn') {
-              announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
-            } else {
-              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            if (hc.offLapTier !== expThreat.tier) {
+              hc.offLapTier = expThreat.tier;
+              if (hudOffLap.classList) {
+                hudOffLap.classList.toggle('off-tier-warn', expThreat.tier === 'warn');
+                hudOffLap.classList.toggle('off-tier-danger', expThreat.tier === 'danger');
+              }
+              if (hudOffLap.dataset) hudOffLap.dataset.threatTier = expThreat.tier;
+              if (expThreat.tier === 'danger') {
+                announceStatus('Nebezpečí výbuchu při kolizi', 'assertive', { key: 'hudOffLapThreat' });
+              } else if (expThreat.tier === 'warn') {
+                announceStatus('Zvýšené riziko výbuchu při kolizi', 'polite', { key: 'hudOffLapThreat' });
+              } else {
+                announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+              }
             }
           } else {
-            if (showOffLap) hudOffLap.textContent = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
-            if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
-            if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
-            announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            if (showOffLap) {
+              const nextOffLapText = `Mimo trať (výbuch): ${(myCar.offSecondsLap || 0).toFixed(1)} s`;
+              if (hc.offLapText !== nextOffLapText) { hc.offLapText = nextOffLapText; hudOffLap.textContent = nextOffLapText; }
+            }
+            if (hc.offLapTier !== 'safe') {
+              hc.offLapTier = 'safe';
+              if (hudOffLap.classList) hudOffLap.classList.remove('off-tier-warn', 'off-tier-danger');
+              if (hudOffLap.dataset) hudOffLap.dataset.threatTier = 'safe';
+              announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
+            }
           }
 
           const isOffNow = Boolean(myCar.off && !myCar.finished && !myCar.exploded && !myCar.eliminated);
@@ -10531,14 +11883,29 @@
           }
           wasMyCarOff = isOffNow;
 
-          hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+          if (hc.isOffNow !== isOffNow) {
+            hc.isOffNow = isOffNow;
+            hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+            announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+          }
           const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
-          if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
-          announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
+          if (hc.offWarnText !== nextOffWarnText) {
+            hc.offWarnText = nextOffWarnText;
+            if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+          }
 
-          hudExplodedWarn.classList.remove('finished-banner');
-          hudExplodedWarn.style.display = 'none';
-          announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+          if (hc.explodedFinished !== false) {
+            hc.explodedFinished = false;
+            hudExplodedWarn.classList.remove('finished-banner');
+          }
+          if (hc.explodedDisplay !== 'none') {
+            hc.explodedDisplay = 'none';
+            hudExplodedWarn.style.display = 'none';
+          }
+          if (hc.explodedText !== '') {
+            hc.explodedText = '';
+            announceStatus('', 'polite', { key: 'hudExplodedWarn' });
+          }
         }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
@@ -10552,44 +11919,83 @@
         if (typeof syncAudioUnlockUI === 'function') syncAudioUnlockUI();
 
         if (serverState.phase === 'countdown') {
-          startLightsEl.style.display = 'flex';
+          if (hc.startLightsDisplay !== 'flex') {
+            hc.startLightsDisplay = 'flex';
+            startLightsEl.style.display = 'flex';
+          }
           const lightsOn = Math.min(5, Math.floor(Math.max(0, 3.2 - (serverState.countdownT || 0)) / 0.64) + 1);
-          startLightsEl.querySelectorAll('.light').forEach((l, i) => l.classList.toggle('on', i < lightsOn));
+          if (hc.lightsOn !== lightsOn) {
+            hc.lightsOn = lightsOn;
+            for (let i = 0; i < lightNodes.length; i++) lightNodes[i].classList.toggle('on', i < lightsOn);
+          }
           if (lightsOn !== lastStartLightsOn) {
             lastStartLightsOn = lightsOn;
             const lightsText = `Startovní světla ${lightsOn} z 5`;
             if (startLightsLabel) startLightsLabel.textContent = lightsText;
             startLightsEl.setAttribute('aria-label', lightsText);
+            hc.startLightsAnnounced = lightsText;
             announceStatus(lightsText, 'polite', { key: 'startLights' });
             triggerTactileFeedback('startLight', { lightsOn, now: hudNow });
           }
-          countdownBanner.style.display = 'none';
-          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
-          announceStatus('', 'polite', { key: 'countdownBanner' });
+          if (hc.countdownDisplay !== 'none') {
+            hc.countdownDisplay = 'none';
+            countdownBanner.style.display = 'none';
+          }
+          if (hc.countdownText !== '') {
+            hc.countdownText = '';
+            if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+            announceStatus('', 'polite', { key: 'countdownBanner' });
+          }
           const cdNum = Math.ceil(serverState.countdownT);
           if (cdNum !== lastCountdownNum) { lastCountdownNum = cdNum; playTone(cdNum <= 1 ? 880 : 440, 0.18, 'sine', 0.15, 0); }
         } else if (hudNow < goBannerUntil) {
-          startLightsEl.style.display = 'none';
+          if (hc.startLightsDisplay !== 'none') {
+            hc.startLightsDisplay = 'none';
+            startLightsEl.style.display = 'none';
+          }
+          hc.lightsOn = 0;
           if (lastStartLightsOn !== 0) {
             lastStartLightsOn = 0;
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
-          announceStatus('', 'polite', { key: 'startLights' });
-          countdownBanner.style.display = 'block';
-          if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
-          announceStatus('START!', 'polite', { key: 'countdownBanner' });
+          if (hc.startLightsAnnounced !== '') {
+            hc.startLightsAnnounced = '';
+            announceStatus('', 'polite', { key: 'startLights' });
+          }
+          if (hc.countdownDisplay !== 'block') {
+            hc.countdownDisplay = 'block';
+            countdownBanner.style.display = 'block';
+          }
+          if (hc.countdownText !== 'START!') {
+            hc.countdownText = 'START!';
+            if (countdownBanner.textContent !== 'START!') countdownBanner.textContent = 'START!';
+            announceStatus('START!', 'polite', { key: 'countdownBanner' });
+          }
         } else {
-          startLightsEl.style.display = 'none';
+          if (hc.startLightsDisplay !== 'none') {
+            hc.startLightsDisplay = 'none';
+            startLightsEl.style.display = 'none';
+          }
+          hc.lightsOn = 0;
           if (lastStartLightsOn !== 0) {
             lastStartLightsOn = 0;
             if (startLightsLabel) startLightsLabel.textContent = '';
             startLightsEl.removeAttribute('aria-label');
           }
-          announceStatus('', 'polite', { key: 'startLights' });
-          countdownBanner.style.display = 'none';
-          if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
-          announceStatus('', 'polite', { key: 'countdownBanner' });
+          if (hc.startLightsAnnounced !== '') {
+            hc.startLightsAnnounced = '';
+            announceStatus('', 'polite', { key: 'startLights' });
+          }
+          if (hc.countdownDisplay !== 'none') {
+            hc.countdownDisplay = 'none';
+            countdownBanner.style.display = 'none';
+          }
+          if (hc.countdownText !== '') {
+            hc.countdownText = '';
+            if (countdownBanner.textContent !== '') countdownBanner.textContent = '';
+            announceStatus('', 'polite', { key: 'countdownBanner' });
+          }
         }
       }
 
@@ -11188,7 +12594,8 @@
         const myFinished = Boolean(myMapCar && myMapCar.finished);
         const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
         const spectatorActive = Boolean(hasSpectatorState && spectatorState.active);
-        const isSpectating = Boolean(myDead || myFinished || spectatorActive);
+        const lateSpectatorActive = Boolean(typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active);
+        const isSpectating = Boolean(myDead || myFinished || spectatorActive || lateSpectatorActive);
         const weather = raceMeta.weather || lobbyState.weather || 'sunny';
         const fogMinimap = weather === 'foggy' && !isSpectating;
         const spectatorMode = isSpectating
@@ -11297,7 +12704,8 @@
           const myDead = Boolean(myMapCar && (myMapCar.eliminated || myMapCar.exploded));
           const myFinished = Boolean(myMapCar && myMapCar.finished);
           const hasSpectatorState = typeof spectatorState !== 'undefined' && spectatorState !== null;
-          const isSpectating = Boolean(myDead || myFinished || (hasSpectatorState && spectatorState.active));
+          const lateSpectatorActive = Boolean(typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active);
+          const isSpectating = Boolean(myDead || myFinished || (hasSpectatorState && spectatorState.active) || lateSpectatorActive);
           const fogMinimap = (raceMeta.weather || lobbyState.weather || 'sunny') === 'foggy' && !isSpectating;
           const spectatorMode = isSpectating
             ? (hasSpectatorState && spectatorState.mode === 'overview' ? 'overview' : 'follow')
@@ -11473,6 +12881,56 @@
         return res;
       }
 
+      const overviewCamOut = { x: 0, y: 0, zoom: 1 };
+      function computeOverviewCamera(trackCenter, cw, ch, worldW, worldH, roadHalf, out) {
+        const res = out || { x: 0, y: 0, zoom: 1 };
+        const wW = (Number.isFinite(worldW) && worldW > 0) ? worldW : 1600;
+        const wH = (Number.isFinite(worldH) && worldH > 0) ? worldH : 900;
+        const trackPad = (Number.isFinite(roadHalf) && roadHalf > 0 ? roadHalf : 58) + 34;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, found = false;
+        if (Array.isArray(trackCenter) && trackCenter.length > 0) {
+          for (let i = 0; i < trackCenter.length; i++) {
+            const pt = trackCenter[i];
+            if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+            found = true;
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+        }
+        if (found) {
+          minX -= trackPad;
+          maxX += trackPad;
+          minY -= trackPad;
+          maxY += trackPad;
+        } else {
+          minX = 0;
+          maxX = wW;
+          minY = 0;
+          maxY = wH;
+        }
+        const spanW = Math.max(1, maxX - minX);
+        const spanH = Math.max(1, maxY - minY);
+        const isPortrait = ch > cw;
+        const isShortLandscape = !isPortrait && ch <= 500;
+        const marginLeft = isPortrait ? 12 : (isShortLandscape ? 16 : 20);
+        const marginRight = marginLeft;
+        const marginTop = isPortrait ? 108 : (isShortLandscape ? 68 : 84);
+        const marginBottom = isPortrait ? 128 : (isShortLandscape ? 72 : 128);
+        const safeW = Math.max(80, cw - marginLeft - marginRight);
+        const safeH = Math.max(80, ch - marginTop - marginBottom);
+        const overviewZoom = Math.min(safeW / spanW, safeH / spanH);
+        const cx = (minX + maxX) / 2;
+        const cy = (minY + maxY) / 2;
+        const safeCenterX = (marginLeft + (cw - marginRight)) / 2;
+        const safeCenterY = (marginTop + (ch - marginBottom)) / 2;
+        res.zoom = overviewZoom;
+        res.x = overviewZoom > 0 ? cx - (safeCenterX - cw / 2) / overviewZoom : cx;
+        res.y = overviewZoom > 0 ? cy - (safeCenterY - ch / 2) / overviewZoom : cy;
+        return res;
+      }
+
       function computeTrackForwardAngle(centerPts, x, y) {
         if (!Array.isArray(centerPts) || centerPts.length < 2) return null;
         let bestDSq = Infinity, bestIdx = -1;
@@ -11617,7 +13075,8 @@
           ctx.fillRect(0, 0, cw, ch);
 
           const myFocusCar = renderCars.get(myId);
-          const isSpectating = Boolean(serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded));
+          const isLateSpec = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
+          const isSpectating = Boolean(isLateSpec || (serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded)));
           const spectateTargetCar = isSpectating ? resolveSpectatorTarget(renderCars) : null;
           const isOverviewSpectator = Boolean(isSpectating && (spectatorState.mode === 'overview' || !spectateTargetCar));
           const focusCar = isSpectating
@@ -11660,19 +13119,11 @@
           const anchorY = ch / 2 - portraitBiasPx;
 
           if (isOverviewSpectator) {
-            let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, actFound = false;
-            for (const cc of renderCars.values()) {
-              if (cc.exploded || cc.eliminated || cc.finished) continue;
-              actFound = true;
-              if (cc.x < minX) minX = cc.x; if (cc.x > maxX) maxX = cc.x;
-              if (cc.y < minY) minY = cc.y; if (cc.y > maxY) maxY = cc.y;
-            }
-            if (actFound) {
-              spectateZoom = Math.min(cw / (maxX - minX + 400), ch / (maxY - minY + 400), zoom);
-              spectateX = (minX + maxX) / 2;
-              spectateY = (minY + maxY) / 2;
-              hasSpectate = true;
-            }
+            const ov = computeOverviewCamera(trackData && trackData.center, cw, ch, WORLD_W, WORLD_H, ROAD_HALF, overviewCamOut);
+            spectateZoom = ov.zoom;
+            spectateX = ov.x;
+            spectateY = ov.y;
+            hasSpectate = true;
             spectatorState.camX = null;
             spectatorState.camY = null;
           }

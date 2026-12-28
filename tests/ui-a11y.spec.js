@@ -3804,17 +3804,17 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
       await page.click('#startRaceBtn');
       await expect(page.locator('#raceScreen.active')).toBeVisible();
 
-      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill + .spectator-sep
+      // 3. Spectator HUD: activate spectator pill and audit #spectatorPill border contrast
       await page.evaluate(() => {
         const raceScreen = document.getElementById('raceScreen');
         const pill = document.getElementById('spectatorPill');
         const label = document.getElementById('spectatorLabel');
         if (raceScreen) raceScreen.classList.add('spectator-mode');
-        if (label) label.textContent = 'Sleduješ: P1 · Jezdec 1';
+        if (label) label.textContent = 'P1 · Jezdec 1';
         if (pill) pill.hidden = false;
       });
       await expect(page.locator('#spectatorPill')).toBeVisible();
-      await expect(page.locator('#spectatorPill .spectator-sep')).toBeVisible();
+      await expect(page.locator('#spectatorPill .spectator-sep')).toHaveCount(0);
 
       const spectatorBorders = await runBorderContrastAudit(page, 'spectator_hud', [
         {
@@ -3826,18 +3826,9 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
             { label: 'pill-inner', color: '#090d16' },
           ],
         },
-        {
-          selector: '#spectatorPill .spectator-sep',
-          mode: 'background',
-          minRatio: 3.0,
-          extraSurfaces: [
-            { label: 'pill-inner', color: '#090d16' },
-          ],
-        },
       ]);
       expect(spectatorBorders.failures, `Spectator HUD SC 1.4.11 border contrast failures: ${JSON.stringify(spectatorBorders.failures)}`).toEqual([]);
       expect(spectatorBorders.checked[0].ratio).toBeGreaterThanOrEqual(5.71);
-      expect(spectatorBorders.checked[1].ratio).toBeGreaterThanOrEqual(3.93);
 
       const spectatorFocus = await checkFocusVisible(page, 'spectator_hud', '#spectatorOverviewBtn');
       expect(spectatorFocus.pass, `Expected :focus-visible on #spectatorOverviewBtn: ${JSON.stringify(spectatorFocus.details)}`).toBe(true);
@@ -4049,13 +4040,13 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await app.close();
     };
 
-    const samplePoints = [
-      { x: 300, y: 260 },
-      { x: 900, y: 260 },
-      { x: 1100, y: 520 },
-      { x: 600, y: 700 },
-      { x: 260, y: 520 },
-    ];
+    const samplePoints = Array.from({ length: 24 }, (_, idx) => {
+      const a = (idx / 24) * Math.PI * 2;
+      return {
+        x: Math.round(700 + Math.cos(a) * 420),
+        y: Math.round(480 + Math.sin(a) * 240),
+      };
+    });
     let myTracks = [
       { id: 'track-1', name: 'Monza Cloud', map_size: 'standard', biome: 'europe', length: 2450, is_public: false, owner_name: 'Tester' },
       { id: 'track-2', name: 'Suzuka Cloud', map_size: 'large', biome: 'desert', length: 3120, is_public: true, owner_name: 'Tester' },
@@ -4764,6 +4755,213 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await server.close();
     }
   });
+
+  test('Visual track library on 390x844: search/filters, SVG previews, inline rename, overwrite, verified WS load & activeTrack status', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const validPoints = [
+      { x: 260, y: 260 },
+      { x: 640, y: 200 },
+      { x: 1120, y: 240 },
+      { x: 1260, y: 460 },
+      { x: 1100, y: 660 },
+      { x: 620, y: 700 },
+      { x: 240, y: 540 },
+    ];
+    let myTracks = [
+      { id: 'track-own-1', name: 'Moje Monza', map_size: 'standard', biome: 'europe', length: 2807, is_public: true, owner_name: 'Hostik', preview_path: 'M14 44L20 20L44 14L54 28L42 50Z' },
+      { id: 'track-own-2', name: 'Noční okruh', map_size: 'large', biome: 'desert', length: 3410, is_public: false, owner_name: 'Hostik', preview_path: 'M16 18L44 14L48 30L44 50L14 44Z' },
+    ];
+    const publicOnlyTracks = [
+      { id: 'track-pub-bad', name: 'Rozbitá trať', map_size: 'standard', biome: 'monaco', length: 2100, is_public: true, owner_name: 'Petr', preview_path: 'M12 36L38 16L50 36L28 52Z' },
+    ];
+    const apiLog = { patch: [], post: [] };
+
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-visual-lib-token'); } catch {}
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true }),
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'user-host', display_name: 'Hostik' }),
+    }));
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+      if (loadMatch && method === 'POST') {
+        const id = decodeURIComponent(loadMatch[1]);
+        const body = req.postDataJSON() || {};
+        if (id === 'track-pub-bad') {
+          return route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Trať obsahuje neplatnou geometrii.' }),
+          });
+        }
+        const found = myTracks.find((t) => t.id === id);
+        if (!found) {
+          return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Trať nenalezena.' }) });
+        }
+        const loaded = app.engine.loadCloudTrack({
+          sessionToken: body.sessionToken || '',
+          points: validPoints,
+          mapSize: found.map_size,
+          biome: found.biome,
+          trackMeta: { id: found.id, name: found.name, ownerName: found.owner_name },
+        });
+        return route.fulfill({
+          status: loaded.ok ? 200 : (loaded.status || 400),
+          contentType: 'application/json',
+          body: JSON.stringify(loaded.ok ? { ok: true, track: { ...found, map_size: loaded.mapSize, biome: loaded.biome, length: loaded.length } } : { error: loaded.error }),
+        });
+      }
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+      if (!match && method === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            myTracks,
+            publicTracks: [...myTracks.filter((t) => t.is_public), ...publicOnlyTracks],
+          }),
+        });
+      }
+      if (!match && method === 'POST') {
+        const body = req.postDataJSON() || {};
+        apiLog.post.push(body);
+        const created = { id: `track-new-${apiLog.post.length}`, ...body, length: 2600, owner_name: 'Hostik' };
+        myTracks = [created, ...myTracks];
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ track: created }) });
+      }
+      if (match) {
+        const id = decodeURIComponent(match[1]);
+        if (method === 'GET') {
+          if (id === 'track-pub-bad') {
+            return route.fulfill({
+              status: 200,
+              contentType: 'application/json',
+              body: JSON.stringify({ track: { ...publicOnlyTracks[0], points: [{ x: 100, y: 100 }, { x: 105, y: 105 }] } }),
+            });
+          }
+          const found = myTracks.find((t) => t.id === id);
+          return route.fulfill({
+            status: found ? 200 : 404,
+            contentType: 'application/json',
+            body: JSON.stringify(found ? { track: { ...found, points: validPoints } } : { error: 'Trať nenalezena.' }),
+          });
+        }
+        if (method === 'PATCH') {
+          const body = req.postDataJSON() || {};
+          apiLog.patch.push({ id, body });
+          myTracks = myTracks.map((t) => (t.id === id ? {
+            ...t,
+            ...(body.name !== undefined ? { name: body.name } : {}),
+            ...(body.is_public !== undefined ? { is_public: Boolean(body.is_public) } : {}),
+            ...(body.biome !== undefined ? { biome: body.biome } : {}),
+            ...(body.map_size !== undefined ? { map_size: body.map_size } : {}),
+          } : t));
+          const updated = myTracks.find((t) => t.id === id);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ track: updated }) });
+        }
+      }
+      return route.continue();
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Hostik');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Default preset active track shown in #trackStatusLabel
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza');
+      await expect(page.locator('#trackStatusLabel')).toContainText('F1 Okruh');
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
+      // 1. SVG silhouette previews rendered in every row
+      await expect(page.locator('#myTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
+      await expect(page.locator('#publicTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
+
+      // 2. Filter by biome chip ("Poušť (Noc)") and search, plus empty-filter reset
+      await page.click('#trackFilterChips button[data-filter-biome="desert"]');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      await expect(page.locator('#myTracksList .track-row-name')).toHaveText('Noční okruh');
+      await expect(page.locator('#publicTracksList .track-empty-filter-row')).toBeVisible();
+
+      await page.click('#publicTracksList .track-filter-reset-btn');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      await page.fill('#trackSearchInput', 'Monza');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      await page.fill('#trackSearchInput', '');
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 3. Inline rename via PATCH /api/tracks/:id and focus restoration
+      const renameBtn = page.locator('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]');
+      await renameBtn.click();
+      const renameInput = page.locator('#myTracksList .track-rename-input');
+      await expect(renameInput).toBeFocused();
+      await renameInput.fill('Monza GP');
+      await renameInput.press('Enter');
+      await expect(page.locator('#myTracksList .track-row-name').first()).toHaveText('Monza GP');
+      await expect(page.locator('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]')).toBeFocused();
+      expect(apiLog.patch.some((p) => p.id === 'track-own-1' && p.body.name === 'Monza GP')).toBe(true);
+
+      // 4. Server trackError on load keeps host on #tabTracks and shows error without loaded confirmation
+      await page.click('#publicTracksList button[data-track-id="track-pub-bad"][data-action="load"]');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#lobbyError')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).not.toContainText('Rozbitá trať');
+
+      // 5. Verified WS load switches to #tabRace, updates #trackStatusLabel, and marks Aktivní in #tabTracks
+      await page.click('#myTracksList button[data-track-id="track-own-1"][data-action="load"]');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza GP“ načtena.');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza GP');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Hostik');
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#myTracksList .track-row.is-active .track-active-badge')).toHaveText('Aktivní');
+
+      // 6. Overwrite active personal track via PATCH /api/tracks/:id without creating duplicate
+      await expect(page.locator('#saveTrackModeGroup')).toBeVisible();
+      await expect(page.locator('#saveModeOverwriteBtn')).toHaveAttribute('aria-pressed', 'true');
+      await page.fill('#favTrackName', 'Monza GP v2');
+      await page.click('#saveFavBtn');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza GP v2“ přepsána.');
+      expect(apiLog.post).toHaveLength(0);
+      expect(apiLog.patch.some((p) => p.id === 'track-own-1' && p.body.name === 'Monza GP v2' && Array.isArray(p.body.points))).toBe(true);
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+
+      // 7. Mobile touch targets & zero horizontal overflow at 390x844
+      const layoutMetrics = await page.evaluate(() => {
+        const overflow = document.documentElement.scrollWidth > window.innerWidth;
+        const buttons = Array.from(document.querySelectorAll('#tabTracks button:not([hidden])')).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const minHeight = buttons.reduce((min, el) => Math.min(min, el.getBoundingClientRect().height), Infinity);
+        return { overflow, minHeight };
+      });
+      expect(layoutMetrics.overflow).toBe(false);
+      expect(layoutMetrics.minHeight).toBeGreaterThanOrEqual(40);
+    } finally {
+      for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
 });
 
 test.describe('Track editor open-stroke continuation and pinch-pause state machine', () => {
@@ -5165,6 +5363,14 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       const rotatedLandscapeState = await getWorkspaceLayoutState(page);
       expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
       expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
+
+      // 9. Compact landscape phone viewport (667x375) preserves left-to-right rail-first DOM and Tab order
+      await page.setViewportSize({ width: 667, height: 375 });
+      const compactRightState = await getWorkspaceLayoutState(page);
+      expect(compactRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(compactRightState.sideRailRect.x + compactRightState.sideRailRect.width).toBeLessThanOrEqual(compactRightState.mainRect.x + 1);
+      const compactRightTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(compactRightTab, 'side-rail', 'main');
     } finally {
       await server.close();
     }
