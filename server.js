@@ -43,6 +43,7 @@ const CAR_COLLISION_DIST = 26;
 const CAR_COLLISION_DIST_SQ = CAR_COLLISION_DIST * CAR_COLLISION_DIST;
 const COUNTDOWN_DURATION = 3.2;
 const RECONNECT_GRACE_MS = 15000;
+const LOBBY_HOST_GRACE_MS = 12000;
 const LOBBY_RECONNECT_GRACE_MS = 60000;
 const WS_PING_INTERVAL_MS = 10000;
 const WS_STATE_BACKPRESSURE_BYTES = 8 * 1024;
@@ -50,6 +51,7 @@ const WS_MAX_PAYLOAD = 256 * 1024;
 const WS_MAX_CONNECTIONS = 64;
 const WS_MAX_CONNECTIONS_PER_IP = 12;
 const WS_UNJOINED_TIMEOUT_MS = 10000;
+const MAX_SPECTATORS = 12;
 const MAX_TRACK_RAW_POINTS = 5000;
 const WS_RATE_UNJOINED_BURST = 10;
 const WS_RATE_UNJOINED_PER_SEC = 5;
@@ -130,8 +132,55 @@ const PRESET_CIRCUITS = {
   ]
 };
 const DEFAULT_PRESET_KEY = 'monza';
+const PRESET_LABELS = Object.freeze({
+  monza: 'Monza',
+  monaco: 'Monako',
+  silverstone: 'Silverstone',
+  redbull: 'Red Bull Ring'
+});
 function isValidPresetKey(key) {
   return typeof key === 'string' && Object.prototype.hasOwnProperty.call(PRESET_CIRCUITS, key);
+}
+function buildTrackPreviewPath(points, targetCount = 28) {
+  if (!Array.isArray(points) || points.length < 3) return '';
+  const valid = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const x = Array.isArray(p) ? Number(p[0]) : Number(p && p.x);
+    const y = Array.isArray(p) ? Number(p[1]) : Number(p && p.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) valid.push({ x, y });
+  }
+  if (valid.length < 3) return '';
+  const count = Math.max(24, Math.min(36, Math.floor(Number(targetCount) || 28)));
+  const sampled = [];
+  const n = valid.length;
+  const sampleLen = Math.min(n, count);
+  for (let i = 0; i < sampleLen; i++) {
+    sampled.push(valid[Math.floor((i * n) / sampleLen)]);
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < sampled.length; i++) {
+    const p = sampled[i];
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  const span = Math.max(spanX, spanY, 1);
+  const pad = 8;
+  const inner = 64 - pad * 2;
+  const scale = inner / span;
+  const ox = pad + (inner - spanX * scale) * 0.5;
+  const oy = pad + (inner - spanY * scale) * 0.5;
+  let d = '';
+  for (let i = 0; i < sampled.length; i++) {
+    const sx = Math.round(ox + (sampled[i].x - minX) * scale);
+    const sy = Math.round(oy + (sampled[i].y - minY) * scale);
+    d += (i === 0 ? 'M' : 'L') + sx + ' ' + sy;
+  }
+  return d + 'Z';
 }
 function buildPresetTrackPoints(key, worldW = 1600, worldH = 900) {
   const ctrl = isValidPresetKey(key) ? PRESET_CIRCUITS[key] : PRESET_CIRCUITS[DEFAULT_PRESET_KEY];
@@ -148,8 +197,8 @@ function buildPresetTrackPoints(key, worldW = 1600, worldH = 900) {
 }
 const MIXED_TIERS = ['hard', 'medium', 'easy', 'hard', 'medium', 'easy', 'medium'];
 const BOT_DRIVER_NAMES = [
-  '[BOT] Verstappen', '[BOT] Hamilton', '[BOT] Leclerc', '[BOT] Norris',
-  '[BOT] Alonso', '[BOT] Piastri', '[BOT] Sainz', '[BOT] Russell'
+  'Verstappen', 'Hamilton', 'Leclerc', 'Norris',
+  'Alonso', 'Piastri', 'Sainz', 'Russell'
 ];
 const BOT_DIFFICULTY_PROFILES = {
   easy: { speedFactor: 0.78, cornerSpeedFactor: 0.62, lookAhead: 14, wobbleAmp: 12, reactionRate: 4.5 },
@@ -841,9 +890,12 @@ function createGameEngine(options) {
   const stateBackpressureBytes = options && Number.isFinite(options.wsStateBackpressureBytes) && options.wsStateBackpressureBytes >= 0
     ? options.wsStateBackpressureBytes
     : WS_STATE_BACKPRESSURE_BYTES;
+  const maxSpectators = options && Number.isFinite(options.maxSpectators) && options.maxSpectators >= 0
+    ? Math.floor(options.maxSpectators)
+    : MAX_SPECTATORS;
   const unjoinedTimers = new Set();
   let worldW = 1600, worldH = 900, nextPlayerId = 1;
-  let players = [], openWsList = [];
+  let players = [], spectators = [], openWsList = [];
   let botCountTarget = 3, botDifficulty = 'medium', gameMode = 'time', gameSpeed = 'normal', gameWeather = 'sunny', gameBiome = 'europe', mapSize = 'standard';
   const QUAL_PAUSE_MS = 6000;
   const KNOCKOUT_FINISH_BEAT_MS = 1200;
@@ -854,6 +906,9 @@ function createGameEngine(options) {
   let currentEliminationLap = 1, explosionOrderCounter = 0, eliminationOrderCounter = 0, lastResults = [], lastQualResults = [];
   let lastBroadcastPhase = null, countdownSnapshotSent = false, lastCountdownLight = -1, lastCountdownCeil = -1;
   let forceFullStateBroadcast = false;
+  let hostGrace = null;
+  let hostHandoffSeq = 0;
+  let lastHostHandoff = null;
   const frozenBroadcastIds = new Set();
   const pendingCollisions = new Map();
   const lastCollisionEmitAt = new Map();
@@ -871,6 +926,9 @@ function createGameEngine(options) {
     pendingExplosions.length = 0;
     for (let i = 0; i < players.length; i++) {
       if (players[i] && players[i].ws) players[i].ws.needsFullState = false;
+    }
+    for (let i = 0; i < spectators.length; i++) {
+      if (spectators[i] && spectators[i].ws) spectators[i].ws.needsFullState = false;
     }
   }
 
@@ -891,10 +949,148 @@ function createGameEngine(options) {
   const rankScratch = new Array(8), activeScratch = new Array(8);
   let rankLen = 0;
 
+  function pruneClosedSpectators() {
+    if (spectators.length === 0) return;
+    spectators = spectators.filter(s => s && s.ws && s.ws.readyState === WebSocket.OPEN);
+  }
+
+  function getQueuedSpectators() {
+    const queued = [];
+    for (let i = 0; i < spectators.length; i++) {
+      const s = spectators[i];
+      if (s && s.queued && s.ws && s.ws.readyState === WebSocket.OPEN) queued.push(s);
+    }
+    return queued;
+  }
+
+  function rebalanceSpectatorQueue() {
+    pruneClosedSpectators();
+    const humanCount = players.filter(p => !p.isBot).length;
+    let queuedCount = 0;
+    for (let i = 0; i < spectators.length; i++) {
+      if (spectators[i].queued) queuedCount++;
+    }
+    const changed = new Set();
+    for (let i = 0; i < spectators.length && (humanCount + queuedCount) < 8; i++) {
+      if (!spectators[i].queued) {
+        spectators[i].queued = true;
+        queuedCount++;
+        changed.add(spectators[i]);
+      }
+    }
+    let pos = 0;
+    for (let i = 0; i < spectators.length; i++) {
+      const s = spectators[i];
+      const nextPos = s.queued ? ++pos : null;
+      if (changed.has(s) || s.lastSentQueuePosition !== nextPos) {
+        s.lastSentQueuePosition = nextPos;
+        sendTo(s.ws, {
+          type: 'spectatorStatus',
+          queued: s.queued,
+          queuePosition: nextPos,
+          roomFull: !s.queued,
+          phase: gamePhase,
+          spectatorCount: spectators.length,
+          queuedCount
+        });
+      }
+    }
+  }
+
+  function removeSpectator(targetSpec) {
+    if (!targetSpec) return;
+    const prevLen = spectators.length;
+    spectators = spectators.filter(s => s.id !== targetSpec.id);
+    if (spectators.length !== prevLen) {
+      rebalanceSpectatorQueue();
+      refreshOpenWs();
+    }
+  }
+
+  function promoteQueuedSpectators() {
+    pruneClosedSpectators();
+    if (spectators.length === 0) return 0;
+    const ordered = spectators.filter(s => s.queued).concat(spectators.filter(s => !s.queued));
+    const remainingSpectators = [];
+    let promotedCount = 0;
+    for (let i = 0; i < ordered.length; i++) {
+      const spec = ordered[i];
+      const humanPlayers = players.filter(p => !p.isBot);
+      if (humanPlayers.length >= 8) {
+        spec.queued = false;
+        spec.lastSentQueuePosition = null;
+        remainingSpectators.push(spec);
+        continue;
+      }
+      const usedModels = new Set(humanPlayers.map(p => p.carModel));
+      const usedHumanColors = new Set(humanPlayers.map(p => p.color));
+      const requestedModel = typeof spec.carModel === 'string' && VALID_CAR_MODELS.includes(spec.carModel) ? spec.carModel : null;
+      const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
+      const color = pickCarModelColor(carModel, humanPlayers.length, usedHumanColors);
+      const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
+      const shouldBeHost = !hasConnectedHost;
+      if (shouldBeHost) {
+        hostEditingTrack = false;
+        for (const p of players) p.isHost = false;
+      }
+      const newPlayer = {
+        id: nextPlayerId++,
+        name: spec.name,
+        color,
+        carModel,
+        isHost: shouldBeHost,
+        isBot: false,
+        ws: spec.ws,
+        car: null,
+        inputHeading: 0,
+        inputGas: false,
+        sessionToken: spec.sessionToken,
+        reconnectTimer: null,
+        disconnectedAt: null
+      };
+      players.push(newPlayer);
+      if (typeof spec.onPromoted === 'function') spec.onPromoted(newPlayer);
+      sendTo(newPlayer.ws, {
+        type: 'welcome',
+        id: newPlayer.id,
+        isHost: newPlayer.isHost,
+        color: newPlayer.color,
+        carModel: newPlayer.carModel,
+        name: newPlayer.name,
+        sessionToken: newPlayer.sessionToken,
+        promoted: true
+      });
+      if (trackData) sendRaw(newPlayer.ws, getTrackMsgJson(trackData));
+      promotedCount++;
+    }
+    spectators = remainingSpectators;
+    const totalHumans = players.filter(p => !p.isBot).length;
+    if (totalHumans + botCountTarget > 8) {
+      botCountTarget = Math.max(0, 8 - totalHumans);
+    }
+    for (let i = 0; i < spectators.length; i++) {
+      sendTo(spectators[i].ws, {
+        type: 'spectatorStatus',
+        queued: false,
+        queuePosition: null,
+        roomFull: true,
+        phase: gamePhase,
+        spectatorCount: spectators.length,
+        queuedCount: 0
+      });
+    }
+    refreshOpenWs();
+    return promotedCount;
+  }
+
   function refreshOpenWs() {
     openWsList.length = 0;
     for (let i = 0; i < players.length; i++) {
       const ws = players[i].ws;
+      if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
+    }
+    for (let i = 0; i < spectators.length; i++) {
+      const ws = spectators[i].ws;
       if (ws && ws.readyState === WebSocket.OPEN) openWsList.push(ws);
     }
   }
@@ -904,7 +1100,30 @@ function createGameEngine(options) {
     qualPauseEndAt = 0;
   }
 
+  function clearHostGraceTimer() {
+    if (hostGrace && hostGrace.timer) {
+      clearTimeout(hostGrace.timer);
+    }
+    hostGrace = null;
+  }
+
+  function isHostInGrace(playerId) {
+    return Boolean(hostGrace && hostGrace.hostId === playerId);
+  }
+
+  function getHostReconnectingPayload() {
+    if (!hostGrace) return null;
+    const remainingMs = Math.max(0, hostGrace.expiresAt - Date.now());
+    return {
+      hostId: hostGrace.hostId,
+      hostName: hostGrace.hostName,
+      remainingSec: Math.max(0, Math.ceil(remainingMs / 1000)),
+      totalSec: Math.max(1, Math.round(hostGrace.totalMs / 1000))
+    };
+  }
+
   function clearAllReconnectTimers() {
+    clearHostGraceTimer();
     for (const p of players) {
       if (p.reconnectTimer) { clearTimeout(p.reconnectTimer); p.reconnectTimer = null; }
     }
@@ -917,6 +1136,42 @@ function createGameEngine(options) {
 
   function getActivePreset() {
     return activeTrackSource && activeTrackSource.type === 'preset' ? activeTrackSource.key : null;
+  }
+
+  function sanitizeTrackMeta(rawMeta, fallbackOwnerName = null) {
+    const meta = rawMeta && typeof rawMeta === 'object' ? rawMeta : {};
+    const trackId = typeof meta.id === 'string' && meta.id.trim()
+      ? meta.id.trim().slice(0, 64)
+      : null;
+    const name = typeof meta.name === 'string' && meta.name.trim()
+      ? Array.from(meta.name.trim()).slice(0, 30).join('')
+      : null;
+    const ownerRaw = typeof meta.ownerName === 'string' && meta.ownerName.trim()
+      ? meta.ownerName.trim()
+      : (typeof fallbackOwnerName === 'string' && fallbackOwnerName.trim() ? fallbackOwnerName.trim() : '');
+    const ownerName = ownerRaw ? Array.from(ownerRaw).slice(0, 20).join('') : null;
+    return { trackId, name, ownerName };
+  }
+
+  function getActiveTrackMeta() {
+    if (!trackData || !activeTrackSource) return null;
+    if (activeTrackSource.type === 'preset') {
+      return {
+        id: null,
+        name: PRESET_LABELS[activeTrackSource.key] || activeTrackSource.key,
+        ownerName: 'F1 Okruh',
+        presetKey: activeTrackSource.key
+      };
+    }
+    if (activeTrackSource.type === 'custom') {
+      return {
+        id: activeTrackSource.trackId || null,
+        name: activeTrackSource.name || 'Vlastní trať',
+        ownerName: activeTrackSource.ownerName || null,
+        presetKey: null
+      };
+    }
+    return null;
   }
 
   function ensureSpatial() {
@@ -1027,7 +1282,7 @@ function createGameEngine(options) {
 
   function syncBots() {
     const humans = players.filter(p => !p.isBot);
-    if (humans.length === 0) { clearAllReconnectTimers(); players = []; refreshOpenWs(); return; }
+    if (humans.length === 0) { clearAllReconnectTimers(); lastHostHandoff = null; players = []; refreshOpenWs(); return; }
     const actualBotCount = Math.max(0, Math.min(botCountTarget, 8 - humans.length));
     const existingBots = players.filter(p => p.isBot);
     const usedModels = new Set(humans.map(h => h.carModel || 'f1'));
@@ -1039,7 +1294,7 @@ function createGameEngine(options) {
       if (!bot) {
         const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
         const color = !usedColors.has(modelObj.color) ? modelObj.color : (PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8]);
-        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
+        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
         bot = {
           id: nextPlayerId++, name, color, carModel: modelObj.id, isHost: false, isBot: true,
           botSlotIdx: i, botProfile: getBotProfileForIndex(i),
@@ -1055,7 +1310,7 @@ function createGameEngine(options) {
           if (!usedColors.has(modelObj.color)) bot.color = modelObj.color;
         }
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
-        if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `[BOT] Pilot ${i + 1}`;
+        if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
       }
       usedModels.add(bot.carModel);
       usedColors.add(bot.color);
@@ -1160,12 +1415,16 @@ function createGameEngine(options) {
         disconnected: Boolean(!p.isBot && (!p.ws || p.disconnectedAt !== null))
       })),
       botCount: botCountTarget, botDifficulty, mode: gameMode, speed: gameSpeed, weather: gameWeather, biome: gameBiome,
-      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), hostEditingTrack, phase: gamePhase
+      mapSize, qualifying: qualifyingEnabled, worldW, worldH, hasTrack: Boolean(trackData), activePreset: getActivePreset(), activeTrack: getActiveTrackMeta(), hostEditingTrack, phase: gamePhase,
+      hostReconnecting: getHostReconnectingPayload(),
+      hostHandoff: lastHostHandoff
     });
   }
 
   function setupRaceStart(gridOrder) {
     if (!trackData) return;
+    clearHostGraceTimer();
+    lastHostHandoff = null;
     ensureSpatial();
     const rowBehindIdx = (TRACK_N - 16) % TRACK_N;
     const rowA = getLateralOffsets(4), rowB = getLateralOffsets(Math.max(1, players.length - 4));
@@ -1205,12 +1464,13 @@ function createGameEngine(options) {
         finished: false, eliminated: false, exploded: false, explosionOrder: 0, eliminationOrder: 0,
         off: false, offSecondsLap: 0, offSecondsTotal: 0, maxSpeedKmh: 0, speedKmh: 0,
         wrongWayTicks: 0, wrongWay: false,
-        nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1,
+        nextCheckpointIdx: 0, trackIdx: startIdx, startDelta, lapDistance: startDelta, progress: startDelta, rank: idx + 1, liveGap: 0,
         cooldowns: new Float32Array(8), hasCooldown: false
       };
       p.inputHeading = startHeading;
       p.inputGas = false;
     });
+    updateCarRankings();
     refreshOpenWs();
   }
 
@@ -1228,7 +1488,28 @@ function createGameEngine(options) {
       while (j >= 0 && compareCars(rankScratch[j], cur) > 0) { rankScratch[j + 1] = rankScratch[j]; j--; }
       rankScratch[j + 1] = cur;
     }
-    for (let i = 0; i < n; i++) rankScratch[i].rank = i + 1;
+    const leader = n > 0 ? rankScratch[0] : null;
+    const trackLen = (trackData && trackData.length > 0) ? trackData.length : 2400;
+    const maxRoadSpeed = MAX_SPEED * (SPEED_SCALES[gameSpeed] || 1);
+    const pxPerIdx = trackLen / TRACK_N;
+    for (let i = 0; i < n; i++) {
+      const c = rankScratch[i];
+      c.rank = i + 1;
+      if (i === 0 || !leader || c.finished || c.eliminated || c.exploded) {
+        c.liveGap = 0;
+      } else {
+        const deltaProg = Math.max(0, leader.progress - c.progress);
+        if (deltaProg >= TRACK_N) {
+          c.liveGap = -Math.floor(deltaProg / TRACK_N);
+        } else if (deltaProg <= 0.05) {
+          c.liveGap = 0;
+        } else {
+          const distPx = deltaProg * pxPerIdx;
+          const refSpeed = Math.max(maxRoadSpeed * 0.82, ((leader.speed || 0) + (c.speed || 0)) * 0.5);
+          c.liveGap = Math.min(99.9, Math.round((distPx / refSpeed) * 10) / 10);
+        }
+      }
+    }
     rankLen = n;
   }
 
@@ -1284,7 +1565,14 @@ function createGameEngine(options) {
       qualTimer = null;
       qualPauseEndAt = 0;
       if (gamePhase !== 'qualPause') return;
-      if (!trackData || players.length < 1) { setGamePhase('lobby'); lastQualResults = []; broadcastLobby(); return; }
+      if (!trackData || players.length < 1) {
+        setGamePhase('lobby');
+        lastQualResults = [];
+        promoteQueuedSpectators();
+        syncBots();
+        broadcastLobby();
+        return;
+      }
       if (players.length === 1 && gameMode !== 'time') gameMode = 'time';
       isQualifyingRace = false; setGamePhase('countdown');
       setupRaceStart(qualifyingOrder);
@@ -1668,7 +1956,8 @@ function createGameEngine(options) {
   function serializeCarTuple(c, includeOffLap) {
     const flags = (c.finished ? 1 : 0) | (c.eliminated ? 2 : 0) | (c.exploded ? 4 : 0) | (c.off ? 8 : 0) | (c.inSlipstream ? 16 : 0) | (c.wrongWay ? 32 : 0);
     const st = Math.round((c.steer || 0) * 100) / 100;
-    const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank}`;
+    const gap = c.liveGap ? (c.liveGap < 0 ? Math.round(c.liveGap) : Math.round(c.liveGap * 10) / 10) : 0;
+    const base = `[${c.id},${Math.round(c.x * 100) / 100},${Math.round(c.y * 100) / 100},${Math.round(c.heading * 10000) / 10000},${st},${c.lap},${Math.round(c.lapTime * 100) / 100},${flags},${c.speedKmh},${c.rank},${gap}`;
     if (!includeOffLap) return base + ']';
     const offL = c.offSecondsLap === 0 ? 0 : Math.round(c.offSecondsLap * 100) / 100;
     return `${base},${offL}]`;
@@ -1795,30 +2084,83 @@ function createGameEngine(options) {
     return Boolean(p && !p.isBot && p.ws && p.ws.readyState === WebSocket.OPEN && p.disconnectedAt === null);
   }
 
-  function removeDisconnectedPlayer(targetPlayer) {
+  function promoteNextHost(previousHost, reason = 'disconnect') {
+    hostEditingTrack = false;
+    for (const p of players) p.isHost = false;
+    const newHost = players.find(p => !p.isBot && (!previousHost || p.id !== previousHost.id) && isConnectedHuman(p));
+    if (!newHost) return null;
+    newHost.isHost = true;
+    const handoff = {
+      id: ++hostHandoffSeq,
+      newHostId: newHost.id,
+      newHostName: newHost.name,
+      previousHostId: previousHost ? previousHost.id : null,
+      previousHostName: previousHost ? previousHost.name : null,
+      reason
+    };
+    lastHostHandoff = handoff;
+    if (previousHost) {
+      previousHost.lostHostTo = handoff;
+    }
+    sendTo(newHost.ws, {
+      type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+      carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken,
+      hostHandoff: handoff
+    });
+    return newHost;
+  }
+
+  function startHostGraceTimer(hostPlayer) {
+    clearHostGraceTimer();
+    if (!hostPlayer || !hostPlayer.isHost) return;
+    const entry = {
+      hostId: hostPlayer.id,
+      hostName: hostPlayer.name,
+      expiresAt: Date.now() + LOBBY_HOST_GRACE_MS,
+      totalMs: LOBBY_HOST_GRACE_MS,
+      timer: null
+    };
+    entry.timer = setTimeout(() => {
+      if (hostGrace !== entry) return;
+      hostGrace = null;
+      if (gamePhase !== 'lobby' && gamePhase !== 'finish') return;
+      const currentTarget = players.find(p => p.id === hostPlayer.id);
+      if (!currentTarget || isConnectedHuman(currentTarget) || !currentTarget.isHost) return;
+      promoteNextHost(currentTarget, 'grace_expired');
+      refreshOpenWs();
+      broadcastLobby();
+    }, LOBBY_HOST_GRACE_MS);
+    if (typeof entry.timer.unref === 'function') entry.timer.unref();
+    hostGrace = entry;
+  }
+
+  function removeDisconnectedPlayer(targetPlayer, options = {}) {
     if (!targetPlayer) return;
     if (targetPlayer.reconnectTimer) { clearTimeout(targetPlayer.reconnectTimer); targetPlayer.reconnectTimer = null; }
+    if (isHostInGrace(targetPlayer.id)) clearHostGraceTimer();
     const wasHost = targetPlayer.isHost;
     players = players.filter(p => p.id !== targetPlayer.id);
     const remainingHumans = players.filter(p => !p.isBot);
     if (remainingHumans.length === 0) {
-      clearQualTimer(); clearFinishBeatTimer(); clearAllReconnectTimers(); players = []; openWsList.length = 0;
+      clearQualTimer(); clearFinishBeatTimer(); clearAllReconnectTimers(); lastHostHandoff = null; players = [];
       setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
+      const promotedCount = promoteQueuedSpectators();
+      if (promotedCount > 0) {
+        syncBots();
+        broadcastLobby();
+      } else {
+        refreshOpenWs();
+      }
       return;
     }
     if (wasHost) {
-      hostEditingTrack = false;
-      for (const p of players) p.isHost = false;
-      const newHost = remainingHumans.find(p => isConnectedHuman(p));
-      if (newHost) {
-        newHost.isHost = true;
-        sendTo(newHost.ws, {
-          type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
-          carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken
-        });
-      }
+      const reason = options.reason || 'disconnect';
+      promoteNextHost(targetPlayer, reason);
+    } else if (hostGrace && !remainingHumans.some(p => isConnectedHuman(p))) {
+      clearHostGraceTimer();
     }
     refreshOpenWs();
+    rebalanceSpectatorQueue();
     if (gamePhase === 'race' || gamePhase === 'countdown') {
       forceFullStateBroadcast = true;
       updateCarRankings();
@@ -1848,7 +2190,7 @@ function createGameEngine(options) {
     return { ok: true, hostPlayer };
   }
 
-  function loadCloudTrack({ sessionToken, points, mapSize: targetMapSize, biome: targetBiome } = {}) {
+  function loadCloudTrack({ sessionToken, points, mapSize: targetMapSize, biome: targetBiome, trackMeta } = {}) {
     const access = canLoadCloudTrack(sessionToken);
     if (!access.ok) return access;
     const hostPlayer = access.hostPlayer;
@@ -1887,7 +2229,14 @@ function createGameEngine(options) {
     worldW = nextWorldW;
     worldH = nextWorldH;
     trackData = validated.track;
-    activeTrackSource = { type: 'custom', normalized };
+    const meta = sanitizeTrackMeta(trackMeta, hostPlayer ? hostPlayer.name : null);
+    activeTrackSource = {
+      type: 'custom',
+      normalized,
+      trackId: meta.trackId,
+      name: meta.name || 'Vlastní trať',
+      ownerName: meta.ownerName
+    };
     hostEditingTrack = false;
 
     broadcastLobby();
@@ -1899,6 +2248,7 @@ function createGameEngine(options) {
 
   function handleConnection(ws) {
     let joinedPlayer = null;
+    let joinedSpectator = null;
     const unjoinedLimiter = createTokenBucket(WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC);
     const joinedLimiter = createTokenBucket(WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC);
     const drawLimiter = createTokenBucket(WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC);
@@ -1920,7 +2270,7 @@ function createGameEngine(options) {
           unjoinedTimers.delete(unjoinedTimer);
           unjoinedTimer = null;
         }
-        if (!joinedPlayer && ws.readyState === WebSocket.OPEN) {
+        if (!joinedPlayer && !joinedSpectator && ws.readyState === WebSocket.OPEN) {
           ws.close(1008, 'Join timeout');
         }
       }, unjoinedTimeoutMs);
@@ -1936,7 +2286,7 @@ function createGameEngine(options) {
     }
 
     ws.on('message', (rawMsg) => {
-      if (!joinedPlayer) {
+      if (!joinedPlayer && !joinedSpectator) {
         if (!unjoinedLimiter.take()) {
           unjoinedViolations++;
           if (unjoinedViolations >= 3 && typeof ws.close === 'function') {
@@ -1957,30 +2307,49 @@ function createGameEngine(options) {
       if (!msg || typeof msg.type !== 'string') return;
 
       if (msg.type === 'reconnect' && typeof msg.sessionToken === 'string') {
-        if (joinedPlayer) return;
+        if (joinedPlayer || joinedSpectator) return;
         const existing = players.find(p => !p.isBot && p.sessionToken === msg.sessionToken);
         if (!existing) {
           sendTo(ws, { type: 'error', code: 'session_expired', message: 'Relace vypršela. Připoj se znovu.' });
           return;
         }
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
+        const wasInHostGrace = isHostInGrace(existing.id);
+        if (wasInHostGrace) clearHostGraceTimer();
         existing.ws = ws;
         existing.disconnectedAt = null;
-        const hasOtherConnectedHost = players.some(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
-        if (!hasOtherConnectedHost) {
+        const otherConnectedHost = players.find(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
+        let reconnectHandoff = null;
+        if (!otherConnectedHost) {
           for (const p of players) p.isHost = false;
           existing.isHost = true;
+          existing.lostHostTo = null;
+          existing.wasHostBeforeDisconnect = false;
         } else {
           existing.isHost = false;
+          if (existing.lostHostTo || existing.wasHostBeforeDisconnect) {
+            reconnectHandoff = {
+              id: existing.lostHostTo ? existing.lostHostTo.id : ++hostHandoffSeq,
+              newHostId: otherConnectedHost.id,
+              newHostName: otherConnectedHost.name,
+              previousHostId: existing.id,
+              previousHostName: existing.name,
+              reason: (existing.lostHostTo && existing.lostHostTo.reason) || 'grace_expired'
+            };
+          }
+          existing.lostHostTo = null;
+          existing.wasHostBeforeDisconnect = false;
         }
         existing.drawLimiter = drawLimiter;
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
-        sendTo(ws, {
+        const welcomePayload = {
           type: 'welcome', id: existing.id, isHost: existing.isHost, color: existing.color,
           carModel: existing.carModel || 'f1', name: existing.name, sessionToken: existing.sessionToken, reconnected: true
-        });
+        };
+        if (reconnectHandoff) welcomePayload.hostHandoff = reconnectHandoff;
+        sendTo(ws, welcomePayload);
         if (trackData) sendRaw(ws, getTrackMsgJson(trackData, true));
         broadcastLobby();
         if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
@@ -2000,28 +2369,89 @@ function createGameEngine(options) {
       }
 
       if (msg.type === 'join') {
-        if (joinedPlayer) return;
-        if (gamePhase !== 'lobby') { sendTo(ws, { type: 'error', message: 'Závod právě probíhá. Počkej na další hru.' }); return; }
-        const humanPlayers = players.filter(p => !p.isBot);
-        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
+        if (joinedPlayer || joinedSpectator) return;
         const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
         const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
+        if (gamePhase !== 'lobby') {
+          pruneClosedSpectators();
+          if (spectators.length >= maxSpectators) {
+            sendTo(ws, { type: 'error', message: 'Místnost i sledování jsou momentálně plné. Zkus to za chvíli.' });
+            return;
+          }
+          const humanPlayers = players.filter(p => !p.isBot);
+          const queuedSpectators = getQueuedSpectators();
+          const canQueue = (humanPlayers.length + queuedSpectators.length) < 8;
+          const queuePosition = canQueue ? (queuedSpectators.length + 1) : null;
+          const sessionToken = crypto.randomBytes(16).toString('hex');
+          joinedSpectator = {
+            id: nextPlayerId++,
+            name: cleanName,
+            carModel: requestedModel,
+            ws,
+            sessionToken,
+            queued: canQueue,
+            lastSentQueuePosition: queuePosition,
+            joinedAt: Date.now(),
+            onPromoted: (player) => {
+              joinedSpectator = null;
+              joinedPlayer = player;
+            }
+          };
+          clearUnjoinedTimer();
+          spectators.push(joinedSpectator);
+          refreshOpenWs();
+          sendTo(ws, {
+            type: 'spectatorWelcome',
+            id: joinedSpectator.id,
+            name: joinedSpectator.name,
+            queued: joinedSpectator.queued,
+            queuePosition,
+            roomFull: !joinedSpectator.queued,
+            phase: gamePhase,
+            sessionToken,
+            spectatorCount: spectators.length,
+            queuedCount: getQueuedSpectators().length,
+            maxPlayers: 8
+          });
+          if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
+          sendTo(ws, buildRaceMetaPayload());
+          if (gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'finish') {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(buildFullStateJson());
+              ws.needsFullState = false;
+            }
+          }
+          if (gamePhase === 'finish') {
+            sendTo(ws, { type: 'finish', mode: gameMode, results: lastResults, spectating: true });
+          } else if (gamePhase === 'qualPause') {
+            const remainingMs = qualPauseEndAt > 0 ? Math.max(0, qualPauseEndAt - Date.now()) : QUAL_PAUSE_MS;
+            sendTo(ws, { type: 'qualFinish', results: lastQualResults, pauseMs: remainingMs, spectating: true });
+          }
+          return;
+        }
+        const humanPlayers = players.filter(p => !p.isBot);
+        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
         const usedModels = new Set(humanPlayers.map(p => p.carModel));
         const usedHumanColors = new Set(humanPlayers.map(p => p.color));
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
         const color = pickCarModelColor(carModel, humanPlayers.length, usedHumanColors);
         const sessionToken = crypto.randomBytes(16).toString('hex');
-        const hasConnectedHost = players.some(p => isConnectedHuman(p) && p.isHost);
-        const shouldBeHost = !hasConnectedHost;
+        const hasActiveHost = players.some(p => p.isHost && (isConnectedHuman(p) || isHostInGrace(p.id)));
+        const shouldBeHost = !hasActiveHost;
         if (shouldBeHost) {
+          clearHostGraceTimer();
           hostEditingTrack = false;
-          for (const p of players) p.isHost = false;
+          for (const p of players) {
+            if (p.isHost && !isConnectedHuman(p)) p.wasHostBeforeDisconnect = true;
+            p.isHost = false;
+          }
         }
         joinedPlayer = {
           id: nextPlayerId++, name: cleanName, color, carModel, isHost: shouldBeHost,
           isBot: false, ws, car: null, inputHeading: 0, inputGas: false,
-          sessionToken, reconnectTimer: null, disconnectedAt: null, drawLimiter
+          sessionToken, reconnectTimer: null, disconnectedAt: null, drawLimiter,
+          lostHostTo: null, wasHostBeforeDisconnect: false
         };
         clearUnjoinedTimer();
         players.push(joinedPlayer);
@@ -2033,6 +2463,20 @@ function createGameEngine(options) {
         });
         if (trackData) sendRaw(ws, getTrackMsgJson(trackData));
         broadcastLobby();
+        return;
+      }
+
+      if (joinedSpectator) {
+        if (msg.type === 'leave') {
+          const departingSpec = joinedSpectator;
+          joinedSpectator = null;
+          departingSpec.ws = null;
+          removeSpectator(departingSpec);
+          clearUnjoinedTimer();
+          if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+            ws.close(1000, 'Left');
+          }
+        }
         return;
       }
 
@@ -2054,8 +2498,11 @@ function createGameEngine(options) {
         const departing = joinedPlayer;
         joinedPlayer = null;
         departing.ws = null;
-        if (departing.isHost) hostEditingTrack = false;
-        removeDisconnectedPlayer(departing);
+        if (departing.isHost) {
+          clearHostGraceTimer();
+          hostEditingTrack = false;
+        }
+        removeDisconnectedPlayer(departing, { reason: 'leave' });
         clearUnjoinedTimer();
         if (typeof ws.close === 'function' && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
           ws.close(1000, 'Left');
@@ -2072,7 +2519,7 @@ function createGameEngine(options) {
         return;
       }
       if (msg.type === 'toLobby') {
-        clearQualTimer(); clearFinishBeatTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; syncBots(); broadcastLobby();
+        clearQualTimer(); clearFinishBeatTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; promoteQueuedSpectators(); syncBots(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
@@ -2213,7 +2660,14 @@ function createGameEngine(options) {
             }
           }
           trackData = v.track;
-          activeTrackSource = { type: 'custom', normalized };
+          const meta = sanitizeTrackMeta(msg.trackMeta, joinedPlayer ? joinedPlayer.name : null);
+          activeTrackSource = {
+            type: 'custom',
+            normalized,
+            trackId: meta.trackId,
+            name: meta.name || 'Vlastní trať',
+            ownerName: meta.ownerName
+          };
         } catch (err) {
           restorePrevDrawState();
           console.error('Failed to validate or index drawn track:', err);
@@ -2224,6 +2678,17 @@ function createGameEngine(options) {
         refreshOpenWs();
         if (openWsList.length > 0) broadcastRaw(getTrackMsgJson(trackData));
         broadcastLobby();
+      } else if (msg.type === 'trackMeta') {
+        if (trackData && activeTrackSource && activeTrackSource.type === 'custom') {
+          const meta = sanitizeTrackMeta(msg.trackMeta, activeTrackSource.ownerName || (joinedPlayer ? joinedPlayer.name : null));
+          activeTrackSource = {
+            ...activeTrackSource,
+            trackId: meta.trackId !== null ? meta.trackId : activeTrackSource.trackId,
+            name: meta.name || activeTrackSource.name || 'Vlastní trať',
+            ownerName: meta.ownerName !== null ? meta.ownerName : activeTrackSource.ownerName
+          };
+          broadcastLobby();
+        }
       } else if (msg.type === 'start') {
         syncBots();
         if (players.length < 1) return sendTo(ws, { type: 'error', message: 'Pro odstartování závodu je potřeba alespoň 1 hráč.' });
@@ -2238,6 +2703,15 @@ function createGameEngine(options) {
 
     ws.on('close', () => {
       clearUnjoinedTimer();
+      if (joinedSpectator) {
+        const departingSpec = joinedSpectator;
+        joinedSpectator = null;
+        if (departingSpec.ws === ws) {
+          departingSpec.ws = null;
+          removeSpectator(departingSpec);
+        }
+        return;
+      }
       if (!joinedPlayer) return;
       if (joinedPlayer.ws !== ws) return; // Already superseded by a reconnected socket
       const inActiveRace = gamePhase === 'countdown' || gamePhase === 'race' || gamePhase === 'qualPause';
@@ -2245,16 +2719,14 @@ function createGameEngine(options) {
       joinedPlayer.ws = null;
       joinedPlayer.inputGas = false;
       joinedPlayer.disconnectedAt = Date.now();
-      if (joinedPlayer.isHost) hostEditingTrack = false;
+      if (joinedPlayer.isHost) {
+        hostEditingTrack = false;
+        joinedPlayer.wasHostBeforeDisconnect = true;
+      }
       if (!inActiveRace && joinedPlayer.isHost) {
-        const nextHost = players.find(p => p.id !== joinedPlayer.id && isConnectedHuman(p));
-        if (nextHost) {
-          for (const p of players) p.isHost = false;
-          nextHost.isHost = true;
-          sendTo(nextHost.ws, {
-            type: 'welcome', id: nextHost.id, isHost: true, color: nextHost.color,
-            carModel: nextHost.carModel || 'f1', name: nextHost.name, sessionToken: nextHost.sessionToken
-          });
+        const hasOtherConnectedHuman = players.some(p => p.id !== joinedPlayer.id && isConnectedHuman(p));
+        if (hasOtherConnectedHuman) {
+          startHostGraceTimer(joinedPlayer);
         }
       }
       refreshOpenWs();
@@ -2275,8 +2747,8 @@ function createGameEngine(options) {
     clearFinishBeatTimer, clearAllReconnectTimers, clearAllUnjoinedTimers, canLoadCloudTrack, loadCloudTrack,
     getPhase: () => gamePhase,
     getState: () => ({
-      worldW, worldH, players, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
-      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults,
+      worldW, worldH, players, spectators, maxSpectators, botCountTarget, botDifficulty, gameMode, gameSpeed, gameWeather, gameBiome, mapSize,
+      qualifyingEnabled, isQualifyingRace, qualifyingOrder, gamePhase, hostEditingTrack, trackData, activePreset: getActivePreset(), activeTrack: getActiveTrackMeta(), countdownT, raceTime, currentEliminationLap, lastResults, lastQualResults,
       finishBeatPending: finishBeatTimer !== null || finishBeatRemainingSec > 0
     }),
     setConfig: (patch) => {
@@ -3391,6 +3863,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
         const track = Array.isArray(rows) ? rows[0] : rows;
         if (!track || track.is_public !== true) return null;
+        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
         const entry = createPublicTrackDetailCacheEntry(track);
         setCachedPublicTrackDetail(cacheKey, entry, version);
         return entry;
@@ -3403,6 +3876,47 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     publicTrackDetailInflight.set(cacheKey, promise);
     return promise;
   }
+  const trackPreviewCache = new Map();
+  const TRACK_PREVIEW_CACHE_MAX = 256;
+  function getCachedTrackPreview(id) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (!key) return '';
+    const val = trackPreviewCache.get(key);
+    if (!val) return '';
+    trackPreviewCache.delete(key);
+    trackPreviewCache.set(key, val);
+    return val;
+  }
+  function setCachedTrackPreview(id, pathOrPoints) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (!key) return '';
+    const previewPath = typeof pathOrPoints === 'string'
+      ? pathOrPoints
+      : buildTrackPreviewPath(pathOrPoints);
+    if (!previewPath) return '';
+    trackPreviewCache.delete(key);
+    trackPreviewCache.set(key, previewPath);
+    while (trackPreviewCache.size > TRACK_PREVIEW_CACHE_MAX) {
+      const oldest = trackPreviewCache.keys().next().value;
+      trackPreviewCache.delete(oldest);
+    }
+    return previewPath;
+  }
+  function deleteCachedTrackPreview(id) {
+    const key = typeof id === 'string' ? id.toLowerCase() : '';
+    if (key) trackPreviewCache.delete(key);
+  }
+  function attachTrackPreview(track) {
+    if (!track || typeof track !== 'object') return track;
+    if (typeof track.preview_path === 'string' && track.preview_path) return track;
+    const cached = getCachedTrackPreview(track.id);
+    return cached ? { ...track, preview_path: cached } : track;
+  }
+  function attachTrackPreviews(list) {
+    if (!Array.isArray(list)) return [];
+    return list.map(attachTrackPreview);
+  }
+
   let htmlCache = loadStaticHtmlCache(customHtmlPaths || indexHtmlPaths, sb);
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
@@ -3458,13 +3972,18 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     if (urlPath === '/api/lobby-status' && method === 'GET') {
       const st = engine.getState();
       const players = Array.isArray(st.players) ? st.players : [];
+      const spectators = Array.isArray(st.spectators) ? st.spectators : [];
       const humanCount = players.filter(p => !p.isBot).length;
       const totalPlayers = players.length;
       const maxPlayers = 8;
+      const maxSpectators = Number.isFinite(st.maxSpectators) ? st.maxSpectators : MAX_SPECTATORS;
+      const spectatorCount = spectators.length;
+      const queuedCount = spectators.filter(s => s && s.queued).length;
       const phase = st.gamePhase;
       const hasTrack = Boolean(st.trackData);
       const canJoin = phase === 'lobby' && humanCount < maxPlayers;
-      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}`;
+      const canSpectate = phase !== 'lobby' && spectatorCount < maxSpectators;
+      const statusKey = `${phase}:${humanCount}:${totalPlayers}:${maxPlayers}:${hasTrack ? 1 : 0}:${canJoin ? 1 : 0}:${spectatorCount}:${queuedCount}:${canSpectate ? 1 : 0}`;
       const etag = `"ls-${crypto.createHash('sha256').update(statusKey).digest('hex').slice(0, 16)}"`;
       if (matchesIfNoneMatch(req.headers && req.headers['if-none-match'], etag)) {
         res.writeHead(304, withSecurityHeaders(req, {
@@ -3480,7 +3999,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         totalPlayers,
         maxPlayers,
         hasTrack,
-        canJoin
+        canJoin,
+        spectatorCount,
+        queuedCount,
+        canSpectate
       });
       res.writeHead(200, withSecurityHeaders(req, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -3525,7 +4047,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (urlPath === '/api/tracks' && method === 'GET') {
         const tracksSendOpts = { cacheControl: 'private, no-cache', etag: true };
         if (!token) {
-          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
           return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const jwtSub = decodeJwtSub(token);
@@ -3534,18 +4056,18 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             getPublicTracksCached(TRACK_META_SELECT),
             sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
           ]);
-          return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
+          return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
         }
         const user = await sb.verifyUser(token);
         if (!user) {
-          const publicTracks = await getPublicTracksCached(TRACK_META_SELECT);
+          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
           return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
         }
         const [publicTracks, myTracks] = await Promise.all([
           getPublicTracksCached(TRACK_META_SELECT),
           sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
         ]);
-        return sendJson(req, res, 200, { myTracks: Array.isArray(myTracks) ? myTracks : [], publicTracks }, tracksSendOpts);
+        return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
@@ -3574,8 +4096,53 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             is_public: Boolean(body.is_public)
           }
         });
+        const createdTrack = Array.isArray(inserted) ? inserted[0] : inserted;
+        if (createdTrack && createdTrack.id) {
+          setCachedTrackPreview(createdTrack.id, validated.track.center);
+        }
         invalidatePublicTracksCache();
-        return sendJson(req, res, 201, { track: Array.isArray(inserted) ? inserted[0] : inserted });
+        return sendJson(req, res, 201, { track: attachTrackPreview(createdTrack) });
+      }
+
+      const trackPreviewMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})\/preview$/i);
+      if (trackPreviewMatch && method === 'GET') {
+        const id = trackPreviewMatch[1];
+        const cacheKey = id.toLowerCase();
+        const cachedDetail = getCachedPublicTrackDetail(cacheKey);
+        if (cachedDetail) {
+          const cachedPrev = getCachedTrackPreview(id);
+          if (cachedPrev) {
+            return sendJson(req, res, 200, { id, preview_path: cachedPrev }, { cacheControl: 'public, max-age=300', etag: true });
+          }
+        }
+        let track = null;
+        if (!token) {
+          const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+          if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+          const parsed = JSON.parse(entry.raw.toString('utf8'));
+          track = parsed && parsed.track;
+        } else {
+          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+          if (!user) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            const parsed = JSON.parse(entry.raw.toString('utf8'));
+            track = parsed && parsed.track;
+          } else {
+            const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+            const rows = await sb.rest(`tracks?${filter}&select=id,owner_id,is_public,points&limit=1`, { token });
+            track = Array.isArray(rows) ? rows[0] : rows;
+            if (!track || (!track.is_public && track.owner_id !== user.id)) {
+              return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+            }
+          }
+        }
+        const previewPath = setCachedTrackPreview(id, track && track.points);
+        if (!previewPath) return sendJson(req, res, 404, { error: 'Náhled tratě není dostupný.' });
+        return sendJson(req, res, 200, { id, preview_path: previewPath }, {
+          cacheControl: track && track.is_public ? 'public, max-age=300' : 'private, no-store',
+          etag: true
+        });
       }
 
       async function fetchAccessibleTrackDetail(id, cacheKey) {
@@ -3629,11 +4196,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
         }
         const track = resolved.track;
+        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
         const loaded = engine.loadCloudTrack({
           sessionToken,
           points: track.points,
           mapSize: track.map_size,
-          biome: track.biome
+          biome: track.biome,
+          trackMeta: {
+            id: track.id,
+            name: track.name,
+            ownerName: track.owner_name
+          }
         });
         if (!loaded.ok) {
           return sendJson(req, res, loaded.status, { error: loaded.error });
@@ -3659,6 +4232,9 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (!resolved) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
+          if (resolved.track && Array.isArray(resolved.track.points)) {
+            setCachedTrackPreview(resolved.track.id, resolved.track.points);
+          }
           if (resolved.entry) {
             return sendCachedPublicTrackDetail(req, res, resolved.entry);
           }
@@ -3667,22 +4243,40 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const user = await sb.verifyUser(token);
         if (!user) return sendJson(req, res, 401, { error: 'Vyžadováno přihlášení.' });
         if (method === 'PATCH') {
-          const body = await readJsonBody(req, 8 * 1024);
+          const body = await readJsonBody(req, 256 * 1024);
           const patch = {};
           if (typeof body.is_public === 'boolean') patch.is_public = body.is_public;
           if (typeof body.name === 'string' && body.name.trim()) patch.name = Array.from(body.name.trim()).slice(0, 30).join('');
+          if (body.biome !== undefined) {
+            if (!VALID_BIOMES.includes(body.biome)) return sendJson(req, res, 400, { error: 'Neplatný biom tratě.' });
+            patch.biome = body.biome;
+          }
+          if (body.map_size !== undefined) {
+            if (!isValidMapSize(body.map_size)) return sendJson(req, res, 400, { error: 'Neplatná velikost mapy.' });
+            patch.map_size = body.map_size;
+          }
+          if (body.points !== undefined) {
+            const ms = patch.map_size || 'standard';
+            const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
+            if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
+            patch.points = validated.track.center;
+            patch.length = validated.track.length;
+          }
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
           const updated = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}`, {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
+          const updatedTrack = Array.isArray(updated) ? updated[0] : updated;
+          if (updatedTrack && patch.points) setCachedTrackPreview(id, patch.points);
           invalidatePublicTracksCache();
           invalidatePublicTrackDetailCache(id);
-          return sendJson(req, res, 200, { track: Array.isArray(updated) ? updated[0] : updated });
+          return sendJson(req, res, 200, { track: updatedTrack ? attachTrackPreview(updatedTrack) : undefined });
         }
         if (method === 'DELETE') {
           await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
             method: 'DELETE', token, prefer: 'return=minimal'
           });
+          deleteCachedTrackPreview(id);
           invalidatePublicTracksCache();
           invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { ok: true });
@@ -3880,13 +4474,13 @@ if (require.main === module) {
 module.exports = {
   MAP_SIZES, isValidMapSize, TRACK_N, ROAD_HALF, MIN_TRACK_LENGTH, MIN_SELF_DIST, CHECKPOINTS, TOTAL_LAPS,
   TICK_HZ, BROADCAST_HZ, DT, TICK_MS, TICKS_PER_BROADCAST, MAX_SPEED, OFF_SPEED, ACCEL, TURN_RATE, CAR_COLLISION_DIST, COUNTDOWN_DURATION,
-  RECONNECT_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
+  RECONNECT_GRACE_MS, LOBBY_HOST_GRACE_MS, LOBBY_RECONNECT_GRACE_MS, WS_STATE_BACKPRESSURE_BYTES, WS_MAX_PAYLOAD, WS_MAX_CONNECTIONS, WS_MAX_CONNECTIONS_PER_IP, WS_UNJOINED_TIMEOUT_MS, MAX_TRACK_RAW_POINTS,
   WS_RATE_UNJOINED_BURST, WS_RATE_UNJOINED_PER_SEC, WS_RATE_JOINED_BURST, WS_RATE_JOINED_PER_SEC,
   WS_RATE_DRAW_BURST, WS_RATE_DRAW_PER_SEC,
   SLIPSTREAM_MIN_DIST, SLIPSTREAM_MAX_DIST, SLIPSTREAM_LAT_MAX, SLIPSTREAM_ACCEL_BOOST, SLIPSTREAM_SPEED_BOOST,
   CAR_MODELS, VALID_CAR_MODELS, VALID_BIOMES, PLAYER_COLORS, SPEED_SCALES, BOT_DRIVER_NAMES, BOT_DIFFICULTY_PROFILES,
   pickCarModelColor,
-  PRESET_CIRCUITS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, getCachedPresetTrack, clearPresetTrackCache,
+  PRESET_CIRCUITS, PRESET_LABELS, DEFAULT_PRESET_KEY, isValidPresetKey, buildPresetTrackPoints, buildTrackPreviewPath, getCachedPresetTrack, clearPresetTrackCache,
   normalizeAngle, circularIndexDist, signedCircularDelta, distPointToSegmentSq, distPointToSegment,
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp,
