@@ -10820,9 +10820,11 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
   assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
 
-  // 2. #drawScreen uses two-column .draw-workspace grid and 2-column sub-grids in .draw-side-rail
+  // 2. #drawScreen uses two-column .draw-workspace grid, 6-column .draw-zoom-bar sub-grid, and 2-column sub-grids in .draw-side-rail
   assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
-  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 2-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(6,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 6-column sub-grid');
+  assert.ok(/\.draw-side-rail\s+#zoomOutBtn,\s*\.draw-side-rail\s+#resetZoomBtn,\s*\.draw-side-rail\s+#zoomInBtn\s*\{[^}]*grid-column:\s*span\s+2/.test(landscapeBlock), 'Landscape zoom controls must each span 2 columns');
+  assert.ok(/\.draw-side-rail\s+#drawPanModeBtn,\s*\.draw-side-rail\s+#reverseTrackBtn\s*\{[^}]*grid-column:\s*span\s+3/.test(landscapeBlock), 'Landscape mode and reverse buttons must each span 3 columns');
   assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
   assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
 
@@ -11270,17 +11272,22 @@ test('PROP-31 [ux]: Single lobby preset selector, presetTrack save routing in ed
   assert.equal(sent[0].type, 'draw', 'Modified/custom track save must send draw');
   assert.equal(Array.isArray(sent[0].raw), true, 'draw payload must include raw points');
 
-  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a single horizontal scrollable pill strip
+  // 4. Mobile portrait @media (max-width: 440px) compacts .preset-row into a 4-column proportional grid matching .lobby-preset-row
   const mobileMediaMatch = styleBlock.match(/@media\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(mobileMediaMatch, '@media (max-width: 440px) block must exist');
   const mobileCss = mobileMediaMatch[0];
   assert.ok(
-    /\.preset-row\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/.test(mobileCss),
-    '@media (max-width: 440px) must style .preset-row as a single-row horizontal scrollable flex strip'
+    /\.preset-row\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*0\.85fr\)\s+minmax\(0,\s*0\.92fr\)\s+minmax\(0,\s*1\.08fr\)\s+minmax\(0,\s*1\.15fr\);[^}]*gap:\s*6px;/.test(mobileCss),
+    '@media (max-width: 440px) must style .preset-row as a 4-column proportional grid'
+  );
+  const presetBtnRule = mobileCss.match(/\.preset-row\s+\.preset-track-btn\s*\{[^}]*\}/);
+  assert.ok(
+    presetBtnRule && /min-width:\s*0;/.test(presetBtnRule[0]) && /min-height:\s*var\(--touch-min\);/.test(presetBtnRule[0]) && /border-radius:\s*999px;/.test(presetBtnRule[0]),
+    '@media (max-width: 440px) must style .preset-track-btn as compact 44px pills'
   );
   assert.ok(
-    /\.preset-row\s+\.preset-track-btn\s*\{[^}]*min-height:\s*44px;[^}]*border-radius:\s*999px;[^}]*white-space:\s*nowrap;/.test(mobileCss),
-    '@media (max-width: 440px) must style .preset-track-btn as compact single-line 44px pills'
+    !/white-space:\s*nowrap/.test(presetBtnRule[0]),
+    '@media (max-width: 440px) .preset-track-btn must not force white-space: nowrap'
   );
   const drawToolbarMatch = INDEX_HTML.match(/<div class="draw-bottom-toolbar">[\s\S]*?<\/div>\s*<\/div>/);
   assert.ok(drawToolbarMatch, '.draw-bottom-toolbar must exist');
