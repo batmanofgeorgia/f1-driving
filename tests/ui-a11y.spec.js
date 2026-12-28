@@ -1718,13 +1718,57 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Guest joins and host opens track editor
+      // Guest joins so host #startRaceBtn is enabled, then verify monotonic downward Tab order in landscape dock
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'BannerGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
 
+      if (await hostPage.locator('#startRaceBtn').isDisabled()) {
+        await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(hostPage.locator('#startRaceBtn')).toBeEnabled();
+
+      const expectedDockOrder = ['tabBtnRace', 'inviteBtn', 'qrBtn', 'openDrawBtn', 'startRaceBtn'];
+      for (const vp of [
+        { width: 667, height: 375 },
+        { width: 844, height: 390 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.locator('#tabBtnRace').focus();
+        const tabTrace = [];
+        for (let step = 0; step < expectedDockOrder.length; step++) {
+          const active = await hostPage.evaluate(() => {
+            const el = document.activeElement;
+            const rect = el ? el.getBoundingClientRect() : null;
+            return {
+              id: el ? el.id : null,
+              top: rect ? rect.top : null,
+              bottom: rect ? rect.bottom : null,
+            };
+          });
+          tabTrace.push(active);
+          if (step < expectedDockOrder.length - 1) {
+            await hostPage.keyboard.press('Tab');
+          }
+        }
+        expect(
+          tabTrace.map((item) => item.id),
+          `landscape host dock Tab order at ${vp.width}x${vp.height}`
+        ).toEqual(expectedDockOrder);
+        for (let i = 1; i < tabTrace.length; i++) {
+          expect(
+            tabTrace[i].top,
+            `Tab step ${tabTrace[i - 1].id} -> ${tabTrace[i].id} must not jump upward at ${vp.width}x${vp.height}`
+          ).toBeGreaterThanOrEqual(tabTrace[i - 1].top - 1);
+        }
+        expect(tabTrace[1].top, `#inviteBtn below #tabBtnRace at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[0].top);
+        expect(tabTrace[3].top, `#openDrawBtn below #qrBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[2].top);
+        expect(tabTrace[4].top, `#startRaceBtn below #openDrawBtn at ${vp.width}x${vp.height}`).toBeGreaterThan(tabTrace[3].top);
+      }
+
+      // Host opens track editor
       await hostPage.click('#openDrawBtn');
       await expect(hostPage.locator('#drawScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice.is-editing-track')).toContainText('Hostitel právě kreslí trať…');
@@ -1890,6 +1934,152 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       }
     } finally {
       if (guestContext) await guestContext.close();
+      await server.close();
+    }
+  });
+
+  test('mirrors landscape host lobby action rail to left column under right-hand steering while keeping guest full-width stacking', async ({ browser }) => {
+    const server = await startFreshServer();
+    const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const guestContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
+    const hostPage = await hostContext.newPage();
+    const guestPage = await guestContext.newPage();
+    try {
+      await hostPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'HandHost');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
+
+      // Default left-hand steering keeps host dock on the right column
+      const defaultOrder = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return {
+          hand: document.body.dataset.hand,
+          dockRightOfScroll: dockRect.left >= scrollRect.right - 1,
+        };
+      });
+      expect(defaultOrder.hand).toBe('left');
+      expect(defaultOrder.dockRightOfScroll).toBe(true);
+
+      // Toggle Volant vpravo in host settings
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails summary');
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'right');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+
+      // Verify mirrored host layout across 844x390 and 640x360 and across all lobby tabs
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        let baselineDockWidth = null;
+
+        for (const tabBtnSel of ['#tabBtnRace', '#tabBtnSettings', '#tabBtnTracks']) {
+          const tabBtn = hostPage.locator(tabBtnSel);
+          if (!(await tabBtn.isVisible())) continue;
+          await tabBtn.click();
+
+          const metrics = await hostPage.evaluate(() => {
+            const card = document.querySelector('#lobbyScreen > .card');
+            const title = document.getElementById('lobbyTitle');
+            const scrollBody = document.getElementById('lobbyScrollBody');
+            const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+            const openDrawBtn = document.getElementById('openDrawBtn');
+            const startRaceBtn = document.getElementById('startRaceBtn');
+            const cardRect = card.getBoundingClientRect();
+            const titleRect = title.getBoundingClientRect();
+            const scrollRect = scrollBody.getBoundingClientRect();
+            const dockRect = dock.getBoundingClientRect();
+            const drawRect = openDrawBtn.getBoundingClientRect();
+            const startRect = startRaceBtn.getBoundingClientRect();
+            const scrollStyle = getComputedStyle(scrollBody);
+            return {
+              dockWidth: Math.round(dockRect.width),
+              dockLeftOfScroll: dockRect.right <= scrollRect.left + 1,
+              dockWithinViewport: dockRect.left >= 0 && dockRect.top >= 0 && dockRect.bottom <= window.innerHeight + 1,
+              scrollWithinViewport: scrollRect.right <= window.innerWidth + 1,
+              titleSpansCard: titleRect.width >= cardRect.width - 32,
+              scrollPaddingLeft: parseFloat(scrollStyle.paddingLeft) || 0,
+              scrollPaddingRight: parseFloat(scrollStyle.paddingRight) || 0,
+              openDrawClipped: openDrawBtn.scrollWidth > openDrawBtn.clientWidth + 1 || drawRect.right > dockRect.right + 1 || drawRect.bottom > window.innerHeight + 1,
+              startRaceClipped: startRaceBtn.scrollWidth > startRaceBtn.clientWidth + 1 || startRect.right > dockRect.right + 1 || startRect.bottom > window.innerHeight + 1,
+              hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+            };
+          });
+
+          expect(metrics.dockLeftOfScroll, `dock left of scroll at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.dockWithinViewport, `dock within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollWithinViewport, `scroll within viewport at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.titleSpansCard, `title spans card at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(true);
+          expect(metrics.scrollPaddingLeft, `mirrored scroll left padding at ${vp.width}x${vp.height}`).toBe(4);
+          expect(metrics.scrollPaddingRight, `mirrored scroll right padding at ${vp.width}x${vp.height}`).toBe(0);
+          expect(metrics.openDrawClipped, `#openDrawBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.startRaceClipped, `#startRaceBtn not clipped at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+          expect(metrics.hasHorizontalOverflow, `no horizontal overflow at ${vp.width}x${vp.height} (${tabBtnSel})`).toBe(false);
+
+          if (baselineDockWidth === null) {
+            baselineDockWidth = metrics.dockWidth;
+          } else {
+            expect(Math.abs(metrics.dockWidth - baselineDockWidth), `dock width stable across tabs at ${vp.width}x${vp.height} (${tabBtnSel})`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+
+      // Guest joins and enables Volant vpravo -> guest lobby keeps full-width vertical stacking
+      await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'HandGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#lobbyScreen')).not.toHaveClass(/is-host/);
+      await guestPage.click('#guestPersonalPrefsDetails summary');
+      await guestPage.click('#guestPersonalPrefsDetails .hand-layout-btn[data-hand-layout="right"]');
+      await expect(guestPage.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 640, height: 360 },
+      ]) {
+        await guestPage.setViewportSize(vp);
+        const guestMetrics = await guestPage.evaluate(() => {
+          const card = document.querySelector('#lobbyScreen > .card');
+          const scrollBody = document.getElementById('lobbyScrollBody');
+          const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
+          const cardRect = card.getBoundingClientRect();
+          const scrollRect = scrollBody.getBoundingClientRect();
+          const dockRect = dock.getBoundingClientRect();
+          return {
+            dockBelowScroll: scrollRect.bottom <= dockRect.top + 1,
+            scrollFullWidth: scrollRect.width >= cardRect.width - 40,
+            dockFullWidth: dockRect.width >= cardRect.width - 2,
+            hasHorizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
+          };
+        });
+        expect(guestMetrics.dockBelowScroll, `guest dock below scroll at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.scrollFullWidth, `guest scroll full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.dockFullWidth, `guest dock full width at ${vp.width}x${vp.height}`).toBe(true);
+        expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+      }
+
+      // Switching host back to Volant vlevo restores dock to right column
+      await hostPage.setViewportSize({ width: 844, height: 390 });
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="left"]');
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'left');
+      const restoredRight = await hostPage.evaluate(() => {
+        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
+        return dockRect.left >= scrollRect.right - 1;
+      });
+      expect(restoredRight).toBe(true);
+    } finally {
+      await guestContext.close();
+      await hostContext.close();
       await server.close();
     }
   });
@@ -2224,6 +2414,60 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+
+      // Join lobby as solo host
+      await page.fill('#playerNameInput', 'RaceFocusHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      const setSoloOnRaceTab = async () => {
+        await page.click('#tabBtnSettings');
+        await expect(page.locator('#tabSettings.active')).toBeVisible();
+        await page.click('.bot-count-btn[data-bots="0"]');
+        await page.click('#tabBtnRace');
+        await expect(page.locator('#tabRace.active')).toBeVisible();
+        await expect(page.locator('#soloNote')).toBeVisible();
+        await expect(page.locator('#soloAddBotBtn')).toBeVisible();
+      };
+
+      // 1. Activating #soloAddBotBtn with Enter hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('inviteBtn');
+
+      // 2. Activating #soloAddBotBtn with Space hides #soloNote and moves focus to #inviteBtn (never BODY)
+      await setSoloOnRaceTab();
+      await page.locator('#soloAddBotBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('inviteBtn');
+
+      // 3. Background hide while focus is on #tabBtnRace must not steal focus
+      await setSoloOnRaceTab();
+      await page.locator('#tabBtnRace').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('.bot-count-btn[data-bots="2"]');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#soloNote')).toBeHidden();
+      const afterBackgroundHide = await readActiveElement(page);
+      expect(afterBackgroundHide.id).toBe('tabBtnRace');
+    } finally {
+      await server.close();
+    }
+  });
+
   test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
     const server = await startMockedServer();
     try {
@@ -2433,6 +2677,147 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       const afterUndoToEmpty = await readActiveElement(page);
       expect(afterUndoToEmpty.tagName).not.toBe('BODY');
       expect(['clearTrackBtn', 'drawCanvas', 'cancelDrawBtn']).toContain(afterUndoToEmpty.id);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track Editor zoom shortcuts (+, =, -, _, 0, Numpad) are scoped to #drawCanvas focus (WCAG 2.2 SC 2.1.4)', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ZoomScopeHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      const drawCanvas = page.locator('#drawCanvas');
+      await expect(drawCanvas).toBeVisible();
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      const zoomInKeys = [
+        { key: '+', code: 'Equal', shiftKey: true },
+        { key: '=', code: 'Equal', shiftKey: false },
+        { key: '+', code: 'NumpadAdd', shiftKey: false },
+      ];
+      const zoomOutAndResetKeys = [
+        { key: '-', code: 'Minus', shiftKey: false },
+        { key: '_', code: 'Minus', shiftKey: true },
+        { key: '-', code: 'NumpadSubtract', shiftKey: false },
+        { key: '0', code: 'Digit0', shiftKey: false },
+        { key: '0', code: 'Numpad0', shiftKey: false },
+      ];
+
+      const dispatchKeyOnFocused = (selector, spec) =>
+        page.evaluate(({ sel, s }) => {
+          const el = document.querySelector(sel);
+          el.focus();
+          const ev = new KeyboardEvent('keydown', {
+            key: s.key,
+            code: s.code,
+            shiftKey: Boolean(s.shiftKey),
+            ctrlKey: Boolean(s.ctrlKey),
+            metaKey: Boolean(s.metaKey),
+            altKey: Boolean(s.altKey),
+            bubbles: true,
+            cancelable: true,
+          });
+          el.dispatchEvent(ev);
+          return {
+            defaultPrevented: ev.defaultPrevented,
+            zoom: document.getElementById('drawCanvas').dataset.zoom,
+            activeId: document.activeElement ? document.activeElement.id : '',
+          };
+        }, { sel: selector, s: spec });
+
+      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom-in keys do not change data-zoom
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomInKeys, ...zoomOutAndResetKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.00');
+        }
+      }
+
+      // Zoom in via toolbar button to 1.50, then verify zoom-out/reset/in keys still do nothing on #cancelDrawBtn and #zoomInBtn
+      await page.click('#zoomInBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+        for (const spec of [...zoomOutAndResetKeys, ...zoomInKeys]) {
+          const res = await dispatchKeyOnFocused(btnSel, spec);
+          expect(res.defaultPrevented).toBe(false);
+          expect(res.zoom).toBe('1.50');
+        }
+      }
+
+      // Arrow panning on window still works when zoomed and focus is outside #drawCanvas
+      const panBefore = await drawCanvas.getAttribute('data-pan-x');
+      await page.locator('#cancelDrawBtn').focus();
+      await page.keyboard.press('ArrowRight');
+      const panAfter = await drawCanvas.getAttribute('data-pan-x');
+      expect(panAfter).not.toBe(panBefore);
+
+      // Reset zoom back to 1.00 via toolbar button before testing focused #drawCanvas
+      await page.click('#resetZoomBtn');
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
+
+      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom]
+      // '+' -> 1.50
+      let res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // '=' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // NumpadAdd -> 2.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'NumpadAdd' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.50');
+
+      // '-' -> 2.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'Minus' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('2.00');
+
+      // '_' -> 1.50
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '_', code: 'Minus', shiftKey: true });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.50');
+
+      // NumpadSubtract -> 1.00
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'NumpadSubtract' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with '0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Digit0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // Zoom in then reset with 'Numpad0'
+      await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
+      await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
+      res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Numpad0' });
+      expect(res.defaultPrevented).toBe(true);
+      expect(res.zoom).toBe('1.00');
+
+      // 3. Modifier keys (Ctrl/Meta/Alt) are not hijacked even when #drawCanvas is focused
+      for (const modSpec of [
+        { key: '+', code: 'Equal', ctrlKey: true },
+        { key: '=', code: 'Equal', metaKey: true },
+        { key: '-', code: 'Minus', altKey: true },
+        { key: '0', code: 'Digit0', ctrlKey: true },
+      ]) {
+        const modRes = await dispatchKeyOnFocused('#drawCanvas', modSpec);
+        expect(modRes.defaultPrevented).toBe(false);
+        expect(modRes.zoom).toBe('1.00');
+      }
     } finally {
       await server.close();
     }
@@ -2904,7 +3289,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(page.locator('#tabTracks.active')).toBeVisible({ timeout: 5000 });
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
 
-      // 1. Publish private track -> polite status announcement & focus preserved
+      // 1. Publish private track -> polite action announcement & focus preserved
       const pubBtn1 = page.locator('#myTracksList button[data-track-id="track-1"][data-action="toggle-public"]');
       await pubBtn1.focus();
       await page.keyboard.press('Enter');
@@ -2914,7 +3299,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await expect(pubBtn1).toHaveText('Skrýt');
       await expect(pubBtn1).toBeFocused();
 
-      // 2. Hide public track -> polite status announcement
+      // 2. Hide public track -> polite action announcement
       await page.keyboard.press('Enter');
       await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Monza Cloud“ skryta.');
       await expect(page.locator('#srActionAnnouncer')).toHaveText('Trať „Monza Cloud“ skryta.');
@@ -2980,6 +3365,7 @@ test.describe('Cloud track inline delete confirmation and status announcements',
       await page.keyboard.press('Enter');
       await expect(delBtn2After).toHaveText('Potvrdit?');
       await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeVisible();
       await expect(page.locator('#lobbyError .error-banner-msg')).toHaveText('Server má momentálně potíže. Zkus to prosím za chvíli znovu.');
       await expect(delBtn2After).toBeEnabled();
       await expect(page.locator('#lobbyInfo')).not.toHaveText('Trať „Suzuka Cloud“ smazána.');
@@ -3474,215 +3860,191 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
   });
 });
 
-test.describe('Track editor right-handed landscape DOM & focus order', () => {
+test.describe('Track Editor landscape DOM order & focus order with handedness', () => {
   async function startFreshServer() {
-    const app = createAppServer(null, { PORT: '0' });
+    const app = createAppServer(null, {});
     await new Promise((resolve, reject) => {
       app.server.once('error', reject);
       app.server.listen(0, '127.0.0.1', () => resolve());
     });
-    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
-    return {
-      baseUrl,
-      async close() {
-        for (const ws of app.wss.clients) {
-          try { ws.terminate(); } catch {}
-        }
-        if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
-        await app.close();
-      },
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
     };
-  }
-
-  async function openDrawEditor(page, baseUrl, { width, height, handLayout }) {
-    await page.setViewportSize({ width, height });
-    await page.addInitScript((hand) => {
-      try {
-        localStorage.setItem('f1DrivingHandLayoutV1', hand);
-      } catch {}
-    }, handLayout);
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('#joinScreen.active')).toBeVisible();
-    await page.fill('#playerNameInput', 'Tester');
-    await page.click('#joinBtn');
-    await expect(page.locator('#lobbyScreen.active')).toBeVisible();
-    await page.click('#openDrawBtn');
-    await expect(page.locator('#drawScreen.active')).toBeVisible();
+    return { app, baseUrl, close };
   }
 
   async function collectWorkspaceTabOrder(page) {
-    // Set Chromium's sequential focus navigation starting point above .draw-workspace
-    await page.locator('#drawScreen .draw-title').click();
+    // Reset Chromium's sequential focus starting point to the header before .draw-workspace
+    await page.click('#drawScreen .draw-title');
     const visited = [];
-    for (let i = 0; i < 30; i++) {
+    const seen = new Set();
+    for (let i = 0; i < 40; i++) {
       await page.keyboard.press('Tab');
       const info = await page.evaluate(() => {
-        const active = document.activeElement;
+        const el = document.activeElement;
+        if (!el || el === document.body) return { outside: true };
         const workspace = document.querySelector('#drawScreen .draw-workspace');
-        if (!active || !workspace || !workspace.contains(active)) {
-          return { inWorkspace: false };
-        }
-        const rect = active.getBoundingClientRect();
-        const inMain = Boolean(active.closest('.draw-main'));
-        const inRail = Boolean(active.closest('.draw-side-rail'));
+        if (!workspace || !workspace.contains(el)) return { outside: true, id: el.id || '' };
+        const inSideRail = Boolean(el.closest('.draw-side-rail'));
+        const inMain = Boolean(el.closest('.draw-main'));
+        const rect = el.getBoundingClientRect();
         return {
-          inWorkspace: true,
-          id: active.id || active.getAttribute('data-preset') || active.tagName.toLowerCase(),
-          section: inMain ? 'main' : (inRail ? 'rail' : 'other'),
-          x: Math.round(rect.left + rect.width / 2),
-          y: Math.round(rect.top + rect.height / 2),
+          outside: false,
+          id: el.id || el.dataset?.preset || el.textContent?.trim() || el.tagName,
+          panel: inSideRail ? 'side-rail' : (inMain ? 'main' : 'other'),
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
         };
       });
-      if (!info.inWorkspace) {
+      if (info.outside) {
         if (visited.length > 0) break;
         continue;
       }
-      // Stop if Tab wrapped back to an already-visited workspace control
-      if (visited.some((v) => v.id === info.id)) break;
+      const key = `${info.panel}:${info.id}`;
+      if (seen.has(key)) break;
+      seen.add(key);
       visited.push(info);
     }
     return visited;
   }
 
-  for (const vp of [
-    { width: 844, height: 390 },
-    { width: 667, height: 375 },
-  ]) {
-    test(`landscape ${vp.width}x${vp.height}: right-hand and left-hand DOM & Tab order match left-to-right columns`, async ({ page }) => {
-      // 1. Right-handed landscape: .draw-side-rail is first in DOM & left column; Tab visits rail before #drawCanvas
-      const rightServer = await startFreshServer();
-      try {
-        await openDrawEditor(page, rightServer.baseUrl, { ...vp, handLayout: 'right' });
-        const layout = await page.evaluate(() => {
-          const ws = document.querySelector('#drawScreen .draw-workspace');
-          const main = ws.querySelector('.draw-main');
-          const rail = ws.querySelector('.draw-side-rail');
-          const mainRect = main.getBoundingClientRect();
-          const railRect = rail.getBoundingClientRect();
-          return {
-            hand: document.body.dataset.hand,
-            firstChildClass: ws.firstElementChild ? ws.firstElementChild.className : '',
-            secondChildClass: ws.children[1] ? ws.children[1].className : '',
-            railLeft: railRect.left,
-            railRight: railRect.right,
-            mainLeft: mainRect.left,
-            mainRight: mainRect.right,
-          };
-        });
-        expect(layout.hand).toBe('right');
-        expect(layout.firstChildClass).toContain('draw-side-rail');
-        expect(layout.secondChildClass).toContain('draw-main');
-        expect(layout.railRight).toBeLessThanOrEqual(layout.mainLeft + 1);
-
-        const tabOrder = await collectWorkspaceTabOrder(page);
-        const zoomInIdx = tabOrder.findIndex((item) => item.id === 'zoomInBtn');
-        const canvasIdx = tabOrder.findIndex((item) => item.id === 'drawCanvas');
-        expect(zoomInIdx).toBeGreaterThanOrEqual(0);
-        expect(canvasIdx).toBeGreaterThan(zoomInIdx);
-        // Every rail item must precede #drawCanvas and have a smaller X coordinate
-        const railItems = tabOrder.filter((item) => item.section === 'rail');
-        expect(railItems.length).toBeGreaterThan(0);
-        for (const item of railItems) {
-          expect(tabOrder.indexOf(item)).toBeLessThan(canvasIdx);
-          expect(item.x).toBeLessThan(tabOrder[canvasIdx].x);
-        }
-      } finally {
-        await rightServer.close();
-      }
-
-      // 2. Left-handed landscape: .draw-main is first in DOM & left column; Tab visits #drawCanvas before rail
-      const leftServer = await startFreshServer();
-      try {
-        await openDrawEditor(page, leftServer.baseUrl, { ...vp, handLayout: 'left' });
-        const layout = await page.evaluate(() => {
-          const ws = document.querySelector('#drawScreen .draw-workspace');
-          const main = ws.querySelector('.draw-main');
-          const rail = ws.querySelector('.draw-side-rail');
-          const mainRect = main.getBoundingClientRect();
-          const railRect = rail.getBoundingClientRect();
-          return {
-            hand: document.body.dataset.hand,
-            firstChildClass: ws.firstElementChild ? ws.firstElementChild.className : '',
-            secondChildClass: ws.children[1] ? ws.children[1].className : '',
-            railLeft: railRect.left,
-            mainRight: mainRect.right,
-          };
-        });
-        expect(layout.hand).toBe('left');
-        expect(layout.firstChildClass).toContain('draw-main');
-        expect(layout.secondChildClass).toContain('draw-side-rail');
-        expect(layout.mainRight).toBeLessThanOrEqual(layout.railLeft + 1);
-
-        const tabOrder = await collectWorkspaceTabOrder(page);
-        const canvasIdx = tabOrder.findIndex((item) => item.id === 'drawCanvas');
-        const zoomInIdx = tabOrder.findIndex((item) => item.id === 'zoomInBtn');
-        expect(canvasIdx).toBeGreaterThanOrEqual(0);
-        expect(zoomInIdx).toBeGreaterThan(canvasIdx);
-        expect(tabOrder[canvasIdx].x).toBeLessThan(tabOrder[zoomInIdx].x);
-      } finally {
-        await leftServer.close();
-      }
+  async function getWorkspaceLayoutState(page) {
+    return page.evaluate(() => {
+      const workspace = document.querySelector('#drawScreen .draw-workspace');
+      const children = Array.from(workspace.children).map((el) => el.className.trim());
+      const mainRect = workspace.querySelector('.draw-main').getBoundingClientRect();
+      const sideRailRect = workspace.querySelector('.draw-side-rail').getBoundingClientRect();
+      return {
+        hand: document.body.dataset.hand,
+        children,
+        mainRect: { x: mainRect.x, y: mainRect.y, width: mainRect.width, height: mainRect.height },
+        sideRailRect: { x: sideRailRect.x, y: sideRailRect.y, width: sideRailRect.width, height: sideRailRect.height },
+        activeId: document.activeElement?.id || '',
+      };
     });
   }
 
-  test('portrait viewport, orientation changes, and hand-layout toggles keep DOM order synced and preserve active focus', async ({ page }) => {
+  function assertLeftToRightPanelTabOrder(visited, expectedFirstPanel, expectedSecondPanel) {
+    const firstItems = visited.filter((v) => v.panel === expectedFirstPanel);
+    const secondItems = visited.filter((v) => v.panel === expectedSecondPanel);
+    expect(firstItems.length).toBeGreaterThan(0);
+    expect(secondItems.length).toBeGreaterThan(0);
+
+    const lastFirstIdx = visited.map((v) => v.panel).lastIndexOf(expectedFirstPanel);
+    const firstSecondIdx = visited.findIndex((v) => v.panel === expectedSecondPanel);
+    expect(lastFirstIdx).toBeLessThan(firstSecondIdx);
+
+    const maxFirstX = Math.max(...firstItems.map((v) => v.x));
+    const minSecondX = Math.min(...secondItems.map((v) => v.x));
+    expect(maxFirstX).toBeLessThan(minSecondX);
+  }
+
+  test('syncs .draw-workspace DOM and Tab order with handedness at 844x390 (1.0x & zoomed) and portrait transitions while preserving focus', async ({ page }) => {
     const server = await startFreshServer();
     try {
-      // 1. Portrait 390x844 with right-hand layout keeps .draw-main before .draw-side-rail
-      await openDrawEditor(page, server.baseUrl, { width: 390, height: 844, handLayout: 'right' });
-      const getFirstChildClass = () => page.evaluate(() => {
-        const ws = document.querySelector('#drawScreen .draw-workspace');
-        return ws && ws.firstElementChild ? ws.firstElementChild.className : '';
-      });
-      expect(await getFirstChildClass()).toContain('draw-main');
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HandTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
 
-      // 2. Focus #drawCanvas, rotate to landscape 844x390 -> .draw-side-rail leads and #drawCanvas stays focused
+      // Switch to right-handed mode via Settings UI before opening Track Editor
+      await page.click('#tabBtnSettings');
+      await page.click('#personalPrefsDetails > summary');
+      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="right"]');
+      await expect(page.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      // 1. Right-handed landscape at 1.0x zoom: .draw-side-rail is first in DOM and visually on the left
+      const right1xState = await getWorkspaceLayoutState(page);
+      expect(right1xState.hand).toBe('right');
+      expect(right1xState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(right1xState.sideRailRect.x + right1xState.sideRailRect.width).toBeLessThanOrEqual(right1xState.mainRect.x + 1);
+
+      const right1xTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(right1xTab, 'side-rail', 'main');
+
+      // 2. Right-handed landscape at zoomed (>1.0x) state: #drawZoomResetChip and #drawPanPad buttons appear in .draw-main,
+      //    yet Tab still visits .draw-side-rail (left) completely before .draw-main (right)
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeVisible();
+      await expect(page.locator('#zoomOutBtn')).toBeEnabled();
+
+      const rightZoomTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(rightZoomTab, 'side-rail', 'main');
+      expect(rightZoomTab.some((v) => v.id === 'drawZoomResetChip')).toBe(true);
+      expect(rightZoomTab.some((v) => v.id === 'drawCanvas')).toBe(true);
+      expect(rightZoomTab.some((v) => v.id === 'zoomOutBtn')).toBe(true);
+
+      // 3. Toggle handedness to left while focus is inside .draw-workspace (#zoomInBtn) -> DOM reorders and focus is preserved
+      await page.locator('#zoomInBtn').focus();
+      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await page.evaluate(() => {
+        document.querySelector('#tabSettings .hand-layout-btn[data-hand-layout="left"]').click();
+      });
+
+      const leftZoomState = await getWorkspaceLayoutState(page);
+      expect(leftZoomState.hand).toBe('left');
+      expect(leftZoomState.children).toEqual(['draw-main', 'draw-side-rail']);
+      expect(leftZoomState.mainRect.x + leftZoomState.mainRect.width).toBeLessThanOrEqual(leftZoomState.sideRailRect.x + 1);
+      expect(leftZoomState.activeId).toBe('zoomInBtn');
+
+      // 4. Left-handed landscape at zoomed (>1.0x) state: Tab visits .draw-main (left) before .draw-side-rail (right)
+      const leftZoomTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(leftZoomTab, 'main', 'side-rail');
+
+      // 5. Left-handed landscape at 1.0x zoom
+      await page.click('#resetZoomBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeHidden();
+      const left1xTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(left1xTab, 'main', 'side-rail');
+
+      // 6. Toggle back to right-handed while #drawCanvas is focused -> focus is preserved
       await page.locator('#drawCanvas').focus();
       await expect(page.locator('#drawCanvas')).toBeFocused();
-      await page.setViewportSize({ width: 844, height: 390 });
-      await expect.poll(getFirstChildClass).toContain('draw-side-rail');
-      await expect(page.locator('#drawCanvas')).toBeFocused();
+      await page.evaluate(() => {
+        document.querySelector('#tabSettings .hand-layout-btn[data-hand-layout="right"]').click();
+      });
+      const backToRightState = await getWorkspaceLayoutState(page);
+      expect(backToRightState.hand).toBe('right');
+      expect(backToRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(backToRightState.activeId).toBe('drawCanvas');
 
-      // 3. Focus #zoomInBtn (inside .draw-side-rail), rotate back to portrait 390x844 -> .draw-main leads and #zoomInBtn stays focused
+      // 7. Portrait viewport transition (390x844) in right-handed mode: reverts to default DOM order (.draw-main first, stacked above .draw-side-rail) and preserves focus
       await page.locator('#zoomInBtn').focus();
       await expect(page.locator('#zoomInBtn')).toBeFocused();
       await page.setViewportSize({ width: 390, height: 844 });
-      await expect.poll(getFirstChildClass).toContain('draw-main');
-      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await expect.poll(async () => (await getWorkspaceLayoutState(page)).children).toEqual(['draw-main', 'draw-side-rail']);
 
-      // 4. Rotate back to landscape 844x390 while #zoomInBtn is focused -> .draw-side-rail leads and #zoomInBtn stays focused
+      const portraitRightState = await getWorkspaceLayoutState(page);
+      expect(portraitRightState.hand).toBe('right');
+      expect(portraitRightState.mainRect.y).toBeLessThan(portraitRightState.sideRailRect.y);
+      expect(portraitRightState.activeId).toBe('zoomInBtn');
+
+      // 8. Rotate back to landscape (844x390) in right-handed mode: restores .draw-side-rail first and preserves focus
       await page.setViewportSize({ width: 844, height: 390 });
-      await expect.poll(getFirstChildClass).toContain('draw-side-rail');
-      await expect(page.locator('#zoomInBtn')).toBeFocused();
+      await expect.poll(async () => (await getWorkspaceLayoutState(page)).children).toEqual(['draw-side-rail', 'draw-main']);
+      const rotatedLandscapeState = await getWorkspaceLayoutState(page);
+      expect(rotatedLandscapeState.sideRailRect.x + rotatedLandscapeState.sideRailRect.width).toBeLessThanOrEqual(rotatedLandscapeState.mainRect.x + 1);
+      expect(rotatedLandscapeState.activeId).toBe('zoomInBtn');
 
-      // 5. Return to lobby in landscape, toggle hand layout to left, re-open draw editor -> .draw-main leads
-      await page.click('#cancelDrawBtn');
-      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
-      await page.click('#tabBtnSettings');
-      const settingsDetails = page.locator('#tabSettings details.settings-details');
-      if (!(await settingsDetails.evaluate((el) => el.open))) {
-        await settingsDetails.locator('summary').click();
-      }
-      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="left"]');
-      expect(await page.evaluate(() => document.body.dataset.hand)).toBe('left');
-      expect(await getFirstChildClass()).toContain('draw-main');
-      await page.click('#openDrawBtn');
-      await expect(page.locator('#drawScreen.active')).toBeVisible();
-      expect(await getFirstChildClass()).toContain('draw-main');
-
-      // 6. Toggle hand layout back to right via lobby button -> .draw-side-rail leads again
-      await page.click('#cancelDrawBtn');
-      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
-      await page.click('#tabBtnSettings');
-      if (!(await settingsDetails.evaluate((el) => el.open))) {
-        await settingsDetails.locator('summary').click();
-      }
-      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="right"]');
-      expect(await page.evaluate(() => document.body.dataset.hand)).toBe('right');
-      expect(await getFirstChildClass()).toContain('draw-side-rail');
-      await page.click('#openDrawBtn');
-      await expect(page.locator('#drawScreen.active')).toBeVisible();
-      expect(await getFirstChildClass()).toContain('draw-side-rail');
+      // 9. Compact landscape phone viewport (667x375) preserves left-to-right rail-first DOM and Tab order
+      await page.setViewportSize({ width: 667, height: 375 });
+      const compactRightState = await getWorkspaceLayoutState(page);
+      expect(compactRightState.children).toEqual(['draw-side-rail', 'draw-main']);
+      expect(compactRightState.sideRailRect.x + compactRightState.sideRailRect.width).toBeLessThanOrEqual(compactRightState.mainRect.x + 1);
+      const compactRightTab = await collectWorkspaceTabOrder(page);
+      assertLeftToRightPanelTabOrder(compactRightTab, 'side-rail', 'main');
     } finally {
       await server.close();
     }
