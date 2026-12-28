@@ -988,7 +988,7 @@
         <div id="lobbyStatusPill" class="lobby-status-pill" hidden></div>
       </div>
       <img class="hero-img" src="/hero.webp" alt="F1 Driving">
-      <div id="joinError" class="error-banner"></div>
+      <div id="joinError" class="error-banner" data-focus-fallback="#playerNameInput, #joinBtn"></div>
       <div id="authStatusRow" class="auth-row" style="display:none;">
         <span id="authStatusText">Přihlášen</span>
         <button id="logoutBtn" type="button" class="btn btn-secondary btn-sm">Odhlásit</button>
@@ -1006,11 +1006,11 @@
     <div class="card">
       <h1 id="lobbyTitle" tabindex="-1">Závodní lobby</h1>
       <button id="lobbyExitBtn" type="button" class="lobby-exit-btn" aria-label="Odejít z lobby">Odejít</button>
-      <div id="lobbyError" class="error-banner"></div>
+      <div id="lobbyError" class="error-banner" data-focus-fallback="#hostTabsBar .tab-btn.active, #lobbyTitle"></div>
       <div id="lobbyInfo" class="info-banner"></div>
       <div id="guestLobbyNotice" class="guest-lobby-notice" style="display:none;">Čeká se na hostitele, až nastaví trať a odstartuje závod…</div>
       <div id="lobbyScrollBody" class="lobby-scroll-body">
-      <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" hidden style="display:none;">
+      <div id="trackDraftRecoveryBanner" class="track-draft-recovery-banner" role="region" aria-label="Obnovení rozpracované tratě" data-focus-fallback="#hostTabsBar .tab-btn.active, #lobbyTitle" hidden style="display:none;">
         <p id="trackDraftRecoveryText" class="track-draft-recovery-text">Rozpracovaná trať před přihlášením je připravena k obnovení.</p>
         <div class="track-draft-recovery-actions">
           <button id="restoreTrackDraftBtn" type="button" class="btn btn-blue btn-sm">Obnovit trať</button>
@@ -1320,7 +1320,7 @@
         <h1 class="draw-title">Editor tratě — nakresli smyčku nebo vyber okruh F1</h1>
         <div id="drawDimsLabel" style="font-size:12px; color:#94a3b8;">Mapa: Standardní</div>
       </header>
-      <div id="drawError" class="error-banner"></div>
+      <div id="drawError" class="error-banner" data-focus-fallback="#drawScreen .preset-track-btn, #drawCanvas"></div>
       <div id="orientationHint" class="orientation-hint" role="note">
         <div class="orientation-hint-main">
           <svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 24 24">
@@ -1504,7 +1504,7 @@
         </div>
       </div>
     </div>
-    <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
+    <button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" data-focus-fallback="#soundToggleBtn, #raceScreen" hidden><svg class="audio-unlock-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M3.5 7.5H6.8L11 4v12l-4.2-3.5H3.5a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.7 7.3 17.5 11.1M17.5 7.3l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span>Klepni pro zvuk</span></button>
     <button type="button" id="gasPedal" aria-pressed="false">PLYN</button>
   </section>
 
@@ -1713,12 +1713,34 @@
         );
         if (typeof mutate === 'function') mutate();
         if (!hadFocus || isElementFocusable(activeBefore)) return false;
-        for (const candidateOrFn of fallbacks) {
+        const tryFocusCandidate = (candidateOrFn) => {
           const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
           if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
             candidate.focus();
             return true;
           }
+          return false;
+        };
+        if (Array.isArray(fallbacks)) {
+          for (const candidateOrFn of fallbacks) {
+            if (tryFocusCandidate(candidateOrFn)) return true;
+          }
+        }
+        const attrSelector = target && typeof target.getAttribute === 'function'
+          ? target.getAttribute('data-focus-fallback')
+          : null;
+        if (attrSelector && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+          for (const rawSelector of String(attrSelector).split(',')) {
+            const selector = rawSelector.trim();
+            if (!selector) continue;
+            let candidate = null;
+            try { candidate = document.querySelector(selector); } catch {}
+            if (tryFocusCandidate(candidate)) return true;
+          }
+        }
+        if (typeof SCREEN_FOCUS_TARGETS !== 'undefined' && SCREEN_FOCUS_TARGETS && typeof getActiveScreenName === 'function') {
+          const screenFallback = SCREEN_FOCUS_TARGETS[getActiveScreenName()];
+          if (tryFocusCandidate(screenFallback)) return true;
         }
         return false;
       }
@@ -2480,14 +2502,43 @@
       function showBannerError(el, msg, options = {}) {
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
+        const prevLinkedField = (typeof bannerErrorFields !== 'undefined' && bannerErrorFields && bannerErrorFields.get(el)?.field) || null;
         clearBannerFieldError(el);
         const text = msg ? String(msg) : '';
         const opts = options || {};
         const canBuildDom = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.replaceChildren === 'function';
-        if (canBuildDom) {
-          if (!text) {
-            el.replaceChildren();
+        const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
+        const isJoinBanner = (typeof joinError !== 'undefined' && el === joinError) || el.id === 'joinError';
+        const isLobbyBanner = (typeof lobbyError !== 'undefined' && el === lobbyError) || el.id === 'lobbyError';
+        if (!text) {
+          const clearAndHide = () => {
+            if (canBuildDom) {
+              el.replaceChildren();
+            } else {
+              el.textContent = '';
+            }
+            el.style.display = 'none';
+          };
+          if (typeof applyFocusSafeState === 'function') {
+            const fallbacks = [prevLinkedField];
+            if (isJoinBanner) {
+              fallbacks.push(() => (typeof $ === 'function' ? $('playerNameInput') : null));
+            } else if (isLobbyBanner) {
+              fallbacks.push(
+                () => (typeof lobbyTabButtons !== 'undefined' && Array.isArray(lobbyTabButtons)
+                  ? lobbyTabButtons.find((b) => b && b.classList && b.classList.contains('active')) || null
+                  : null),
+                () => (typeof $ === 'function' ? $('lobbyTitle') : null)
+              );
+            } else if (isDrawBanner) {
+              fallbacks.push(() => (typeof screens !== 'undefined' && screens && screens.draw ? screens.draw.querySelector('.preset-track-btn') : null));
+            }
+            applyFocusSafeState(el, clearAndHide, fallbacks);
           } else {
+            clearAndHide();
+          }
+        } else {
+          if (canBuildDom) {
             const row = document.createElement('div');
             row.className = 'error-banner-row';
             const msgEl = document.createElement('p');
@@ -2517,12 +2568,11 @@
             } else {
               el.replaceChildren(row);
             }
+          } else {
+            el.textContent = text;
           }
-        } else {
-          el.textContent = text;
+          el.style.display = 'block';
         }
-        el.style.display = text ? 'block' : 'none';
-        const isDrawBanner = (typeof drawError !== 'undefined' && el === drawError) || el.id === 'drawError';
         const isVisible = Boolean(text);
         if (isDrawBanner && (wasVisible || isVisible) && typeof screens !== 'undefined' && screens.draw && screens.draw.classList.contains('active')) {
           if (typeof resizeDrawCanvas === 'function') resizeDrawCanvas();
@@ -5493,7 +5543,17 @@
       function syncAudioUnlockUI() {
         const showPill = shouldShowAudioUnlockPill();
         if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
-          audioUnlockPill.hidden = !showPill;
+          const mutate = () => {
+            audioUnlockPill.hidden = !showPill;
+          };
+          if (typeof applyFocusSafeState === 'function') {
+            applyFocusSafeState(audioUnlockPill, mutate, [
+              typeof soundToggleBtn !== 'undefined' ? soundToggleBtn : null,
+              typeof screens !== 'undefined' && screens ? screens.race : null
+            ]);
+          } else {
+            mutate();
+          }
         }
         if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
           const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
@@ -6224,8 +6284,23 @@
 
       function hideTrackDraftRecoveryBanner() {
         if (!trackDraftRecoveryBannerEl) return;
-        trackDraftRecoveryBannerEl.hidden = true;
-        trackDraftRecoveryBannerEl.style.display = 'none';
+        const mutate = () => {
+          trackDraftRecoveryBannerEl.hidden = true;
+          trackDraftRecoveryBannerEl.style.display = 'none';
+        };
+        if (typeof applyFocusSafeState === 'function') {
+          const activeLobbyTabBtn = () => (
+            typeof lobbyTabButtons !== 'undefined' && Array.isArray(lobbyTabButtons)
+              ? lobbyTabButtons.find((b) => b && b.classList && b.classList.contains('active')) || null
+              : null
+          );
+          applyFocusSafeState(trackDraftRecoveryBannerEl, mutate, [
+            activeLobbyTabBtn,
+            () => (typeof $ === 'function' ? $('lobbyTitle') : null)
+          ]);
+        } else {
+          mutate();
+        }
       }
 
       function showTrackDraftRecoveryBanner(draft) {

@@ -15036,7 +15036,7 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
   const raceScreenMatch = INDEX_HTML.match(/<section id="raceScreen"[\s\S]*?<\/section>/);
   assert.ok(raceScreenMatch, '#raceScreen section must exist');
   assert.ok(
-    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill" hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(raceScreenMatch[0]),
+    /<button id="audioUnlockPill" type="button" class="hud-chip audio-unlock-pill"(?:\s+data-focus-fallback="[^"]*")?\s+hidden>[\s\S]*?<svg[^>]*aria-hidden="true"[\s\S]*?<span>Klepni pro zvuk<\/span><\/button>/.test(raceScreenMatch[0]),
     '#audioUnlockPill must be an accessible button inside #raceScreen with speaker SVG and "Klepni pro zvuk" label'
   );
   const pillRuleMatch = styleBlock.match(/\.hud-chip\.audio-unlock-pill\s*\{[^}]*\}/);

@@ -2939,6 +2939,349 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('Error banners (#joinError, #lobbyError, #drawError) restore linked or screen fallback focus without stealing', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      await page.addInitScript(() => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+      });
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'BannerDriver' },
+            prefs: {},
+          }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        if (route.request().method() === 'POST') {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Uložení tratě selhalo.' }),
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+        });
+      });
+
+      // 1a. #joinError dismissed via Enter moves focus to #playerNameInput (never BODY)
+      await page.goto(`${server.baseUrl}/?error=access_denied`, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinScreen.active')).toBeVisible();
+      const joinClose = page.locator('#joinError .error-banner-close');
+      await expect(joinClose).toBeVisible();
+      await joinClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#joinError')).toBeHidden();
+      const afterJoinClose = await readActiveElement(page);
+      expect(afterJoinClose.tagName).not.toBe('BODY');
+      expect(afterJoinClose.id).toBe('playerNameInput');
+
+      // 1b. Non-stealing on #joinError: clearing while focus is on #joinBtn keeps focus on #joinBtn
+      await page.goto(`${server.baseUrl}/?error=access_denied`, { waitUntil: 'domcontentloaded' });
+      await expect(joinClose).toBeVisible();
+      await page.locator('#joinBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#joinError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#joinError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('joinBtn');
+
+      // Reload clean URL so auth token is active, then join lobby as host
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#authStatusRow')).toBeVisible();
+      await page.fill('#playerNameInput', 'BannerHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 2a. #lobbyError without linked field (failed save POST) dismissed via Space moves focus to active lobby tab (never BODY)
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await page.fill('#favTrackName', 'Server Error Circuit');
+      await page.click('#saveFavBtn');
+      const lobbyClose = page.locator('#lobbyError .error-banner-close');
+      await expect(lobbyClose).toBeVisible();
+      await lobbyClose.focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      const afterLobbyUnlinked = await readActiveElement(page);
+      expect(afterLobbyUnlinked.tagName).not.toBe('BODY');
+      expect(['tabBtnTracks', 'lobbyTitle']).toContain(afterLobbyUnlinked.id);
+
+      // 2b. #lobbyError linked to #favTrackName restores focus to #favTrackName on Enter
+      await page.fill('#favTrackName', '');
+      await page.click('#saveFavBtn');
+      await expect(lobbyClose).toBeVisible();
+      await lobbyClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      const afterLobbyLinked = await readActiveElement(page);
+      expect(afterLobbyLinked.tagName).not.toBe('BODY');
+      expect(afterLobbyLinked.id).toBe('favTrackName');
+
+      // 2c. Non-stealing on #lobbyError: clearing while focus is on #openDrawBtn keeps focus on #openDrawBtn
+      await page.click('#saveFavBtn');
+      await expect(lobbyClose).toBeVisible();
+      await page.locator('#openDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#lobbyError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#lobbyError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('openDrawBtn');
+
+      // 3a. #drawError dismissed via Enter moves focus to .preset-track-btn (never BODY)
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      if (await page.locator('#clearTrackBtn').isEnabled()) {
+        await page.click('#clearTrackBtn');
+        await page.click('#clearTrackBtn');
+      }
+      await page.evaluate(() => {
+        const btn = document.getElementById('saveTrackBtn');
+        if (btn) {
+          btn.disabled = false;
+          btn.click();
+        }
+      });
+      const drawClose = page.locator('#drawError .error-banner-close');
+      await expect(drawClose).toBeVisible();
+      await drawClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#drawError')).toBeHidden();
+      const afterDrawClose = await readActiveElement(page);
+      expect(afterDrawClose.tagName).not.toBe('BODY');
+      expect(afterDrawClose.className).toContain('preset-track-btn');
+
+      // 3b. Non-stealing on #drawError: clearing while focus is on #cancelDrawBtn keeps focus on #cancelDrawBtn
+      await page.evaluate(() => {
+        const btn = document.getElementById('saveTrackBtn');
+        if (btn) {
+          btn.disabled = false;
+          btn.click();
+        }
+      });
+      await expect(drawClose).toBeVisible();
+      await page.locator('#cancelDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.querySelector('#drawError .error-banner-close');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#drawError')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('cancelDrawBtn');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Track draft recovery banner (#dismissTrackDraftBtn and #restoreTrackDraftBtn) keeps focus inside #lobbyScreen', async ({ page }) => {
+    const server = await startMockedServer();
+    try {
+      const draftPoints = [
+        { x: 400, y: 250 }, { x: 800, y: 200 }, { x: 1200, y: 260 },
+        { x: 1300, y: 500 }, { x: 1100, y: 720 }, { x: 650, y: 740 },
+        { x: 350, y: 560 },
+      ];
+      await page.addInitScript((pts) => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-1', email: 'driver@example.com', display_name: 'DraftDriver' },
+            prefs: {},
+          }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+        });
+      });
+
+      // 1. #dismissTrackDraftBtn activated with Space hides banner and keeps focus inside #lobbyScreen
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+
+      await page.locator('#dismissTrackDraftBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterDismiss = await page.evaluate(() => {
+        const el = document.activeElement;
+        const lobby = document.getElementById('lobbyScreen');
+        return {
+          tagName: el ? el.tagName : null,
+          id: el ? el.id : null,
+          inLobby: Boolean(lobby && el && lobby.contains(el)),
+        };
+      });
+      expect(afterDismiss.tagName).not.toBe('BODY');
+      expect(afterDismiss.inLobby).toBe(true);
+      expect(['tabBtnRace', 'lobbyTitle']).toContain(afterDismiss.id);
+
+      // 2. #restoreTrackDraftBtn activated with Enter hides banner and keeps focus inside #lobbyScreen
+      await page.evaluate((pts) => {
+        sessionStorage.clear();
+        localStorage.removeItem('f1DrivingSessionTokenV11');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost2');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+
+      await page.locator('#restoreTrackDraftBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterRestore = await page.evaluate(() => {
+        const el = document.activeElement;
+        const lobby = document.getElementById('lobbyScreen');
+        return {
+          tagName: el ? el.tagName : null,
+          id: el ? el.id : null,
+          inLobby: Boolean(lobby && el && lobby.contains(el)),
+        };
+      });
+      expect(afterRestore.tagName).not.toBe('BODY');
+      expect(afterRestore.inLobby).toBe(true);
+
+      // 3. Non-stealing: hiding #trackDraftRecoveryBanner while focus is on #openDrawBtn preserves focus
+      await page.evaluate((pts) => {
+        sessionStorage.clear();
+        localStorage.removeItem('f1DrivingSessionTokenV11');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Draft Monza',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DraftHost3');
+      await page.click('#joinBtn');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+      await page.locator('#openDrawBtn').focus();
+      await page.evaluate(() => {
+        const btn = document.getElementById('dismissTrackDraftBtn');
+        if (btn) btn.click();
+      });
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('openDrawBtn');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Race HUD #audioUnlockPill transfers focus to #raceScreen on Enter/Space without stealing', async ({ page }) => {
+    await page.addInitScript(() => {
+      window.__allowAudioUnlock = false;
+      const NativeAC = window.AudioContext || window.webkitAudioContext;
+      if (!NativeAC) return;
+      class SuspendedFirstAudioContext extends NativeAC {
+        constructor(...args) {
+          super(...args);
+          this.__locked = true;
+        }
+        get state() {
+          return this.__locked ? 'suspended' : 'running';
+        }
+        resume() {
+          if (window.__allowAudioUnlock) {
+            this.__locked = false;
+          }
+          return Promise.resolve();
+        }
+      }
+      window.AudioContext = SuspendedFirstAudioContext;
+      window.webkitAudioContext = SuspendedFirstAudioContext;
+    });
+
+    const withLockedRaceAudio = async (name, fn) => {
+      const server = await startMockedServer();
+      try {
+        await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+        await page.evaluate(() => {
+          window.__allowAudioUnlock = false;
+          localStorage.removeItem('f1DrivingSessionTokenV11');
+        });
+        await page.fill('#playerNameInput', name);
+        await page.click('#joinBtn');
+        await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+        await expect(page.locator('#startRaceBtn')).toBeEnabled();
+        await page.click('#startRaceBtn');
+        await expect(page.locator('#raceScreen.active')).toBeVisible();
+        await expect(page.locator('#audioUnlockPill')).toBeVisible();
+        await fn();
+      } finally {
+        await server.close();
+      }
+    };
+
+    // 1. Enter on #audioUnlockPill hides pill and moves focus to #raceScreen (never BODY)
+    await withLockedRaceAudio('AudioEnter', async () => {
+      await page.locator('#audioUnlockPill').focus();
+      await page.evaluate(() => { window.__allowAudioUnlock = true; });
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      const afterEnter = await readActiveElement(page);
+      expect(afterEnter.tagName).not.toBe('BODY');
+      expect(afterEnter.id).toBe('raceScreen');
+    });
+
+    // 2. Space on #audioUnlockPill hides pill and moves focus to #raceScreen (never BODY)
+    await withLockedRaceAudio('AudioSpace', async () => {
+      await page.locator('#audioUnlockPill').focus();
+      await page.evaluate(() => { window.__allowAudioUnlock = true; });
+      await page.keyboard.press('Space');
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      const afterSpace = await readActiveElement(page);
+      expect(afterSpace.tagName).not.toBe('BODY');
+      expect(afterSpace.id).toBe('raceScreen');
+    });
+
+    // 3. Non-stealing: unlocking audio while focus is on #raceMenuBtn keeps focus on #raceMenuBtn
+    await withLockedRaceAudio('AudioBg', async () => {
+      await page.locator('#raceMenuBtn').focus();
+      await page.evaluate(() => {
+        window.__allowAudioUnlock = true;
+        const pill = document.getElementById('audioUnlockPill');
+        if (pill) pill.click();
+      });
+      await expect(page.locator('#audioUnlockPill')).toBeHidden();
+      expect((await readActiveElement(page)).id).toBe('raceMenuBtn');
+    });
+  });
+
   test('Lobby Race tab #soloAddBotBtn preserves logical focus on Enter/Space and does not steal focus on background hide', async ({ page }) => {
     const server = await startMockedServer();
     try {
