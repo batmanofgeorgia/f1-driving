@@ -182,8 +182,9 @@
     .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
     .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .settings-panel-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #94a3b8; border-bottom: 1px solid #222c40; padding-bottom: 6px; margin-bottom: 1px; }
-    .settings-details { background: #0c1220; border: 1.5px solid var(--btn-border); border-radius: 14px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
-    .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
+    .settings-details { background: #0c1220; border: 1.5px solid var(--btn-border); border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
+    .settings-details-summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: var(--touch-min); padding: 11px 13px; border-radius: 13px; scroll-margin-block: 8px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background-color 0.15s; }
+    .settings-details[open] > .settings-details-summary { border-radius: 13px 13px 0 0; }
     .settings-details-summary::-webkit-details-marker { display: none; }
     .settings-details-summary:hover { background: rgba(30, 41, 59, 0.55); }
     .settings-details-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
