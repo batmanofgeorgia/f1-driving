@@ -16770,12 +16770,12 @@ test('PROP-33 [perf]: Bounded public track detail cache coalesces misses, reuses
   await new Promise((r) => appDisabled.server.listen(0, '127.0.0.1', r));
   const baseDisabled = `http://127.0.0.1:${appDisabled.server.address().port}`;
 
-  const origBrotli = zlibMod.brotliCompressSync;
-  const origGzip = zlibMod.gzipSync;
+  const origBrotli = zlibMod.brotliCompress;
+  const origGzip = zlibMod.gzip;
   let brotliCalls = 0;
   let gzipCalls = 0;
-  zlibMod.brotliCompressSync = (...args) => { brotliCalls += 1; return origBrotli(...args); };
-  zlibMod.gzipSync = (...args) => { gzipCalls += 1; return origGzip(...args); };
+  zlibMod.brotliCompress = (...args) => { brotliCalls += 1; return origBrotli(...args); };
+  zlibMod.gzip = (...args) => { gzipCalls += 1; return origGzip(...args); };
 
   try {
     // 1. Concurrent miss coalescing (10 concurrent requests including mixed-case UUID -> 1 Supabase query, 1 brotli compression)
@@ -16968,8 +16968,8 @@ test('PROP-33 [perf]: Bounded public track detail cache coalesces misses, reuses
       releaseHeldGet = null;
       fn();
     }
-    zlibMod.brotliCompressSync = origBrotli;
-    zlibMod.gzipSync = origGzip;
+    zlibMod.brotliCompress = origBrotli;
+    zlibMod.gzip = origGzip;
     for (const inst of [app, appShortTtl, appDisabled]) {
       if (typeof inst.server.closeAllConnections === 'function') inst.server.closeAllConnections();
       await inst.close();
@@ -18919,6 +18919,299 @@ test('sendJson: async zlib compression, 1024B size threshold, error fallback, di
       assert.ok(tracksRes.headers.etag);
       assert.equal(JSON.parse(zlib.brotliDecompressSync(tracksRes.body).toString('utf8')).publicTracks.length, 30);
       assert.equal(syncCalls, 0, 'Live GET /api/tracks must not invoke synchronous zlib compression');
+    } finally {
+      await app.close();
+      await new Promise((r) => mockSb.close(r));
+    }
+  } finally {
+    zlib.brotliCompressSync = origBrotliSync;
+    zlib.gzipSync = origGzipSync;
+    zlib.brotliCompress = origBrotliAsync;
+    zlib.gzip = origGzipAsync;
+  }
+});
+
+test('sendCachedPublicTrackDetail: async zlib, promise coalescing, byte parity, 304 bypass, error fallback, and disconnect safety', async () => {
+  // 1. Static regression guard: sendCachedPublicTrackDetail must not call synchronous zlib compression helpers
+  const fnSrc = srv.sendCachedPublicTrackDetail.toString();
+  assert.equal(/brotliCompressSync|gzipSync/.test(fnSrc), false,
+    'sendCachedPublicTrackDetail must not call zlib.brotliCompressSync or zlib.gzipSync');
+
+  const makeMockRes = () => {
+    const mock = {
+      status: null,
+      headers: null,
+      body: null,
+      writeHeadCalls: 0,
+      endCalls: 0,
+      writableEnded: false,
+      destroyed: false,
+      writeHead(status, headers) {
+        mock.writeHeadCalls += 1;
+        mock.status = status;
+        mock.headers = headers;
+      },
+      end(chunk) {
+        mock.endCalls += 1;
+        mock.writableEnded = true;
+        mock.body = chunk === undefined ? Buffer.alloc(0) : (Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8'));
+      }
+    };
+    return mock;
+  };
+
+  const trackPoints = Array.from({ length: 360 }, (_, i) => {
+    const a = (i / 360) * Math.PI * 2;
+    return [Number((800 + Math.cos(a) * 500).toFixed(2)), Number((600 + Math.sin(a) * 350).toFixed(2))];
+  });
+  const sampleTrack = {
+    id: '00000000-0000-4000-8000-000000000360',
+    owner_id: '11111111-1111-4000-8000-000000000001',
+    owner_name: 'Pilot',
+    name: 'Monza 360',
+    map_size: 'standard',
+    biome: 'europe',
+    length: 3400,
+    is_public: true,
+    created_at: '2026-01-01T00:00:00.000Z',
+    points: trackPoints
+  };
+
+  const origBrotliSync = zlib.brotliCompressSync;
+  const origGzipSync = zlib.gzipSync;
+  const origBrotliAsync = zlib.brotliCompress;
+  const origGzipAsync = zlib.gzip;
+  let syncCalls = 0;
+  let asyncBrotliCalls = 0;
+  let asyncGzipCalls = 0;
+
+  zlib.brotliCompressSync = (...args) => { syncCalls += 1; return origBrotliSync(...args); };
+  zlib.gzipSync = (...args) => { syncCalls += 1; return origGzipSync(...args); };
+  zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+  zlib.gzip = (...args) => { asyncGzipCalls += 1; return origGzipAsync(...args); };
+
+  try {
+    // 2. Entry shape initializes br/gzip buffers and in-flight promises to null
+    const entry = srv.createPublicTrackDetailCacheEntry(sampleTrack);
+    assert.equal(entry.br, null);
+    assert.equal(entry.gzip, null);
+    assert.equal(entry.brPromise, null);
+    assert.equal(entry.gzipPromise, null);
+    assert.ok(entry.etags.br.endsWith('-br"'));
+    assert.ok(entry.etags.gzip.endsWith('-gzip"'));
+    assert.ok(entry.etags.identity.endsWith('-identity"'));
+
+    // 3. 304 Not Modified on cold entry bypasses compression completely
+    const res304 = makeMockRes();
+    await srv.sendCachedPublicTrackDetail(
+      { headers: { 'accept-encoding': 'br, gzip', 'if-none-match': entry.etags.br } },
+      res304,
+      entry
+    );
+    assert.equal(res304.status, 304);
+    assert.equal(res304.body.length, 0);
+    assert.equal(res304.headers.ETag, entry.etags.br);
+    assert.equal(res304.headers.Vary, 'Accept-Encoding');
+    assert.equal(asyncBrotliCalls, 0, '304 must not schedule async brotli compression');
+    assert.equal(entry.br, null);
+    assert.equal(entry.brPromise, null);
+
+    // 4. Identity encoding serves raw immediately without compression
+    const idRes = makeMockRes();
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'identity' } }, idRes, entry);
+    assert.equal(idRes.status, 200);
+    assert.equal(idRes.headers['Content-Encoding'], undefined);
+    assert.equal(idRes.headers.ETag, entry.etags.identity);
+    assert.equal(idRes.headers.Vary, 'Accept-Encoding');
+    assert.deepEqual(idRes.body, entry.raw);
+    assert.equal(asyncBrotliCalls, 0);
+    assert.equal(asyncGzipCalls, 0);
+
+    // 5. Concurrent cold brotli requests coalesce into a single async compression job and match sync byte parity
+    const brRes1 = makeMockRes();
+    const brRes2 = makeMockRes();
+    const brRes3 = makeMockRes();
+    const p1 = srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br, gzip' } }, brRes1, entry);
+    assert.ok(entry.brPromise, 'brPromise should be populated while compression is in-flight');
+    const p2 = srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br, gzip' } }, brRes2, entry);
+    const p3 = srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, brRes3, entry);
+    await Promise.all([p1, p2, p3]);
+
+    assert.equal(asyncBrotliCalls, 1, 'Concurrent cold br misses must coalesce into 1 zlib.brotliCompress call');
+    assert.equal(entry.brPromise, null, 'brPromise must be cleared after settling');
+    assert.ok(Buffer.isBuffer(entry.br), 'entry.br must be populated after compression');
+    const expectedBr = origBrotliSync(entry.raw, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+      }
+    });
+    for (const r of [brRes1, brRes2, brRes3]) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['Content-Encoding'], 'br');
+      assert.equal(r.headers.ETag, entry.etags.br);
+      assert.equal(r.headers.Vary, 'Accept-Encoding');
+      assert.deepEqual(r.body, expectedBr, 'Async br output must match quality 5 text mode parity');
+    }
+
+    // Warm br hit serves cached buffer immediately without scheduling compression
+    const warmBrRes = makeMockRes();
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, warmBrRes, entry);
+    assert.equal(asyncBrotliCalls, 1, 'Warm br hit must not call zlib.brotliCompress again');
+    assert.deepEqual(warmBrRes.body, expectedBr);
+
+    // 6. Concurrent cold gzip requests coalesce into a single async compression job and match level 6 parity
+    const gzRes1 = makeMockRes();
+    const gzRes2 = makeMockRes();
+    await Promise.all([
+      srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'gzip' } }, gzRes1, entry),
+      srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'gzip' } }, gzRes2, entry)
+    ]);
+    assert.equal(asyncGzipCalls, 1, 'Concurrent cold gzip misses must coalesce into 1 zlib.gzip call');
+    assert.equal(entry.gzipPromise, null, 'gzipPromise must be cleared after settling');
+    assert.ok(Buffer.isBuffer(entry.gzip));
+    const expectedGz = origGzipSync(entry.raw, { level: 6 });
+    for (const r of [gzRes1, gzRes2]) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['Content-Encoding'], 'gzip');
+      assert.equal(r.headers.ETag, entry.etags.gzip);
+      assert.deepEqual(r.body, expectedGz, 'Async gzip output must match level 6 parity');
+    }
+
+    // Warm gzip hit serves cached buffer immediately
+    const warmGzRes = makeMockRes();
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'gzip' } }, warmGzRes, entry);
+    assert.equal(asyncGzipCalls, 1, 'Warm gzip hit must not call zlib.gzip again');
+    assert.deepEqual(warmGzRes.body, expectedGz);
+
+    assert.equal(syncCalls, 0, 'sendCachedPublicTrackDetail must never invoke sync zlib helpers');
+
+    // 7. Error fallback (async error and synchronous throw): falls back to identity, clears promise, leaves buffer null for retry
+    const errEntry = srv.createPublicTrackDetailCacheEntry(sampleTrack);
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      setImmediate(() => cb(new Error('simulated brotli failure')));
+    };
+    const errRes1 = makeMockRes();
+    const errRes2 = makeMockRes();
+    await Promise.all([
+      srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, errRes1, errEntry),
+      srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, errRes2, errEntry)
+    ]);
+    for (const r of [errRes1, errRes2]) {
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['Content-Encoding'], undefined, 'Error fallback must omit Content-Encoding');
+      assert.equal(r.headers.ETag, errEntry.etags.identity, 'Error fallback must emit identity ETag');
+      assert.deepEqual(r.body, errEntry.raw);
+    }
+    assert.equal(errEntry.br, null, 'Failed compression must leave entry.br null for retry');
+    assert.equal(errEntry.brPromise, null, 'Failed compression must clear entry.brPromise');
+
+    // Synchronous throw during zlib.gzip must also fall back cleanly and not leave gzipPromise stuck
+    zlib.gzip = () => {
+      throw new Error('simulated sync throw');
+    };
+    const syncThrowRes = makeMockRes();
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'gzip' } }, syncThrowRes, errEntry);
+    assert.equal(syncThrowRes.status, 200);
+    assert.equal(syncThrowRes.headers['Content-Encoding'], undefined);
+    assert.equal(syncThrowRes.headers.ETag, errEntry.etags.identity);
+    assert.deepEqual(syncThrowRes.body, errEntry.raw);
+    assert.equal(errEntry.gzip, null);
+    assert.equal(errEntry.gzipPromise, null);
+
+    // Retry after failure succeeds once zlib recovers
+    zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+    zlib.gzip = (...args) => { asyncGzipCalls += 1; return origGzipAsync(...args); };
+    const retryRes = makeMockRes();
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, retryRes, errEntry);
+    assert.equal(retryRes.status, 200);
+    assert.equal(retryRes.headers['Content-Encoding'], 'br');
+    assert.equal(retryRes.headers.ETag, errEntry.etags.br);
+    assert.deepEqual(retryRes.body, expectedBr);
+    assert.ok(Buffer.isBuffer(errEntry.br));
+
+    // 8. Client disconnect safety: already-closed res skips work; in-flight disconnect skips writes while still populating cache
+    const discEntry = srv.createPublicTrackDetailCacheEntry(sampleTrack);
+    let deferredCalls = 0;
+    let finishDeferred = null;
+    zlib.brotliCompress = (_buf, _opts, cb) => {
+      deferredCalls += 1;
+      finishDeferred = () => cb(null, expectedBr);
+    };
+
+    const preClosedRes = makeMockRes();
+    preClosedRes.destroyed = true;
+    await srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, preClosedRes, discEntry);
+    assert.equal(preClosedRes.writeHeadCalls, 0);
+    assert.equal(preClosedRes.endCalls, 0);
+    assert.equal(deferredCalls, 0, 'Pre-destroyed response must not schedule compression');
+
+    const discRes = makeMockRes();
+    const liveRes = makeMockRes();
+    const discPending = srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, discRes, discEntry);
+    const livePending = srv.sendCachedPublicTrackDetail({ headers: { 'accept-encoding': 'br' } }, liveRes, discEntry);
+    assert.equal(deferredCalls, 1);
+    assert.equal(typeof finishDeferred, 'function');
+    discRes.destroyed = true;
+    finishDeferred();
+    await Promise.all([discPending, livePending]);
+
+    assert.equal(discRes.writeHeadCalls, 0, 'Destroyed response must not call writeHead');
+    assert.equal(discRes.endCalls, 0, 'Destroyed response must not call end');
+    assert.equal(liveRes.status, 200);
+    assert.equal(liveRes.headers['Content-Encoding'], 'br');
+    assert.deepEqual(liveRes.body, expectedBr);
+    assert.deepEqual(discEntry.br, expectedBr, 'Cache entry must still be populated even when a caller disconnects');
+    assert.equal(discEntry.brPromise, null);
+
+    // 9. Live createAppServer integration check on GET /api/tracks/:id
+    zlib.brotliCompress = (...args) => { asyncBrotliCalls += 1; return origBrotliAsync(...args); };
+    const mockSb = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([sampleTrack]));
+    });
+    await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+    const app = srv.createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${mockSb.address().port}`,
+      SUPABASE_ANON_KEY: 'anon',
+      SUPABASE_SERVICE_ROLE_KEY: 'svc'
+    });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    const port = app.server.address().port;
+
+    const rawGet = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: urlPath, method: 'GET', headers }, (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+
+    try {
+      syncCalls = 0;
+      const brBeforeLive = asyncBrotliCalls;
+      const [live1, live2] = await Promise.all([
+        rawGet(`/api/tracks/${sampleTrack.id}`, { 'Accept-Encoding': 'br, gzip' }),
+        rawGet(`/api/tracks/${sampleTrack.id}`, { 'Accept-Encoding': 'br, gzip' })
+      ]);
+      for (const r of [live1, live2]) {
+        assert.equal(r.status, 200);
+        assert.equal(r.headers['content-encoding'], 'br');
+        assert.equal(r.headers.vary, 'Accept-Encoding');
+        assert.ok(r.headers.etag && r.headers.etag.endsWith('-br"'));
+        assert.equal(JSON.parse(zlib.brotliDecompressSync(r.body).toString('utf8')).track.points.length, 360);
+      }
+      assert.equal(asyncBrotliCalls - brBeforeLive, 1, 'Concurrent live GET /api/tracks/:id must coalesce async brotli');
+      assert.equal(syncCalls, 0, 'Live GET /api/tracks/:id must not invoke synchronous zlib');
+
+      const live304 = await rawGet(`/api/tracks/${sampleTrack.id}`, {
+        'Accept-Encoding': 'br, gzip',
+        'If-None-Match': live1.headers.etag
+      });
+      assert.equal(live304.status, 304);
+      assert.equal(live304.body.length, 0);
     } finally {
       await app.close();
       await new Promise((r) => mockSb.close(r));
