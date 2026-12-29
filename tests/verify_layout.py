@@ -229,12 +229,15 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
                 f"Expected #zoomOutBtn to return to 1,0x and hide pan pad, got {after_out}"
             )
 
-            # 5. Keyboard shortcuts (+, =, Arrow keys, -, _, 0) & focus restoration
+            # 5. Keyboard shortcuts (+, =, Arrow keys, -, _, 0) scoped to #drawCanvas & focus restoration
+            page.focus("#drawCanvas")
             page.keyboard.press("+")
             page.keyboard.press("=")
             kb_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
-            assert abs(kb_zoom - 2.0) < 0.05, f"Expected zoom 2.0 after '+' and '=', got {kb_zoom}"
+            assert abs(kb_zoom - 2.0) < 0.05, f"Expected zoom 2.0 after '+' and '=' on #drawCanvas, got {kb_zoom}"
 
+            # Move focus off #drawCanvas to verify window arrow-key panning still works when zoomed
+            page.focus("#cancelDrawBtn")
             page.keyboard.press("ArrowLeft")
             page.keyboard.press("ArrowUp")
             kb_pan = page.evaluate("""() => {
@@ -245,9 +248,23 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
                 f"Expected ArrowLeft/ArrowUp to shift pan positive, got {kb_pan}"
             )
 
-            # Focus a pan button and press '0' -> pan pad hides and focus moves to #zoomInBtn
+            # Focus a pan button and press '0' -> WCAG 2.1.4: '0' must NOT reset zoom when #drawCanvas is unfocused
             page.focus("#panUpBtn")
             page.keyboard.press("0")
+            after_unfocused_zero = page.evaluate("""() => ({
+                zoom: parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1'),
+                panHidden: document.getElementById('drawPanPad').hidden,
+                activeId: document.activeElement ? document.activeElement.id : '',
+            })""")
+            assert abs(after_unfocused_zero["zoom"] - 2.0) < 0.05 and not after_unfocused_zero["panHidden"], (
+                f"Expected '0' on #panUpBtn not to reset zoom or hide pan pad, got {after_unfocused_zero}"
+            )
+            assert after_unfocused_zero["activeId"] == "panUpBtn", (
+                f"Expected focus to stay on #panUpBtn after '0', got #{after_unfocused_zero['activeId']}"
+            )
+
+            # Resetting zoom while focus is inside #drawPanPad hides pan pad and restores focus to #zoomInBtn
+            page.evaluate("() => document.getElementById('resetZoomBtn').click()")
             after_reset = page.evaluate("""() => ({
                 zoom: parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1'),
                 panX: parseFloat(document.getElementById('drawCanvas').dataset.panX || '0'),
@@ -256,21 +273,30 @@ def verify_draw_zoom_pan(browser, screenshot_dir: str | None = None):
                 activeId: document.activeElement ? document.activeElement.id : '',
             })""")
             assert abs(after_reset["zoom"] - 1.0) < 0.05 and after_reset["panHidden"], (
-                f"Expected '0' shortcut to reset zoom and hide pan pad, got {after_reset}"
+                f"Expected #resetZoomBtn to reset zoom and hide pan pad, got {after_reset}"
             )
             assert after_reset["panX"] == 0 and after_reset["panY"] == 0, (
-                f"Expected '0' shortcut to reset pan to 0, got {after_reset}"
+                f"Expected #resetZoomBtn to reset pan to 0, got {after_reset}"
             )
             assert after_reset["activeId"] == "zoomInBtn", (
                 f"Expected focus to move to #zoomInBtn when pan pad hides, got #{after_reset['activeId']}"
             )
 
-            # Test '-' and '_' zoom-out keyboard shortcuts + #resetZoomBtn click
+            # Test '-', '_', and '0' zoom shortcuts on focused #drawCanvas + #resetZoomBtn click
+            page.focus("#drawCanvas")
             page.keyboard.press("+")
             page.keyboard.press("+")
             page.keyboard.press("-")
             mid_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
-            assert abs(mid_zoom - 1.5) < 0.05, f"Expected zoom 1.5 after +, +, -, got {mid_zoom}"
+            assert abs(mid_zoom - 1.5) < 0.05, f"Expected zoom 1.5 after +, +, - on #drawCanvas, got {mid_zoom}"
+            page.keyboard.press("_")
+            after_underscore = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
+            assert abs(after_underscore - 1.0) < 0.05, f"Expected zoom 1.0 after '_' on #drawCanvas, got {after_underscore}"
+            page.keyboard.press("+")
+            page.keyboard.press("0")
+            after_canvas_zero = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
+            assert abs(after_canvas_zero - 1.0) < 0.05, f"Expected zoom 1.0 after '0' on #drawCanvas, got {after_canvas_zero}"
+            page.keyboard.press("+")
             page.click("#resetZoomBtn")
             end_zoom = page.evaluate("() => parseFloat(document.getElementById('drawCanvas').dataset.zoom || '1')")
             assert abs(end_zoom - 1.0) < 0.05, f"Expected #resetZoomBtn click to reset to 1.0, got {end_zoom}"
