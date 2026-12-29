@@ -21817,3 +21817,152 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [draw-draft-rescale]: Rescale and clamp unsaved track drafts & undo stack on map size change
+test('PROP-38 [draw-draft-rescale]: Map-size switches proportionally rescale and clamp rawDrawPoints & drawUndoStack, preserve strokeState, guard invalid prev dims, and keep hasTrack=false reset', () => {
+  const vm = require('vm');
+
+  const clampSrc = INDEX_HTML.match(/function clampDrawWorldPoint\(x, y\) \{[\s\S]*?\n      \}/);
+  const saveSrc = INDEX_HTML.match(/function saveDrawDraft\(\) \{[\s\S]*?\n      \}/);
+  const loadSrc = INDEX_HTML.match(/function loadDrawDraft\(\) \{[\s\S]*?\n      \}/);
+  const clearSrc = INDEX_HTML.match(/function clearDrawDraft\(\) \{[\s\S]*?\n      \}/);
+  const rescalePtsSrc = INDEX_HTML.match(/function rescaleDrawPointsForWorld\(points, scaleX, scaleY\) \{[\s\S]*?\n      \}/);
+  const rescaleDraftSrc = INDEX_HTML.match(/function rescaleDrawDraftForWorldSize\(prevW, prevH\) \{[\s\S]*?\n      \}/);
+  assert.ok(clampSrc && saveSrc && loadSrc && clearSrc && rescalePtsSrc && rescaleDraftSrc, 'All draft rescaling helpers must exist in index.html');
+
+  // Verify lobby handler calls rescaleDrawDraftForWorldSize when msg.hasTrack is true, shows Czech showLobbyInfo, and keeps !msg.hasTrack reset intact
+  const lobbyWorldBlock = INDEX_HTML.match(/if \(msg\.worldW && msg\.worldH && \(msg\.worldW !== prevW \|\| msg\.worldH !== prevH\)\) \{[\s\S]*?if \(screens\.draw\.classList\.contains\('active'\)\) \{ resizeDrawCanvas\(\); refreshDrawValidationAndUI\(\); \}\n          \}/);
+  assert.ok(lobbyWorldBlock, 'Lobby world-size change block must exist');
+  assert.ok(lobbyWorldBlock[0].includes('if (!msg.hasTrack)'), 'Must preserve !msg.hasTrack reset branch');
+  assert.ok(lobbyWorldBlock[0].includes('rescaleDrawDraftForWorldSize(prevW, prevH)'), 'Must invoke rescaleDrawDraftForWorldSize when msg.hasTrack is true');
+  assert.ok(lobbyWorldBlock[0].includes('showLobbyInfo('), 'Must notify host via showLobbyInfo when a draft is rescaled');
+
+  const store = new Map();
+  let resetZoomCalls = 0;
+  let resetCacheCalls = 0;
+  let resetGesturesCalls = 0;
+  let cancelClearCalls = 0;
+  let setModeCalls = [];
+  let setPresetCalls = [];
+
+  const sb = {
+    ROAD_HALF: 58,
+    WORLD_W: 2400,
+    WORLD_H: 1350,
+    DRAW_DRAFT_KEY: 'f1_draw_draft',
+    MAX_TRACK_RAW_POINTS: 5000,
+    lobbyState: { mapSize: 'large' },
+    rawDrawPoints: [],
+    drawStrokeState: 'empty',
+    drawSegmentStartCount: 5,
+    drawUndoStack: [],
+    drawBackdropSuppressed: false,
+    drawValidation: { ok: true, empty: false, length: 2000, reason: 'Trať OK' },
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    resetDrawZoom: (shouldRender) => { resetZoomCalls++; assert.equal(shouldRender, false); },
+    resetOpenStrokeCache: () => { resetCacheCalls++; },
+    resetDrawTransientGestures: () => { resetGesturesCalls++; },
+    cancelClearConfirm: () => { cancelClearCalls++; },
+    setDrawInteractionMode: (m) => { setModeCalls.push(m); },
+    setActivePreset: (p) => { setPresetCalls.push(p); }
+  };
+
+  vm.runInNewContext([
+    clampSrc[0],
+    saveSrc[0],
+    loadSrc[0],
+    clearSrc[0],
+    rescalePtsSrc[0],
+    rescaleDraftSrc[0],
+    'this.clampDrawWorldPoint = clampDrawWorldPoint;',
+    'this.saveDrawDraft = saveDrawDraft;',
+    'this.loadDrawDraft = loadDrawDraft;',
+    'this.clearDrawDraft = clearDrawDraft;',
+    'this.rescaleDrawDraftForWorldSize = rescaleDrawDraftForWorldSize;'
+  ].join('\n'), sb);
+
+  // 1. Large (2400x1350) -> Standard (1600x900) with 21-point open stroke in bottom-right quadrant + undo stack
+  const largeOpenStroke = Array.from({ length: 21 }, (_, i) => ({
+    x: 1700 + i * 32, // up to 2340 (near right edge)
+    y: 900 + i * 21   // up to 1320 (near bottom edge)
+  }));
+  const largeUndoClosed = [
+    { x: 200, y: 200 }, { x: 2350, y: 200 }, { x: 2350, y: 1300 }, { x: 200, y: 1300 }
+  ];
+  sb.rawDrawPoints = largeOpenStroke;
+  sb.drawStrokeState = 'open';
+  sb.drawUndoStack = [
+    { points: largeUndoClosed, strokeState: 'closed' },
+    { points: largeOpenStroke.slice(0, 10), strokeState: 'open' }
+  ];
+
+  // Switch world to Standard (1600x900)
+  sb.WORLD_W = 1600;
+  sb.WORLD_H = 900;
+  sb.lobbyState.mapSize = 'standard';
+  const didRescale1 = sb.rescaleDrawDraftForWorldSize(2400, 1350);
+  assert.equal(didRescale1, true, 'Non-empty draft rescaling must return true');
+  assert.equal(sb.rawDrawPoints.length, 21, 'All 21 points must be preserved');
+  assert.equal(sb.drawStrokeState, 'open', 'Open strokeState must be preserved');
+  assert.equal(sb.drawSegmentStartCount, 0, 'drawSegmentStartCount must reset');
+  assert.equal(resetZoomCalls, 1, 'resetDrawZoom(false) must be called');
+  assert.equal(resetCacheCalls, 1, 'resetOpenStrokeCache() must be called');
+  assert.equal(resetGesturesCalls, 1, 'resetDrawTransientGestures() must be called');
+  assert.equal(cancelClearCalls, 1, 'cancelClearConfirm() must be called');
+
+  const minStd = 58 + 10;
+  const maxStdX = 1600 - 58 - 10;
+  const maxStdY = 900 - 58 - 10;
+  for (const p of sb.rawDrawPoints) {
+    assert.ok(p.x >= minStd && p.x <= maxStdX, `Point x=${p.x} out of Standard clamp bounds [${minStd}, ${maxStdX}]`);
+    assert.ok(p.y >= minStd && p.y <= maxStdY, `Point y=${p.y} out of Standard clamp bounds [${minStd}, ${maxStdY}]`);
+  }
+  assert.ok(Math.abs(sb.rawDrawPoints[0].x - (1700 * 1600 / 2400)) < 1e-6, 'First point X must scale proportionally by 2/3');
+  assert.ok(Math.abs(sb.rawDrawPoints[0].y - (900 * 900 / 1350)) < 1e-6, 'First point Y must scale proportionally by 2/3');
+
+  // Verify undo stack entries were rescaled and preserved strokeState
+  assert.equal(sb.drawUndoStack.length, 2);
+  assert.equal(sb.drawUndoStack[0].strokeState, 'closed');
+  assert.equal(sb.drawUndoStack[1].strokeState, 'open');
+  for (const entry of sb.drawUndoStack) {
+    for (const p of entry.points) {
+      assert.ok(p.x >= minStd && p.x <= maxStdX && p.y >= minStd && p.y <= maxStdY, 'Undo point must be within Standard clamp bounds');
+    }
+  }
+
+  // Verify sessionStorage saved draft matches new mapSize and loads cleanly
+  const saved1 = JSON.parse(store.get('f1_draw_draft'));
+  assert.equal(saved1.mapSize, 'standard');
+  assert.equal(saved1.strokeState, 'open');
+  assert.equal(saved1.points.length, 21);
+  const loaded1 = sb.loadDrawDraft();
+  assert.ok(loaded1 && loaded1.points.length === 21 && loaded1.strokeState === 'open');
+
+  // 2. Standard (1600x900) -> Large (2400x1350) enlarges proportionally across the 2400x1350 canvas
+  sb.WORLD_W = 2400;
+  sb.WORLD_H = 1350;
+  sb.lobbyState.mapSize = 'large';
+  const prevFirstX = sb.rawDrawPoints[0].x;
+  const didRescale2 = sb.rescaleDrawDraftForWorldSize(1600, 900);
+  assert.equal(didRescale2, true);
+  assert.ok(Math.abs(sb.rawDrawPoints[0].x - prevFirstX * 1.5) < 1e-6, 'Enlarging Standard -> Large must scale by 1.5x');
+  assert.equal(JSON.parse(store.get('f1_draw_draft')).mapSize, 'large');
+
+  // 3. Invalid previous dimensions (0, negative, NaN) fall back to clearing the draft instead of dividing by zero
+  for (const [badW, badH] of [[0, 900], [1600, 0], [-100, 900], [NaN, 900], [Infinity, 900]]) {
+    sb.rawDrawPoints = [{ x: 300, y: 300 }, { x: 500, y: 300 }];
+    sb.drawStrokeState = 'open';
+    sb.drawUndoStack = [{ points: [{ x: 200, y: 200 }], strokeState: 'closed' }];
+    sb.saveDrawDraft();
+    const res = sb.rescaleDrawDraftForWorldSize(badW, badH);
+    assert.equal(res, false, `Invalid prev dims (${badW}, ${badH}) must return false`);
+    assert.equal(sb.rawDrawPoints.length, 0, 'Invalid prev dims must clear rawDrawPoints');
+    assert.equal(sb.drawStrokeState, 'empty', 'Invalid prev dims must reset drawStrokeState to empty');
+    assert.equal(sb.drawUndoStack.length, 0, 'Invalid prev dims must clear drawUndoStack');
+    assert.equal(store.has('f1_draw_draft'), false, 'Invalid prev dims must clear sessionStorage draft');
+  }
+});

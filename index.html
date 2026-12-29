@@ -7696,12 +7696,21 @@
               rawDrawPoints = []; drawStrokeState = 'empty'; drawSegmentStartCount = 0; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
-            } else if (trackData) {
-              if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
-              trackDataMapSize = lobbyState.mapSize || 'standard';
-              bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
-              drawTrackPreview(lobbyTrackCanvas, trackData);
-              renderMinimap();
+            } else {
+              if (trackData) {
+                if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
+                trackDataMapSize = lobbyState.mapSize || 'standard';
+                bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
+                drawTrackPreview(lobbyTrackCanvas, trackData);
+                renderMinimap();
+              }
+              const rescaledDraft = typeof rescaleDrawDraftForWorldSize === 'function'
+                ? rescaleDrawDraftForWorldSize(prevW, prevH)
+                : false;
+              if (rescaledDraft && typeof showLobbyInfo === 'function') {
+                const mapLabel = MAP_NAMES[lobbyState.mapSize] || (WORLD_W > 1800 ? MAP_NAMES.large : MAP_NAMES.standard);
+                showLobbyInfo(`Koncept tratě přizpůsoben velikosti mapy (${mapLabel}).`);
+              }
             }
             if (typeof updateDrawKeyboardStatus === 'function') {
               updateDrawKeyboardStatus(`Svět změněn na ${WORLD_W} × ${WORLD_H}`);
@@ -8485,6 +8494,76 @@
         }
         const pts = Array.isArray(entry.points) ? entry.points : [];
         return { points: pts, strokeState: pts.length === 0 ? 'empty' : (entry.strokeState === 'open' ? 'open' : 'closed') };
+      }
+
+      function rescaleDrawPointsForWorld(points, scaleX, scaleY) {
+        if (!Array.isArray(points) || points.length === 0) return [];
+        const scaled = [];
+        for (let i = 0; i < points.length; i++) {
+          const p = points[i];
+          if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+          scaled.push(clampDrawWorldPoint(p.x * scaleX, p.y * scaleY));
+        }
+        return scaled;
+      }
+
+      function rescaleDrawDraftForWorldSize(prevW, prevH) {
+        const hasDraft = Array.isArray(rawDrawPoints) && rawDrawPoints.length > 0;
+        const hasUndo = Array.isArray(drawUndoStack) && drawUndoStack.length > 0;
+        if (!hasDraft && !hasUndo) return false;
+
+        const validDims =
+          Number.isFinite(prevW) && Number.isFinite(prevH) && prevW > 0 && prevH > 0 &&
+          Number.isFinite(WORLD_W) && Number.isFinite(WORLD_H) && WORLD_W > 0 && WORLD_H > 0;
+        if (!validDims) {
+          rawDrawPoints = [];
+          drawStrokeState = 'empty';
+          drawSegmentStartCount = 0;
+          drawUndoStack = [];
+          drawBackdropSuppressed = false;
+          if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
+          if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+          if (typeof setDrawInteractionMode === 'function') setDrawInteractionMode('draw');
+          if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
+          if (typeof resetOpenStrokeCache === 'function') resetOpenStrokeCache();
+          drawValidation = { ok: false, empty: true, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
+          if (typeof setActivePreset === 'function') setActivePreset(null);
+          clearDrawDraft();
+          return false;
+        }
+
+        const scaleX = WORLD_W / prevW;
+        const scaleY = WORLD_H / prevH;
+
+        if (hasDraft) {
+          const prevStrokeState = drawStrokeState === 'open' ? 'open' : 'closed';
+          rawDrawPoints = rescaleDrawPointsForWorld(rawDrawPoints, scaleX, scaleY);
+          drawStrokeState = rawDrawPoints.length === 0 ? 'empty' : prevStrokeState;
+        }
+
+        if (hasUndo) {
+          drawUndoStack = drawUndoStack.map((entry) => {
+            if (Array.isArray(entry)) {
+              const pts = rescaleDrawPointsForWorld(entry, scaleX, scaleY);
+              return { points: pts, strokeState: pts.length === 0 ? 'empty' : 'closed' };
+            }
+            const pts = rescaleDrawPointsForWorld(entry && entry.points, scaleX, scaleY);
+            const strokeState = pts.length === 0 ? 'empty' : (entry && entry.strokeState === 'open' ? 'open' : 'closed');
+            return { points: pts, strokeState };
+          });
+        }
+
+        drawSegmentStartCount = 0;
+        if (typeof resetDrawTransientGestures === 'function') resetDrawTransientGestures();
+        if (typeof cancelClearConfirm === 'function') cancelClearConfirm();
+        if (typeof resetDrawZoom === 'function') resetDrawZoom(false);
+        if (typeof resetOpenStrokeCache === 'function') resetOpenStrokeCache();
+        drawValidation = { ok: false, empty: rawDrawPoints.length === 0, length: 0, reason: 'Nakresli smyčku nebo vyber okruh', badPolylines: [], smoothCenter: null, badSmoothSegs: null };
+
+        if (rawDrawPoints.length > 0) {
+          saveDrawDraft();
+        }
+        return hasDraft && rawDrawPoints.length > 0;
       }
 
       function cancelClearConfirm(announce = false) {
