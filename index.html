@@ -450,7 +450,7 @@
     .hud-chip.off-tier-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; box-shadow: 0 0 12px rgba(239, 68, 68, 0.38); animation: dangerChipPulse 1.4s ease-in-out infinite; }
     @keyframes dangerChipPulse { 0%, 100% { box-shadow: 0 0 8px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 0 16px rgba(248, 113, 113, 0.72); } }
     .hud-chip.slip { background: rgba(6, 182, 212, 0.92); border-color: #a5f3fc; color: #082f49; }
-    .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; }
+    .hud-chip.exploded-banner { background: rgba(153, 27, 27, 0.95); border-color: #f5c518; color: #fef08a; max-width: 100%; white-space: normal; line-height: 1.25; }
     .hud-chip.finished-banner { display: inline-flex; align-items: center; gap: 6px; background: rgba(9, 13, 22, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.78); border-radius: 999px; color: #fbbf24; padding: 5px 11px; letter-spacing: 0.45px; box-shadow: 0 0 12px rgba(245, 158, 11, 0.22); }
     .hud-chip.finished-banner::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; flex-shrink: 0; animation: spectatorPulse 1.8s ease-in-out infinite; }
     @keyframes spectatorPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
@@ -6018,6 +6018,7 @@
       let lastEngineFreq = null, lastEngineFilterFreq = null, lastEngineGain = null, lastRainGain = null;
       let soundPreviewTimer = null, soundPreviewActive = false;
       const playedExplodedIds = new Set(), playedEliminatedIds = new Set(), lastCollisionSoundAt = {};
+      let localExplodedBannerText = '';
 
       function resetAudioTargetCache(engineGainVal = null, rainGainVal = null) {
         lastEngineFreq = null;
@@ -6504,7 +6505,7 @@
       }
       function showLapToast(text, variant) {
         if (!hudLapToast) return;
-        if (variant === 'elimination' && typeof hudExplodedWarn !== 'undefined' && hudExplodedWarn && hudExplodedWarn.style && hudExplodedWarn.style.display !== 'none') {
+        if ((variant === 'elimination' || variant === 'explosion') && typeof hudExplodedWarn !== 'undefined' && hudExplodedWarn && hudExplodedWarn.style && hudExplodedWarn.style.display !== 'none') {
           return;
         }
         if (lapToastTimer !== null) {
@@ -7853,6 +7854,7 @@
           if ((msg.phase === 'countdown' && prevPhase !== 'countdown') || curQual !== prevQual || msg.phase === 'lobby') {
             playedExplodedIds.clear();
             if (typeof playedEliminatedIds !== 'undefined') playedEliminatedIds.clear();
+            localExplodedBannerText = '';
             clearSkidMarks();
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
@@ -7918,8 +7920,13 @@
               }
             }
             if (newlyExploded.length > 0) {
+              const myExploded = newlyExploded.some(sc => sc.id === myId);
               const expToastText = formatExplosionToast(newlyExploded, explosionEventsById, myId, cars);
-              if (expToastText) showLapToast(expToastText, 'explosion');
+              if (myExploded) {
+                localExplodedBannerText = expToastText || 'VYBOUCHL JSI';
+              } else if (expToastText) {
+                showLapToast(expToastText, 'explosion');
+              }
               lastHudUpdate = 0;
             }
             if (newlyEliminated.length > 0) {
@@ -11981,6 +11988,25 @@
         return Number.isFinite(spectatorState.holdUntil) && spectatorState.holdUntil > t;
       }
 
+      function isSoloFinishedWinner(state, localId, carsCollection) {
+        if (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active) return false;
+        const st = state !== undefined ? state : (typeof serverState !== 'undefined' ? serverState : null);
+        if (!st || st.phase !== 'race') return false;
+        const carsSrc = carsCollection !== undefined ? carsCollection : st.cars;
+        if (!carsSrc) return false;
+        const id = localId !== undefined ? localId : (typeof myId !== 'undefined' ? myId : null);
+        if (id === null || id === undefined) return false;
+        const findCar = (col) => {
+          if (!col) return null;
+          if (typeof col.get === 'function') return col.get(id) || null;
+          if (Array.isArray(col)) return col.find(c => c && c.id === id) || null;
+          return null;
+        };
+        const myCar = findCar(carsSrc) || (carsSrc !== st.cars ? findCar(st.cars) : null);
+        if (!myCar || !myCar.finished || myCar.exploded || myCar.eliminated) return false;
+        return getActiveSpectatorCars(carsSrc).length === 0;
+      }
+
       function clearKnockoutHoldTimer() {
         if (spectatorState.holdTimerId !== null && spectatorState.holdTimerId !== undefined) {
           if (typeof clearTimeout === 'function') clearTimeout(spectatorState.holdTimerId);
@@ -12062,7 +12088,8 @@
       function updateSpectatorPillUI(carsCollection) {
         if (!spectatorPill) return;
         const inHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive();
-        const isActive = Boolean(spectatorState.active && !inHold && screens.race && screens.race.classList.contains('active'));
+        const soloWinner = typeof isSoloFinishedWinner === 'function' && isSoloFinishedWinner(serverState, myId, carsCollection || (serverState && serverState.cars));
+        const isActive = Boolean(spectatorState.active && !inHold && !soloWinner && screens.race && screens.race.classList.contains('active'));
         if (!isActive) {
           const hadPillFocus = Boolean(typeof spectatorPill.contains === 'function' && spectatorPill.contains(document.activeElement));
           if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
@@ -12203,6 +12230,7 @@
         spectatorState.camY = null;
         spectatorState.holdUntil = 0;
         spectatorState.pendingFocusFromGas = false;
+        if (typeof localExplodedBannerText === 'string') localExplodedBannerText = '';
         if (holdPill) holdPill.hidden = true;
         if (screens.race && screens.race.classList) screens.race.classList.remove('spectator-mode');
         if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
@@ -12283,10 +12311,13 @@
 
         if (nowActive) {
           const inHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive();
+          const soloWinner = typeof isSoloFinishedWinner === 'function' && isSoloFinishedWinner(state, myId);
           updateSpectatorPillUI(state && state.cars);
           if (!wasActive && typeof updateHUD === 'function') updateHUD(true);
-          if (!inHold && hadGasFocus && typeof focusFirstFocusable === 'function') {
+          if (!inHold && !soloWinner && hadGasFocus && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
+          } else if (soloWinner && hadGasFocus && typeof focusFirstFocusable === 'function') {
+            focusFirstFocusable([typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
           if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
             gasPedal.hidden = true;
@@ -12777,8 +12808,12 @@
         if (spectating) {
           const inKnockoutHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(hudNow);
           const activeCars = getActiveSpectatorCars(cars);
+          const soloFinishedWinner = typeof isSoloFinishedWinner === 'function'
+            ? isSoloFinishedWinner(serverState, myId, cars)
+            : Boolean(spectatorReason === 'finished' && activeCars.length === 0);
+          const holdLocalHud = inKnockoutHold || soloFinishedWinner;
           const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
-          const isOverviewHud = !inKnockoutHold && (spectatorState.mode === 'overview' || !followedCar);
+          const isOverviewHud = !holdLocalHud && (spectatorState.mode === 'overview' || !followedCar);
 
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             if (hc.elimDisplay !== 'none') {
@@ -12799,8 +12834,8 @@
             announceStatus('', 'assertive', { key: 'hudOffLapThreat' });
           }
 
-          const barSpectatorTelemetry = !inKnockoutHold && !isOverviewHud;
-          const barSpectatorOverview = !inKnockoutHold && isOverviewHud;
+          const barSpectatorTelemetry = !holdLocalHud && !isOverviewHud;
+          const barSpectatorOverview = !holdLocalHud && isOverviewHud;
           if (typeof hudBar !== 'undefined' && hudBar && hudBar.classList) {
             if (hc.barSpectatorTelemetry !== barSpectatorTelemetry) {
               hc.barSpectatorTelemetry = barSpectatorTelemetry;
@@ -12811,13 +12846,13 @@
               hudBar.classList.toggle('spectator-overview', barSpectatorOverview);
             }
           }
-          const nextSpectatorTagHidden = inKnockoutHold;
+          const nextSpectatorTagHidden = holdLocalHud;
           if (typeof hudSpectatorTag !== 'undefined' && hudSpectatorTag && hc.spectatorTagHidden !== nextSpectatorTagHidden) {
             hc.spectatorTagHidden = nextSpectatorTagHidden;
             hudSpectatorTag.hidden = nextSpectatorTagHidden;
           }
 
-          if (inKnockoutHold) {
+          if (holdLocalHud) {
             if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
             const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
             const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
@@ -12901,14 +12936,14 @@
             if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           } else {
             const nextSpectatorText = spectatorReason === 'exploded'
-              ? 'VYBOUCHL JSI'
+              ? ((typeof localExplodedBannerText === 'string' && localExplodedBannerText) ? localExplodedBannerText : 'VYBOUCHL JSI')
               : (spectatorReason === 'eliminated' ? 'VYŘAZEN' : 'DOJEL JSI');
             const nextExplodedFinished = spectatorReason === 'finished';
             const nextExplodedDisplay = nextExplodedFinished ? 'inline-flex' : 'block';
             if (hc.explodedText !== nextSpectatorText) {
               hc.explodedText = nextSpectatorText;
               if (hudExplodedWarn.textContent !== nextSpectatorText) hudExplodedWarn.textContent = nextSpectatorText;
-              announceStatus(nextSpectatorText, 'polite', { key: 'hudExplodedWarn' });
+              announceStatus(nextSpectatorText, spectatorReason === 'exploded' ? 'assertive' : 'polite', { key: 'hudExplodedWarn' });
             }
             if (hc.explodedFinished !== nextExplodedFinished) {
               hc.explodedFinished = nextExplodedFinished;
@@ -12919,12 +12954,12 @@
               hudExplodedWarn.style.display = nextExplodedDisplay;
             }
           }
-          if (typeof hudLapToast !== 'undefined' && hudLapToast && hudLapToast.classList && hudLapToast.classList.contains('elimination')) {
+          if (spectatorReason !== 'late_join' && typeof hudLapToast !== 'undefined' && hudLapToast && hudLapToast.classList && (hudLapToast.classList.contains('elimination') || hudLapToast.classList.contains('explosion'))) {
             if (typeof lapToastTimer !== 'undefined' && lapToastTimer !== null) {
               clearTimeout(lapToastTimer);
               lapToastTimer = null;
             }
-            hudLapToast.classList.remove('visible', 'final', 'record', 'elimination');
+            hudLapToast.classList.remove('visible', 'final', 'record', 'elimination', 'explosion');
             hudLapToast.textContent = '';
           }
           updateSpectatorPillUI(cars);
@@ -14405,9 +14440,10 @@
           const isLateSpec = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
           const isSpectating = Boolean(isLateSpec || (serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded)));
           const inKnockoutHold = Boolean(!isLateSpec && isSpectating && myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded) && typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(now));
-          const spectateTargetCar = (isSpectating && !inKnockoutHold) ? resolveSpectatorTarget(renderCars) : null;
-          const isOverviewSpectator = Boolean(isSpectating && !inKnockoutHold && (spectatorState.mode === 'overview' || !spectateTargetCar));
-          const focusCar = inKnockoutHold
+          const soloFinishedWinner = Boolean(!isLateSpec && isSpectating && myFocusCar && myFocusCar.finished && !myFocusCar.eliminated && !myFocusCar.exploded && (typeof isSoloFinishedWinner === 'function' ? isSoloFinishedWinner(serverState, myId, renderCars) : getActiveSpectatorCars(renderCars).length === 0));
+          const spectateTargetCar = (isSpectating && !inKnockoutHold && !soloFinishedWinner) ? resolveSpectatorTarget(renderCars) : null;
+          const isOverviewSpectator = Boolean(isSpectating && !inKnockoutHold && !soloFinishedWinner && (spectatorState.mode === 'overview' || !spectateTargetCar));
+          const focusCar = inKnockoutHold || soloFinishedWinner
             ? myFocusCar
             : (isSpectating
               ? (isOverviewSpectator ? null : spectateTargetCar)
