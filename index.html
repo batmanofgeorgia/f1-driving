@@ -222,6 +222,7 @@
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row-public > .track-row-actions { width: auto; flex-shrink: 0; }
     .track-row-public > .btn-sm { flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
@@ -758,9 +759,12 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row, .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: flex-start; gap: 6px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-head { flex-wrap: wrap; }
+      .track-row-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+      .track-row-actions, .track-row.track-row-public > .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -5554,7 +5558,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
