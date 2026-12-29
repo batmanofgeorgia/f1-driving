@@ -90,6 +90,7 @@
     .error-banner-action:active { background: rgba(239, 68, 68, 0.38); }
     .error-banner-action:focus-visible { outline: 2px solid #fca5a5; outline-offset: 2px; }
     .info-banner { background: rgba(30, 58, 138, 0.55); border: 1px solid #3b82f6; color: #dbeafe; padding: 8px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; margin-bottom: 10px; display: none; text-align: center; }
+    .info-banner.is-success { background: rgba(6, 78, 59, 0.62); border-color: rgba(16, 185, 129, 0.55); color: #a7f3d0; }
     .host-reconnect-banner { position: relative; overflow: hidden; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); border-radius: 12px; padding: 9px 12px 12px; margin-bottom: 10px; display: none; text-align: left; }
     .host-reconnect-row { display: flex; align-items: center; gap: 8px; color: #fde68a; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
     .host-reconnect-dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; flex-shrink: 0; animation: hostGracePulse 1.5s ease-in-out infinite; }
@@ -178,6 +179,7 @@
     .lobby-preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; margin-bottom: 8px; }
     .lobby-preset-btn { border-radius: 999px; padding: 6px 5px; font-size: 11.5px; line-height: 1.15; min-width: 0; }
     .lobby-preset-btn.selected { padding: 4.5px 3.5px; color: #f5c518; }
+    .lobby-preset-btn.btn-confirm-danger { font-weight: 700; box-shadow: 0 0 10px rgba(220, 38, 38, 0.45); }
     #lobbyTrackCanvas { width: 100%; max-width: 340px; aspect-ratio: 16 / 9; background: #14361d; border-radius: 6px; display: block; }
     .lobby-invite-dock[hidden] { display: none; }
     .invite-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-top: 0; }
@@ -216,13 +218,13 @@
     .track-row-preview svg { width: 100%; height: 100%; display: block; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-row-name { font-weight: 700; color: #f8fafc; font-size: 13.5px; line-height: 1.3; white-space: normal; text-overflow: clip; overflow-wrap: anywhere; }
     .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
     .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
-    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-row-public > .btn-sm, .track-row.track-row-public .track-row-actions { width: auto; flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
     .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
@@ -758,9 +760,10 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row, .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: flex-start; gap: 6px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-actions, .track-row.track-row-public .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -1456,7 +1459,7 @@
               <input type="checkbox" id="favTrackPublic">
               <span>Zveřejnit do společné galerie tratí</span>
             </label>
-            <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit trať</button>
+            <button id="saveFavBtn" type="button" class="btn btn-blue">Uložit do účtu</button>
           </div>
           <div id="trackDiscoveryBar" class="track-discovery-bar">
             <div class="track-search-wrap">
@@ -1568,7 +1571,7 @@
             <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
             <button id="clearTrackBtn" type="button" class="btn btn-secondary" disabled>Vymazat</button>
             <button id="cancelDrawBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
-            <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Uložit trať</button>
+            <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Použít v lobby</button>
           </div>
         </div>
       </div>
@@ -2037,6 +2040,7 @@
         if (typeof resetHudExitConfirm === 'function') resetHudExitConfirm();
         if (typeof resetLobbyExitConfirm === 'function') resetLobbyExitConfirm();
         if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
+        if (name !== 'lobby' && typeof resetLobbyPresetConfirms === 'function') resetLobbyPresetConfirms(false);
         if (name !== 'race' && typeof closeRaceMenu === 'function') closeRaceMenu(false);
         if (name !== 'race' && typeof closeRaceHelpSheet === 'function') closeRaceHelpSheet(false);
         if (name !== 'race' && typeof syncCountdownHint === 'function') syncCountdownHint(false, false);
@@ -2234,6 +2238,17 @@
       let hudExitConfirm = null;
       let lobbyExitConfirm = null;
       let backToLobbyConfirm = null;
+      const LOBBY_PRESET_LABELS = { monza: 'Monza', monaco: 'Monako', silverstone: 'Silverstone', redbull: 'Red Bull Ring' };
+      const lobbyPresetConfirmControllers = [];
+      function isUnsavedCustomTrackActive() {
+        const active = lobbyState && lobbyState.activeTrack;
+        return Boolean(lobbyState && lobbyState.hasTrack && active && !active.presetKey && !active.id);
+      }
+      function resetLobbyPresetConfirms(announce = false) {
+        for (const ctrl of lobbyPresetConfirmControllers) {
+          if (ctrl && typeof ctrl.reset === 'function') ctrl.reset(announce);
+        }
+      }
       let finishScreenMode = null;
       let trackData = null, trackDataMapSize = null, showFpsDebug = false;
       let lobbyState = { players: [], mode: 'time', speed: 'normal', weather: 'sunny', biome: null, mapSize: 'standard', hasTrack: false, activePreset: null, activeTrack: null, hostEditingTrack: false, phase: 'lobby' };
@@ -2868,12 +2883,21 @@
           }
         }
       }
-      function showLobbyInfo(msg, durationMs = 3000) {
+      let lobbyInfoTimer = null;
+      function showLobbyInfo(msg, durationMs = 3000, options = {}) {
         lobbyInfo.textContent = msg || '';
+        if (lobbyInfo.classList) {
+          lobbyInfo.classList.toggle('is-success', Boolean(msg && options && options.variant === 'success'));
+        }
         lobbyInfo.style.display = msg ? 'block' : 'none';
+        clearTimeout(lobbyInfoTimer);
+        lobbyInfoTimer = null;
         if (msg) {
           announceStatus(msg, 'polite', { repeat: true });
-          setTimeout(() => { if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none'; }, durationMs);
+          lobbyInfoTimer = setTimeout(() => {
+            lobbyInfoTimer = null;
+            if (lobbyInfo.textContent === msg) lobbyInfo.style.display = 'none';
+          }, durationMs);
         }
       }
       function clearHostGraceCountdown() {
@@ -3037,6 +3061,9 @@
         }
         prevIsHost = normalizedNext;
         isHost = normalizedNext;
+        if (prior !== null && prior !== normalizedNext && typeof resetLobbyPresetConfirms === 'function') {
+          resetLobbyPresetConfirms(false);
+        }
         if (kind && !alreadyHandled) {
           if (handoffId > 0) lastHandledHandoffId = handoffId;
           const message = buildHostHandoffMessage(kind, handoff);
@@ -3610,6 +3637,9 @@
         if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
         const lobbyScrollBody = $('lobbyScrollBody');
         if (lobbyScrollBody && !wasAlreadyActive) lobbyScrollBody.scrollTop = 0;
+        if (target !== 'race' && typeof resetLobbyPresetConfirms === 'function') {
+          resetLobbyPresetConfirms(false);
+        }
         if (target === 'race' && typeof syncCarGridScrollIndicators === 'function') {
           syncCarGridScrollIndicators();
         }
@@ -5174,7 +5204,7 @@
         if (!target) {
           saveTrackMode = 'new';
           saveTrackModeGroup.hidden = true;
-          saveFavBtn.textContent = 'Uložit trať';
+          saveFavBtn.textContent = 'Uložit do účtu';
           return;
         }
         if (preferOverwrite) saveTrackMode = 'overwrite';
@@ -5186,7 +5216,7 @@
         saveModeNewBtn.setAttribute('aria-pressed', String(!isOverwrite));
         saveModeOverwriteBtn.classList.toggle('active', isOverwrite);
         saveModeOverwriteBtn.setAttribute('aria-pressed', String(isOverwrite));
-        saveFavBtn.textContent = isOverwrite ? 'Uložit změny' : 'Uložit trať';
+        saveFavBtn.textContent = isOverwrite ? 'Uložit změny' : 'Uložit do účtu';
       }
 
       if (typeof saveModeNewBtn !== 'undefined' && saveModeNewBtn && typeof saveModeOverwriteBtn !== 'undefined' && saveModeOverwriteBtn) {
@@ -5504,7 +5534,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -7675,10 +7707,20 @@
           if (msg.phase && msg.phase !== 'lobby' && typeof releaseStartRacePending === 'function') releaseStartRacePending();
           const prevWeather = lobbyState.weather, prevBiome = lobbyState.biome, prevW = WORLD_W, prevH = WORLD_H;
           const prevActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
+          const getActiveTrackSig = (st) => {
+            if (!st || !st.hasTrack) return '';
+            const t = st.activeTrack;
+            return t ? `${t.id || ''}|${t.presetKey || ''}|${t.name || ''}` : `track|${st.activePreset || ''}`;
+          };
+          const prevActiveTrackSig = getActiveTrackSig(lobbyState);
           lobbyState = msg;
           if (!lobbyState.weather) lobbyState.weather = 'sunny';
           if (!lobbyState.biome) lobbyState.biome = 'europe';
           if (lobbyState.activePreset) lastLoadedPersonalTrack = null;
+          const nextActiveTrackSig = getActiveTrackSig(lobbyState);
+          if (prevActiveTrackSig !== nextActiveTrackSig && typeof resetLobbyPresetConfirms === 'function') {
+            resetLobbyPresetConfirms(false);
+          }
           const nextActiveTrackId = lobbyState.activeTrack && lobbyState.activeTrack.id ? String(lobbyState.activeTrack.id) : '';
           if (prevActiveTrackId !== nextActiveTrackId && (cloudMyTracks.length > 0 || cloudPublicTracks.length > 0)) {
             renderCloudTracksState();
@@ -7775,21 +7817,36 @@
           renderMinimap();
           updateLobbyUI();
           if (typeof settlePendingCloudTrackLoad === 'function') settlePendingCloudTrackLoad(true);
+          if (typeof resetLobbyPresetConfirms === 'function') resetLobbyPresetConfirms(false);
           if (pendingTrackSave) {
+            const savedCustomTrack = !(typeof activePresetKey !== 'undefined' && activePresetKey);
             if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
             else pendingTrackSave = false;
             rawDrawPoints = [];
             drawStrokeState = 'empty';
             drawSegmentStartCount = 0;
+            drawUndoStack = [];
             if (typeof setActivePreset === 'function') setActivePreset(null);
             clearDrawDraft();
             if (screens.draw.classList.contains('active')) showScreen('lobby', openDrawBtn);
+            const isSignedIn = typeof appConfig !== 'undefined' && Boolean(appConfig && appConfig.authEnabled) && typeof authUser !== 'undefined' && Boolean(authUser);
+            const infoMsg = (savedCustomTrack && isSignedIn)
+              ? 'Trať nastavena pro lobby. Do účtu ji uložíš v záložce Tratě.'
+              : 'Trať nastavena pro lobby.';
+            if (typeof showLobbyInfo === 'function') showLobbyInfo(infoMsg, savedCustomTrack && isSignedIn ? 4500 : 3000, { variant: 'success' });
           } else if (screens.draw.classList.contains('active')) {
             if (msg.reconnected || rawDrawPoints.length > 0 || isDrawingTrack || drawStrokeState === 'open') {
               renderDrawCanvas();
             } else {
               showScreen('lobby', openDrawBtn);
             }
+          } else if (!msg.reconnected) {
+            rawDrawPoints = [];
+            drawStrokeState = 'empty';
+            drawSegmentStartCount = 0;
+            drawUndoStack = [];
+            if (typeof setActivePreset === 'function') setActivePreset(null);
+            clearDrawDraft();
           }
         } else if (msg.type === 'trackError') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
@@ -8185,6 +8242,9 @@
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
         syncSeg('.lobby-preset-btn', b => b.dataset.lobbyPreset === lobbyState.activePreset, () => !isHost);
+        if ((roleChanged || !isHost || !isUnsavedCustomTrackActive()) && typeof resetLobbyPresetConfirms === 'function') {
+          resetLobbyPresetConfirms(false);
+        }
 
         if (screens.lobby && screens.lobby.classList.contains('active')) {
           renderCarModelGrid();
@@ -8268,7 +8328,40 @@
       bindHostBtns('.biome-btn', b => ({ type: 'biome', biome: b.dataset.biome }));
       bindHostBtns('.map-size-btn', b => ({ type: 'mapSize', mapSize: b.dataset.mapSize }));
       bindHostBtns('.qual-btn', b => ({ type: 'qualifying', qualifying: b.dataset.qualifying === 'true' }));
-      bindHostBtns('#lobbyPresetRow .lobby-preset-btn', b => ({ type: 'presetTrack', preset: b.dataset.lobbyPreset }));
+      document.querySelectorAll('#lobbyPresetRow .lobby-preset-btn').forEach((b) => {
+        const presetKey = b.dataset.lobbyPreset;
+        const presetLabel = LOBBY_PRESET_LABELS[presetKey] || b.textContent.trim();
+        const applyLobbyPreset = () => {
+          if (!isHost) return;
+          showBannerError(lobbyError, '');
+          sendMsg({ type: 'presetTrack', preset: b.dataset.lobbyPreset });
+          showLobbyInfo(`Načten okruh ${presetLabel}.`, 3000, { variant: 'success' });
+        };
+        if (typeof createInlineConfirm === 'function') {
+          const ctrl = createInlineConfirm({
+            button: b,
+            armedClass: 'btn-confirm-danger',
+            armedText: 'Přepsat?',
+            getDefaultText: () => presetLabel,
+            getDefaultAriaLabel: () => null,
+            getArmedAriaLabel: () => `Přepsat? Načíst okruh ${presetLabel} a nahradit neuloženou vlastní trať`,
+            getArmAnnouncement: () => `Vlastní trať není uložená. Dalším stiskem ji přepíšeš okruhem ${presetLabel}, nebo zruš klávesou Escape.`,
+            getCancelAnnouncement: () => `Přepsání vlastní tratě okruhem ${presetLabel} zrušeno.`,
+            shouldConfirm: () => isHost && isUnsavedCustomTrackActive(),
+            canArm: () => {
+              if (!isHost || b.disabled) return false;
+              for (const other of lobbyPresetConfirmControllers) {
+                if (other !== ctrl && other.isArmed()) other.reset(false);
+              }
+              return true;
+            },
+            onConfirm: applyLobbyPreset
+          });
+          lobbyPresetConfirmControllers.push(ctrl);
+        } else {
+          b.addEventListener('click', applyLobbyPreset);
+        }
+      });
       const addOneBotBtn = $('addOneBotBtn');
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) showBannerError(lobbyError, ''); });
       if (addOneBotBtn) addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); });
@@ -10049,7 +10142,7 @@
           dispatchTrackSave();
           return;
         }
-        runAsyncButtonAction(saveTrackBtn, 'Ukládám…', () => new Promise((resolve) => {
+        runAsyncButtonAction(saveTrackBtn, 'Nastavuji…', () => new Promise((resolve) => {
           trackSavePendingResolve = resolve;
           clearTimeout(trackSavePendingTimer);
           trackSavePendingTimer = setTimeout(() => {

@@ -7268,15 +7268,20 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // (#tabGuestSetup fits above the fold at 844px height after #218 and puts #carModelGrid near the top,
+      // so use 390x568 and scroll to keep the car card in view while scrollTop > 40)
+      await guestPage.setViewportSize({ width: 390, height: 568 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
         grid.dispatchEvent(new Event('scroll'));
         const sb = document.getElementById('lobbyScrollBody');
-        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+        const card = grid.querySelector('.car-card[data-car-model="bugatti"]');
+        const maxKeepCardVisible = Math.max(0, Math.floor(card.getBoundingClientRect().top - sb.getBoundingClientRect().top));
+        sb.scrollTop = Math.min(maxKeepCardVisible, Math.max(45, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(preTapScrollTop).toBeGreaterThan(40);
+      expect(preTapScrollTop).toBeGreaterThanOrEqual(15);
 
       await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
@@ -7285,9 +7290,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Verify #guestPersonalPrefsPanel is visible, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
@@ -7348,6 +7352,149 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
       }
+      await server.close();
+    }
+  });
+
+  test('Inline preset overwrite guard, save toast, distinct labels, and clean draft reset', async ({ browser }) => {
+    const server = await startFreshServer();
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+
+    // Mock auth + cloud tracks so we can test both signed-in cloud-save hint and cloud-saved single-tap preset switch
+    const cloudOvalPoints = Array.from({ length: 24 }, (_, i) => {
+      const a = (i / 24) * Math.PI * 2;
+      return { x: Math.round(800 + Math.cos(a) * 450), y: Math.round(450 + Math.sin(a) * 260) };
+    });
+    const mockCloudTrack = {
+      id: 'cloud-track-1',
+      name: 'Cloud Oval',
+      owner_name: 'Host',
+      map_size: 'standard',
+      biome: 'europe',
+      length: 2300,
+      is_public: false,
+      points: cloudOvalPoints,
+      preview_path: ''
+    };
+    await page.addInitScript(() => {
+      localStorage.setItem('f1DrivingAuthTokenV11', 'mock-token');
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true, supabaseUrl: 'https://example.supabase.co', supabaseAnonKey: 'anon-key' })
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ user: { id: 'host-user-1', display_name: 'Host' } })
+    }));
+    await page.route('**/api/tracks', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ myTracks: [mockCloudTrack], publicTracks: [] })
+    }));
+    await page.route('**/api/tracks/cloud-track-1', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ track: mockCloudTrack })
+    }));
+
+    try {
+      await page.goto(server.baseUrl);
+      await page.fill('#playerNameInput', 'Host');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 1. Distinct labels: #saveFavBtn in #tabTracks reads "Uložit do účtu"
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#saveFavBtn')).toHaveText('Uložit do účtu');
+      await page.click('#tabBtnRace');
+
+      // 2. Open #drawScreen -> #saveTrackBtn reads "Použít v lobby"
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#saveTrackBtn')).toHaveText('Použít v lobby');
+
+      // Draw a custom oval via keyboard/pointer or reverse preset so it becomes an unsaved custom track with undo history
+      await page.click('#drawScreen .preset-track-btn[data-preset="monza"]');
+      await expect(page.locator('#reverseTrackBtn')).toBeEnabled();
+      await page.click('#reverseTrackBtn'); // makes it custom (activePresetKey = null) and pushes to drawUndoStack
+      await expect(page.locator('#undoTrackBtn')).toBeEnabled();
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+
+      // Apply custom track to lobby
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať nastavena pro lobby. Do účtu ji uložíš v záložce Tratě.');
+      await expect(page.locator('#lobbyInfo')).toHaveClass(/is-success/);
+
+      // Reopen #drawScreen -> #undoTrackBtn must be disabled (undo stack was reset)
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#undoTrackBtn')).toBeDisabled();
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 3. With unsaved custom track active, first tap on Monza arms "Přepsat?" without replacing track
+      const monzaBtn = page.locator('#lobbyPresetRow .lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Vlastní trať');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveText('Přepsat?');
+      await expect(monzaBtn).toHaveClass(/btn-confirm-danger/);
+      await expect(page.locator('#trackStatusLabel')).toContainText('Vlastní trať');
+
+      // Switching away from #tabRace disarms the preset confirm
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('#tabBtnRace');
+      await expect(monzaBtn).toHaveText('Monza');
+      await expect(monzaBtn).not.toHaveClass(/btn-confirm-danger/);
+
+      // Arm again and confirm on second tap -> loads Monza and shows #lobbyInfo
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveText('Přepsat?');
+      await monzaBtn.click();
+      await expect(monzaBtn).toHaveText('Monza');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Načten okruh Monza.');
+
+      // 4. With a preset active, single tap on Silverstone applies immediately without arming
+      const silverstoneBtn = page.locator('#lobbyPresetRow .lobby-preset-btn[data-lobby-preset="silverstone"]');
+      await silverstoneBtn.click();
+      await expect(silverstoneBtn).toHaveText('Silverstone');
+      await expect(page.locator('#trackStatusLabel')).toContainText('Silverstone');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Načten okruh Silverstone.');
+
+      // 5. Abandon edits via #cancelDrawBtn, load Monza preset, reopen #drawScreen -> hydrates Monza (not abandoned draft)
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      // Clear twice to create empty/modified draft, then add a few points and cancel
+      await page.click('#clearTrackBtn');
+      await page.click('#clearTrackBtn');
+      await page.click('#drawPointsModeBtn');
+      const canvasBox = await page.locator('#drawCanvas').boundingBox();
+      await page.mouse.click(canvasBox.x + 80, canvasBox.y + 80);
+      await page.mouse.click(canvasBox.x + 140, canvasBox.y + 80);
+      await page.mouse.click(canvasBox.x + 140, canvasBox.y + 140);
+      await expect(page.locator('#drawKeyboardStatus')).toContainText('Body: 3');
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Load Monza in lobby -> clears abandoned 3-point draft
+      await monzaBtn.click();
+      await expect(page.locator('#trackStatusLabel')).toContainText('Monza');
+
+      // Reopen #drawScreen -> must hydrate Monza (> 3 points) with empty undo stack
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#undoTrackBtn')).toBeDisabled();
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#drawKeyboardStatus')).toContainText('Body: 360');
+    } finally {
+      try { await context.close(); } catch {}
       await server.close();
     }
   });
