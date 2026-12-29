@@ -2268,12 +2268,24 @@
       let drawCursor = { x: WORLD_W * 0.5, y: WORLD_H * 0.5 };
       let drawCanvasFocused = false, drawKeyboardUsed = false, activePresetKey = null;
       let serverState = null, renderCars = new Map(), offTrackNearest = null, goBannerUntil = 0;
+      const serverStateBuf = { type: 'state', phase: null, countdownT: 0, isQualifying: false, lapsTarget: 3, cars: [] };
+      const newlyExplodedBuf = [];
+      const newlyEliminatedBuf = [];
+      const explosionEventsByIdBuf = new Map();
+      const spectatorActiveCache = { tick: -1, source: null, list: [] };
+      function invalidateSpectatorActiveCache() {
+        spectatorActiveCache.tick = -1;
+        spectatorActiveCache.source = null;
+        spectatorActiveCache.list.length = 0;
+      }
+      const spectatorDrivingBtnsBuf = [null, null, null, null];
       const offTrackNearestBuf = { x: 0, y: 0, dist: 0 };
       const CAM_SHAKE_MAX_PX = 10, CAM_TRAUMA_DECAY = 2.6, COLLISION_TRAUMA = 0.45, EXPLOSION_TRAUMA = 0.95, ELIMINATION_TRAUMA = 0.7;
       const EXPLOSION_OFF_THRESHOLD = 0.05;
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
+      const camCullOut = { x: 0, y: 0 };
       const WORLD_BLIT_MARGIN = 2;
       const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
       let offTrackVignetteCache = null, offTrackVignetteAlpha = 0;
@@ -2367,7 +2379,7 @@
 
       let lastFrameTime = performance.now(), skidFrameCounter = 0;
       let renderRafId = null, inputTimerId = null, lobbyStatusTimerId = null;
-      let lastFrameFps = 0, stateMsgCount = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
+      let lastFrameFps = 0, stateMsgCount = 0, stateTickSeq = 0, stateMsgWindowStart = performance.now(), statesPerSecond = 0, debugLastUpdate = 0;
       const rainDrops = Array.from({ length: 140 }, () => ({ x: Math.random() * 1200, y: Math.random() * 900, len: 16 + Math.random() * 14, speed: 650 + Math.random() * 250 }));
       const fogClouds = Array.from({ length: 18 }, () => ({ x: Math.random() * WORLD_W, y: Math.random() * WORLD_H, r: 180 + Math.random() * 220, vx: 8 + Math.random() * 10, vy: -3 + Math.random() * 6, alpha: 0.14 + Math.random() * 0.14 }));
 
@@ -3057,6 +3069,64 @@
       const KERB_INNER_SQ = (ROAD_HALF - 14) * (ROAD_HALF - 14);
       const KERB_OUTER_SQ = (ROAD_HALF + 10) * (ROAD_HALF + 10);
       const KERB_MIN_SPEED_KMH = 25;
+      const TRACK_NEAREST_WINDOW_HALF = 8;
+      const TRACK_NEAREST_FALLBACK_DSQ = (ROAD_HALF * 2.5) * (ROAD_HALF * 2.5);
+      const nearestTrackPointOut = { idx: -1, dSq: Infinity };
+      const trackNearestCache = { center: null, idx: -1 };
+
+      function resetTrackNearestCache() {
+        trackNearestCache.center = null;
+        trackNearestCache.idx = -1;
+      }
+
+      function findNearestTrackPointWindowed(centerPts, x, y, cache, out, windowHalf = TRACK_NEAREST_WINDOW_HALF, fallbackDSq = TRACK_NEAREST_FALLBACK_DSQ) {
+        const targetOut = out || nearestTrackPointOut;
+        if (!centerPts || centerPts.length === 0) {
+          targetOut.idx = -1;
+          targetOut.dSq = Infinity;
+          return targetOut;
+        }
+        const n = centerPts.length;
+        const canUseWindow = Boolean(
+          cache &&
+          cache.center === centerPts &&
+          Number.isInteger(cache.idx) &&
+          cache.idx >= 0 &&
+          cache.idx < n &&
+          n > windowHalf * 2 + 1
+        );
+        let bestDSq = Infinity, bestIdx = -1;
+        if (canUseWindow) {
+          const baseIdx = cache.idx;
+          let bestOffset = 0;
+          for (let offset = -windowHalf; offset <= windowHalf; offset++) {
+            let i = baseIdx + offset;
+            if (i < 0) i += n;
+            else if (i >= n) i -= n;
+            const dx = centerPts[i].x - x, dy = centerPts[i].y - y;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; bestOffset = offset; }
+          }
+          if (bestDSq > fallbackDSq || bestOffset === -windowHalf || bestOffset === windowHalf) {
+            bestDSq = Infinity;
+            bestIdx = -1;
+          }
+        }
+        if (bestIdx < 0) {
+          for (let i = 0; i < n; i++) {
+            const dx = centerPts[i].x - x, dy = centerPts[i].y - y;
+            const dSq = dx * dx + dy * dy;
+            if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+          }
+        }
+        if (cache) {
+          cache.center = centerPts;
+          cache.idx = bestIdx;
+        }
+        targetOut.idx = bestIdx;
+        targetOut.dSq = bestDSq;
+        return targetOut;
+      }
 
       function isKerbAtPoint(bestIdx, bestDSq, curv) {
         if (!curv || bestIdx < 0 || bestIdx >= curv.length) return false;
@@ -6592,6 +6662,7 @@
       }
       function resetRaceFeelState() {
         clearQualCountdown();
+        if (typeof resetTrackNearestCache === 'function') resetTrackNearestCache();
         wasMyCarWrongWay = false;
         lastWrongWayCueAt = 0;
         lapTrackState.carId = null;
@@ -7693,6 +7764,7 @@
             if (!msg.hasTrack) {
               if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
+              if (typeof resetTrackNearestCache === 'function') resetTrackNearestCache();
               rawDrawPoints = []; drawStrokeState = 'empty'; drawSegmentStartCount = 0; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
               clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
@@ -7700,6 +7772,7 @@
               if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackDataMapSize = lobbyState.mapSize || 'standard';
               bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
+              if (typeof resetTrackNearestCache === 'function') resetTrackNearestCache();
               drawTrackPreview(lobbyTrackCanvas, trackData);
               renderMinimap();
             }
@@ -7748,6 +7821,7 @@
             }
             if (typeof clearQualCountdown === 'function') clearQualCountdown();
             serverState = null;
+            if (typeof invalidateSpectatorActiveCache === 'function') invalidateSpectatorActiveCache();
             if (typeof resetSpectatorState === 'function') resetSpectatorState();
             if (typeof resetLeaderboard === 'function') resetLeaderboard();
             if (screens.race.classList.contains('active') || screens.finish.classList.contains('active')) {
@@ -7759,6 +7833,7 @@
           syncClientLoops();
         } else if (msg.type === 'track') {
           trackData = decodeTrackPayload(msg); trackDataMapSize = lobbyState.mapSize || 'standard'; lobbyState.hasTrack = true;
+          if (typeof resetTrackNearestCache === 'function') resetTrackNearestCache();
           drawBackdropSuppressed = false;
           showBannerError(drawError, '');
           clearSkidMarks();
@@ -7833,15 +7908,15 @@
             cars = Array.from(knownCars.values());
           }
 
-          serverState = {
-            type: 'state',
-            phase: msg.phase,
-            countdownT: cdVal,
-            isQualifying: curQual,
-            lapsTarget: msg.lapsTarget || raceMeta.lapsTarget || 3,
-            cars
-          };
+          if (!serverState) serverState = (typeof serverStateBuf !== 'undefined' && serverStateBuf) ? serverStateBuf : { type: 'state', phase: null, countdownT: 0, isQualifying: false, lapsTarget: 3, cars: [] };
+          serverState.type = 'state';
+          serverState.phase = msg.phase;
+          serverState.countdownT = cdVal;
+          serverState.isQualifying = curQual;
+          serverState.lapsTarget = msg.lapsTarget || raceMeta.lapsTarget || 3;
+          serverState.cars = cars;
           stateMsgCount++;
+          if (typeof stateTickSeq === 'number') stateTickSeq++;
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
           const isRacePhase = msg.phase === 'countdown' || msg.phase === 'race';
@@ -7890,7 +7965,8 @@
 
           if (msg.phase === 'race') {
             const nowMs = performance.now();
-            const explosionEventsById = new Map();
+            const explosionEventsById = (typeof explosionEventsByIdBuf !== 'undefined' && explosionEventsByIdBuf) ? explosionEventsByIdBuf : new Map();
+            if (explosionEventsById.size > 0) explosionEventsById.clear();
             if (Array.isArray(msg.exp)) {
               for (let i = 0; i < msg.exp.length; i++) {
                 const ev = msg.exp[i];
@@ -7901,8 +7977,10 @@
                 }
               }
             }
-            const newlyExploded = [];
-            const newlyEliminated = [];
+            const newlyExploded = (typeof newlyExplodedBuf !== 'undefined' && newlyExplodedBuf) ? newlyExplodedBuf : [];
+            const newlyEliminated = (typeof newlyEliminatedBuf !== 'undefined' && newlyEliminatedBuf) ? newlyEliminatedBuf : [];
+            newlyExploded.length = 0;
+            newlyEliminated.length = 0;
             for (let i = 0; i < cars.length; i++) {
               const sc = cars[i];
               if (sc.exploded && !playedExplodedIds.has(sc.id)) {
@@ -7921,7 +7999,9 @@
               const expToastText = formatExplosionToast(newlyExploded, explosionEventsById, myId, cars);
               if (expToastText) showLapToast(expToastText, 'explosion');
               lastHudUpdate = 0;
+              newlyExploded.length = 0;
             }
+            if (explosionEventsById.size > 0) explosionEventsById.clear();
             if (newlyEliminated.length > 0) {
               playEliminationSound();
               const myEliminated = newlyEliminated.some(sc => sc.id === myId);
@@ -7937,6 +8017,7 @@
                 showLapToast(toastText, 'elimination');
               }
               lastHudUpdate = 0;
+              newlyEliminated.length = 0;
             }
             if (Array.isArray(msg.col)) {
               for (let i = 0; i < msg.col.length; i++) {
@@ -7972,6 +8053,7 @@
           updateLobbyUI();
           renderResultsList(msg.results || [], true);
           serverState = null;
+          if (typeof invalidateSpectatorActiveCache === 'function') invalidateSpectatorActiveCache();
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
           if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
@@ -7994,6 +8076,7 @@
           updateLobbyUI();
           renderResultsList(msg.results || [], false);
           serverState = null;
+          if (typeof invalidateSpectatorActiveCache === 'function') invalidateSpectatorActiveCache();
           showScreen('finish');
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
           if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
@@ -12031,7 +12114,17 @@
 
       function getActiveSpectatorCars(carsCollection) {
         if (!carsCollection) return [];
-        const list = [];
+        const hasCache = typeof spectatorActiveCache !== 'undefined' && spectatorActiveCache;
+        const tick = (typeof stateTickSeq === 'number' && stateTickSeq > 0) ? stateTickSeq : -1;
+        if (hasCache && tick > 0 && spectatorActiveCache.tick === tick && carsCollection === spectatorActiveCache.list) {
+          return spectatorActiveCache.list;
+        }
+        const isServerCars = Boolean(typeof serverState !== 'undefined' && serverState && serverState.cars === carsCollection);
+        if (hasCache && tick > 0 && isServerCars && spectatorActiveCache.tick === tick && spectatorActiveCache.source === carsCollection) {
+          return spectatorActiveCache.list;
+        }
+        const list = (hasCache && tick > 0 && isServerCars) ? spectatorActiveCache.list : [];
+        if (list.length > 0) list.length = 0;
         const iter = typeof carsCollection.values === 'function' ? carsCollection.values() : carsCollection;
         for (const car of iter) {
           if (!car || car.finished || car.eliminated || car.exploded) continue;
@@ -12040,23 +12133,67 @@
         list.sort((a, b) => {
           const rankDiff = (a.rank || 999) - (b.rank || 999);
           if (rankDiff !== 0) return rankDiff;
-          return String(a.id).localeCompare(String(b.id));
+          const idA = String(a.id);
+          const idB = String(b.id);
+          return idA < idB ? -1 : (idA > idB ? 1 : 0);
         });
+        if (hasCache && tick > 0 && isServerCars) {
+          spectatorActiveCache.tick = tick;
+          spectatorActiveCache.source = carsCollection;
+        }
         return list;
       }
 
-      function resolveSpectatorTarget(carsCollection) {
-        const activeCars = getActiveSpectatorCars(carsCollection);
+      function resolveSpectatorTarget(carsCollection, isSorted = false) {
+        const hasCache = typeof spectatorActiveCache !== 'undefined' && spectatorActiveCache;
+        const activeCars = ((isSorted && Array.isArray(carsCollection)) || (hasCache && carsCollection === spectatorActiveCache.list))
+          ? carsCollection
+          : getActiveSpectatorCars(carsCollection);
         if (activeCars.length === 0) {
           spectatorState.targetId = null;
           return null;
         }
         if (spectatorState.targetId !== null) {
-          const existing = activeCars.find(c => c.id === spectatorState.targetId);
-          if (existing) return existing;
+          for (let i = 0; i < activeCars.length; i++) {
+            if (activeCars[i].id === spectatorState.targetId) return activeCars[i];
+          }
         }
         spectatorState.targetId = activeCars[0].id;
         return activeCars[0];
+      }
+
+      function resolveSpectatorRenderCar(carsMap) {
+        if (!carsMap) return null;
+        if (spectatorState.targetId !== null) {
+          const direct = carsMap.get(spectatorState.targetId);
+          if (direct && !direct.finished && !direct.eliminated && !direct.exploded) return direct;
+        }
+        const hasCache = typeof spectatorActiveCache !== 'undefined' && spectatorActiveCache;
+        const tick = (typeof stateTickSeq === 'number' && stateTickSeq > 0) ? stateTickSeq : -1;
+        if (hasCache && tick > 0 && spectatorActiveCache.tick === tick && spectatorActiveCache.list.length > 0) {
+          const list = spectatorActiveCache.list;
+          for (let i = 0; i < list.length; i++) {
+            const rc = carsMap.get(list[i].id);
+            if (rc && !rc.finished && !rc.eliminated && !rc.exploded) {
+              spectatorState.targetId = rc.id;
+              return rc;
+            }
+          }
+        }
+        let best = null;
+        for (const car of carsMap.values()) {
+          if (!car || car.finished || car.eliminated || car.exploded) continue;
+          if (!best) {
+            best = car;
+            continue;
+          }
+          const rankDiff = (car.rank || 999) - (best.rank || 999);
+          if (rankDiff < 0 || (rankDiff === 0 && String(car.id) < String(best.id))) {
+            best = car;
+          }
+        }
+        spectatorState.targetId = best ? best.id : null;
+        return best;
       }
 
       function updateSpectatorPillUI(carsCollection) {
@@ -12076,7 +12213,7 @@
         spectatorPill.hidden = false;
 
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
-        const target = resolveSpectatorTarget(activeCars);
+        const target = resolveSpectatorTarget(activeCars, true);
         const isOverview = spectatorState.mode === 'overview' || !target;
 
         if (spectatorOverviewBtn) {
@@ -12144,7 +12281,7 @@
         const activeCars = getActiveSpectatorCars(carsSource);
         if (spectatorState.mode === 'overview') {
           spectatorState.mode = 'follow';
-          const target = resolveSpectatorTarget(activeCars);
+          const target = resolveSpectatorTarget(activeCars, true);
           updateSpectatorPillUI(activeCars);
           if (typeof updateHUD === 'function') updateHUD(true);
           if (target) {
@@ -12160,14 +12297,16 @@
 
       function syncSpectatorMenuItems(isSpectating) {
         const hideDriving = Boolean(isSpectating);
-        const drivingBtns = [
-          typeof autoGasBtn !== 'undefined' ? autoGasBtn : null,
-          typeof steeringModeBtn !== 'undefined' ? steeringModeBtn : null,
-          typeof hapticsToggleBtn !== 'undefined' ? hapticsToggleBtn : null,
-          typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null
-        ];
+        const drivingBtns = (typeof spectatorDrivingBtnsBuf !== 'undefined' && spectatorDrivingBtnsBuf)
+          ? spectatorDrivingBtnsBuf
+          : (syncSpectatorMenuItems._drivingBtns || (syncSpectatorMenuItems._drivingBtns = [null, null, null, null]));
+        drivingBtns[0] = typeof autoGasBtn !== 'undefined' ? autoGasBtn : null;
+        drivingBtns[1] = typeof steeringModeBtn !== 'undefined' ? steeringModeBtn : null;
+        drivingBtns[2] = typeof hapticsToggleBtn !== 'undefined' ? hapticsToggleBtn : null;
+        drivingBtns[3] = typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null;
         let hadFocusedDrivingBtn = false;
-        for (const btn of drivingBtns) {
+        for (let i = 0; i < drivingBtns.length; i++) {
+          const btn = drivingBtns[i];
           if (!btn) continue;
           if (hideDriving && typeof document !== 'undefined' && document.activeElement === btn) {
             hadFocusedDrivingBtn = true;
@@ -12195,6 +12334,7 @@
           (holdPill && typeof holdPill.contains === 'function' && holdPill.contains(document.activeElement))
         );
         if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
+        if (typeof invalidateSpectatorActiveCache === 'function') invalidateSpectatorActiveCache();
         spectatorState.active = false;
         spectatorState.reason = null;
         spectatorState.mode = 'follow';
@@ -12777,7 +12917,7 @@
         if (spectating) {
           const inKnockoutHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(hudNow);
           const activeCars = getActiveSpectatorCars(cars);
-          const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars);
+          const followedCar = spectatorState.mode === 'overview' ? null : resolveSpectatorTarget(activeCars, true);
           const isOverviewHud = !inKnockoutHold && (spectatorState.mode === 'overview' || !followedCar);
 
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
@@ -14405,7 +14545,7 @@
           const isLateSpec = typeof lateSpectator !== 'undefined' && Boolean(lateSpectator && lateSpectator.active);
           const isSpectating = Boolean(isLateSpec || (serverState && serverState.phase === 'race' && myFocusCar && (myFocusCar.finished || myFocusCar.eliminated || myFocusCar.exploded)));
           const inKnockoutHold = Boolean(!isLateSpec && isSpectating && myFocusCar && (myFocusCar.eliminated || myFocusCar.exploded) && typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(now));
-          const spectateTargetCar = (isSpectating && !inKnockoutHold) ? resolveSpectatorTarget(renderCars) : null;
+          const spectateTargetCar = (isSpectating && !inKnockoutHold) ? resolveSpectatorRenderCar(renderCars) : null;
           const isOverviewSpectator = Boolean(isSpectating && !inKnockoutHold && (spectatorState.mode === 'overview' || !spectateTargetCar));
           const focusCar = inKnockoutHold
             ? myFocusCar
@@ -14418,22 +14558,16 @@
           let isMyCarOnKerb = false;
           const needKerbScan = Boolean(!isSpectating && myFocusCar && !myFocusCar.off && !myFocusCar.finished && serverState && serverState.phase === 'race' && (Number(myFocusCar.speedKmh) || 0) >= KERB_MIN_SPEED_KMH && bakedTrackCurv && trackData.center && bakedTrackCurv.length === trackData.center.length);
           if (!isSpectating && myFocusCar && trackData.center && (myFocusCar.off || needKerbScan)) {
-            let bestDSq = Infinity, bestIdx = -1;
             const centerPts = trackData.center;
-            const carX = myFocusCar.x, carY = myFocusCar.y;
-            for (let i = 0; i < centerPts.length; i++) {
-              const dx = centerPts[i].x - carX, dy = centerPts[i].y - carY;
-              const dSq = dx * dx + dy * dy;
-              if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
-            }
-            if (bestIdx >= 0) {
+            const nearest = findNearestTrackPointWindowed(centerPts, myFocusCar.x, myFocusCar.y, trackNearestCache, nearestTrackPointOut);
+            if (nearest.idx >= 0) {
               if (myFocusCar.off) {
-                const bestPt = centerPts[bestIdx];
+                const bestPt = centerPts[nearest.idx];
                 offTrackNearestBuf.x = bestPt.x;
                 offTrackNearestBuf.y = bestPt.y;
-                offTrackNearestBuf.dist = Math.sqrt(bestDSq);
+                offTrackNearestBuf.dist = Math.sqrt(nearest.dSq);
                 offTrackNearest = offTrackNearestBuf;
-              } else if (isKerbAtPoint(bestIdx, bestDSq, bakedTrackCurv)) {
+              } else if (isKerbAtPoint(nearest.idx, nearest.dSq, bakedTrackCurv)) {
                 isMyCarOnKerb = true;
               }
             }
@@ -14492,7 +14626,7 @@
           const camZ = hasSpectate ? spectateZoom : zoom;
           const cullX = hasSpectate ? spectateX : camCenterX;
           const cullY = hasSpectate ? spectateY : (camCenterY + (camZ > 0 ? portraitBiasPx / camZ : 0));
-          const camC = hasCam ? { x: cullX, y: cullY } : null;
+          const camC = hasCam ? (camCullOut.x = cullX, camCullOut.y = cullY, camCullOut) : null;
           const shakePadX = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.x)) ? Math.abs(camShakeOut.x) / camZ : 0;
           const shakePadY = (hasCam && camZ > 0 && Number.isFinite(camShakeOut.y)) ? Math.abs(camShakeOut.y) / camZ : 0;
           const hw = hasCam ? cw / 2 / camZ + shakePadX + 60 : 1e9, hh = hasCam ? ch / 2 / camZ + shakePadY + 60 : 1e9;
