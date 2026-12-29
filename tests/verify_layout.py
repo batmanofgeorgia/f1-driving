@@ -1264,58 +1264,166 @@ def verify_layout(screenshot_dir: str | None = None):
                     draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-360x640.png"))
                 print("PASS drawScreen portrait 360x640: all 4 presets fit on one row without overflow")
 
-                # Verify landscape 844x390 zoom bar groups all three zoom controls on row 1 and mode/direction on row 2
-                draw_page.set_viewport_size({"width": 844, "height": 390})
-                draw_page.wait_for_timeout(100)
-                landscape_844 = draw_page.evaluate("""() => {
-                    const bar = document.querySelector('.draw-side-rail .draw-zoom-bar');
-                    const barRect = bar.getBoundingClientRect();
-                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
-                    const buttons = {};
-                    for (const id of ids) {
-                        const el = document.getElementById(id);
-                        const r = el.getBoundingClientRect();
-                        buttons[id] = {
-                            left: r.left,
-                            right: r.right,
-                            top: r.top,
-                            bottom: r.bottom,
-                            w: r.width,
-                            h: r.height,
-                        };
-                    }
-                    return {
-                        barOverflow: bar.scrollWidth > bar.clientWidth + 1,
-                        barRight: barRect.right,
-                        viewportW: window.innerWidth,
-                        buttons,
-                    };
-                }""")
-                assert not landscape_844["barOverflow"], ".draw-zoom-bar overflowed horizontally at 844x390"
-                assert landscape_844["barRight"] <= landscape_844["viewportW"] + 1
-                lb = landscape_844["buttons"]
-                for btn_id, m in lb.items():
-                    assert m["w"] >= 44 and m["h"] >= 44, (
-                        f"Landscape #{btn_id} below 44x44 at 844x390: {m['w']:.1f}x{m['h']:.1f}"
+                # Verify landscape zoom bar groups zoom controls on row 1 and mode/points/direction on row 2
+                # across 844x390, 640x360 (with and without #drawError), and 568x320 in left- and right-handed layouts
+                landscape_cases = [
+                    (844, 390, "left", False),
+                    (844, 390, "right", False),
+                    (640, 360, "left", False),
+                    (640, 360, "right", False),
+                    (640, 360, "left", True),
+                    (640, 360, "right", True),
+                    (568, 320, "left", False),
+                    (568, 320, "right", False),
+                ]
+                prev_hand = draw_page.evaluate("() => document.body.getAttribute('data-hand') || 'left'")
+                try:
+                    for vw, vh, hand, with_error in landscape_cases:
+                        draw_page.set_viewport_size({"width": vw, "height": vh})
+                        draw_page.evaluate(
+                            """({ hand, withError }) => {
+                                const btn = document.querySelector(`#tabSettings .hand-layout-btn[data-hand-layout="${hand}"]`);
+                                if (btn) btn.click();
+                                const err = document.getElementById('drawError');
+                                if (err) {
+                                    if (withError) {
+                                        err.textContent = 'Nejprve nakresli platnou trať.';
+                                        err.style.display = 'block';
+                                    } else {
+                                        err.textContent = '';
+                                        err.style.display = 'none';
+                                    }
+                                }
+                            }""",
+                            {"hand": hand, "withError": with_error},
+                        )
+                        draw_page.wait_for_timeout(100)
+                        case_label = f"{vw}x{vh} hand={hand}" + (" +drawError" if with_error else "")
+                        lm = draw_page.evaluate("""() => {
+                            const main = document.querySelector('.draw-main');
+                            const rail = document.querySelector('.draw-side-rail');
+                            const bar = document.querySelector('.draw-side-rail .draw-zoom-bar');
+                            const mainRect = main.getBoundingClientRect();
+                            const railRect = rail.getBoundingClientRect();
+                            const barRect = bar.getBoundingClientRect();
+                            const ids = [
+                                'zoomOutBtn', 'resetZoomBtn', 'zoomInBtn',
+                                'drawPanModeBtn', 'drawPointsModeBtn', 'reverseTrackBtn',
+                            ];
+                            const buttons = {};
+                            for (const id of ids) {
+                                const el = document.getElementById(id);
+                                const r = el.getBoundingClientRect();
+                                buttons[id] = {
+                                    left: r.left,
+                                    right: r.right,
+                                    top: r.top,
+                                    bottom: r.bottom,
+                                    w: r.width,
+                                    h: r.height,
+                                    overflowX: el.scrollWidth > el.clientWidth + 1,
+                                };
+                            }
+                            const bottomIds = ['cancelDrawBtn', 'saveTrackBtn'];
+                            const bottomButtons = {};
+                            for (const id of bottomIds) {
+                                const el = document.getElementById(id);
+                                const r = el.getBoundingClientRect();
+                                bottomButtons[id] = {
+                                    left: r.left,
+                                    right: r.right,
+                                    top: r.top,
+                                    bottom: r.bottom,
+                                    w: r.width,
+                                    h: r.height,
+                                };
+                            }
+                            return {
+                                barOverflowX: bar.scrollWidth > bar.clientWidth + 1,
+                                railOverflowX: rail.scrollWidth > rail.clientWidth + 1,
+                                railOverflowY: rail.scrollHeight > rail.clientHeight + 1,
+                                railScrollHeight: rail.scrollHeight,
+                                railClientHeight: rail.clientHeight,
+                                railLeft: railRect.left,
+                                railRight: railRect.right,
+                                railBottom: railRect.bottom,
+                                mainLeft: mainRect.left,
+                                mainRight: mainRect.right,
+                                barRight: barRect.right,
+                                viewportW: window.innerWidth,
+                                viewportH: window.innerHeight,
+                                buttons,
+                                bottomButtons,
+                            };
+                        }""")
+                        if hand == "right":
+                            assert lm["railRight"] <= lm["mainLeft"] + 1, (
+                                f"Expected .draw-side-rail on the left in right-handed mode at {case_label}"
+                            )
+                        else:
+                            assert lm["mainRight"] <= lm["railLeft"] + 1, (
+                                f"Expected .draw-side-rail on the right in left-handed mode at {case_label}"
+                            )
+                        assert not lm["barOverflowX"], f".draw-zoom-bar overflowed horizontally at {case_label}"
+                        assert not lm["railOverflowX"], f".draw-side-rail overflowed horizontally at {case_label}"
+                        assert not lm["railOverflowY"], (
+                            f".draw-side-rail overflowed vertically at {case_label}: "
+                            f"scrollHeight={lm['railScrollHeight']} > clientHeight={lm['railClientHeight']}"
+                        )
+                        assert lm["barRight"] <= lm["viewportW"] + 1
+                        lb = lm["buttons"]
+                        for btn_id, m in lb.items():
+                            assert m["w"] >= 44 and m["h"] >= 44, (
+                                f"Landscape #{btn_id} below 44x44 at {case_label}: {m['w']:.1f}x{m['h']:.1f}"
+                            )
+                            assert not m["overflowX"], (
+                                f"Landscape #{btn_id} text overflowed horizontally at {case_label}: {m}"
+                            )
+                            assert m["left"] >= -1 and m["right"] <= lm["viewportW"] + 1, (
+                                f"Landscape #{btn_id} clips outside viewport at {case_label}: {m}"
+                            )
+                        assert abs(lb["zoomOutBtn"]["top"] - lb["resetZoomBtn"]["top"]) <= 2, (
+                            f"Expected #zoomOutBtn and #resetZoomBtn on row 1 at {case_label}: {lb}"
+                        )
+                        assert abs(lb["zoomOutBtn"]["top"] - lb["zoomInBtn"]["top"]) <= 2, (
+                            f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 1 at {case_label}: {lb}"
+                        )
+                        assert lb["drawPanModeBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
+                            f"Expected #drawPanModeBtn on row 2 below zoom controls at {case_label}: {lb}"
+                        )
+                        assert abs(lb["drawPanModeBtn"]["top"] - lb["drawPointsModeBtn"]["top"]) <= 2, (
+                            f"Expected #drawPanModeBtn and #drawPointsModeBtn to share row 2 at {case_label}: {lb}"
+                        )
+                        assert abs(lb["drawPanModeBtn"]["top"] - lb["reverseTrackBtn"]["top"]) <= 2, (
+                            f"Expected #drawPanModeBtn and #reverseTrackBtn to share row 2 at {case_label}: {lb}"
+                        )
+                        for btn_id, m in lm["bottomButtons"].items():
+                            assert m["w"] >= 44 and m["h"] >= 44, (
+                                f"Landscape #{btn_id} below 44x44 at {case_label}: {m['w']:.1f}x{m['h']:.1f}"
+                            )
+                            assert m["bottom"] <= lm["railBottom"] + 1 and m["bottom"] <= lm["viewportH"] + 1, (
+                                f"Landscape #{btn_id} clipped at bottom at {case_label}: "
+                                f"bottom={m['bottom']:.1f}, railBottom={lm['railBottom']:.1f}, vh={lm['viewportH']}"
+                            )
+                        if screenshot_dir and hand == "left" and not with_error and vw == 844:
+                            draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-844x390.png"))
+                finally:
+                    draw_page.evaluate(
+                        """(prevHand) => {
+                            const btn = document.querySelector(`#tabSettings .hand-layout-btn[data-hand-layout="${prevHand}"]`);
+                            if (btn) btn.click();
+                            const err = document.getElementById('drawError');
+                            if (err) {
+                                err.textContent = '';
+                                err.style.display = 'none';
+                            }
+                        }""",
+                        prev_hand,
                     )
-                    assert m["right"] <= landscape_844["viewportW"] + 1, (
-                        f"Landscape #{btn_id} clips outside 844x390 viewport: {m}"
-                    )
-                assert abs(lb["zoomOutBtn"]["top"] - lb["resetZoomBtn"]["top"]) <= 2, (
-                    f"Expected #zoomOutBtn and #resetZoomBtn on row 1 at 844x390: {lb}"
+                print(
+                    "PASS drawScreen landscape (844x390, 640x360 +/- error, 568x320, left/right hand): "
+                    "3-column toolbar, zero overflow, zero bottom-button clipping"
                 )
-                assert abs(lb["zoomOutBtn"]["top"] - lb["zoomInBtn"]["top"]) <= 2, (
-                    f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 1 at 844x390: {lb}"
-                )
-                assert lb["drawPanModeBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
-                    f"Expected #drawPanModeBtn on row 2 below zoom controls at 844x390: {lb}"
-                )
-                assert abs(lb["drawPanModeBtn"]["top"] - lb["reverseTrackBtn"]["top"]) <= 2, (
-                    f"Expected #drawPanModeBtn and #reverseTrackBtn to share row 2 at 844x390: {lb}"
-                )
-                if screenshot_dir:
-                    draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-844x390.png"))
-                print("PASS drawScreen landscape 844x390: zoom controls share row 1, mode+direction share row 2")
 
                 # Restore 390x844 for subsequent zoom stepping and pan tests
                 draw_page.set_viewport_size({"width": 390, "height": 844})
