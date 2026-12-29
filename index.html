@@ -222,6 +222,7 @@
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row-public > .track-row-actions { width: auto; flex-shrink: 0; }
     .track-row-public > .btn-sm { flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
@@ -758,9 +759,12 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row, .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: flex-start; gap: 6px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-head { flex-wrap: wrap; }
+      .track-row-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+      .track-row-actions, .track-row.track-row-public > .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -832,20 +836,24 @@
       .lobby-bottom-dock .lobby-tabs { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 0 0 auto; min-width: 0; padding: 3px; gap: 4px; }
       #lobbyScreen:not(.is-host) .lobby-bottom-dock .lobby-tabs { grid-auto-flow: row; grid-template-columns: 1fr; }
       .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
-      #tabGuestSetup { gap: 5px; }
-      #tabGuestSetup .section-title { font-size: 10px; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #tabGuestSetup { gap: 3px; }
+      #tabGuestSetup .section-title { font-size: 10px; line-height: 1.1; margin-bottom: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       #tabGuestSetup .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 5px; padding-bottom: 1px; scrollbar-width: none; }
       #tabGuestSetup .car-grid::-webkit-scrollbar { display: none; }
       #tabGuestSetup .car-card { flex: 0 0 88px; scroll-snap-align: start; padding: 3px 3px; gap: 1px; min-height: var(--touch-min); font-size: 10px; line-height: 1.15; }
       #tabGuestSetup .car-card span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #tabGuestSetup .car-card.selected { padding: 1.5px 1.5px; }
       #tabGuestSetup .car-card img { width: 52px; height: 24px; }
-      #tabGuestSetup .guest-prefs-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 4px 6px; padding: 6px 7px; }
-      #tabGuestSetup #autoGasToggleGuest { grid-column: 1 / -1; }
+      #tabGuestSetup .guest-prefs-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 2px 6px; padding: 4px 7px; }
+      #tabGuestSetup #steeringModeToggleGuest { grid-column: 1; grid-row: 1; }
+      #tabGuestSetup #handLayoutToggleGuest { grid-column: 2; grid-row: 1; }
+      #tabGuestSetup #autoGasToggleGuest { grid-column: 1 / -1; grid-row: 2; }
+      #tabGuestSetup .guest-prefs-panel > .checkbox-row { grid-column: 1; grid-row: 3; align-self: center; padding: 0 4px; font-size: 11.5px; gap: 7px; }
+      #tabGuestSetup #soundPresetToggleGuest { grid-column: 1; grid-row: 4; }
+      #tabGuestSetup #hapticsToggleGuest { grid-column: 2; grid-row: 3 / span 2; }
       #tabGuestSetup .guest-prefs-panel .segmented-group { gap: 4px; }
       #tabGuestSetup .guest-prefs-panel .seg-btn { padding: 6px 2px; font-size: 11px; }
       #tabGuestSetup .guest-prefs-panel .seg-btn.selected { padding: 4.5px 0.5px; }
-      #tabGuestSetup .guest-prefs-panel .checkbox-row { align-self: end; padding: 2px 4px; font-size: 11.5px; gap: 7px; }
       #tabGuestSetup .control-mode-hint { font-size: 10px; line-height: 1.15; margin-top: 2px; }
       .lobby-bottom-dock > .sticky-footer { flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
       .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
@@ -1202,6 +1210,13 @@
       <div id="tabGuestSetup" class="tab-pane guest-only" role="tabpanel" aria-labelledby="tabBtnGuestSetup" hidden>
         <div id="guestCarModelSlot"></div>
         <section id="guestPersonalPrefsPanel" class="settings-panel guest-prefs-panel" aria-label="Osobní nastavení ovládání">
+          <div id="steeringModeToggleGuest">
+            <h2 class="section-title" id="guestSteeringModeTitle">Řízení (jen pro tebe)</h2>
+            <div class="segmented-group" role="group" aria-labelledby="guestSteeringModeTitle" style="grid-template-columns: repeat(2, 1fr);">
+              <button type="button" class="seg-btn steering-mode-btn" aria-pressed="true" data-steering-mode="wheel">Volant</button>
+              <button type="button" class="seg-btn steering-mode-btn" aria-pressed="false" data-steering-mode="buttons">Tlačítka</button>
+            </div>
+          </div>
           <div id="autoGasToggleGuest">
             <h2 class="section-title" id="guestControlModeTitle">Režim plynu (jen pro tebe)</h2>
             <div class="segmented-group" role="group" aria-labelledby="guestControlModeTitle">
@@ -1211,7 +1226,7 @@
             </div>
             <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
           </div>
-          <div>
+          <div id="handLayoutToggleGuest">
             <h2 class="section-title" id="guestHandLayoutTitle">Rozložení ovládání (jen pro tebe)</h2>
             <div class="segmented-group" role="group" aria-labelledby="guestHandLayoutTitle" style="grid-template-columns: repeat(2, 1fr);">
               <button type="button" class="seg-btn hand-layout-btn" aria-pressed="true" data-hand-layout="left">Volant vlevo</button>
@@ -1222,7 +1237,7 @@
             <input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>
             <span>Zvuk závodu (motor a efekty)</span>
           </label>
-          <div>
+          <div id="soundPresetToggleGuest">
             <h2 class="section-title" id="guestSoundPresetTitle">Zvuk motoru (jen pro tebe)</h2>
             <div class="segmented-group" role="group" aria-labelledby="guestSoundPresetTitle">
               <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
@@ -1377,7 +1392,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Řízení: Volant · Volant vlevo · Vibrace: Plné · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -1394,6 +1409,13 @@
                 <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="f1">F1</button>
                 <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="v8">V8</button>
                 <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
+              </div>
+            </div>
+            <div id="steeringModeToggleHost">
+              <h2 class="section-title" id="hostSteeringModeTitle">Řízení (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostSteeringModeTitle" style="grid-template-columns: repeat(2, 1fr);">
+                <button type="button" class="seg-btn steering-mode-btn" aria-pressed="true" data-steering-mode="wheel">Volant</button>
+                <button type="button" class="seg-btn steering-mode-btn" aria-pressed="false" data-steering-mode="buttons">Tlačítka</button>
               </div>
             </div>
             <div id="autoGasToggleHost">
@@ -2382,6 +2404,7 @@
       const CONTROL_MODE_COPY = {
         oneThumbGuidance: ONE_THUMB_MODE_GUIDANCE,
         lobbyHint: `Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: ${ONE_THUMB_MODE_GUIDANCE}`,
+        lobbyHintButtons: 'Řízení tlačítky: klepni nebo podrž ← Vlevo a Vpravo →. Auto-plyn přepne pedál na UBRAT. Režim Jedním palcem s tlačítky používá samostatný pedál PLYN.',
         oneThumbCueIdle: 'VOLNOBĚH · TÁHNI VEN = PLYN',
         oneThumbCueCoast: 'VOLNOBĚH · BLÍZKO STŘEDU',
         oneThumbCueThrottle: 'PLYN · STŘED = VOLNOBĚH'
@@ -3700,9 +3723,12 @@
         try { if (typeof soundOn === 'boolean') curSoundOn = soundOn; } catch {}
         const soundLabel = SOUND_PRESET_LABELS[curSound] || 'F1';
         const soundPart = curSoundOn ? `Zvuk: ZAP (${soundLabel})` : 'Zvuk: VYP';
+        let curSteering = 'wheel';
+        try { if (typeof steeringMode === 'string' && steeringMode === 'buttons') curSteering = 'buttons'; } catch {}
+        const steeringPart = curSteering === 'buttons' ? 'Řízení: Tlačítka' : 'Řízení: Volant';
         let curHand = 'left';
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
-        const parts = [soundPart, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
+        const parts = [soundPart, steeringPart, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
         parts.push(getHapticsCopy().fullLabel);
         const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
         parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
@@ -3727,7 +3753,7 @@
           const availableHeight = lobbyRect.height - scrollPadBottom;
           if (availableHeight > 0 && detailsRect.height > availableHeight) {
             const controlGroup = typeof detailsEl.querySelector === 'function'
-              ? detailsEl.querySelector('#autoGasToggleHost, #autoGasToggleGuest')
+              ? detailsEl.querySelector('#steeringModeToggleHost, #steeringModeToggleGuest, #autoGasToggleHost, #autoGasToggleGuest')
               : null;
             if (controlGroup && typeof controlGroup.getBoundingClientRect === 'function' && controlGroup.getBoundingClientRect().height > 0) {
               target = controlGroup;
@@ -3770,6 +3796,17 @@
       }
       applyWasdShortcutsPref(false);
 
+      function syncControlModeHints() {
+        if (typeof document === 'undefined' || !document || typeof document.querySelectorAll !== 'function') return;
+        const isButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
+        const copy = typeof CONTROL_MODE_COPY !== 'undefined' && CONTROL_MODE_COPY ? CONTROL_MODE_COPY : null;
+        if (!copy) return;
+        const text = isButtons ? copy.lobbyHintButtons : copy.lobbyHint;
+        if (typeof text !== 'string') return;
+        document.querySelectorAll('#autoGasToggleGuest .control-mode-hint, #autoGasToggleHost .control-mode-hint').forEach(el => {
+          el.textContent = text;
+        });
+      }
       function cycleControlMode() {
         const cur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
         const nextIdx = (CONTROL_MODES.indexOf(cur) + 1) % CONTROL_MODES.length;
@@ -3817,6 +3854,7 @@
         updateGasVisual();
         if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
+        if (typeof syncControlModeHints === 'function') syncControlModeHints();
         if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
@@ -4051,10 +4089,22 @@
             ariaLabel: isButtons ? 'Řízení: Tlačítka — přepnout na volant' : 'Řízení: Volant — přepnout na tlačítka'
           });
         }
+        if (typeof document !== 'undefined' && document && typeof document.querySelectorAll === 'function') {
+          document.querySelectorAll('.steering-mode-btn').forEach(btn => {
+            const active = btn.dataset && btn.dataset.steeringMode === steeringMode;
+            if (typeof setPressedState === 'function') setPressedState(btn, active);
+            else {
+              if (btn.classList) btn.classList.toggle('selected', active);
+              if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+            }
+          });
+        }
         if (typeof resetSteeringInput === 'function') resetSteeringInput();
         if (typeof clearTapSteeringInputs === 'function') clearTapSteeringInputs();
         if (typeof updateGasVisual === 'function') updateGasVisual();
-        syncRaceHelpContent();
+        if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
+        if (typeof syncControlModeHints === 'function') syncControlModeHints();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(STEERING_MODE_KEY, steeringMode); } catch {}
         }
@@ -4066,6 +4116,10 @@
           );
         }
       }
+      document.querySelectorAll('.steering-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        steeringMode = btn.dataset.steeringMode === 'buttons' ? 'buttons' : 'wheel';
+        applySteeringModePref(true, true);
+      }));
       applySteeringModePref(false, false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
@@ -5504,7 +5558,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -8181,6 +8237,7 @@
         syncSeg('.weather-btn', b => b.dataset.weather === (lobbyState.weather || 'sunny'), () => !isHost);
         syncSeg('.biome-btn', b => b.dataset.biome === (lobbyState.biome || 'europe'), () => !isHost);
         syncSeg('.sound-preset-btn', b => b.dataset.soundPreset === soundPreset, () => false);
+        syncSeg('.steering-mode-btn', b => b.dataset.steeringMode === steeringMode, () => false);
         syncSeg('.hand-layout-btn', b => b.dataset.handLayout === handLayout, () => false);
         syncSeg('.map-size-btn', b => b.dataset.mapSize === (lobbyState.mapSize || 'standard'), () => !isHost);
         syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), () => !isHost || isSingleCar);
