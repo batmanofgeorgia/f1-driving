@@ -21817,3 +21817,103 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38: Deferred car ranking and live gap updates to broadcast / full-state serialization
+test('PROP-38 [perf]: Deferred car rankings match eager updateCarRankings across 30 Hz broadcasts, reconnects, and late spectator snapshots', () => {
+  const formatGap = (g) => (g ? (g < 0 ? Math.round(g) : Math.round(g * 10) / 10) : 0);
+  const assertSnapshotMatchesRankings = (eng, stateMsg, label) => {
+    assert.ok(stateMsg && stateMsg.type === 'state' && Array.isArray(stateMsg.cars), `${label}: expected state frame with cars`);
+    const emitted = new Map(stateMsg.cars.map(t => [t[0], { rank: t[9], liveGap: t[10] }]));
+    eng.updateCarRankings();
+    const players = eng.getState().players;
+    assert.equal(emitted.size, players.length, `${label}: expected all ${players.length} cars in snapshot`);
+    for (const p of players) {
+      const c = p.car;
+      const got = emitted.get(c.id);
+      assert.ok(got, `${label}: missing car ${c.id}`);
+      assert.equal(got.rank, c.rank, `${label}: car ${c.id} rank mismatch`);
+      assert.equal(got.liveGap, formatGap(c.liveGap), `${label}: car ${c.id} liveGap mismatch`);
+    }
+  };
+
+  const eng = srv.createGameEngine({ enableTimers: false });
+  const host = makeMockSocket(eng);
+  const guest = makeMockSocket(eng);
+  host.clientSend({ type: 'join', name: 'Host' });
+  guest.clientSend({ type: 'join', name: 'Guest' });
+  const guestWelcome = guest.inbox.find(m => m.type === 'welcome');
+  assert.ok(guestWelcome && guestWelcome.sessionToken, 'Guest must receive sessionToken');
+
+  host.clientSend({ type: 'bots', count: 6 });
+  const rng = makeRng(3801);
+  host.clientSend({ type: 'track', points: makeParametricTrack(rng) });
+  host.clientSend({ type: 'start' });
+  eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+  // 1. Step physics at 60 Hz with 30 Hz broadcasts (2 physics ticks per broadcast)
+  host.inbox.length = 0;
+  for (let tick = 1; tick <= 60; tick++) {
+    eng.stepPhysics();
+    if (tick % 2 === 0) {
+      eng.broadcastState();
+      const stateMsg = host.inbox.filter(m => m.type === 'state').pop();
+      assertSnapshotMatchesRankings(eng, stateMsg, `tick ${tick}`);
+    }
+  }
+  assert.equal(host.inbox.filter(m => m.type === 'state').length, 30, 'Expected 30 broadcast frames for 60 physics ticks');
+
+  // 2. Mid-race reconnect on an odd tick (rankingsDirty === true between broadcasts) must flush fresh rankings
+  const st = eng.getState();
+  const leaderBefore = st.players.find(p => p.car.rank === 1).car;
+  const trailer = st.players.find(p => p.car.rank === st.players.length).car;
+  trailer.lap = leaderBefore.lap + 1;
+  trailer.lapDistance = leaderBefore.lapDistance + 40;
+  trailer.speed = 320;
+  eng.stepPhysics(); // odd tick: marks rankingsDirty = true without calling broadcastState()
+
+  guest.disconnect();
+  const guestReconn = makeMockSocket(eng);
+  guestReconn.clientSend({ type: 'reconnect', sessionToken: guestWelcome.sessionToken });
+  const reconnState = guestReconn.inbox.find(m => m.type === 'state');
+  assertSnapshotMatchesRankings(eng, reconnState, 'mid-race reconnect');
+  const reconnTrailer = reconnState.cars.find(t => t[0] === trailer.id);
+  assert.equal(reconnTrailer[9], 1, 'Reconnected snapshot must reflect newly promoted P1 leader');
+  assert.equal(reconnTrailer[10], 0, 'Reconnected snapshot P1 leader must have liveGap 0');
+
+  // 3. Mid-race spectator join on an odd tick (rankingsDirty === true) must also flush fresh rankings
+  const newContender = st.players.find(p => p.car.id !== trailer.id).car;
+  newContender.lap = trailer.lap + 1;
+  newContender.lapDistance = trailer.lapDistance + 50;
+  newContender.speed = 330;
+  eng.stepPhysics(); // odd tick: marks rankingsDirty = true without calling broadcastState()
+
+  const spectator = makeMockSocket(eng);
+  spectator.clientSend({ type: 'join', name: 'Spectator' });
+  const specState = spectator.inbox.find(m => m.type === 'state');
+  assertSnapshotMatchesRankings(eng, specState, 'late spectator join');
+  const specLeader = specState.cars.find(t => t[0] === newContender.id);
+  assert.equal(specLeader[9], 1, 'Spectator snapshot must reflect newly promoted P1 leader');
+  assert.equal(specLeader[10], 0, 'Spectator snapshot P1 leader must have liveGap 0');
+
+  // 4. Headless engine (no open sockets) skips broadcast ranking work safely and still finishes accurately
+  const headless = srv.createGameEngine({ enableTimers: false });
+  const track = headless.buildAndValidateTrack(makeParametricTrack(makeRng(3802))).track;
+  headless.setConfig({
+    trackData: track,
+    gameMode: 'race',
+    gameSpeed: 'normal',
+    gameWeather: 'sunny',
+    botCountTarget: 3,
+    players: [{ id: 1, name: 'Solo', color: '#e11d2e', isHost: true, isBot: false, ws: null, car: null, inputHeading: 0, inputGas: true }]
+  });
+  headless.syncBots();
+  headless.setConfig({ gamePhase: 'race', countdownT: 0 });
+  headless.setupRaceStart(null);
+  for (let i = 0; i < 20; i++) {
+    headless.stepPhysics();
+    if (i % 2 === 1) headless.broadcastState(); // early-returns with openWsList.length === 0
+  }
+  headless.finishRace();
+  assert.equal(headless.getPhase(), 'finish', 'Headless room must finish cleanly');
+});
+

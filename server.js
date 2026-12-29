@@ -948,6 +948,7 @@ function createGameEngine(options) {
 
   const rankScratch = new Array(8), activeScratch = new Array(8);
   let rankLen = 0;
+  let rankingsDirty = false;
 
   function pruneClosedSpectators() {
     if (spectators.length === 0) return;
@@ -1511,6 +1512,7 @@ function createGameEngine(options) {
       }
     }
     rankLen = n;
+    rankingsDirty = false;
   }
 
   function finishRace() {
@@ -1949,7 +1951,7 @@ function createGameEngine(options) {
       }
     }
 
-    updateCarRankings();
+    rankingsDirty = true;
     checkRaceEndConditions();
   }
 
@@ -1985,6 +1987,7 @@ function createGameEngine(options) {
   }
 
   function buildFullStateJson() {
+    if (rankingsDirty) updateCarRankings();
     const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     for (let i = 0; i < players.length; i++) {
@@ -2055,6 +2058,7 @@ function createGameEngine(options) {
     }
 
     // Subsequent 'race' ticks: deduplicate already-transmitted frozen cars
+    if (rankingsDirty) updateCarRankings();
     const includeOffLap = gameMode === 'explosion' && !isQualifyingRace;
     let carsJson = '';
     let totalCars = 0;
