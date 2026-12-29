@@ -11276,8 +11276,8 @@ test('PROP-30 [mobile lobby]: Inline Race-tab invite controls, inline solo bot a
   const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
 
-  // 5. Narrow viewport (<400px) switches .players-list to 1 column
-  assert.ok(/@media\s*\(max-width:\s*399px\)\s*\{[^}]*\.players-list\s*\{[^}]*grid-template-columns:\s*1fr/.test(styleBlock), '@media (max-width: 399px) must switch .players-list to 1fr');
+  // 5. Container-responsive .players-list switches to 1 column in narrow panes and 2 columns in wide panes
+  assert.ok(/\.players-list\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(/.test(styleBlock), '.players-list must use a container-responsive repeat(auto-fit, minmax(...)) grid');
 
   // 6. Track section heading avoids nested parentheses
   assert.ok(INDEX_HTML.includes('<h2 class="section-title">Závodní trať · <span id="trackStatusLabel">nenakreslena</span></h2>'), 'Track heading must use middle dot separator instead of outer parentheses');
