@@ -7268,6 +7268,10 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Use a compact mobile height (390x568) so #tabGuestSetup (#carModelGrid + #guestPersonalPrefsPanel) is scrollable
+      await guestPage.setViewportSize({ width: 390, height: 568 });
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,16 +7282,18 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      // Trigger click directly so Playwright's scrollIntoViewIfNeeded does not reset scrollTop
+      // (#carModelGrid sits at the top of #tabGuestSetup, so scrolling down >40px moves its top edge above the fold).
+      await guestPage.evaluate(() => {
+        document.querySelector('#carModelGrid .car-card[data-car-model="bugatti"]').click();
+      });
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #tabGuestSetup (#guestPersonalPrefsPanel) to bottom, and have host change settings -> guest scrollTop unchanged
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
@@ -7349,6 +7355,277 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         try { await ctx.close(); } catch {}
       }
       await server.close();
+    }
+  });
+});
+
+test.describe('Inline save preview, authoritative overwrite reset, lobby account bar, and rename 401 recovery', () => {
+  test('Save preview strip updates reactively, new drawing resets overwrite mode, lobby account bar signs out safely, and rename 401 offers Google re-login', async ({ page }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const validPoints = [];
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      validPoints.push({ x: Math.round(800 + Math.cos(a) * 460), y: Math.round(500 + Math.sin(a) * 280) });
+    }
+
+    let myTracks = [
+      {
+        id: 'track-own-1',
+        name: 'Moje Monza',
+        map_size: 'standard',
+        biome: 'europe',
+        length: 2840,
+        is_public: false,
+        owner_name: 'HostPilot',
+        preview_path: 'M14 42L24 18L50 20L52 44L32 48Z',
+      },
+    ];
+    let forceRename401 = false;
+    const apiLog = { post: [], patch: [] };
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-inline-save-token'); } catch {}
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true }),
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'user-host-pilot', display_name: 'HostPilot' }),
+    }));
+    await page.route('**/api/tracks**', async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const method = req.method();
+      const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+      if (loadMatch && method === 'POST') {
+        const id = decodeURIComponent(loadMatch[1]);
+        const body = req.postDataJSON() || {};
+        const found = myTracks.find((t) => t.id === id);
+        if (!found) {
+          return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Trať nenalezena.' }) });
+        }
+        const loaded = app.engine.loadCloudTrack({
+          sessionToken: body.sessionToken || '',
+          points: validPoints,
+          mapSize: found.map_size,
+          biome: found.biome,
+          trackMeta: { id: found.id, name: found.name, ownerName: found.owner_name },
+        });
+        return route.fulfill({
+          status: loaded.ok ? 200 : (loaded.status || 400),
+          contentType: 'application/json',
+          body: JSON.stringify(loaded.ok ? { ok: true, track: { ...found, map_size: loaded.mapSize, biome: loaded.biome, length: loaded.length } } : { error: loaded.error }),
+        });
+      }
+      const match = url.pathname.match(/^\/api\/tracks\/([^/]+)$/);
+      if (!match && method === 'GET') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks, publicTracks: [] }),
+        });
+      }
+      if (!match && method === 'POST') {
+        const body = req.postDataJSON() || {};
+        apiLog.post.push(body);
+        const created = { id: `track-new-${apiLog.post.length}`, ...body, length: 3054, owner_name: 'HostPilot' };
+        myTracks = [created, ...myTracks];
+        return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ track: created }) });
+      }
+      if (match && method === 'PATCH') {
+        if (forceRename401) {
+          return route.fulfill({
+            status: 401,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Přihlášení vypršelo. Přihlas se znovu přes Google.' }),
+          });
+        }
+        const id = decodeURIComponent(match[1]);
+        const body = req.postDataJSON() || {};
+        apiLog.patch.push({ id, body });
+        myTracks = myTracks.map((t) => (t.id === id ? { ...t, ...body } : t));
+        const updated = myTracks.find((t) => t.id === id);
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ track: updated }) });
+      }
+      return route.continue();
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HostPilot');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 1. Open Tracks tab: account bar and active preset preview strip are visible
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#lobbyAuthStatusRow')).toBeVisible();
+      await expect(page.locator('#lobbyAuthStatusText')).toHaveText('Účet: HostPilot');
+      await expect(page.locator('#lobbyLogoutBtn')).toBeVisible();
+
+      await expect(page.locator('#activeTrackSaveSummary')).toBeVisible();
+      await expect(page.locator('#activeTrackSaveSummary')).not.toHaveClass(/is-empty/);
+      await expect(page.locator('#activeTrackSaveTitle')).toHaveText('Monza');
+      await expect(page.locator('#activeTrackSaveOriginBadge')).toHaveText('F1 okruh');
+      await expect(page.locator('#activeTrackSaveMeta')).toContainText('Standardní · Evropa');
+      await expect(page.locator('#activeTrackSaveMeta')).toContainText(' m');
+      const presetPathD = await page.locator('#activeTrackSaveStrokePath').getAttribute('d');
+      expect(presetPathD).toMatch(/^M\d+ \d+/);
+
+      // 2. Changing biome and map size on Settings updates the save summary strip immediately
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.click('.map-size-btn[data-map-size="large"]');
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#activeTrackSaveMeta')).toContainText('Velká · Poušť');
+
+      // 3. Loading a personal track arms overwrite mode and updates preview badge to "Uložená trať"
+      await page.click('#myTracksList button[data-track-id="track-own-1"][data-action="load"]');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#activeTrackSaveTitle')).toHaveText('Moje Monza');
+      await expect(page.locator('#activeTrackSaveOriginBadge')).toHaveText('Uložená trať');
+      await expect(page.locator('#saveTrackModeGroup')).toBeVisible();
+      await expect(page.locator('#saveModeOverwriteBtn')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#saveModeOverwriteBtn')).toContainText('Přepsat „Moje Monza“');
+      await expect(page.locator('#saveFavBtn')).toHaveText('Uložit změny');
+      await expect(page.locator('#favTrackName')).toHaveValue('Moje Monza');
+
+      // 4. Drawing a brand-new circuit resets overwrite mode, clears stale prefilled name, and saves via POST /api/tracks
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      const canvasBox = await page.locator('#drawCanvas').boundingBox();
+      expect(canvasBox).toBeTruthy();
+      const cx = canvasBox.x + canvasBox.width * 0.5;
+      const cy = canvasBox.y + canvasBox.height * 0.5;
+      const rx = canvasBox.width * 0.32;
+      const ry = canvasBox.height * 0.32;
+      await page.mouse.move(cx + rx, cy);
+      await page.mouse.down();
+      for (let i = 1; i <= 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        await page.mouse.move(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry);
+      }
+      await page.mouse.up();
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#activeTrackSaveTitle')).toHaveText('Vlastní trať');
+      await expect(page.locator('#activeTrackSaveOriginBadge')).toHaveText('Nová kresba');
+      await expect(page.locator('#saveTrackModeGroup')).toBeHidden();
+      await expect(page.locator('#saveFavBtn')).toHaveText('Uložit trať');
+      await expect(page.locator('#favTrackName')).toHaveValue('');
+
+      // Check WCAG 2.2 AA axe-core, contrast, touch targets, and zero horizontal overflow on 390x844
+      const axeRes = await runAxeAudit(page, 'lobby-tracks-inline-save');
+      expect(axeRes.violations).toEqual([]);
+      const contrastRes = await runContrastAudit(page, 'lobby-tracks-inline-save', '#lobbyScreen');
+      expect(contrastRes.failures).toEqual([]);
+      const layoutMetrics = await page.evaluate(() => {
+        const overflow = document.documentElement.scrollWidth > window.innerWidth;
+        const buttons = Array.from(document.querySelectorAll('#tabTracks button:not([hidden])')).filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const minHeight = buttons.reduce((min, el) => Math.min(min, el.getBoundingClientRect().height), Infinity);
+        return { overflow, minHeight };
+      });
+      expect(layoutMetrics.overflow).toBe(false);
+      expect(layoutMetrics.minHeight).toBeGreaterThanOrEqual(44);
+
+      // Submit new circuit -> calls POST /api/tracks and does NOT PATCH track-own-1
+      await page.fill('#favTrackName', 'Můj nový okruh');
+      await page.click('#saveFavBtn');
+      await expect(page.locator('#lobbyInfo')).toHaveText('Trať „Můj nový okruh“ uložena.');
+      expect(apiLog.post).toHaveLength(1);
+      expect(apiLog.post[0].name).toBe('Můj nový okruh');
+      expect(apiLog.patch).toHaveLength(0);
+
+      // 5. Inline rename 401 displays Google sign-in recovery CTA in #lobbyError
+      forceRename401 = true;
+      await page.click('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]');
+      const renameInput = page.locator('#myTracksList .track-rename-input');
+      await renameInput.fill('Moje Monza 401');
+      await renameInput.press('Enter');
+      await expect(page.locator('#lobbyError')).toBeVisible();
+      await expect(page.locator('#lobbyError .error-banner-action')).toHaveText('Přihlásit se přes Google');
+    } finally {
+      for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+
+  test('Lobby account bar signs out safely, resets overwrite state, moves focus to #tracksGoogleLoginBtn, and stays connected in #lobbyScreen', async ({ page }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-lobby-logout-token'); } catch {}
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true }),
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'user-host-pilot', display_name: 'HostPilot' }),
+    }));
+    await page.route('**/api/tracks', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+    }));
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HostPilot');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#lobbyAuthStatusRow')).toBeVisible();
+      await expect(page.locator('#lobbyAuthStatusText')).toHaveText('Účet: HostPilot');
+
+      const lobbyLogoutBtn = page.locator('#lobbyLogoutBtn');
+      await lobbyLogoutBtn.focus();
+      await lobbyLogoutBtn.click();
+
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#lobbyAuthStatusRow')).toBeHidden();
+      await expect(page.locator('#cloudTrackSaveBlock')).toBeHidden();
+      await expect(page.locator('#myTracksBlock')).toBeHidden();
+      await expect(page.locator('#tracksSignInCard')).toBeVisible();
+      await expect(page.locator('#tracksGoogleLoginBtn')).toBeFocused();
+      await expect(page.locator('#reconnectBanner')).toBeHidden();
+
+      // Verify lobby connection is still live by switching tabs and toggling a setting
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+    } finally {
+      for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
     }
   });
 });
