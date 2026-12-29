@@ -13199,7 +13199,15 @@
 
       // Sprite-cached 8 distinct top-down car models + dynamic steerable front wheels
       const CAR_SPRITE_W = 96, CAR_SPRITE_H = 64, CAR_SPRITE_CX = 48, CAR_SPRITE_CY = 32;
-      const carSpriteCache = new Map(), labelWidthCache = new Map(), carLightGradientCache = new WeakMap();
+      const LABEL_SPRITE_CACHE_MAX = 64, LABEL_WIDTH_CACHE_MAX = 128;
+      const carSpriteCache = new Map(), labelWidthCache = new Map(), labelSpriteCache = new Map(), carLightGradientCache = new WeakMap();
+      function setBoundedCache(cache, key, value, maxSize) {
+        if (!cache.has(key) && cache.size >= maxSize) {
+          const oldestKey = cache.keys().next().value;
+          if (oldestKey !== undefined) cache.delete(oldestKey);
+        }
+        cache.set(key, value);
+      }
       function getCarLightGradients(ctx, needHeadlight = false, needRearRain = false) {
         let entry = carLightGradientCache.get(ctx);
         if (!entry) {
@@ -13357,6 +13365,59 @@
         return cv;
       }
 
+      function getCarLabelSprite(ctx, label, isOwnCar, accentColor, isDead, dpr) {
+        const normDpr = Number.isFinite(dpr) && dpr > 0 ? Math.max(1, Math.min(3, Math.round(dpr * 4) / 4)) : 1;
+        const spriteKey = `${isOwnCar ? 1 : 0}|${isDead ? 1 : 0}|${accentColor}|${normDpr}|${label}`;
+        let sprite = labelSpriteCache.get(spriteKey);
+        if (sprite) return sprite;
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+        const cv = document.createElement('canvas');
+        const sc = cv && typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
+        if (!sc) return null;
+
+        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
+        const widthKey = (isOwnCar ? '1:' : '0:') + label;
+        let textW = labelWidthCache.get(widthKey);
+        if (textW === undefined) {
+          sc.font = fontSpec;
+          textW = typeof sc.measureText === 'function' ? sc.measureText(label).width : ctx.measureText(label).width;
+          setBoundedCache(labelWidthCache, widthKey, textW, LABEL_WIDTH_CACHE_MAX);
+        }
+
+        const padX = isOwnCar ? 7 : 5;
+        const boxH = isOwnCar ? 18 : 15;
+        const boxY = isOwnCar ? -32 : -28;
+        const textY = isOwnCar ? -18.5 : -17;
+        const boxW = textW + padX * 2;
+        const margin = 2;
+        const pxW = Math.max(2, Math.ceil(((boxW + margin * 2) * normDpr) / 2) * 2);
+        const pxH = Math.max(1, Math.ceil((boxH + margin * 2) * normDpr));
+        const cssW = pxW / normDpr;
+        const cssH = pxH / normDpr;
+        cv.width = pxW;
+        cv.height = pxH;
+
+        if (typeof sc.setTransform === 'function') sc.setTransform(normDpr, 0, 0, normDpr, 0, 0);
+        else if (typeof sc.scale === 'function') sc.scale(normDpr, normDpr);
+        const boxX = (cssW - boxW) / 2;
+        sc.font = fontSpec;
+        sc.textAlign = 'center';
+        sc.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
+        sc.beginPath(); sc.roundRect(boxX, margin, boxW, boxH, isOwnCar ? 5 : 4); sc.fill();
+        sc.strokeStyle = accentColor; sc.lineWidth = isOwnCar ? 2.2 : 1.0; sc.stroke();
+        if (isOwnCar) {
+          sc.strokeStyle = 'rgba(255,255,255,0.45)';
+          sc.lineWidth = 0.8;
+          sc.beginPath(); sc.roundRect(boxX + 1.2, margin + 1.2, boxW - 2.4, boxH - 2.4, 4); sc.stroke();
+        }
+        sc.fillStyle = isDead ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
+        sc.fillText(label, cssW / 2, textY - boxY + margin);
+
+        sprite = { canvas: cv, drawX: -cssW / 2, drawY: boxY - margin, cssW, cssH };
+        setBoundedCache(labelSpriteCache, spriteKey, sprite, LABEL_SPRITE_CACHE_MAX);
+        return sprite;
+      }
+
       function paintSkidMark(car) {
         if (!car || car.exploded || car.eliminated || car.finished) return;
         const sliding = (Math.abs(car.steer || 0) > 0.38 && car.speedKmh > 75) || (car.off && car.speedKmh > 40);
@@ -13423,7 +13484,7 @@
         }
       }
 
-      function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false) {
+      function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false, now) {
         const modelId = car.carModel || 'f1';
         const carImg = IMG_ASSETS.cars[modelId];
         const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
@@ -13453,7 +13514,11 @@
         ctx.beginPath(); ctx.ellipse(0, 0, hasPhoto ? 22.5 : 20, hasPhoto ? 12.2 : 12.5, 0, 0, TAU); ctx.fill();
         ctx.restore();
 
-        const rainLightOn = (!prefersReducedMotion && (weather === 'rain' || weather === 'foggy')) ? (Math.floor(performance.now() / 160) % 2 === 0) : true;
+        let rainLightOn = true;
+        if (!prefersReducedMotion && (weather === 'rain' || weather === 'foggy')) {
+          const frameNow = typeof now === 'number' ? now : performance.now();
+          rainLightOn = Math.floor(frameNow / 160) % 2 === 0;
+        }
         ctx.save(); ctx.rotate(car.heading);
 
         if (hasPhoto) {
@@ -13496,27 +13561,37 @@
         }
         ctx.restore();
 
+        const isDead = Boolean(car.exploded || car.eliminated);
         const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
-        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
-        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
-        ctx.font = fontSpec; ctx.textAlign = 'center';
-        let textW = labelWidthCache.get(cacheKey);
-        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(cacheKey, textW); }
+        const dpr = typeof raceCanvasDpr === 'number' ? raceCanvasDpr : 1;
+        const labelSprite = getCarLabelSprite(ctx, label, isOwnCar, accentColor, isDead, dpr);
         ctx.save();
         if (!isOwnCar) ctx.globalAlpha *= 0.68;
-        const padX = isOwnCar ? 7 : 5;
-        const boxH = isOwnCar ? 18 : 15;
-        const boxY = isOwnCar ? -32 : -28;
-        ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
-        ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
-        ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
-        if (isOwnCar) {
-          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = 0.8;
-          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
+        if (labelSprite) {
+          ctx.drawImage(labelSprite.canvas, labelSprite.drawX, labelSprite.drawY, labelSprite.cssW, labelSprite.cssH);
+        } else {
+          const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
+          const cacheKey = (isOwnCar ? '1:' : '0:') + label;
+          ctx.font = fontSpec; ctx.textAlign = 'center';
+          let textW = labelWidthCache.get(cacheKey);
+          if (textW === undefined) {
+            textW = ctx.measureText(label).width;
+            setBoundedCache(labelWidthCache, cacheKey, textW, LABEL_WIDTH_CACHE_MAX);
+          }
+          const padX = isOwnCar ? 7 : 5;
+          const boxH = isOwnCar ? 18 : 15;
+          const boxY = isOwnCar ? -32 : -28;
+          ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
+          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
+          ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
+          if (isOwnCar) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            ctx.lineWidth = 0.8;
+            ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
+          }
+          ctx.fillStyle = isDead ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
+          ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
         }
-        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
-        ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
         ctx.restore();
         ctx.restore();
       }
@@ -13970,6 +14045,7 @@
 
       const RACE_CANVAS_MAX_DPR = 2;
       let raceCanvasCssW = 0, raceCanvasCssH = 0, raceCanvasDpr = 1;
+      let raceCtx = null;
 
       function computeRaceCanvasMetrics(visualViewport, innerWidth, innerHeight, devicePixelRatio) {
         const cssW = (visualViewport && Number.isFinite(visualViewport.width) && visualViewport.width > 0)
@@ -13994,9 +14070,11 @@
           window.devicePixelRatio
         );
         if (!metrics) return;
+        const dprChanged = raceCanvasDpr !== metrics.dpr;
         raceCanvasCssW = metrics.cssW;
         raceCanvasCssH = metrics.cssH;
         raceCanvasDpr = metrics.dpr;
+        if (dprChanged && typeof labelSpriteCache !== 'undefined') labelSpriteCache.clear();
         if (raceCanvas.width !== metrics.pixelW) raceCanvas.width = metrics.pixelW;
         if (raceCanvas.height !== metrics.pixelH) raceCanvas.height = metrics.pixelH;
       }
@@ -14367,7 +14445,7 @@
           const cw = raceCanvasCssW || (raceCanvas.width / dpr);
           const ch = raceCanvasCssH || (raceCanvas.height / dpr);
           if (cw <= 0 || ch <= 0) { requestAnimationFrame(renderLoop); return; }
-          const ctx = raceCanvas.getContext('2d');
+          const ctx = raceCtx || (raceCtx = raceCanvas.getContext('2d'));
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
           const activeBiome = raceMeta.biome || lobbyState.biome || 'europe';
@@ -14529,10 +14607,10 @@
               ownCarToDraw = car;
               continue;
             }
-            drawRealistic3DFormula1Car(ctx, car, activeWeather, false);
+            drawRealistic3DFormula1Car(ctx, car, activeWeather, false, now);
           }
           if (ownCarToDraw) {
-            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);
+            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true, now);
           }
           ctx.restore();
 

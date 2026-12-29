@@ -5334,7 +5334,7 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
   assert.ok(INDEX_HTML.includes('if (isOwnCar && !car.eliminated && !car.exploded)'), 'Own car must draw colored under-car highlight ring while active');
   assert.ok(INDEX_HTML.includes('if (!isOwnCar) ctx.globalAlpha *= 0.68;'), 'Opponent nameplates must be subtly dimmed relative to own nameplate');
-  assert.ok(INDEX_HTML.includes('if (ownCarToDraw) {\n            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);'), 'Own car must be rendered last on top of opponents');
+  assert.ok(INDEX_HTML.includes('if (ownCarToDraw) {\n            drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true, now);'), 'Own car must be rendered last on top of opponents');
 });
 
 // PROP-26b: Minimap start/finish line, cache invalidation, player highlight drawn last, fog & spectator edge cases
@@ -21817,3 +21817,269 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 (perf): Bounded offscreen nameplate sprite cache, DPR 1..3 scaling/invalidation, raceCtx hoisting, and frame timestamp forwarding
+test('PROP-38 [perf]: Car nameplates cache bounded offscreen sprites, hoist raceCtx, and avoid per-car performance.now() calls', () => {
+  const vm = require('node:vm');
+  const startMarker = 'const CAR_SPRITE_W =';
+  const endMarker = 'function spawnParticle(';
+  const startIdx = INDEX_HTML.indexOf(startMarker);
+  const endIdx = INDEX_HTML.indexOf(endMarker);
+  assert.ok(startIdx !== -1 && endIdx > startIdx, 'Could not locate car renderer block in index.html');
+  const carRenderCode = INDEX_HTML.slice(startIdx, endIdx);
+
+  // 1. Source checks for raceCtx hoisting, DPR invalidation, and frame timestamp forwarding
+  assert.ok(INDEX_HTML.includes('let raceCtx = null;'), 'raceCtx must be declared alongside raceCanvasDpr');
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?ctx\.setTransform\(dpr, 0, 0, dpr, 0, 0\);/);
+  assert.ok(renderLoopMatch, 'renderLoop header must exist');
+  assert.ok(
+    renderLoopMatch[0].includes("const ctx = raceCtx || (raceCtx = raceCanvas.getContext('2d'));"),
+    'renderLoop must hoist and reuse raceCtx instead of calling raceCanvas.getContext every frame'
+  );
+  assert.ok(
+    INDEX_HTML.includes('drawRealistic3DFormula1Car(ctx, car, activeWeather, false, now);') &&
+    INDEX_HTML.includes('drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true, now);'),
+    'renderLoop must pass frame timestamp now to drawRealistic3DFormula1Car'
+  );
+
+  // 2. Harness with mock document.createElement('canvas') for offscreen sprite rasterization
+  const makeMockCtx = () => {
+    const ops = [];
+    const alphaStack = [];
+    let globalAlpha = 1;
+    let fillTextCalls = 0;
+    let roundRectCalls = 0;
+    let measureTextCalls = 0;
+    let drawImageCalls = 0;
+    let fontSets = 0;
+    let fontVal = '';
+    const drawnSprites = [];
+    const ctx = {
+      get fillTextCalls() { return fillTextCalls; },
+      get roundRectCalls() { return roundRectCalls; },
+      get measureTextCalls() { return measureTextCalls; },
+      get drawImageCalls() { return drawImageCalls; },
+      get fontSets() { return fontSets; },
+      drawnSprites,
+      ops,
+      resetCounts() {
+        fillTextCalls = 0;
+        roundRectCalls = 0;
+        measureTextCalls = 0;
+        drawImageCalls = 0;
+        fontSets = 0;
+        drawnSprites.length = 0;
+        ops.length = 0;
+      },
+      get font() { return fontVal; },
+      set font(v) { fontVal = v; fontSets++; },
+      get globalAlpha() { return globalAlpha; },
+      set globalAlpha(v) { globalAlpha = v; },
+      textAlign: '',
+      fillStyle: null,
+      strokeStyle: null,
+      lineWidth: 1,
+      save() { alphaStack.push(globalAlpha); },
+      restore() { if (alphaStack.length) globalAlpha = alphaStack.pop(); },
+      translate() {},
+      rotate() {},
+      scale(sx, sy) { ops.push({ op: 'scale', sx, sy }); },
+      setTransform(a, b, c, d, e, f) { ops.push({ op: 'setTransform', a, d }); },
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      ellipse() {},
+      arc() {},
+      roundRect(...args) { roundRectCalls++; ops.push({ op: 'roundRect', args }); },
+      fill() { ops.push({ op: 'fill', fillStyle: this.fillStyle }); },
+      stroke() { ops.push({ op: 'stroke', strokeStyle: this.strokeStyle, lineWidth: this.lineWidth }); },
+      drawImage(img, ...args) {
+        drawImageCalls++;
+        drawnSprites.push({ img, args, alpha: globalAlpha });
+      },
+      measureText(str) { measureTextCalls++; return { width: String(str).length * 7 }; },
+      fillText(str, x, y) { fillTextCalls++; ops.push({ op: 'fillText', str, x, y, fillStyle: this.fillStyle }); },
+      createLinearGradient() { return { addColorStop() {} }; },
+      createRadialGradient() { return { addColorStop() {} }; }
+    };
+    return ctx;
+  };
+
+  let createdCanvases = 0;
+  const createdCanvasList = [];
+  const mockDocument = {
+    createElement(tag) {
+      if (tag !== 'canvas') return null;
+      createdCanvases++;
+      const c2d = makeMockCtx();
+      const cv = { width: 0, height: 0, _ctx: c2d, getContext(type) { return type === '2d' ? c2d : null; } };
+      createdCanvasList.push(cv);
+      return cv;
+    }
+  };
+
+  let perfNowCalls = 0;
+  let fakePerfNow = 0;
+  const carImg = { complete: true, naturalWidth: 256 };
+  const sandbox = {
+    Math, Map, WeakMap, Number, Boolean,
+    TAU: Math.PI * 2,
+    IMG_ASSETS: { cars: { f1: carImg, apollo: carImg } },
+    prefersReducedMotion: false,
+    raceMeta: { biome: 'europe' },
+    raceCanvasDpr: 2,
+    document: mockDocument,
+    performance: { now() { perfNowCalls++; return fakePerfNow; } }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    carRenderCode + '\n;globalThis.__api = { drawRealistic3DFormula1Car, getCarLabelSprite, labelSpriteCache, labelWidthCache, LABEL_SPRITE_CACHE_MAX, LABEL_WIDTH_CACHE_MAX };',
+    sandbox
+  );
+  const {
+    drawRealistic3DFormula1Car,
+    getCarLabelSprite,
+    labelSpriteCache,
+    labelWidthCache,
+    LABEL_SPRITE_CACHE_MAX,
+    LABEL_WIDTH_CACHE_MAX
+  } = sandbox.__api;
+
+  assert.equal(LABEL_SPRITE_CACHE_MAX, 64);
+  assert.equal(LABEL_WIDTH_CACHE_MAX, 128);
+
+  const cars = Array.from({ length: 8 }, (_, idx) => ({
+    x: 100 + idx * 50,
+    y: 250,
+    heading: 0,
+    carModel: idx === 0 ? 'f1' : 'apollo',
+    color: ['#ef4444', '#38bdf8', '#f5c518', '#22c55e', '#f97316', '#a855f7', '#06b6d4', '#ec4899'][idx],
+    name: idx === 0 ? 'Player1' : `[BOT] Driver${idx}`,
+    exploded: false,
+    eliminated: false,
+    slip: false
+  }));
+
+  // 3. Steady-state 8-car frames: first frame caches 8 sprites; subsequent frames do 0 fillText/roundRect/measureText/font on main ctx
+  const mainCtx = makeMockCtx();
+  for (let f = 0; f < 10; f++) {
+    mainCtx.resetCounts();
+    for (let i = 0; i < cars.length; i++) {
+      drawRealistic3DFormula1Car(mainCtx, cars[i], 'rain', i === 0, 160 * f);
+    }
+    assert.equal(mainCtx.fillTextCalls, 0, `Frame ${f} must not call fillText on main ctx`);
+    assert.equal(mainCtx.roundRectCalls, 0, `Frame ${f} must not call roundRect on main ctx`);
+    assert.equal(mainCtx.measureTextCalls, 0, `Frame ${f} must not call measureText on main ctx`);
+    assert.equal(mainCtx.fontSets, 0, `Frame ${f} must not mutate main ctx.font`);
+    // 8 car photo draws + 8 nameplate sprite draws = 16 drawImage calls per frame
+    assert.equal(mainCtx.drawImageCalls, 16, `Frame ${f} should blit 8 car photos + 8 nameplate sprites`);
+  }
+  assert.equal(createdCanvases, 8, 'Expected exactly 8 offscreen nameplate canvases created across 10 frames x 8 cars');
+  assert.equal(labelSpriteCache.size, 8);
+  assert.equal(perfNowCalls, 0, 'Passing frame timestamp now must avoid all per-car performance.now() calls in rain');
+
+  // Verify opponent 0.68 alpha and own-car 1.0 alpha on blitted nameplate sprites
+  const ownBlit = mainCtx.drawnSprites[1]; // index 0 = car photo, index 1 = nameplate sprite for car 0
+  const oppBlit = mainCtx.drawnSprites[3]; // index 2 = car photo, index 3 = nameplate sprite for car 1
+  assert.equal(ownBlit.alpha, 1, 'Own car nameplate must render at full alpha');
+  assert.ok(Math.abs(oppBlit.alpha - 0.68) < 1e-6, 'Opponent nameplate must keep 0.68 alpha');
+
+  // Verify own-car sprite has inner white border + 2px stroke margin without clipping
+  const ownSpriteCanvas = createdCanvasList[0];
+  const ownRoundRects = ownSpriteCanvas._ctx.ops.filter((o) => o.op === 'roundRect');
+  assert.equal(ownRoundRects.length, 2, 'Own car nameplate sprite must draw outer and inner rounded borders');
+  assert.ok(ownRoundRects[0].args[0] >= 2 && ownRoundRects[0].args[1] >= 2, 'Own car sprite must have >= 2 CSS px stroke margin');
+
+  // 4. Omitting now falls back to performance.now() in rain/fog and preserves 160ms blink cadence
+  fakePerfNow = 0; // floor(0/160) % 2 === 0 -> light ON
+  mainCtx.resetCounts();
+  drawRealistic3DFormula1Car(mainCtx, cars[0], 'rain', true);
+  assert.equal(perfNowCalls, 1, 'Omitting now in rain must fall back to performance.now()');
+  const hadRainLightOn = mainCtx.ops.some((o) => o.op === 'fill' && o.fillStyle === '#ff1e1e');
+  assert.equal(hadRainLightOn, true, 'Rain light should be ON at t=0ms');
+
+  mainCtx.resetCounts();
+  drawRealistic3DFormula1Car(mainCtx, cars[0], 'foggy', true, 160); // floor(160/160) % 2 === 1 -> light OFF
+  assert.equal(perfNowCalls, 1, 'Passing now=160 in fog must not call performance.now()');
+  const hadRainLightOff = mainCtx.ops.some((o) => o.op === 'fill' && o.fillStyle === '#ff1e1e');
+  assert.equal(hadRainLightOff, false, 'Rain/fog light should be OFF at t=160ms');
+
+  // 5. Elimination / explosion re-keys sprite, uses #fca5a5 text, and preserves 0.45 * 0.68 opponent alpha
+  const prevCreated = createdCanvases;
+  cars[1].eliminated = true;
+  mainCtx.resetCounts();
+  drawRealistic3DFormula1Car(mainCtx, cars[1], 'sunny', false, 500);
+  assert.equal(createdCanvases, prevCreated + 1, 'Eliminated car must generate a new nameplate sprite');
+  const elimCanvas = createdCanvasList[createdCanvasList.length - 1];
+  const elimFillText = elimCanvas._ctx.ops.find((o) => o.op === 'fillText');
+  assert.ok(elimFillText && elimFillText.str.endsWith(' [VYŘAZEN]') && elimFillText.fillStyle === '#fca5a5');
+  assert.ok(Math.abs(mainCtx.drawnSprites[1].alpha - 0.45 * 0.68) < 1e-6, 'Eliminated opponent nameplate must preserve 0.45 * 0.68 alpha');
+
+  cars[2].exploded = true;
+  drawRealistic3DFormula1Car(mainCtx, cars[2], 'sunny', false, 500);
+  const expCanvas = createdCanvasList[createdCanvasList.length - 1];
+  const expFillText = expCanvas._ctx.ops.find((o) => o.op === 'fillText');
+  assert.ok(expFillText && expFillText.str.endsWith(' [VYBOUCHL]') && expFillText.fillStyle === '#fca5a5');
+
+  // 6. DPR 1 to 3 re-keying produces DPR-scaled backing dimensions
+  for (const dpr of [1, 1.5, 2, 3]) {
+    const sp = getCarLabelSprite(mainCtx, 'DprTest', true, '#ef4444', false, dpr);
+    assert.ok(sp && sp.canvas, `Expected sprite at DPR ${dpr}`);
+    assert.equal(sp.canvas.width, Math.round(sp.cssW * dpr), `Canvas width must match cssW * ${dpr}`);
+    assert.equal(sp.canvas.height, Math.round(sp.cssH * dpr), `Canvas height must match cssH * ${dpr}`);
+  }
+
+  // 7. resizeRaceCanvas clears labelSpriteCache only when raceCanvasDpr changes
+  const resizeMatch = INDEX_HTML.match(/function computeRaceCanvasMetrics\([\s\S]*?function resizeRaceCanvas\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(resizeMatch, 'Could not locate resizeRaceCanvas in index.html');
+  const resizeSandbox = {
+    Number, Math,
+    RACE_CANVAS_MAX_DPR: 2,
+    raceCanvasCssW: 0,
+    raceCanvasCssH: 0,
+    raceCanvasDpr: 1,
+    raceCanvas: { width: 0, height: 0 },
+    labelSpriteCache: new Map([['k1', { canvas: {} }]]),
+    window: { visualViewport: null, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1 }
+  };
+  vm.createContext(resizeSandbox);
+  vm.runInContext(resizeMatch[0], resizeSandbox);
+  resizeSandbox.resizeRaceCanvas(); // DPR stays 1 -> cache kept
+  assert.equal(resizeSandbox.labelSpriteCache.size, 1, 'Unchanged DPR resize must keep labelSpriteCache');
+  resizeSandbox.window.devicePixelRatio = 2;
+  resizeSandbox.resizeRaceCanvas(); // DPR changes 1 -> 2 -> cache cleared
+  assert.equal(resizeSandbox.raceCanvasDpr, 2);
+  assert.equal(resizeSandbox.labelSpriteCache.size, 0, 'DPR change in resizeRaceCanvas must clear labelSpriteCache');
+
+  // 8. Bounded cache eviction: labelSpriteCache <= 64 and labelWidthCache <= 128, evicting oldest key
+  labelSpriteCache.clear();
+  labelWidthCache.clear();
+  for (let i = 0; i < 140; i++) {
+    getCarLabelSprite(mainCtx, `UniqueDriver_${i}`, false, '#38bdf8', false, 2);
+  }
+  assert.equal(labelSpriteCache.size, 64, 'labelSpriteCache must be capped at 64 entries');
+  assert.equal(labelWidthCache.size, 128, 'labelWidthCache must be capped at 128 entries');
+  assert.equal(labelSpriteCache.has('0|0|#38bdf8|2|UniqueDriver_0'), false, 'Oldest sprite key must be evicted');
+  assert.equal(labelSpriteCache.has('0|0|#38bdf8|2|UniqueDriver_139'), true, 'Newest sprite key must be retained');
+  assert.equal(labelWidthCache.has('0:UniqueDriver_0'), false, 'Oldest width key must be evicted');
+  assert.equal(labelWidthCache.has('0:UniqueDriver_139'), true, 'Newest width key must be retained');
+
+  // 9. Headless Node fallback when document and raceCanvasDpr are unavailable
+  const fallbackSandbox = {
+    Math, Map, WeakMap, Number, Boolean,
+    TAU: Math.PI * 2,
+    IMG_ASSETS: { cars: { f1: carImg } },
+    prefersReducedMotion: true,
+    raceMeta: { biome: 'europe' },
+    performance: { now: () => 0 }
+  };
+  vm.createContext(fallbackSandbox);
+  vm.runInContext(carRenderCode + '\n;globalThis.__api = { drawRealistic3DFormula1Car, labelSpriteCache };', fallbackSandbox);
+  const fbCtx = makeMockCtx();
+  fallbackSandbox.__api.drawRealistic3DFormula1Car(fbCtx, cars[0], 'sunny', true, 100);
+  assert.equal(fallbackSandbox.__api.labelSpriteCache.size, 0, 'Headless fallback must not populate sprite cache');
+  assert.equal(fbCtx.fillTextCalls, 1, 'Headless fallback must draw label directly via fillText');
+  assert.equal(fbCtx.roundRectCalls, 2, 'Headless fallback must draw own-car outer and inner roundRects directly');
+});
+
