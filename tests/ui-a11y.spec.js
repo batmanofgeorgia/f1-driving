@@ -7352,3 +7352,185 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Track Editor draft rescaling on map size change', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('rescales and clamps unsaved drafts and undo history between Velká and Standardní at 360x640 and persists across reload', async ({ browser }) => {
+    const server = await startFreshServer();
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 640 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Host');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active.is-host')).toBeVisible({ timeout: 5000 });
+
+      // 1. Switch to Velká (2400x1350) in Settings tab
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.map-size-btn[data-map-size="large"]');
+      await expect(page.locator('.map-size-btn[data-map-size="large"]')).toHaveAttribute('aria-pressed', 'true');
+
+      // Open Track Editor on Velká and draw a 21-point open stroke in the bottom-right quadrant via pointer events
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawDimsLabel')).toContainText('Velká');
+
+      // Clear hydrated Monza track so we can draw a fresh open stroke
+      await page.click('#clearTrackBtn');
+      await page.click('#clearTrackBtn'); // confirm inline clear
+
+      // Draw 21 points in the bottom-right quadrant of the canvas
+      const box = await page.locator('#drawCanvas').boundingBox();
+      expect(box).toBeTruthy();
+      const startX = box.x + box.width * 0.62;
+      const startY = box.y + box.height * 0.60;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      for (let i = 1; i <= 20; i++) {
+        const t = i / 20;
+        const px = box.x + box.width * (0.62 + 0.30 * Math.cos(t * Math.PI * 0.65));
+        const py = box.y + box.height * (0.60 + 0.30 * Math.sin(t * Math.PI * 0.65));
+        await page.mouse.move(px, py);
+      }
+      await page.mouse.up();
+
+      // Verify we have a non-empty open stroke in the bottom-right quadrant of Velká (x > 1600 or y > 900)
+      const largeDraft = await page.evaluate(() => {
+        const raw = JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null');
+        return raw;
+      });
+      expect(largeDraft).toBeTruthy();
+      expect(largeDraft.mapSize).toBe('large');
+      expect(largeDraft.strokeState).toBe('open');
+      expect(largeDraft.points.length).toBeGreaterThanOrEqual(8);
+      expect(largeDraft.points.some((p) => p.x > 1532 || p.y > 832)).toBe(true);
+      const largeCount = largeDraft.points.length;
+
+      // Return to lobby and shrink map from Velká -> Standardní
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      await page.click('.map-size-btn[data-map-size="standard"]');
+      await expect(page.locator('.map-size-btn[data-map-size="standard"]')).toHaveAttribute('aria-pressed', 'true');
+
+      // Czech host notice must appear in #lobbyInfo
+      await expect(page.locator('#lobbyInfo')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toContainText('Koncept tratě přizpůsoben');
+
+      // Verify sessionStorage was updated with mapSize: 'standard' and all points clamped inside [68, 1532] x [68, 832]
+      const stdDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(stdDraft).toBeTruthy();
+      expect(stdDraft.mapSize).toBe('standard');
+      expect(stdDraft.strokeState).toBe('open');
+      expect(stdDraft.points.length).toBe(largeCount);
+      for (const p of stdDraft.points) {
+        expect(p.x).toBeGreaterThanOrEqual(68);
+        expect(p.x).toBeLessThanOrEqual(1532);
+        expect(p.y).toBeGreaterThanOrEqual(68);
+        expect(p.y).toBeLessThanOrEqual(832);
+      }
+
+      // Reopen Track Editor and verify canvas displays the adapted draft
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawDimsLabel')).toContainText('Standardní');
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+
+      if (process.env.CAPTURE_DRAFT_SCREENSHOTS === '1') {
+        await page.screenshot({ path: '/tmp/draft-rescale-large-to-standard.png' });
+      }
+
+      // Reload page and confirm sessionStorage restores the adapted Standardní draft
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#lobbyScreen.active.is-host')).toBeVisible({ timeout: 5000 });
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      const afterReloadDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(afterReloadDraft && afterReloadDraft.mapSize).toBe('standard');
+      expect(afterReloadDraft.points.length).toBe(largeCount);
+
+      // 2. Draw a second segment on Standardní so drawUndoStack has a snapshot, then enlarge Standardní -> Velká
+      const box2 = await page.locator('#drawCanvas').boundingBox();
+      await page.mouse.move(box2.x + box2.width * 0.20, box2.y + box2.height * 0.30);
+      await page.mouse.down();
+      for (let i = 1; i <= 10; i++) {
+        await page.mouse.move(box2.x + box2.width * (0.20 + i * 0.05), box2.y + box2.height * (0.30 + i * 0.03));
+      }
+      await page.mouse.up();
+      await expect(page.locator('#undoTrackBtn')).toBeEnabled();
+
+      const preEnlargeDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      const preMaxX = Math.max(...preEnlargeDraft.points.map((p) => p.x));
+      expect(preMaxX).toBeLessThanOrEqual(1532);
+
+      // Return to lobby and enlarge to Velká
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnSettings');
+      await page.click('.map-size-btn[data-map-size="large"]');
+      await expect(page.locator('.map-size-btn[data-map-size="large"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#lobbyInfo')).toBeVisible();
+      await expect(page.locator('#lobbyInfo')).toContainText('Velká');
+
+      // Reopen Track Editor on Velká: draft must be scaled up (max X > preMaxX * 1.4)
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await expect(page.locator('#drawDimsLabel')).toContainText('Velká');
+      const postEnlargeDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(postEnlargeDraft.mapSize).toBe('large');
+      const postMaxX = Math.max(...postEnlargeDraft.points.map((p) => p.x));
+      expect(postMaxX).toBeGreaterThan(preMaxX * 1.4);
+      for (const p of postEnlargeDraft.points) {
+        expect(p.x).toBeGreaterThanOrEqual(68);
+        expect(p.x).toBeLessThanOrEqual(2332);
+        expect(p.y).toBeGreaterThanOrEqual(68);
+        expect(p.y).toBeLessThanOrEqual(1282);
+      }
+
+      if (process.env.CAPTURE_DRAFT_SCREENSHOTS === '1') {
+        await page.screenshot({ path: '/tmp/draft-rescale-standard-to-large.png' });
+      }
+
+      // Tap Undo and confirm the restored prior snapshot is ALSO at Velká scale and within bounds
+      await page.click('#undoTrackBtn');
+      const afterUndoDraft = await page.evaluate(() => JSON.parse(sessionStorage.getItem('f1_draw_draft') || 'null'));
+      expect(afterUndoDraft).toBeTruthy();
+      expect(afterUndoDraft.mapSize).toBe('large');
+      expect(afterUndoDraft.points.length).toBe(largeCount);
+      const undoMaxX = Math.max(...afterUndoDraft.points.map((p) => p.x));
+      expect(undoMaxX).toBeGreaterThan(1532);
+      for (const p of afterUndoDraft.points) {
+        expect(p.x).toBeGreaterThanOrEqual(68);
+        expect(p.x).toBeLessThanOrEqual(2332);
+        expect(p.y).toBeGreaterThanOrEqual(68);
+        expect(p.y).toBeLessThanOrEqual(1282);
+      }
+    } finally {
+      await ctx.close();
+      await server.close();
+    }
+  });
+});
