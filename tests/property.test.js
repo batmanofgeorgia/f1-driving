@@ -11175,13 +11175,16 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(/bottom:\s*0/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must stick to bottom: 0');
   assert.ok(/env\(safe-area-inset-bottom,\s*0px\)/.test(finishDockRule[0]), '#finishScreen .portrait-bottom-action must respect env(safe-area-inset-bottom, 0px)');
 
-  // 2. #drawScreen uses two-column .draw-workspace grid, 6-column .draw-zoom-bar sub-grid, and 2-column sub-grids in .draw-side-rail
+  // 2. #drawScreen uses two-column .draw-workspace grid, 3-column .draw-zoom-bar sub-grid, and 2-column sub-grids in .draw-side-rail
   assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
-  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(6,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 6-column sub-grid');
-  assert.ok(/\.draw-side-rail\s+#zoomOutBtn,\s*\.draw-side-rail\s+#resetZoomBtn,\s*\.draw-side-rail\s+#zoomInBtn\s*\{[^}]*grid-column:\s*span\s+2/.test(landscapeBlock), 'Landscape zoom controls must each span 2 columns');
-  assert.ok(/\.draw-side-rail\s+#drawPanModeBtn,\s*\.draw-side-rail\s+#reverseTrackBtn\s*\{[^}]*grid-column:\s*span\s+3/.test(landscapeBlock), 'Landscape mode and reverse buttons must each span 3 columns');
+  assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 3-column sub-grid');
+  assert.ok(!/\.draw-side-rail\s+#drawPanModeBtn[\s\S]*?grid-column:\s*span/.test(landscapeBlock), 'Landscape mode buttons must not use legacy 6-column span overrides');
+  assert.ok(/\.draw-zoom-btn\s*\{[^}]*white-space:\s*normal/.test(landscapeBlock), 'Landscape .draw-zoom-btn must allow compact text wrapping');
   assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
   assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
+  const shortLandscapeMatch = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*360px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(shortLandscapeMatch, 'Stylesheet must include @media (orientation: landscape) and (max-height: 360px)');
+  assert.ok(/\.draw-side-rail\s*\{[^}]*gap:\s*4px/.test(shortLandscapeMatch[0]), 'Short landscape query must tighten .draw-side-rail gap to 4px');
 
   // 3. All editor buttons restore 44px (--touch-min) touch targets in landscape
   for (const [label, pattern] of [
