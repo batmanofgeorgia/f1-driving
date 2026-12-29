@@ -5909,7 +5909,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   }
   assert.ok(INDEX_HTML.includes('>Zpět</button>'), 'Undo button must keep Czech label Zpět');
   assert.ok(INDEX_HTML.includes('>Vymazat</button>'), 'Clear button must keep Czech label Vymazat');
-  assert.ok(INDEX_HTML.includes('>Uložit trať</button>'), 'Save button must keep Czech label Uložit trať');
+  assert.ok(INDEX_HTML.includes('>Použít v lobby</button>'), 'Save button must have Czech label Použít v lobby');
   assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
@@ -19233,7 +19233,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     race: makeScreen(false),
     finish: makeScreen(false)
   };
-  const saveTrackBtn = makeBtn('Uložit trať');
+  const saveTrackBtn = makeBtn('Použít v lobby');
   const drawError = { id: 'drawError' };
   const lobbyError = { id: 'lobbyError' };
   const joinError = { id: 'joinError' };
@@ -19377,7 +19377,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
   assert.equal(sb.pendingTrackSave, true);
   assert.equal(saveTrackBtn.disabled, true, 'saveTrackBtn must be disabled while saving');
   assert.equal(saveTrackBtn.getAttribute('aria-busy'), 'true', 'saveTrackBtn must expose aria-busy="true" while saving');
-  assert.equal(saveTrackBtn.textContent, 'Ukládám…');
+  assert.equal(saveTrackBtn.textContent, 'Nastavuji…');
   assert.equal(timers.size, 1, 'saveTrackBtn must start WS_ACTION_TIMEOUT_MS timer');
   assert.equal([...timers.values()][0].ms, 10000);
 
@@ -19391,7 +19391,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
   assert.equal(sb.pendingTrackSave, false, 'trackError must clear pendingTrackSave');
   assert.equal(timers.size, 0, 'trackError must cancel track-save timeout timer');
   assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'trackError must clear aria-busy on saveTrackBtn');
-  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'trackError must restore saveTrackBtn label');
+  assert.equal(saveTrackBtn.textContent, 'Použít v lobby', 'trackError must restore saveTrackBtn label');
   assert.equal(saveTrackBtn.disabled, false, 'trackError must re-enable saveTrackBtn for valid track');
   assert.ok(bannerCalls.some(c => c.el === 'drawError' && /hostitel/i.test(c.msg)), 'trackError must render server error message');
 
@@ -19406,7 +19406,7 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
   await Promise.resolve();
   assert.equal(sb.pendingTrackSave, false, 'Save timeout must clear pendingTrackSave');
   assert.equal(saveTrackBtn.getAttribute('aria-busy'), null, 'Save timeout must clear aria-busy');
-  assert.equal(saveTrackBtn.textContent, 'Uložit trať', 'Save timeout must restore button label');
+  assert.equal(saveTrackBtn.textContent, 'Použít v lobby', 'Save timeout must restore button label');
   assert.equal(saveTrackBtn.disabled, false, 'Save timeout must re-enable saveTrackBtn');
   assert.ok(bannerCalls.some(c => c.el === 'drawError' && /vypršelo/i.test(c.msg)), 'Save timeout must display timeout error banner');
 });
@@ -21817,3 +21817,154 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [ux/track-guard]: Distinct save labels, undo reset + save toast, inline preset overwrite guard, and clean draft reset
+test('PROP-38 [ux/track-guard]: Distinct room-apply vs cloud-save labels, save toast + undo reset, inline preset guard, and abandoned draft reset', () => {
+  // 1. Static markup & CSS verification
+  assert.match(INDEX_HTML, /<button id="saveTrackBtn"[^>]*>Použít v lobby<\/button>/, '#saveTrackBtn must read Použít v lobby');
+  assert.match(INDEX_HTML, /<button id="saveFavBtn"[^>]*>Uložit do účtu<\/button>/, '#saveFavBtn must read Uložit do účtu');
+  assert.match(INDEX_HTML, /runAsyncButtonAction\(saveTrackBtn,\s*'Nastavuji…'/, '#saveTrackBtn busy label must be Nastavuji…');
+  assert.match(INDEX_HTML, /\.info-banner\.is-success\s*\{/, 'Emerald .info-banner.is-success modifier must exist');
+  assert.match(INDEX_HTML, /\.lobby-preset-btn\.btn-confirm-danger\s*\{/, 'Armed preset pill danger styling must exist');
+  assert.doesNotMatch(INDEX_HTML, /bindHostBtns\('#lobbyPresetRow \.lobby-preset-btn'/, '#lobbyPresetRow must not use unguarded bindHostBtns');
+
+  // 2. VM verification of msg.type === 'track' (pendingTrackSave undo reset + showLobbyInfo, and external track draft reset)
+  const vm = require('node:vm');
+  const msgHandlerMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(msgHandlerMatch, 'Expected handleServerMessage(msg) in index.html');
+  const msgHandlerSrc = msgHandlerMatch[0];
+
+  const lobbyInfoCalls = [];
+  const screenCalls = [];
+  let clearDraftCount = 0;
+  let resetPresetConfirmCount = 0;
+
+  const makeScreen = (active = false) => {
+    const set = new Set(active ? ['active'] : []);
+    return {
+      classList: {
+        contains: (c) => set.has(c),
+        add: (c) => set.add(c),
+        remove: (c) => set.delete(c),
+        toggle: (c, force) => (force ? set.add(c) : set.delete(c))
+      }
+    };
+  };
+
+  const sb = {
+    console,
+    Date,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Map,
+    Set,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    screens: { join: makeScreen(false), lobby: makeScreen(false), draw: makeScreen(true), race: makeScreen(false), finish: makeScreen(false) },
+    lobbyState: { hasTrack: false, mapSize: 'standard', activePreset: null, activeTrack: null, players: [], phase: 'lobby' },
+    raceMeta: { players: new Map(), weather: 'sunny', biome: 'europe' },
+    appConfig: { authEnabled: true },
+    authUser: { id: 'u1', display_name: 'Host' },
+    trackData: null,
+    trackDataMapSize: null,
+    drawBackdropSuppressed: false,
+    bakedWorldCanvas: null,
+    bakedWorldKey: null,
+    bakedWorldDirty: false,
+    bakedTrackCurv: null,
+    bakedKerbIndices: null,
+    bakedTrackCurvSource: null,
+    pendingTrackSave: true,
+    activePresetKey: null,
+    rawDrawPoints: [{ x: 10, y: 10 }, { x: 20, y: 20 }],
+    drawStrokeState: 'closed',
+    drawSegmentStartCount: 2,
+    drawUndoStack: [[{ x: 1, y: 1 }], [{ x: 2, y: 2 }]],
+    isDrawingTrack: false,
+    drawError: 'drawError',
+    lobbyError: 'lobbyError',
+    lobbyTrackCanvas: {},
+    openDrawBtn: { id: 'openDrawBtn' },
+    decodeTrackPayload: (m) => ({ center: m.center || [{ x: 100, y: 100 }], length: 2400 }),
+    showBannerError: () => {},
+    clearSkidMarks: () => {},
+    drawTrackPreview: () => {},
+    renderMinimap: () => {},
+    updateLobbyUI: () => {},
+    renderDrawCanvas: () => {},
+    clearDrawDraft: () => { clearDraftCount++; },
+    setActivePreset: (k) => { sb.activePresetKey = k; },
+    resetLobbyPresetConfirms: () => { resetPresetConfirmCount++; },
+    showScreen: (name, focus) => {
+      screenCalls.push({ name, focus });
+      sb.screens.draw.classList.toggle('active', name === 'draw');
+      sb.screens.lobby.classList.toggle('active', name === 'lobby');
+    },
+    showLobbyInfo: (msg, durationMs, opts) => { lobbyInfoCalls.push({ msg, durationMs, opts }); }
+  };
+
+  vm.createContext(sb);
+  vm.runInContext(msgHandlerSrc, sb);
+
+  // 2a. Signed-in host saving custom track -> clears drawUndoStack, returns to lobby, shows cloud-save hint
+  sb.handleServerMessage({ type: 'track', center: [{ x: 50, y: 50 }] });
+  assert.equal(sb.pendingTrackSave, false);
+  assert.deepEqual(Array.from(sb.drawUndoStack), [], 'pendingTrackSave must reset drawUndoStack');
+  assert.deepEqual(Array.from(sb.rawDrawPoints), [], 'pendingTrackSave must reset rawDrawPoints');
+  assert.equal(clearDraftCount, 1);
+  assert.equal(resetPresetConfirmCount, 1);
+  assert.equal(screenCalls.length, 1);
+  assert.equal(screenCalls[0].name, 'lobby');
+  assert.equal(lobbyInfoCalls.length, 1);
+  assert.equal(lobbyInfoCalls[0].msg, 'Trať nastavena pro lobby. Do účtu ji uložíš v záložce Tratě.');
+  assert.equal(lobbyInfoCalls[0].opts.variant, 'success');
+
+  // 2b. Signed-in host saving preset from drawScreen -> shows generic confirmation without cloud-save hint
+  lobbyInfoCalls.length = 0;
+  sb.screens.draw.classList.add('active');
+  sb.screens.lobby.classList.remove('active');
+  sb.pendingTrackSave = true;
+  sb.activePresetKey = 'monza';
+  sb.drawUndoStack = [[{ x: 5, y: 5 }]];
+  sb.handleServerMessage({ type: 'track', center: [{ x: 60, y: 60 }] });
+  assert.deepEqual(Array.from(sb.drawUndoStack), []);
+  assert.equal(lobbyInfoCalls[0].msg, 'Trať nastavena pro lobby.');
+
+  // 2c. Guest/unauthenticated host saving custom track -> shows generic confirmation
+  lobbyInfoCalls.length = 0;
+  sb.authUser = null;
+  sb.screens.draw.classList.add('active');
+  sb.screens.lobby.classList.remove('active');
+  sb.pendingTrackSave = true;
+  sb.activePresetKey = null;
+  sb.handleServerMessage({ type: 'track', center: [{ x: 70, y: 70 }] });
+  assert.equal(lobbyInfoCalls[0].msg, 'Trať nastavena pro lobby.');
+
+  // 2d. Non-reconnect track arrives while #drawScreen is inactive -> clears abandoned draft & undo stack
+  clearDraftCount = 0;
+  sb.screens.draw.classList.remove('active');
+  sb.screens.lobby.classList.add('active');
+  sb.pendingTrackSave = false;
+  sb.rawDrawPoints = [{ x: 1, y: 1 }, { x: 2, y: 2 }];
+  sb.drawUndoStack = [[{ x: 9, y: 9 }]];
+  sb.drawStrokeState = 'open';
+  sb.handleServerMessage({ type: 'track', center: [{ x: 80, y: 80 }] });
+  assert.deepEqual(Array.from(sb.rawDrawPoints), [], 'External track load must clear abandoned rawDrawPoints');
+  assert.deepEqual(Array.from(sb.drawUndoStack), [], 'External track load must clear abandoned drawUndoStack');
+  assert.equal(sb.drawStrokeState, 'empty', 'External track load must reset drawStrokeState to empty');
+  assert.equal(clearDraftCount, 1, 'External track load must clear sessionStorage draft');
+
+  // 2e. Reconnect track while #drawScreen is inactive preserves abandoned draft
+  clearDraftCount = 0;
+  sb.rawDrawPoints = [{ x: 3, y: 3 }];
+  sb.drawUndoStack = [[{ x: 4, y: 4 }]];
+  sb.drawStrokeState = 'open';
+  sb.handleServerMessage({ type: 'track', reconnected: true, center: [{ x: 80, y: 80 }] });
+  assert.equal(sb.rawDrawPoints.length, 1, 'Reconnect track must preserve rawDrawPoints');
+  assert.equal(sb.drawUndoStack.length, 1, 'Reconnect track must preserve drawUndoStack');
+  assert.equal(clearDraftCount, 0, 'Reconnect track must not clear sessionStorage draft');
+});
+
