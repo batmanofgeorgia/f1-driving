@@ -2470,20 +2470,26 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
-      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
-      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
-      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeVisible();
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await expect(guestPage.locator('#summaryPills')).toBeVisible();
+      await expect(guestPage.locator('#playersList')).toBeVisible();
+      await expect(guestPage.locator('#carModelSection')).toBeVisible();
+      await expect(guestPage.locator('#lobbyTrackCanvas')).toBeVisible();
+      await expect(guestPage.locator('#lobbyInviteDock')).toBeVisible();
       await expect(guestPage.locator('#tabBtnRace')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeVisible();
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveText('Ovládání');
       await expect(guestPage.locator('#tabBtnSettings')).toBeHidden();
       await expect(guestPage.locator('#hostLobbyControls')).toBeHidden();
-
-      // Switch guest to Závod tab to verify invite controls in lower-55% thumb zone
-      await guestPage.click('#tabBtnRace');
-      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
 
       for (const vp of portraitViewports) {
         await assertInlineInviteAndTargets(guestPage, vp, false);
       }
+
+      // Guest can switch to Ovládání tab in one tap
+      await guestPage.click('#tabBtnGuestSetup');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
     } finally {
       if (guestContext) await guestContext.close();
       await server.close();
@@ -2588,6 +2594,8 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
       await expect(guestPage.locator('#lobbyScreen')).not.toHaveClass(/is-host/);
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await guestPage.click('#tabBtnGuestSetup');
       await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
       await guestPage.click('#guestPersonalPrefsPanel .hand-layout-btn[data-hand-layout="right"]');
       await expect(guestPage.locator('body')).toHaveAttribute('data-hand', 'right');
@@ -2634,7 +2642,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
     }
   });
 
-  test('guest lobby defaults to Moje auto a ovládání with above-fold car/control pickers, landscape 2-col dock, ARIA keyboard tabs, and focus-safe host promotion', async ({ browser }) => {
+  test('guest lobby defaults to Závod with shared personal controls in Ovládání, unclipped 640x360 headings, ARIA keyboard tabs, and focus-safe host promotion', async ({ browser }) => {
     const server = await startFreshServer();
     const hostContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const guestContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -2646,15 +2654,44 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await hostPage.click('#joinBtn');
       await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
 
+      // Capture host canonical personal control order inside #personalPrefsDetails
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('#personalPrefsDetails > .settings-details-summary');
+      const hostControlOrder = await hostPage.evaluate(() => {
+        const root = document.querySelector('#personalPrefsDetails #sharedPersonalPrefs');
+        if (!root) return [];
+        return Array.from(root.querySelectorAll('.section-title, .checkbox-row > span')).map((el) => el.textContent.trim());
+      });
+      await hostPage.click('#tabBtnRace');
+
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'RoomGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
-      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await expect(guestPage.locator('#summaryPills')).toBeVisible();
+      await expect(guestPage.locator('#playersList')).toBeVisible();
+      await expect(guestPage.locator('#carModelSection')).toBeVisible();
+      await expect(guestPage.locator('#lobbyTrackCanvas')).toBeVisible();
+      await expect(guestPage.locator('#lobbyInviteDock')).toBeVisible();
+
+      // Tab order: Závod first, Ovládání second
+      const guestTabOrder = await guestPage.evaluate(() =>
+        Array.from(document.querySelectorAll('#hostTabsBar .tab-btn:not([hidden])')).map((b) => ({
+          id: b.id,
+          text: b.textContent.trim(),
+        }))
+      );
+      expect(guestTabOrder).toEqual([
+        { id: 'tabBtnRace', text: 'Závod' },
+        { id: 'tabBtnGuestSetup', text: 'Ovládání' },
+      ]);
 
       const viewports = [
         { width: 360, height: 640 },
         { width: 390, height: 844 },
+        { width: 640, height: 360 },
         { width: 667, height: 375 },
         { width: 844, height: 390 },
       ];
@@ -2674,8 +2711,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           const isLandscape = vp.width > vp.height && vp.height <= 500;
           const m = await guestPage.evaluate(() => {
             const scrollBody = document.getElementById('lobbyScrollBody');
-            const carGrid = document.getElementById('carModelGrid');
-            const autoGas = document.getElementById('autoGasToggleGuest');
+            const controlGroup = document.getElementById('personalControlModeGroup');
             const dock = document.querySelector('#lobbyScreen .lobby-bottom-dock');
             const sbRect = scrollBody.getBoundingClientRect();
             const visPct = (el) => {
@@ -2689,18 +2725,32 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
               const r = el.getBoundingClientRect();
               return Math.min(acc, Math.round(r.height), Math.round(r.width));
             }, 999);
+            const headings = Array.from(document.querySelectorAll('#tabGuestSetup .personal-prefs-title, #tabGuestSetup .section-title'));
+            const clippedHeadings = headings
+              .filter((h) => h.scrollWidth > h.clientWidth + 1 || getComputedStyle(h).textOverflow === 'ellipsis')
+              .map((h) => h.textContent.trim());
+            const repeatedSuffix = headings.some((h) => h.textContent.includes('(jen pro tebe)'));
+            const guestControlOrder = Array.from(document.querySelectorAll('#tabGuestSetup #sharedPersonalPrefs .section-title, #tabGuestSetup #sharedPersonalPrefs .checkbox-row > span')).map((el) => el.textContent.trim());
             return {
               scrollBodyH: Math.round(sbRect.height),
               overflowRatio: scrollBody.scrollHeight / Math.max(1, scrollBody.clientHeight),
-              carGridVisPct: visPct(carGrid),
-              autoGasVisPct: visPct(autoGas),
+              controlGroupVisPct: visPct(controlGroup),
               dockRightOfScroll: dock.getBoundingClientRect().left >= sbRect.right - 1,
               minTouch,
+              clippedHeadings,
+              repeatedSuffix,
+              guestControlOrder,
+              scopeHeader: document.getElementById('personalPrefsHeading')?.textContent.trim() || '',
+              scopeNote: document.querySelector('#tabGuestSetup .personal-prefs-scope')?.textContent.trim() || '',
             };
           });
-          expect(m.carGridVisPct, `${roomSize}-car #carModelGrid 100% visible at ${vp.width}x${vp.height}`).toBe(100);
-          expect(m.autoGasVisPct, `${roomSize}-car #autoGasToggleGuest 100% visible at ${vp.width}x${vp.height}`).toBe(100);
+          expect(m.controlGroupVisPct, `${roomSize}-car #personalControlModeGroup 100% visible at ${vp.width}x${vp.height}`).toBe(100);
           expect(m.minTouch, `>=44px touch targets at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
+          expect(m.clippedHeadings, `no clipped headings at ${vp.width}x${vp.height}`).toEqual([]);
+          expect(m.repeatedSuffix, `no repeated (jen pro tebe) suffix at ${vp.width}x${vp.height}`).toBe(false);
+          expect(m.scopeHeader).toBe('Osobní ovládání a zvuk');
+          expect(m.scopeNote).toBe('Platí jen pro tvé zařízení');
+          expect(m.guestControlOrder).toEqual(hostControlOrder);
           if (isLandscape) {
             expect(m.dockRightOfScroll, `landscape dock in right rail at ${vp.width}x${vp.height}`).toBe(true);
             expect(m.overflowRatio, `landscape overflow < 1.2x at ${vp.width}x${vp.height}`).toBeLessThan(1.2);
@@ -2711,25 +2761,32 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
-      // Keyboard navigation (ArrowRight, ArrowLeft, End, Home) + ARIA semantics + scroll reset on Závod
+      // Keyboard navigation (ArrowRight, ArrowLeft, End, Home) + ARIA semantics with Závod first, Ovládání second
       await guestPage.setViewportSize({ width: 390, height: 844 });
-      await guestPage.locator('#tabBtnGuestSetup').focus();
+      await guestPage.click('#tabBtnRace');
+      await guestPage.locator('#tabBtnRace').focus();
       await guestPage.keyboard.press('ArrowRight');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveAttribute('aria-selected', 'true');
+      await expect(guestPage.locator('#tabBtnRace')).toHaveAttribute('aria-selected', 'false');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
+
+      await guestPage.keyboard.press('Home');
       await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
-      await expect(guestPage.locator('#tabBtnRace')).toHaveAttribute('aria-selected', 'true');
-      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveAttribute('aria-selected', 'false');
       await expect(guestPage.locator('#tabRace.active')).toBeVisible();
       await expect(guestPage.locator('#summaryPills')).toBeVisible();
       await expect(guestPage.locator('#playersList')).toBeVisible();
+      await expect(guestPage.locator('#carModelSection')).toBeVisible();
       await expect(guestPage.locator('#lobbyTrackCanvas')).toBeVisible();
       await expect(guestPage.locator('#lobbyInviteDock')).toBeVisible();
 
-      await guestPage.keyboard.press('Home');
+      await guestPage.keyboard.press('End');
       await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
       await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
-      await guestPage.keyboard.press('End');
-      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
       await guestPage.keyboard.press('ArrowLeft');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+      await guestPage.keyboard.press('ArrowRight');
       await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
 
       // Promoting guest to host (host leaves) switches to host tabs cleanly without orphaned pane or lost focus
@@ -2744,6 +2801,14 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await expect(guestPage.locator('#carModelGrid')).toBeVisible();
       const promotedFocusId = await guestPage.evaluate(() => document.activeElement?.id || '');
       expect(['tabBtnRace', 'lobbyTitle']).toContain(promotedFocusId);
+
+      // Promoted host sees the exact same shared personal controls inside #personalPrefsDetails
+      await guestPage.click('#tabBtnSettings');
+      await guestPage.click('#personalPrefsDetails > .settings-details-summary');
+      const promotedControlOrder = await guestPage.evaluate(() =>
+        Array.from(document.querySelectorAll('#personalPrefsDetails #sharedPersonalPrefs .section-title, #personalPrefsDetails #sharedPersonalPrefs .checkbox-row > span')).map((el) => el.textContent.trim())
+      );
+      expect(promotedControlOrder).toEqual(hostControlOrder);
     } finally {
       await guestContext.close();
       await hostContext.close();
@@ -6586,7 +6651,7 @@ test.describe('WCAG 2.2 SC 2.4.7 Settings disclosure focus ring clipping regress
 
       await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', `Host Settings (${testInfo.project.name})`);
 
-      // 2. Guest Lobby -> expanded #guestPersonalPrefsPanel inside #tabGuestSetup (no collapsed disclosure)
+      // 2. Guest Lobby -> defaults to #tabRace, then activating #tabBtnGuestSetup opens #guestPersonalPrefsPanel
       const viewport = page.viewportSize() || { width: 1280, height: 800 };
       guestContext = await browser.newContext({ viewport });
       const guestPage = await guestContext.newPage();
@@ -6594,6 +6659,8 @@ test.describe('WCAG 2.2 SC 2.4.7 Settings disclosure focus ring clipping regress
       await guestPage.fill('#playerNameInput', 'FocusRingGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await guestPage.click('#tabBtnGuestSetup');
       await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
       await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveCount(0);
@@ -6737,13 +6804,15 @@ test.describe('Disclosure focus-visible ring is unclipped across collapsed, expa
       await expect(page.locator('#personalPrefsDetails')).not.toHaveAttribute('open', '');
       await assertDisclosureFocusUnclipped(page, '#personalPrefsDetails', 'host_forced_colors_collapsed');
 
-      // Guest joins the same lobby (personal prefs are expanded in #tabGuestSetup, no collapsed disclosure)
+      // Guest joins the same lobby (defaults to #tabRace, then activating #tabBtnGuestSetup shows #guestPersonalPrefsPanel)
       guestContext = await browser.newContext({ viewport: page.viewportSize() });
       const guestPage = await guestContext.newPage();
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'FocusGuest');
       await guestPage.click('#joinBtn');
       await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await guestPage.click('#tabBtnGuestSetup');
       await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
       await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveCount(0);
@@ -7285,9 +7354,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll guest #lobbyScrollBody to bottom on #tabRace and have host change settings -> guest scrollTop unchanged
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
