@@ -4554,6 +4554,159 @@ test.describe('Track editor start line, flow chevrons, and reverse direction', (
       await closeServer();
     }
   });
+
+  test('320x568 portrait and 568x320 landscape reflow .draw-zoom-bar with zero horizontal overflow, >=44px targets, and all 6 controls visible and operable', async ({ page }) => {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const closeServer = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+
+    try {
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'ReflowTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      const expectedIds = [
+        'zoomOutBtn',
+        'resetZoomBtn',
+        'zoomInBtn',
+        'drawPanModeBtn',
+        'drawPointsModeBtn',
+        'reverseTrackBtn',
+      ];
+
+      // 1. Narrow portrait (320x568): two balanced 3-button rows, zero horizontal scroll, >=44px targets, canvas retains >=140px
+      const portraitLayout = await page.evaluate(() => {
+        const ds = document.getElementById('drawScreen');
+        const bar = document.querySelector('.draw-zoom-bar');
+        const wrap = document.querySelector('.draw-canvas-wrap');
+        const barRect = bar.getBoundingClientRect();
+        const wrapRect = wrap.getBoundingClientRect();
+        const btns = Array.from(bar.querySelectorAll('.draw-zoom-btn')).map((b) => {
+          const r = b.getBoundingClientRect();
+          const cs = getComputedStyle(b);
+          return {
+            id: b.id,
+            visible: cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0,
+            top: Math.round(r.top),
+            left: r.left,
+            right: r.right,
+            width: r.width,
+            height: r.height,
+            textOverflow: b.scrollWidth > b.clientWidth + 1,
+          };
+        });
+        return {
+          innerWidth: window.innerWidth,
+          dsScrollW: ds.scrollWidth,
+          dsClientW: ds.clientWidth,
+          barScrollW: bar.scrollWidth,
+          barClientW: bar.clientWidth,
+          barRight: barRect.right,
+          wrapHeight: wrapRect.height,
+          btns,
+        };
+      });
+
+      expect(portraitLayout.dsScrollW).toBeLessThanOrEqual(portraitLayout.dsClientW);
+      expect(portraitLayout.barScrollW).toBeLessThanOrEqual(portraitLayout.barClientW);
+      expect(portraitLayout.barRight).toBeLessThanOrEqual(portraitLayout.innerWidth + 1);
+      expect(portraitLayout.wrapHeight).toBeGreaterThanOrEqual(139.5);
+      expect(portraitLayout.btns.map((b) => b.id)).toEqual(expectedIds);
+
+      for (const b of portraitLayout.btns) {
+        expect(b.visible, `${b.id} visible on 320x568 reflow`).toBe(true);
+        expect(b.left, `${b.id} left >= 0`).toBeGreaterThanOrEqual(-0.5);
+        expect(b.right, `${b.id} right <= viewport`).toBeLessThanOrEqual(portraitLayout.innerWidth + 0.5);
+        expect(b.width, `${b.id} width >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(b.height, `${b.id} height >= 44px`).toBeGreaterThanOrEqual(43.5);
+        expect(b.textOverflow, `${b.id} no text clipping`).toBe(false);
+      }
+
+      // Two balanced rows of 3 controls at 320x568
+      const row1Top = portraitLayout.btns[0].top;
+      const row2Top = portraitLayout.btns[3].top;
+      expect(Math.abs(portraitLayout.btns[1].top - row1Top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(portraitLayout.btns[2].top - row1Top)).toBeLessThanOrEqual(1);
+      expect(row2Top).toBeGreaterThan(row1Top + 40);
+      expect(Math.abs(portraitLayout.btns[4].top - row2Top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(portraitLayout.btns[5].top - row2Top)).toBeLessThanOrEqual(1);
+
+      // 2. All 6 controls remain operable at 320x568 without disappearing on reflow (WCAG F102)
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#zoomOutBtn')).toBeEnabled();
+      await expect(page.locator('#resetZoomBtn')).toBeEnabled();
+      await page.click('#resetZoomBtn');
+      await expect(page.locator('#zoomOutBtn')).toBeDisabled();
+
+      await page.click('#drawPanModeBtn');
+      await expect(page.locator('#drawPanModeBtn')).toHaveAttribute('aria-pressed', 'true');
+      await page.click('#drawPointsModeBtn');
+      await expect(page.locator('#drawPointsModeBtn')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('#drawPanModeBtn')).toHaveAttribute('aria-pressed', 'false');
+      await page.click('#drawPointsModeBtn');
+      await expect(page.locator('#drawPointsModeBtn')).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.locator('#reverseTrackBtn')).toBeEnabled();
+      await page.click('#reverseTrackBtn');
+
+      // 3. Compact landscape side-rail (568x320): balanced 3-row 6-column grid, zero overflow, >=44px targets
+      await page.setViewportSize({ width: 568, height: 320 });
+      const landscapeLayout = await page.evaluate(() => {
+        const ds = document.getElementById('drawScreen');
+        const bar = document.querySelector('.draw-zoom-bar');
+        const barRect = bar.getBoundingClientRect();
+        const btns = Array.from(bar.querySelectorAll('.draw-zoom-btn')).map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            id: b.id,
+            top: Math.round(r.top),
+            right: r.right,
+            width: r.width,
+            height: r.height,
+          };
+        });
+        return {
+          innerWidth: window.innerWidth,
+          dsScrollW: ds.scrollWidth,
+          dsClientW: ds.clientWidth,
+          barScrollW: bar.scrollWidth,
+          barClientW: bar.clientWidth,
+          barWidth: barRect.width,
+          btns,
+        };
+      });
+
+      expect(landscapeLayout.dsScrollW).toBeLessThanOrEqual(landscapeLayout.dsClientW);
+      expect(landscapeLayout.barScrollW).toBeLessThanOrEqual(landscapeLayout.barClientW);
+      for (const b of landscapeLayout.btns) {
+        expect(b.right, `${b.id} right <= viewport in landscape`).toBeLessThanOrEqual(landscapeLayout.innerWidth + 0.5);
+        expect(b.width, `${b.id} width >= 44px in landscape`).toBeGreaterThanOrEqual(43.5);
+        expect(b.height, `${b.id} height >= 44px in landscape`).toBeGreaterThanOrEqual(43.5);
+      }
+      // Row 2 pairs #drawPanModeBtn and #drawPointsModeBtn equally (span 3 each); Row 3 places #reverseTrackBtn (span 3)
+      expect(Math.abs(landscapeLayout.btns[3].top - landscapeLayout.btns[4].top)).toBeLessThanOrEqual(1);
+      expect(Math.abs(landscapeLayout.btns[3].width - landscapeLayout.btns[4].width)).toBeLessThanOrEqual(2);
+      expect(landscapeLayout.btns[5].top).toBeGreaterThan(landscapeLayout.btns[4].top + 40);
+      expect(Math.abs(landscapeLayout.btns[5].width - landscapeLayout.btns[3].width)).toBeLessThanOrEqual(2);
+    } finally {
+      await closeServer();
+    }
+  });
 });
 
 test.describe('Spectator mode focus transfer & arrow-key guards', () => {
