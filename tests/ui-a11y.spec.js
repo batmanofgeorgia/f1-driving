@@ -4470,22 +4470,61 @@ test.describe('Track editor start line, flow chevrons, and reverse direction', (
       await page.click('#clearTrackBtn');
       await expect(page.locator('#reverseTrackBtn')).toBeDisabled();
 
-      // Verify 5-button toolbar fits cleanly at 390px with >= 44px touch targets
-      const toolbarLayout = await page.evaluate(() => {
+      // Verify 6-button toolbar fits cleanly at 390px with >= 44px touch targets
+      const measureToolbarLayout = () => page.evaluate(() => {
+        const screen = document.getElementById('drawScreen');
         const bar = document.querySelector('.draw-zoom-bar');
         const barRect = bar.getBoundingClientRect();
         const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
           const r = b.getBoundingClientRect();
-          return { id: b.id, width: r.width, height: r.height, right: r.right };
+          return {
+            id: b.id,
+            top: r.top,
+            bottom: r.bottom,
+            width: r.width,
+            height: r.height,
+            right: r.right,
+            textOverflow: b.scrollWidth > b.clientWidth + 1,
+          };
         });
-        return { viewportW: window.innerWidth, barRight: barRect.right, scrollOverflow: bar.scrollWidth > bar.clientWidth + 1, btns };
+        return {
+          viewportW: window.innerWidth,
+          screenScrollWidth: screen.scrollWidth,
+          screenClientWidth: screen.clientWidth,
+          barScrollWidth: bar.scrollWidth,
+          barClientWidth: bar.clientWidth,
+          barRight: barRect.right,
+          scrollOverflow: bar.scrollWidth > bar.clientWidth + 1,
+          btns,
+        };
       });
+
+      const toolbarLayout = await measureToolbarLayout();
       expect(toolbarLayout.scrollOverflow).toBe(false);
       expect(toolbarLayout.barRight).toBeLessThanOrEqual(toolbarLayout.viewportW + 1);
       for (const b of toolbarLayout.btns) {
         expect(b.width, `${b.id} width >= 44px`).toBeGreaterThanOrEqual(43.5);
         expect(b.height, `${b.id} height >= 44px`).toBeGreaterThanOrEqual(43.5);
       }
+
+      // Verify 320x568 narrow portrait reflow (WCAG 2.2 SC 1.4.10 & SC 2.5.8):
+      // toolbar wraps onto a second row with zero horizontal overflow and >= 44px targets
+      await page.setViewportSize({ width: 320, height: 568 });
+      const narrowLayout = await measureToolbarLayout();
+      expect(narrowLayout.screenScrollWidth, '#drawScreen has no horizontal overflow at 320px').toBeLessThanOrEqual(narrowLayout.screenClientWidth);
+      expect(narrowLayout.barScrollWidth, '.draw-zoom-bar has no horizontal overflow at 320px').toBeLessThanOrEqual(narrowLayout.barClientWidth);
+      expect(narrowLayout.barRight).toBeLessThanOrEqual(320);
+      expect(narrowLayout.btns.length).toBe(6);
+      for (const b of narrowLayout.btns) {
+        expect(b.right, `${b.id} right edge <= 320px`).toBeLessThanOrEqual(320);
+        expect(b.width, `${b.id} width >= 44px at 320px`).toBeGreaterThanOrEqual(44);
+        expect(b.height, `${b.id} height >= 44px at 320px`).toBeGreaterThanOrEqual(44);
+        expect(b.textOverflow, `${b.id} label not clipped at 320px`).toBe(false);
+      }
+      const zoomOutBtn = narrowLayout.btns.find((b) => b.id === 'zoomOutBtn');
+      const reverseBtn = narrowLayout.btns.find((b) => b.id === 'reverseTrackBtn');
+      expect(reverseBtn.top, '#reverseTrackBtn wraps onto second row below #zoomOutBtn at 320px').toBeGreaterThanOrEqual(zoomOutBtn.bottom);
+      await page.setViewportSize({ width: 390, height: 844 });
 
       // Draw a freehand oval loop on #drawCanvas with >40 sampled points
       const box = await page.locator('#drawCanvas').boundingBox();
