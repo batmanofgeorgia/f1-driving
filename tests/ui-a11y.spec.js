@@ -7268,6 +7268,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Use a compact mobile portrait height so #tabGuestSetup overflows #lobbyScrollBody vertically
+      await guestPage.setViewportSize({ width: 390, height: 560 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,16 +7280,16 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      // Trigger car card click without Playwright auto-scrolling #tabGuestSetup back to top
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').evaluate((el) => el.click());
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom in #tabGuestSetup and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
@@ -7305,6 +7307,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
 
       const afterHostUpdatesScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(afterHostUpdatesScrollTop - prefsScrollTop)).toBeLessThanOrEqual(1);
+      await guestPage.setViewportSize({ width: 390, height: 844 });
 
       // 4. Host tab switching (settings -> race -> settings) still resets #lobbyScrollBody.scrollTop to 0
       await hostPage.evaluate(() => {
@@ -7348,6 +7351,189 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
       }
+      await server.close();
+    }
+  });
+
+  test('anchors compact 2-column #raceMenuPopover in portrait thumb reach and clears #leaderboard in compact landscape', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'Custom multi-viewport matrix runs once under desktop project');
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MenuErgoTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect(page.locator('#raceMenuBtn')).toBeVisible();
+
+      const btnIds = [
+        'soundToggleBtn',
+        'autoGasBtn',
+        'steeringModeBtn',
+        'hapticsToggleBtn',
+        'handLayoutBtn',
+        'raceHelpBtn',
+        'hudExitBtn',
+      ];
+
+      async function measurePortrait(width, height, thresholdY) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(80);
+        if (await page.locator('#raceMenuPopover').isHidden()) {
+          await page.click('#raceMenuBtn');
+        }
+        await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+        const m = await page.evaluate(({ ids, vw }) => {
+          const pop = document.getElementById('raceMenuPopover');
+          const menuBtn = document.getElementById('raceMenuBtn');
+          const popR = pop.getBoundingClientRect();
+          const btnR = menuBtn.getBoundingClientRect();
+          const buttons = ids.map((id) => {
+            const el = document.getElementById(id);
+            const r = el.getBoundingClientRect();
+            return {
+              id,
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              w: r.width,
+              h: r.height,
+              cy: (r.top + r.bottom) / 2,
+              scrollOverflowX: el.scrollWidth - el.clientWidth,
+              scrollOverflowY: el.scrollHeight - el.clientHeight,
+            };
+          });
+          return {
+            popR: { left: popR.left, right: popR.right, top: popR.top, bottom: popR.bottom, w: popR.width, h: popR.height },
+            btnR: { top: btnR.top, bottom: btnR.bottom, cy: (btnR.top + btnR.bottom) / 2 },
+            gapAboveBtn: btnR.top - popR.bottom,
+            overflowRight: popR.right - vw,
+            overflowLeft: -popR.left,
+            docOverflowX: document.documentElement.scrollWidth - vw,
+            buttons,
+          };
+        }, { ids: btnIds, vw: width });
+
+        expect(m.popR.left).toBeGreaterThanOrEqual(7.5);
+        expect(m.popR.right).toBeLessThanOrEqual(width - 7.5);
+        expect(m.docOverflowX).toBeLessThanOrEqual(0);
+        expect(m.gapAboveBtn).toBeGreaterThanOrEqual(6);
+        expect(m.gapAboveBtn).toBeLessThanOrEqual(12);
+        expect(m.popR.h).toBeLessThanOrEqual(235);
+        expect(m.btnR.cy).toBeGreaterThan(thresholdY);
+
+        for (const b of m.buttons) {
+          expect(b.w, `${b.id} min width on ${width}x${height}`).toBeGreaterThanOrEqual(44);
+          expect(b.h, `${b.id} min height on ${width}x${height}`).toBeGreaterThanOrEqual(44);
+          expect(b.cy, `${b.id} thumb reach on ${width}x${height}`).toBeGreaterThan(thresholdY);
+          expect(b.scrollOverflowX, `${b.id} text horizontal clipping on ${width}x${height}`).toBeLessThanOrEqual(1);
+          expect(b.scrollOverflowY, `${b.id} text vertical clipping on ${width}x${height}`).toBeLessThanOrEqual(1);
+        }
+
+        // Verify 2-column grid and full-width bottom exit button
+        const firstBtn = m.buttons[0];
+        const secondBtn = m.buttons[1];
+        const exitBtn = m.buttons[6];
+        expect(Math.abs(firstBtn.top - secondBtn.top)).toBeLessThanOrEqual(1);
+        expect(exitBtn.w).toBeGreaterThan(firstBtn.w * 1.7);
+      }
+
+      // 1. Portrait 390x844 (45% height = 379.8px)
+      await measurePortrait(390, 844, 379.8);
+
+      // 2. Portrait 360x740 (45% height = 333.0px)
+      await measurePortrait(360, 740, 333.0);
+
+      // 3. Right-hand mode & tap-steering mode in 390x844 portrait: no clipping, no pointer leak
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.click('#handLayoutBtn');
+      await expect(page.locator('body')).toHaveAttribute('data-hand', 'right');
+      await page.click('#steeringModeBtn');
+      await expect(page.locator('#raceScreen')).toHaveClass(/tap-steering-active/);
+      await measurePortrait(390, 844, 379.8);
+
+      // Tapping inside #raceMenuPopover must not leak pointerdown to #steeringZone, #tapSteeringPad, or #gasPedal
+      await page.evaluate(() => {
+        window.__leakHits = 0;
+        for (const id of ['steeringZone', 'tapSteeringPad', 'gasPedal']) {
+          const el = document.getElementById(id);
+          if (el) el.addEventListener('pointerdown', () => { window.__leakHits += 1; });
+        }
+      });
+      await page.click('#soundToggleBtn');
+      expect(await page.evaluate(() => window.__leakHits)).toBe(0);
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#raceMenuPopover')).toBeHidden();
+
+      // Switch back to wheel + left hand for landscape checks
+      await page.click('#raceMenuBtn');
+      await page.click('#steeringModeBtn');
+      await page.click('#handLayoutBtn');
+      await expect(page.locator('body')).toHaveAttribute('data-hand', 'left');
+
+      // 4. Compact landscape 640x360: zero intersection with #leaderboard in standard and wheel_one_thumb modes
+      await page.setViewportSize({ width: 640, height: 360 });
+      await page.waitForTimeout(80);
+
+      async function checkLandscapeNoLeaderboardOverlap(modeLabel) {
+        if (await page.locator('#raceMenuPopover').isHidden()) {
+          await page.click('#raceMenuBtn');
+        }
+        await expect(page.locator('#raceMenuPopover')).toBeVisible();
+        const geom = await page.evaluate(() => {
+          const pop = document.getElementById('raceMenuPopover').getBoundingClientRect();
+          const lb = document.getElementById('leaderboard').getBoundingClientRect();
+          const intersects = !(pop.right <= lb.left || pop.left >= lb.right || pop.bottom <= lb.top || pop.top >= lb.bottom);
+          return {
+            pop: { left: pop.left, right: pop.right, top: pop.top, bottom: pop.bottom, w: pop.width, h: pop.height },
+            lb: { left: lb.left, right: lb.right, top: lb.top, bottom: lb.bottom },
+            intersects,
+          };
+        });
+        expect(geom.intersects, `Popover must not intersect #leaderboard in ${modeLabel}`).toBe(false);
+        expect(geom.pop.left, `Popover left bound in ${modeLabel}`).toBeGreaterThanOrEqual(4);
+        expect(geom.pop.right, `Popover right bound in ${modeLabel}`).toBeLessThanOrEqual(geom.lb.left + 0.5);
+      }
+
+      await checkLandscapeNoLeaderboardOverlap('standard');
+
+      // Cycle #autoGasBtn to one_thumb mode (manual -> auto_gas -> one_thumb)
+      while ((await page.getAttribute('#autoGasBtn', 'data-control-mode')) !== 'one_thumb') {
+        await page.click('#autoGasBtn');
+      }
+      await expect(page.locator('#raceScreen')).toHaveClass(/one-thumb-active/);
+      await checkLandscapeNoLeaderboardOverlap('wheel_one_thumb');
+
+      // 5. Spectator mode in portrait preserves clearance above #spectatorPill
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(80);
+      await page.evaluate(() => {
+        const rs = document.getElementById('raceScreen');
+        rs.classList.add('spectator-mode');
+        const pill = document.getElementById('spectatorPill');
+        if (pill) pill.hidden = false;
+      });
+      if (await page.locator('#raceMenuPopover').isHidden()) {
+        await page.click('#raceMenuBtn');
+      }
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+      const specGeom = await page.evaluate(() => {
+        const pop = document.getElementById('raceMenuPopover').getBoundingClientRect();
+        const pill = document.getElementById('spectatorPill').getBoundingClientRect();
+        const intersects = !(pop.right <= pill.left || pop.left >= pill.right || pop.bottom <= pill.top || pop.top >= pill.bottom);
+        return { popBottom: pop.bottom, pillTop: pill.top, intersects };
+      });
+      expect(specGeom.intersects).toBe(false);
+      expect(specGeom.popBottom).toBeLessThanOrEqual(specGeom.pillTop + 1);
+    } finally {
       await server.close();
     }
   });
