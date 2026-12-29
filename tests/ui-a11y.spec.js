@@ -3738,27 +3738,31 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
           return {
             defaultPrevented: ev.defaultPrevented,
             zoom: document.getElementById('drawCanvas').dataset.zoom,
+            resetText: document.getElementById('resetZoomBtn').textContent.trim(),
             activeId: document.activeElement ? document.activeElement.id : '',
           };
         }, { sel: selector, s: spec });
 
-      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom-in keys do not change data-zoom
+      // 1. Unfocused canvas (#cancelDrawBtn and #zoomInBtn focused): zoom keys do not change data-zoom or #resetZoomBtn text
       for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
         for (const spec of [...zoomInKeys, ...zoomOutAndResetKeys]) {
           const res = await dispatchKeyOnFocused(btnSel, spec);
           expect(res.defaultPrevented).toBe(false);
           expect(res.zoom).toBe('1.00');
+          expect(res.resetText).toBe('1,0×');
         }
       }
 
-      // Zoom in via toolbar button to 1.50, then verify zoom-out/reset/in keys still do nothing on #cancelDrawBtn and #zoomInBtn
+      // Zoom in via toolbar button to 1.50, then verify zoom keys still do nothing on #cancelDrawBtn, #zoomInBtn, and #panUpBtn
       await page.click('#zoomInBtn');
       await expect(drawCanvas).toHaveAttribute('data-zoom', '1.50');
-      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn']) {
+      await expect(page.locator('#panUpBtn')).toBeVisible();
+      for (const btnSel of ['#cancelDrawBtn', '#zoomInBtn', '#panUpBtn']) {
         for (const spec of [...zoomOutAndResetKeys, ...zoomInKeys]) {
           const res = await dispatchKeyOnFocused(btnSel, spec);
           expect(res.defaultPrevented).toBe(false);
           expect(res.zoom).toBe('1.50');
+          expect(res.resetText).toBe('1,5×');
         }
       }
 
@@ -3773,36 +3777,42 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       await page.click('#resetZoomBtn');
       await expect(drawCanvas).toHaveAttribute('data-zoom', '1.00');
 
-      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom]
+      // 2. Focused #drawCanvas: all single-character & numpad zoom keys update #drawCanvas[data-zoom] and #resetZoomBtn text
       // '+' -> 1.50
       let res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('1.50');
+      expect(res.resetText).toBe('1,5×');
 
       // '=' -> 2.00
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('2.00');
+      expect(res.resetText).toBe('2,0×');
 
       // NumpadAdd -> 2.50
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'NumpadAdd' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('2.50');
+      expect(res.resetText).toBe('2,5×');
 
       // '-' -> 2.00
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'Minus' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('2.00');
+      expect(res.resetText).toBe('2,0×');
 
       // '_' -> 1.50
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '_', code: 'Minus', shiftKey: true });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('1.50');
+      expect(res.resetText).toBe('1,5×');
 
       // NumpadSubtract -> 1.00
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '-', code: 'NumpadSubtract' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('1.00');
+      expect(res.resetText).toBe('1,0×');
 
       // Zoom in then reset with '0'
       await dispatchKeyOnFocused('#drawCanvas', { key: '+', code: 'Equal', shiftKey: true });
@@ -3810,6 +3820,7 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Digit0' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('1.00');
+      expect(res.resetText).toBe('1,0×');
 
       // Zoom in then reset with 'Numpad0'
       await dispatchKeyOnFocused('#drawCanvas', { key: '=', code: 'Equal' });
@@ -3817,6 +3828,7 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
       res = await dispatchKeyOnFocused('#drawCanvas', { key: '0', code: 'Numpad0' });
       expect(res.defaultPrevented).toBe(true);
       expect(res.zoom).toBe('1.00');
+      expect(res.resetText).toBe('1,0×');
 
       // 3. Modifier keys (Ctrl/Meta/Alt) are not hijacked even when #drawCanvas is focused
       for (const modSpec of [
