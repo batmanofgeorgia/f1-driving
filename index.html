@@ -9530,32 +9530,7 @@
         }
 
         if (isPlace) {
-          cancelClearConfirm();
-          setActivePreset(null);
-          showBannerError(drawError, '');
-          if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return;
-          const pt = clampDrawWorldPoint(drawCursor.x, drawCursor.y);
-          const last = rawDrawPoints[rawDrawPoints.length - 1];
-          if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 4) {
-            updateDrawKeyboardStatus('Posuň kurzor pro další bod');
-            return;
-          }
-          pushDrawUndo(rawDrawPoints, drawStrokeState);
-          isDrawingTrack = false; drawPointerId = null; pendingDraw = null;
-          rawDrawPoints.push({ x: Math.round(pt.x), y: Math.round(pt.y) });
-          if (drawStrokeState === 'empty') drawStrokeState = 'open';
-          if (drawStrokeState === 'open' && rawDrawPoints.length >= 6) {
-            const first = rawDrawPoints[0];
-            const tail = rawDrawPoints[rawDrawPoints.length - 1];
-            if (Math.hypot(tail.x - first.x, tail.y - first.y) <= DRAW_SNAP_RADIUS) {
-              rawDrawPoints[rawDrawPoints.length - 1] = { x: first.x, y: first.y };
-              drawStrokeState = 'closed';
-            }
-          }
-          saveDrawDraft();
-          refreshDrawValidationAndUI();
-          if (typeof syncClientLoops === 'function') syncClientLoops();
-          updateDrawKeyboardStatus();
+          placeDrawWaypoint(drawCursor.x, drawCursor.y, 'Posuň kurzor pro další bod');
           return;
         }
 
@@ -9636,6 +9611,60 @@
           else if (e.key === 'ArrowRight') { e.preventDefault(); panDrawBy(1, 0); }
         }
       });
+
+      function placeDrawWaypoint(worldX, worldY, duplicateMessage = 'Posuň kurzor pro další bod') {
+        cancelClearConfirm();
+        setActivePreset(null);
+        showBannerError(drawError, '');
+        const pt = clampDrawWorldPoint(worldX, worldY);
+        const roundedPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
+        if (drawStrokeState === 'closed') {
+          pushDrawUndo(rawDrawPoints, 'closed');
+          rawDrawPoints = [roundedPt];
+          drawSegmentStartCount = 0;
+          drawStrokeState = 'open';
+          isDrawingTrack = false;
+          drawStrokePausedByPinch = false;
+          drawPointerId = null;
+          pendingDraw = null;
+          drawCursor.x = roundedPt.x;
+          drawCursor.y = roundedPt.y;
+          saveDrawDraft();
+          refreshDrawValidationAndUI();
+          if (typeof syncClientLoops === 'function') syncClientLoops();
+          if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+          return true;
+        }
+        if (rawDrawPoints.length >= DRAW_MAX_RAW_POINTS) return false;
+        if (drawStrokeState === 'open' && rawDrawPoints.length > 0) {
+          const last = rawDrawPoints[rawDrawPoints.length - 1];
+          if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 4) {
+            if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus(duplicateMessage);
+            return false;
+          }
+        }
+        pushDrawUndo(rawDrawPoints, drawStrokeState);
+        isDrawingTrack = false;
+        drawStrokePausedByPinch = false;
+        drawPointerId = null;
+        pendingDraw = null;
+        rawDrawPoints.push(roundedPt);
+        drawStrokeState = 'open';
+        drawCursor.x = roundedPt.x;
+        drawCursor.y = roundedPt.y;
+        if (drawStrokeState === 'open' && rawDrawPoints.length >= 6) {
+          const first = rawDrawPoints[0];
+          if (Math.hypot(roundedPt.x - first.x, roundedPt.y - first.y) <= DRAW_SNAP_RADIUS) {
+            finalizeDrawStroke();
+            return true;
+          }
+        }
+        saveDrawDraft();
+        refreshDrawValidationAndUI();
+        if (typeof syncClientLoops === 'function') syncClientLoops();
+        if (typeof updateDrawKeyboardStatus === 'function') updateDrawKeyboardStatus();
+        return true;
+      }
 
       function pauseOpenDrawStroke() {
         isDrawingTrack = false;
@@ -9877,28 +9906,7 @@
           pendingDraw = null;
           drawPointerId = null;
           if (drawInteractionMode === 'points' && e.type === 'pointerup' && tapWorldPt) {
-            cancelClearConfirm();
-            setActivePreset(null);
-            showBannerError(drawError, '');
-            if (rawDrawPoints.length < DRAW_MAX_RAW_POINTS) {
-              const pt = clampDrawWorldPoint(tapWorldPt.x, tapWorldPt.y);
-              const last = rawDrawPoints[rawDrawPoints.length - 1];
-              if (last && (pt.x - last.x) ** 2 + (pt.y - last.y) ** 2 < 4) {
-                updateDrawKeyboardStatus('Klepni jinam pro další bod');
-              } else {
-                pushDrawUndo(rawDrawPoints);
-                isDrawingTrack = false;
-                const roundedPt = { x: Math.round(pt.x), y: Math.round(pt.y) };
-                rawDrawPoints.push(roundedPt);
-                drawCursor.x = roundedPt.x;
-                drawCursor.y = roundedPt.y;
-                saveDrawDraft();
-                refreshDrawValidationAndUI();
-                if (typeof syncClientLoops === 'function') syncClientLoops();
-                updateDrawKeyboardStatus();
-                renderDrawCanvas();
-              }
-            }
+            placeDrawWaypoint(tapWorldPt.x, tapWorldPt.y, 'Klepni jinam pro další bod');
           }
           return;
         }

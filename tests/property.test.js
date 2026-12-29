@@ -21817,3 +21817,125 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [draw waypoints]: Shared placeDrawWaypoint helper unifies touch Body and keyboard Spacebar placement
+test('PROP-38 [draw waypoints]: placeDrawWaypoint handles closed reset+undo, open-stroke append, duplicate guard, and DRAW_SNAP_RADIUS snap-close', () => {
+  const vm = require('node:vm');
+
+  function extractFn(name) {
+    const idx = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(idx !== -1, `Function ${name} not found in index.html`);
+    const bodyStart = INDEX_HTML.indexOf('{', idx);
+    let depth = 0, i = bodyStart;
+    for (; i < INDEX_HTML.length; i++) {
+      if (INDEX_HTML[i] === '{') depth++;
+      else if (INDEX_HTML[i] === '}') { depth--; if (depth === 0) break; }
+    }
+    return INDEX_HTML.slice(idx, i + 1);
+  }
+
+  // Both keyboard isPlace and pointer Body mode must delegate to placeDrawWaypoint
+  assert.match(
+    INDEX_HTML,
+    /if \(isPlace\)\s*\{\s*placeDrawWaypoint\(drawCursor\.x,\s*drawCursor\.y,\s*'Posuň kurzor pro další bod'\);\s*return;\s*\}/,
+    'Keyboard isPlace handler must call placeDrawWaypoint'
+  );
+  assert.match(
+    INDEX_HTML,
+    /if \(drawInteractionMode === 'points' && e\.type === 'pointerup' && tapWorldPt\)\s*\{\s*placeDrawWaypoint\(tapWorldPt\.x,\s*tapWorldPt\.y,\s*'Klepni jinam pro další bod'\);\s*\}/,
+    'Touch/pointer Body handler must call placeDrawWaypoint'
+  );
+
+  let draftSaves = 0;
+  let refreshCalls = 0;
+  let syncCalls = 0;
+  const statusMessages = [];
+
+  const sb = vm.createContext({
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    ROAD_HALF: 42,
+    DRAW_SNAP_RADIUS: 68,
+    DRAW_UNDO_MAX: 25,
+    DRAW_MAX_RAW_POINTS: 5000,
+    rawDrawPoints: [
+      { x: 200, y: 200 }, { x: 800, y: 200 }, { x: 1200, y: 200 },
+      { x: 1200, y: 700 }, { x: 800, y: 700 }, { x: 200, y: 700 }
+    ],
+    drawStrokeState: 'closed',
+    drawSegmentStartCount: 4,
+    isDrawingTrack: false,
+    drawStrokePausedByPinch: false,
+    drawPointerId: 1,
+    pendingDraw: { pointerId: 1 },
+    drawUndoStack: [],
+    drawCursor: { x: 800, y: 450 },
+    drawError: {},
+    cancelClearConfirm: () => {},
+    setActivePreset: () => {},
+    showBannerError: () => {},
+    clampDrawWorldPoint: (x, y) => ({
+      x: Math.max(50, Math.min(1550, x)),
+      y: Math.max(50, Math.min(850, y))
+    }),
+    saveDrawDraft: () => { draftSaves++; },
+    refreshDrawValidationAndUI: () => { refreshCalls++; },
+    syncClientLoops: () => { syncCalls++; },
+    updateDrawKeyboardStatus: (msg) => { statusMessages.push(msg || ''); }
+  });
+
+  vm.runInContext([
+    extractFn('cloneDrawPoints'),
+    extractFn('pushDrawUndo'),
+    extractFn('popDrawUndoEntry'),
+    extractFn('finalizeDrawStroke'),
+    extractFn('placeDrawWaypoint'),
+    'this.placeDrawWaypoint = placeDrawWaypoint;',
+    'this.popDrawUndoEntry = popDrawUndoEntry;'
+  ].join('\n'), sb);
+
+  // 1. Placing on a closed track resets to a 1-point open stroke and pushes closed snapshot to undo stack
+  const placedOnClosed = sb.placeDrawWaypoint(200, 700, 'Klepni jinam pro další bod');
+  assert.equal(placedOnClosed, true, 'Tap on closed track (even on last closed point) must start fresh open stroke');
+  assert.equal(sb.drawStrokeState, 'open');
+  assert.equal(sb.rawDrawPoints.length, 1);
+  assert.equal(sb.drawSegmentStartCount, 0);
+  assert.equal(sb.drawUndoStack.length, 1);
+  assert.equal(sb.drawUndoStack[0].strokeState, 'closed');
+  assert.equal(sb.drawUndoStack[0].points.length, 6);
+  assert.equal(draftSaves, 1);
+  assert.equal(refreshCalls, 1);
+  assert.equal(syncCalls, 1);
+
+  // Undo restores closed track
+  const restored = sb.popDrawUndoEntry();
+  assert.equal(restored.strokeState, 'closed');
+  assert.equal(restored.points.length, 6);
+
+  // 2. Duplicate guard runs on existing open stroke tail
+  const dup = sb.placeDrawWaypoint(200.5, 700.5, 'Klepni jinam pro další bod');
+  assert.equal(dup, false, 'Point within 2px of open stroke tail must be rejected');
+  assert.equal(statusMessages[statusMessages.length - 1], 'Klepni jinam pro další bod');
+  assert.equal(sb.rawDrawPoints.length, 1);
+
+  // 3. Empty -> open -> 6 non-snapping points stay open -> 7th point within DRAW_SNAP_RADIUS snap-closes
+  sb.rawDrawPoints = [];
+  sb.drawStrokeState = 'empty';
+  sb.drawUndoStack = [];
+  const arc = [
+    [300, 250], [700, 200], [1100, 250], [1200, 550], [900, 720], [500, 700]
+  ];
+  for (const [x, y] of arc) {
+    assert.equal(sb.placeDrawWaypoint(x, y, 'Klepni jinam pro další bod'), true);
+    assert.equal(sb.drawStrokeState, 'open');
+  }
+  assert.equal(sb.rawDrawPoints.length, 6);
+  assert.equal(sb.drawUndoStack[0].strokeState, 'empty');
+  assert.equal(sb.drawUndoStack[1].strokeState, 'open');
+
+  // 7th point within DRAW_SNAP_RADIUS (68) of (300, 250) -> snap-closes via finalizeDrawStroke()
+  assert.equal(sb.placeDrawWaypoint(330, 270, 'Klepni jinam pro další bod'), true);
+  assert.equal(sb.drawStrokeState, 'closed');
+  assert.equal(sb.rawDrawPoints[sb.rawDrawPoints.length - 1].x, 300);
+  assert.equal(sb.rawDrawPoints[sb.rawDrawPoints.length - 1].y, 250);
+});
