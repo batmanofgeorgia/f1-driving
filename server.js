@@ -3863,7 +3863,12 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
         const track = Array.isArray(rows) ? rows[0] : rows;
         if (!track || track.is_public !== true) return null;
-        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
+        if (track.preview_path || Array.isArray(track.points)) {
+          setCachedTrackPreview(track.id, track.preview_path || track.points, {
+            isPublic: track.is_public === true,
+            ownerId: track.owner_id
+          });
+        }
         const entry = createPublicTrackDetailCacheEntry(track);
         setCachedPublicTrackDetail(cacheKey, entry, version);
         return entry;
@@ -3880,22 +3885,27 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const TRACK_PREVIEW_CACHE_MAX = 256;
   function getCachedTrackPreview(id) {
     const key = typeof id === 'string' ? id.toLowerCase() : '';
-    if (!key) return '';
+    if (!key) return null;
     const val = trackPreviewCache.get(key);
-    if (!val) return '';
+    if (!val || !val.previewPath) return null;
     trackPreviewCache.delete(key);
     trackPreviewCache.set(key, val);
     return val;
   }
-  function setCachedTrackPreview(id, pathOrPoints) {
+  function setCachedTrackPreview(id, pathOrPoints, meta = {}) {
     const key = typeof id === 'string' ? id.toLowerCase() : '';
     if (!key) return '';
     const previewPath = typeof pathOrPoints === 'string'
       ? pathOrPoints
       : buildTrackPreviewPath(pathOrPoints);
     if (!previewPath) return '';
+    const entry = {
+      previewPath,
+      isPublic: Boolean(meta && meta.isPublic),
+      ownerId: meta && typeof meta.ownerId === 'string' && meta.ownerId ? meta.ownerId : null
+    };
     trackPreviewCache.delete(key);
-    trackPreviewCache.set(key, previewPath);
+    trackPreviewCache.set(key, entry);
     while (trackPreviewCache.size > TRACK_PREVIEW_CACHE_MAX) {
       const oldest = trackPreviewCache.keys().next().value;
       trackPreviewCache.delete(oldest);
@@ -3908,9 +3918,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   }
   function attachTrackPreview(track) {
     if (!track || typeof track !== 'object') return track;
-    if (typeof track.preview_path === 'string' && track.preview_path) return track;
+    if (typeof track.preview_path === 'string' && track.preview_path) {
+      if (track.id && (track.is_public === true || (typeof track.owner_id === 'string' && track.owner_id))) {
+        setCachedTrackPreview(track.id, track.preview_path, {
+          isPublic: track.is_public === true,
+          ownerId: track.owner_id
+        });
+      }
+      return track;
+    }
     const cached = getCachedTrackPreview(track.id);
-    return cached ? { ...track, preview_path: cached } : track;
+    return cached && cached.previewPath ? { ...track, preview_path: cached.previewPath } : track;
   }
   function attachTrackPreviews(list) {
     if (!Array.isArray(list)) return [];
@@ -4041,7 +4059,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         }
       }
 
-      const TRACK_META_SELECT = 'id,owner_id,owner_name,name,map_size,biome,length,is_public,created_at';
+      const TRACK_META_SELECT = 'id,owner_id,owner_name,name,map_size,biome,length,is_public,preview_path,created_at';
       const TRACK_FULL_SELECT = `${TRACK_META_SELECT},points`;
 
       if (urlPath === '/api/tracks' && method === 'GET') {
@@ -4081,6 +4099,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
         if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
         const ownerName = Array.from(String(body.owner_name || user.name).trim()).slice(0, 20).join('') || 'Hráč';
+        const previewPath = buildTrackPreviewPath(validated.track.center);
         const inserted = await sb.rest(`tracks?select=${TRACK_META_SELECT}`, {
           method: 'POST',
           token,
@@ -4092,13 +4111,17 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             map_size: ms,
             biome,
             points: validated.track.center,
+            preview_path: previewPath || null,
             length: validated.track.length,
             is_public: Boolean(body.is_public)
           }
         });
         const createdTrack = Array.isArray(inserted) ? inserted[0] : inserted;
         if (createdTrack && createdTrack.id) {
-          setCachedTrackPreview(createdTrack.id, validated.track.center);
+          setCachedTrackPreview(createdTrack.id, createdTrack.preview_path || previewPath || validated.track.center, {
+            isPublic: Boolean(createdTrack.is_public),
+            ownerId: createdTrack.owner_id || user.id
+          });
         }
         invalidatePublicTracksCache();
         return sendJson(req, res, 201, { track: attachTrackPreview(createdTrack) });
@@ -4108,36 +4131,44 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (trackPreviewMatch && method === 'GET') {
         const id = trackPreviewMatch[1];
         const cacheKey = id.toLowerCase();
-        const cachedDetail = getCachedPublicTrackDetail(cacheKey);
-        if (cachedDetail) {
-          const cachedPrev = getCachedTrackPreview(id);
-          if (cachedPrev) {
-            return sendJson(req, res, 200, { id, preview_path: cachedPrev }, { cacheControl: 'public, max-age=300', etag: true });
+        const cachedPrev = getCachedTrackPreview(id);
+        if (cachedPrev && cachedPrev.previewPath) {
+          if (cachedPrev.isPublic) {
+            return sendJson(req, res, 200, { id, preview_path: cachedPrev.previewPath }, { cacheControl: 'public, max-age=300', etag: true });
           }
+          if (!token) {
+            return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
+          }
+          const user = await sb.verifyUser(token);
+          if (user && cachedPrev.ownerId && user.id === cachedPrev.ownerId) {
+            return sendJson(req, res, 200, { id, preview_path: cachedPrev.previewPath }, { cacheControl: 'private, no-store', etag: true });
+          }
+          return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
         }
         let track = null;
         if (!token) {
           const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
           if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
-          const parsed = JSON.parse(entry.raw.toString('utf8'));
-          track = parsed && parsed.track;
+          track = entry.track;
         } else {
           const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
           if (!user) {
             const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
             if (!entry) return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
-            const parsed = JSON.parse(entry.raw.toString('utf8'));
-            track = parsed && parsed.track;
+            track = entry.track;
           } else {
             const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
-            const rows = await sb.rest(`tracks?${filter}&select=id,owner_id,is_public,points&limit=1`, { token });
+            const rows = await sb.rest(`tracks?${filter}&select=id,owner_id,is_public,preview_path,points&limit=1`, { token });
             track = Array.isArray(rows) ? rows[0] : rows;
             if (!track || (!track.is_public && track.owner_id !== user.id)) {
               return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
             }
           }
         }
-        const previewPath = setCachedTrackPreview(id, track && track.points);
+        const previewPath = setCachedTrackPreview(id, (track && track.preview_path) || (track && track.points), {
+          isPublic: Boolean(track && track.is_public),
+          ownerId: track && track.owner_id
+        });
         if (!previewPath) return sendJson(req, res, 404, { error: 'Náhled tratě není dostupný.' });
         return sendJson(req, res, 200, { id, preview_path: previewPath }, {
           cacheControl: track && track.is_public ? 'public, max-age=300' : 'private, no-store',
@@ -4196,7 +4227,12 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
         }
         const track = resolved.track;
-        if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
+        if (track.preview_path || Array.isArray(track.points)) {
+          setCachedTrackPreview(track.id, track.preview_path || track.points, {
+            isPublic: Boolean(track.is_public),
+            ownerId: track.owner_id
+          });
+        }
         const loaded = engine.loadCloudTrack({
           sessionToken,
           points: track.points,
@@ -4232,8 +4268,11 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           if (!resolved) {
             return sendJson(req, res, 404, { error: 'Trať nenalezena.' });
           }
-          if (resolved.track && Array.isArray(resolved.track.points)) {
-            setCachedTrackPreview(resolved.track.id, resolved.track.points);
+          if (resolved.track && (resolved.track.preview_path || Array.isArray(resolved.track.points))) {
+            setCachedTrackPreview(resolved.track.id, resolved.track.preview_path || resolved.track.points, {
+              isPublic: Boolean(resolved.track.is_public),
+              ownerId: resolved.track.owner_id
+            });
           }
           if (resolved.entry) {
             return sendCachedPublicTrackDetail(req, res, resolved.entry);
@@ -4260,6 +4299,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             const validated = buildAndValidateTrackForWorld(body.points, MAP_SIZES[ms].w, MAP_SIZES[ms].h);
             if (!validated.ok) return sendJson(req, res, 400, { error: validated.errors.join(' ') });
             patch.points = validated.track.center;
+            patch.preview_path = buildTrackPreviewPath(validated.track.center) || null;
             patch.length = validated.track.length;
           }
           if (Object.keys(patch).length === 0) return sendJson(req, res, 400, { error: 'Žádné pole ke změně.' });
@@ -4267,7 +4307,27 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
             method: 'PATCH', token, prefer: 'return=representation', body: patch
           });
           const updatedTrack = Array.isArray(updated) ? updated[0] : updated;
-          if (updatedTrack && patch.points) setCachedTrackPreview(id, patch.points);
+          if (updatedTrack) {
+            const resolvedPreview = (typeof updatedTrack.preview_path === 'string' && updatedTrack.preview_path)
+              || patch.preview_path
+              || (patch.points ? buildTrackPreviewPath(patch.points) : '');
+            if (resolvedPreview) {
+              setCachedTrackPreview(id, resolvedPreview, {
+                isPublic: Boolean(updatedTrack.is_public),
+                ownerId: updatedTrack.owner_id || user.id
+              });
+            } else if (typeof patch.is_public === 'boolean') {
+              const existingPrev = getCachedTrackPreview(id);
+              if (existingPrev && existingPrev.previewPath) {
+                setCachedTrackPreview(id, existingPrev.previewPath, {
+                  isPublic: Boolean(updatedTrack.is_public),
+                  ownerId: updatedTrack.owner_id || user.id
+                });
+              } else {
+                deleteCachedTrackPreview(id);
+              }
+            }
+          }
           invalidatePublicTracksCache();
           invalidatePublicTrackDetailCache(id);
           return sendJson(req, res, 200, { track: updatedTrack ? attachTrackPreview(updatedTrack) : undefined });
