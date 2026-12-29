@@ -14,15 +14,15 @@ alter table public.profiles enable row level security;
 
 drop policy if exists "profiles_select_own" on public.profiles;
 create policy "profiles_select_own" on public.profiles
-  for select using (auth.uid() = id);
+  for select using ((select auth.uid()) = id);
 
 drop policy if exists "profiles_insert_own" on public.profiles;
 create policy "profiles_insert_own" on public.profiles
-  for insert with check (auth.uid() = id);
+  for insert with check ((select auth.uid()) = id);
 
 drop policy if exists "profiles_update_own" on public.profiles;
 create policy "profiles_update_own" on public.profiles
-  for update using (auth.uid() = id);
+  for update using ((select auth.uid()) = id);
 
 -- 2. Uložené tratě (vlastní soukromé + veřejná galerie tratí)
 create table if not exists public.tracks (
@@ -39,22 +39,40 @@ create table if not exists public.tracks (
 );
 
 create index if not exists idx_tracks_owner_created on public.tracks (owner_id, created_at desc);
-create index if not exists idx_tracks_public_created on public.tracks (is_public, created_at desc) where is_public = true;
+
+do $$
+declare
+  idx_def text;
+begin
+  select pg_get_indexdef(c.oid)
+    into idx_def
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public'
+     and c.relname = 'idx_tracks_public_created'
+     and c.relkind = 'i';
+
+  if idx_def is not null and idx_def ~* 'using\s+\w+\s*\([^)]*\yis_public\y' then
+    drop index public.idx_tracks_public_created;
+  end if;
+end $$;
+
+create index if not exists idx_tracks_public_created on public.tracks (created_at desc) where is_public = true;
 
 alter table public.tracks enable row level security;
 
 drop policy if exists "tracks_select_public_or_own" on public.tracks;
 create policy "tracks_select_public_or_own" on public.tracks
-  for select using (is_public = true or auth.uid() = owner_id);
+  for select using (is_public = true or (select auth.uid()) = owner_id);
 
 drop policy if exists "tracks_insert_own" on public.tracks;
 create policy "tracks_insert_own" on public.tracks
-  for insert with check (auth.uid() = owner_id);
+  for insert with check ((select auth.uid()) = owner_id);
 
 drop policy if exists "tracks_update_own" on public.tracks;
 create policy "tracks_update_own" on public.tracks
-  for update using (auth.uid() = owner_id);
+  for update using ((select auth.uid()) = owner_id);
 
 drop policy if exists "tracks_delete_own" on public.tracks;
 create policy "tracks_delete_own" on public.tracks
-  for delete using (auth.uid() = owner_id);
+  for delete using ((select auth.uid()) = owner_id);

@@ -21817,3 +21817,77 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-38 [supabase/rls-index]: schema.sql and migration wrap all 7 RLS auth.uid() calls in InitPlan scalar subqueries and trim redundant is_public from idx_tracks_public_created', () => {
+  const stripSqlComments = (sql) => sql
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/--[^\n]*/g, '');
+
+  const expectedPolicies = [
+    'profiles_select_own',
+    'profiles_insert_own',
+    'profiles_update_own',
+    'tracks_select_public_or_own',
+    'tracks_insert_own',
+    'tracks_update_own',
+    'tracks_delete_own'
+  ];
+
+  const assertSchemaSql = (rawSql, label) => {
+    const sql = stripSqlComments(rawSql);
+
+    // 1. All 7 RLS policies must exist and be recreated idempotently
+    for (const policyName of expectedPolicies) {
+      const dropRe = new RegExp(`drop\\s+policy\\s+if\\s+exists\\s+"${policyName}"\\s+on\\s+public\\.(?:profiles|tracks)\\s*;`, 'i');
+      const createRe = new RegExp(`create\\s+policy\\s+"${policyName}"\\s+on\\s+public\\.(?:profiles|tracks)\\b`, 'i');
+      assert.match(sql, dropRe, `${label}: missing idempotent DROP POLICY IF EXISTS for "${policyName}"`);
+      assert.match(sql, createRe, `${label}: missing CREATE POLICY for "${policyName}"`);
+    }
+
+    // 2. Every auth.uid() reference must be wrapped in a scalar subquery (select auth.uid()) for PostgreSQL InitPlan evaluation
+    const allAuthUidMatches = sql.match(/\bauth\.uid\s*\(\s*\)/gi) || [];
+    const wrappedAuthUidMatches = sql.match(/\(\s*select\s+auth\.uid\s*\(\s*\)\s*\)/gi) || [];
+    assert.equal(allAuthUidMatches.length, expectedPolicies.length, `${label}: expected exactly ${expectedPolicies.length} auth.uid() calls`);
+    assert.equal(wrappedAuthUidMatches.length, allAuthUidMatches.length, `${label}: found bare auth.uid() call not wrapped in (select auth.uid())`);
+
+    // Verify removing wrapped calls leaves zero remaining bare auth.uid() calls
+    const withoutWrapped = sql.replace(/\(\s*select\s+auth\.uid\s*\(\s*\)\s*\)/gi, '');
+    assert.doesNotMatch(withoutWrapped, /\bauth\.uid\s*\(\s*\)/i, `${label}: bare auth.uid() call detected outside (select auth.uid())`);
+
+    // 3. idx_tracks_public_created must omit redundant is_public from its key list while preserving created_at desc and partial predicate
+    const idxMatch = sql.match(/create\s+index\s+(?:if\s+not\s+exists\s+)?idx_tracks_public_created\s+on\s+public\.tracks\s*\(([^)]+)\)\s*where\s+([^;]+);/i);
+    assert.ok(idxMatch, `${label}: missing partial index definition for idx_tracks_public_created`);
+    const keyList = idxMatch[1].trim();
+    const whereClause = idxMatch[2].trim();
+    assert.doesNotMatch(keyList, /\bis_public\b/i, `${label}: idx_tracks_public_created key list must exclude constant is_public`);
+    assert.match(keyList, /^created_at\s+desc$/i, `${label}: idx_tracks_public_created must index (created_at desc)`);
+    assert.match(whereClause, /^is_public\s*=\s*true$/i, `${label}: idx_tracks_public_created must keep partial predicate where is_public = true`);
+
+    // 4. Must include an upgrade path (drop index or pg_get_indexdef guard) so existing indexes are rebuilt
+    assert.match(sql, /drop\s+index\s+(?:if\s+exists\s+)?(?:public\.)?idx_tracks_public_created\s*;/i, `${label}: missing upgrade DROP INDEX for idx_tracks_public_created`);
+  };
+
+  // Validate supabase/schema.sql
+  const schemaPath = path.join(ROOT, 'supabase', 'schema.sql');
+  const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+  assertSchemaSql(schemaSql, 'supabase/schema.sql');
+
+  // Validate standalone idempotent migration in supabase/migrations/
+  const migrationsDir = path.join(ROOT, 'supabase', 'migrations');
+  assert.ok(fs.existsSync(migrationsDir), 'supabase/migrations directory must exist');
+  const migrationFiles = fs.readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  assert.ok(migrationFiles.length >= 1, 'supabase/migrations must contain at least one SQL migration');
+
+  const rlsMigrationFile = migrationFiles.find((f) => /rls|initplan|public_tracks/i.test(f));
+  assert.ok(rlsMigrationFile, 'supabase/migrations must contain the RLS InitPlan / public tracks index migration');
+  const migrationSql = fs.readFileSync(path.join(migrationsDir, rlsMigrationFile), 'utf8');
+  assertSchemaSql(migrationSql, `supabase/migrations/${rlsMigrationFile}`);
+
+  // Migration must never drop tables or truncate data
+  const strippedMigration = stripSqlComments(migrationSql);
+  assert.doesNotMatch(strippedMigration, /\bdrop\s+table\b/i, 'migration must not drop tables');
+  assert.doesNotMatch(strippedMigration, /\btruncate\b/i, 'migration must not truncate tables');
+});
+
