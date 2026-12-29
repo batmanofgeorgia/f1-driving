@@ -15215,6 +15215,28 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
     /body\[data-hand="right"\]\s+\.hud-chip\.audio-unlock-pill[\s\S]*?#raceScreen\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\)/.test(portraitMediaBlocks),
     'Portrait layout must mirror .audio-unlock-pill to left: var(--gas-left) for right-handed / controls-swapped mode'
   );
+  const landscapeMediaBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s*and\s*\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
+  assert.ok(landscapeMediaBlock, 'Landscape @media (orientation: landscape) and (max-height: 500px) block must exist');
+  assert.ok(
+    /\.hud-chip\.audio-unlock-pill\s*\{[^}]*left:\s*auto;[^}]*right:\s*var\(--gas-right\);[^}]*bottom:\s*calc\(var\(--gas-bottom\)\s*\+\s*var\(--gas-h\)\s*\+\s*10px\);[^}]*transform:\s*none/.test(landscapeMediaBlock[0]),
+    'Landscape layout must dock .audio-unlock-pill above #gasPedal using --gas-right, --gas-bottom + --gas-h + 10px, and transform: none'
+  );
+  assert.ok(
+    /\.hud-chip\.audio-unlock-pill:active\s*\{[^}]*transform:\s*scale\(0\.98\)/.test(landscapeMediaBlock[0]),
+    'Landscape layout must clear horizontal translateX on .audio-unlock-pill:active'
+  );
+  assert.ok(
+    /body\[data-hand="right"\]\s+\.hud-chip\.audio-unlock-pill[\s\S]*?#raceScreen\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\)/.test(landscapeMediaBlock[0]),
+    'Landscape layout must mirror .audio-unlock-pill to left: var(--gas-left) for right-handed / controls-swapped mode'
+  );
+  assert.ok(
+    /#raceScreen\.spectator-mode\s+\.hud-chip\.audio-unlock-pill,\s*\n\s*body\[data-hand="right"\]\s+#raceScreen\.spectator-mode\s+\.hud-chip\.audio-unlock-pill,\s*\n\s*#raceScreen\.spectator-mode\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*left:\s*50%;[^}]*right:\s*auto;[^}]*transform:\s*translateX\(-50%\);[^}]*bottom:\s*calc\(114px\s*\+\s*env\(safe-area-inset-bottom,\s*0px\)\)/.test(landscapeMediaBlock[0]),
+    'Landscape spectator-mode must re-center .audio-unlock-pill for all handedness states and raise it to bottom: calc(114px + env(safe-area-inset-bottom, 0px))'
+  );
+  assert.ok(
+    /#raceScreen\.spectator-mode\s+\.hud-chip\.audio-unlock-pill:active\s*\{[^}]*transform:\s*translateX\(-50%\)\s*scale\(0\.98\)/.test(landscapeMediaBlock[0]),
+    'Landscape spectator-mode must restore translateX(-50%) on .audio-unlock-pill:active'
+  );
   assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
   const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
