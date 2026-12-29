@@ -2782,6 +2782,7 @@ const DEFAULT_FALLBACK_CACHE_MAX_ENTRIES = 512;
 const DEFAULT_PUBLIC_TRACKS_CACHE_TTL_MS = 15 * 1000;
 const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_TTL_MS = 60 * 1000;
 const DEFAULT_PUBLIC_TRACK_DETAIL_CACHE_MAX_ENTRIES = 128;
+const PUBLIC_TRACKS_CACHE_CONTROL = 'public, max-age=15, stale-while-revalidate=30';
 const PUBLIC_TRACK_DETAIL_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=60';
 const DEFAULT_SUPABASE_FETCH_TIMEOUT_MS = 5000;
 
@@ -3489,6 +3490,101 @@ function sendCachedPublicTrackDetail(req, res, entry) {
   res.end(body);
 }
 
+function createPublicTracksCacheEntry(tracks) {
+  const raw = Buffer.from(JSON.stringify({ myTracks: [], publicTracks: tracks }), 'utf8');
+  const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 24);
+  return {
+    tracks,
+    raw,
+    digest,
+    etags: {
+      br: `"${digest}-br"`,
+      gzip: `"${digest}-gzip"`,
+      identity: `"${digest}-identity"`
+    },
+    br: null,
+    gzip: null,
+    expiresAt: 0
+  };
+}
+
+function compressPublicTracksBufferAsync(entry, encoding) {
+  const promiseKey = encoding === 'br' ? 'brPromise' : 'gzipPromise';
+  if (entry[promiseKey]) return entry[promiseKey];
+  const promise = new Promise((resolve) => {
+    const onDone = (err, compressed) => {
+      entry[promiseKey] = null;
+      if (err || !compressed) {
+        resolve(null);
+        return;
+      }
+      entry[encoding] = compressed;
+      resolve(compressed);
+    };
+    try {
+      if (encoding === 'br') {
+        zlib.brotliCompress(entry.raw, {
+          params: {
+            [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+            [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+          }
+        }, onDone);
+      } else {
+        zlib.gzip(entry.raw, { level: 6 }, onDone);
+      }
+    } catch (err) {
+      onDone(err);
+    }
+  });
+  entry[promiseKey] = promise;
+  return promise;
+}
+
+function sendCachedPublicTracks(req, res, entry, cacheControl = PUBLIC_TRACKS_CACHE_CONTROL) {
+  if (res.writableEnded || res.destroyed) return Promise.resolve();
+  const encoding = negotiateJsonEncoding(req);
+  const etag = entry.etags[encoding];
+  if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
+    res.writeHead(304, withSecurityHeaders(req, {
+      'Cache-Control': cacheControl,
+      ETag: etag,
+      Vary: 'Accept-Encoding'
+    }));
+    res.end();
+    return Promise.resolve();
+  }
+
+  const baseHeaders = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': cacheControl,
+    Vary: 'Accept-Encoding'
+  };
+
+  if (encoding === 'identity') {
+    res.writeHead(200, withSecurityHeaders(req, { ...baseHeaders, ETag: etag }));
+    res.end(entry.raw);
+    return Promise.resolve();
+  }
+
+  const cached = entry[encoding];
+  if (cached) {
+    res.writeHead(200, withSecurityHeaders(req, { ...baseHeaders, 'Content-Encoding': encoding, ETag: etag }));
+    res.end(cached);
+    return Promise.resolve();
+  }
+
+  return compressPublicTracksBufferAsync(entry, encoding).then((compressed) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (!compressed) {
+      res.writeHead(200, withSecurityHeaders(req, { ...baseHeaders, ETag: entry.etags.identity }));
+      res.end(entry.raw);
+      return;
+    }
+    res.writeHead(200, withSecurityHeaders(req, { ...baseHeaders, 'Content-Encoding': encoding, ETag: etag }));
+    res.end(compressed);
+  });
+}
+
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
 
 function computeHtmlEtags(htmlCache, htmlCsp = '') {
@@ -3783,7 +3879,7 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   async function getPublicTracksCached(trackMetaSelect) {
     const now = Date.now();
     if (publicTracksCacheTtlMs > 0 && publicTracksCache && now < publicTracksCache.expiresAt) {
-      return publicTracksCache.tracks;
+      return publicTracksCache;
     }
     if (publicTracksInflight) {
       return publicTracksInflight;
@@ -3793,11 +3889,13 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     const promise = (async () => {
       try {
         const rows = await sb.rest(publicTracksQuery, { token: undefined });
-        const list = Array.isArray(rows) ? rows : [];
+        const list = attachTrackPreviews(Array.isArray(rows) ? rows : []);
+        const entry = createPublicTracksCacheEntry(list);
         if (publicTracksCacheTtlMs > 0 && publicTracksCacheVersion === version) {
-          publicTracksCache = { tracks: list, expiresAt: Date.now() + publicTracksCacheTtlMs };
+          entry.expiresAt = Date.now() + publicTracksCacheTtlMs;
+          publicTracksCache = entry;
         }
-        return list;
+        return entry;
       } finally {
         if (publicTracksInflight === promise) {
           publicTracksInflight = null;
@@ -3816,7 +3914,32 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const isPublicTrackDetailCacheEnabled = publicTrackDetailCacheTtlMs > 0 && publicTrackDetailCacheMaxEntries > 0;
   const publicTrackDetailCache = new Map();
   const publicTrackDetailInflight = new Map();
-  let publicTrackDetailCacheVersion = 0;
+  const publicTrackDetailActiveFills = new Map();
+
+  function beginPublicTrackDetailFill(cacheKey) {
+    const fillToken = {};
+    let fills = publicTrackDetailActiveFills.get(cacheKey);
+    if (!fills) {
+      fills = new Set();
+      publicTrackDetailActiveFills.set(cacheKey, fills);
+    }
+    fills.add(fillToken);
+    return fillToken;
+  }
+
+  function finishPublicTrackDetailFill(cacheKey, fillToken) {
+    const fills = publicTrackDetailActiveFills.get(cacheKey);
+    if (!fills) return;
+    fills.delete(fillToken);
+    if (fills.size === 0) {
+      publicTrackDetailActiveFills.delete(cacheKey);
+    }
+  }
+
+  function isPublicTrackDetailFillValid(cacheKey, fillToken) {
+    const fills = publicTrackDetailActiveFills.get(cacheKey);
+    return Boolean(fills && fills.has(fillToken));
+  }
 
   function getCachedPublicTrackDetail(cacheKey) {
     if (!isPublicTrackDetailCacheEnabled) return null;
@@ -3831,8 +3954,8 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
     return entry;
   }
 
-  function setCachedPublicTrackDetail(cacheKey, entry, version) {
-    if (!isPublicTrackDetailCacheEnabled || publicTrackDetailCacheVersion !== version) return;
+  function setCachedPublicTrackDetail(cacheKey, entry, fillToken) {
+    if (!isPublicTrackDetailCacheEnabled || !isPublicTrackDetailFillValid(cacheKey, fillToken)) return;
     entry.expiresAt = Date.now() + publicTrackDetailCacheTtlMs;
     publicTrackDetailCache.delete(cacheKey);
     publicTrackDetailCache.set(cacheKey, entry);
@@ -3843,21 +3966,22 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   }
 
   function invalidatePublicTrackDetailCache(id) {
-    publicTrackDetailCacheVersion++;
     const cacheKey = typeof id === 'string' ? id.toLowerCase() : '';
     if (cacheKey) {
       publicTrackDetailCache.delete(cacheKey);
       publicTrackDetailInflight.delete(cacheKey);
+      publicTrackDetailActiveFills.delete(cacheKey);
     } else {
       publicTrackDetailCache.clear();
       publicTrackDetailInflight.clear();
+      publicTrackDetailActiveFills.clear();
     }
   }
 
   async function fetchPublicTrackDetailCoalesced(id, cacheKey, trackFullSelect) {
     const existing = publicTrackDetailInflight.get(cacheKey);
     if (existing) return existing;
-    const version = publicTrackDetailCacheVersion;
+    const fillToken = beginPublicTrackDetailFill(cacheKey);
     const promise = (async () => {
       try {
         const rows = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&is_public=eq.true&select=${trackFullSelect}&limit=1`, { token: undefined });
@@ -3865,9 +3989,10 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         if (!track || track.is_public !== true) return null;
         if (Array.isArray(track.points)) setCachedTrackPreview(track.id, track.points);
         const entry = createPublicTrackDetailCacheEntry(track);
-        setCachedPublicTrackDetail(cacheKey, entry, version);
+        setCachedPublicTrackDetail(cacheKey, entry, fillToken);
         return entry;
       } finally {
+        finishPublicTrackDetailFill(cacheKey, fillToken);
         if (publicTrackDetailInflight.get(cacheKey) === promise) {
           publicTrackDetailInflight.delete(cacheKey);
         }
@@ -4047,27 +4172,27 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       if (urlPath === '/api/tracks' && method === 'GET') {
         const tracksSendOpts = { cacheControl: 'private, no-cache', etag: true };
         if (!token) {
-          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
-          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
+          const entry = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendCachedPublicTracks(req, res, entry);
         }
         const jwtSub = decodeJwtSub(token);
         if (jwtSub) {
-          const [publicTracks, myTracks] = await Promise.all([
+          const [publicEntry, myTracks] = await Promise.all([
             getPublicTracksCached(TRACK_META_SELECT),
             sb.rest(`tracks?owner_id=eq.${encodeURIComponent(jwtSub)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
           ]);
-          return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
+          return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicEntry.tracks) }, tracksSendOpts);
         }
         const user = await sb.verifyUser(token);
         if (!user) {
-          const publicTracks = attachTrackPreviews(await getPublicTracksCached(TRACK_META_SELECT));
-          return sendJson(req, res, 200, { myTracks: [], publicTracks }, tracksSendOpts);
+          const entry = await getPublicTracksCached(TRACK_META_SELECT);
+          return sendCachedPublicTracks(req, res, entry, 'private, no-cache');
         }
-        const [publicTracks, myTracks] = await Promise.all([
+        const [publicEntry, myTracks] = await Promise.all([
           getPublicTracksCached(TRACK_META_SELECT),
           sb.rest(`tracks?owner_id=eq.${encodeURIComponent(user.id)}&select=${TRACK_META_SELECT}&order=created_at.desc&limit=50`, { token })
         ]);
-        return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicTracks) }, tracksSendOpts);
+        return sendJson(req, res, 200, { myTracks: attachTrackPreviews(myTracks), publicTracks: attachTrackPreviews(publicEntry.tracks) }, tracksSendOpts);
       }
 
       if (urlPath === '/api/tracks' && method === 'POST') {
@@ -4100,7 +4225,9 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
         if (createdTrack && createdTrack.id) {
           setCachedTrackPreview(createdTrack.id, validated.track.center);
         }
-        invalidatePublicTracksCache();
+        if (Boolean(body.is_public) || (createdTrack && createdTrack.is_public === true)) {
+          invalidatePublicTracksCache();
+        }
         return sendJson(req, res, 201, { track: attachTrackPreview(createdTrack) });
       }
 
@@ -4160,25 +4287,29 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           const entry = await inflightPublic;
           if (entry) return { track: entry.track, entry, isPublic: true };
         }
-        const version = publicTrackDetailCacheVersion;
-        const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
-        if (!user) {
-          const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
-          if (!entry) return null;
-          return { track: entry.track, entry, isPublic: true };
+        const fillToken = beginPublicTrackDetailFill(cacheKey);
+        try {
+          const user = await sb.verifyUser(token, { allowRlsPassThrough: true });
+          if (!user) {
+            const entry = await fetchPublicTrackDetailCoalesced(id, cacheKey, TRACK_FULL_SELECT);
+            if (!entry) return null;
+            return { track: entry.track, entry, isPublic: true };
+          }
+          const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
+          const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
+          const track = Array.isArray(rows) ? rows[0] : rows;
+          if (!track || (!track.is_public && track.owner_id !== user.id)) {
+            return null;
+          }
+          if (track.is_public === true) {
+            const entry = createPublicTrackDetailCacheEntry(track);
+            setCachedPublicTrackDetail(cacheKey, entry, fillToken);
+            return { track, entry, isPublic: true };
+          }
+          return { track, entry: null, isPublic: false };
+        } finally {
+          finishPublicTrackDetailFill(cacheKey, fillToken);
         }
-        const filter = `id=eq.${encodeURIComponent(id)}&or=(is_public.eq.true,owner_id.eq.${encodeURIComponent(user.id)})`;
-        const rows = await sb.rest(`tracks?${filter}&select=${TRACK_FULL_SELECT}&limit=1`, { token });
-        const track = Array.isArray(rows) ? rows[0] : rows;
-        if (!track || (!track.is_public && track.owner_id !== user.id)) {
-          return null;
-        }
-        if (track.is_public === true) {
-          const entry = createPublicTrackDetailCacheEntry(track);
-          setCachedPublicTrackDetail(cacheKey, entry, version);
-          return { track, entry, isPublic: true };
-        }
-        return { track, entry: null, isPublic: false };
       }
 
       const trackLoadMatch = urlPath.match(/^\/api\/tracks\/([0-9a-f-]{36})\/load$/i);
@@ -4268,17 +4399,21 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
           });
           const updatedTrack = Array.isArray(updated) ? updated[0] : updated;
           if (updatedTrack && patch.points) setCachedTrackPreview(id, patch.points);
-          invalidatePublicTracksCache();
-          invalidatePublicTrackDetailCache(id);
+          if (updatedTrack && (typeof patch.is_public === 'boolean' || updatedTrack.is_public === true)) {
+            invalidatePublicTracksCache();
+            invalidatePublicTrackDetailCache(id);
+          }
           return sendJson(req, res, 200, { track: updatedTrack ? attachTrackPreview(updatedTrack) : undefined });
         }
         if (method === 'DELETE') {
-          await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}`, {
-            method: 'DELETE', token, prefer: 'return=minimal'
+          const deleted = await sb.rest(`tracks?id=eq.${encodeURIComponent(id)}&owner_id=eq.${encodeURIComponent(user.id)}&select=is_public`, {
+            method: 'DELETE', token, prefer: 'return=representation'
           });
           deleteCachedTrackPreview(id);
-          invalidatePublicTracksCache();
-          invalidatePublicTrackDetailCache(id);
+          if (!Array.isArray(deleted) || deleted.some((row) => !row || row.is_public !== false)) {
+            invalidatePublicTracksCache();
+            invalidatePublicTrackDetailCache(id);
+          }
           return sendJson(req, res, 200, { ok: true });
         }
       }
@@ -4448,8 +4583,11 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
       stopGameTimers();
       stopPingTimer();
       connectionsByIp.clear();
+      publicTracksCache = null;
+      publicTracksInflight = null;
       publicTrackDetailCache.clear();
       publicTrackDetailInflight.clear();
+      publicTrackDetailActiveFills.clear();
       engine.clearQualTimer(); engine.clearFinishBeatTimer(); engine.clearAllReconnectTimers(); engine.clearAllUnjoinedTimers();
       wss.close(() => server.close(() => resolve()));
     })

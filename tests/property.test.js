@@ -14487,8 +14487,14 @@ test('PROP-31 [perf]: Auth deduplication, single-hop RLS reads, public gallery c
     assert.equal(publicQueryCalls, 1, 'Concurrent GET /api/tracks misses must coalesce into 1 public query');
     assert.equal(g1.headers['content-encoding'], 'br');
     assert.equal(g1.headers.vary, 'Accept-Encoding');
-    assert.equal(g1.headers['cache-control'], 'private, no-cache');
+    assert.equal(g1.headers['cache-control'], 'public, max-age=15, stale-while-revalidate=30');
     assert.ok(g1.headers.etag);
+
+    // Authenticated GET /api/tracks still returns private, no-cache
+    const gAuth = await rawHttpGet(`${base}/api/tracks`, { Authorization: `Bearer ${VALID_JWT}`, 'Accept-Encoding': 'br' });
+    assert.equal(gAuth.status, 200);
+    assert.equal(gAuth.headers['cache-control'], 'private, no-cache');
+    assert.equal(publicQueryCalls, 1, 'Authenticated GET /api/tracks must reuse cached publicTracks');
     const galleryRaw = zlib.brotliDecompressSync(g1.body);
     assert.ok(galleryRaw.length > 10000, '70-track gallery JSON should be >10KB raw');
     assert.ok(g1.body.length < galleryRaw.length / 8, `Expected >8x brotli compression on 70-track gallery (raw=${galleryRaw.length}, br=${g1.body.length})`);
@@ -21815,5 +21821,396 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     sb.syncSpectatorMode(sb.serverState);
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
+  }
+});
+
+// PROP-38 [perf/cache]: Pre-encoded publicTracksCache with public max-age/SWR & lazy br/gzip/304,
+// scoped invalidation skipping private/no-op mutations, and per-key publicTrackDetailCache fill isolation
+test('PROP-38 [perf/cache]: Pre-encoded publicTracksCache, scoped mutation invalidation, and per-key detail cache fill isolation', async () => {
+  const OWNER_ID = '11111111-1111-4111-8111-111111111111';
+  const TRACK_PUB_A = 'aaaa0001-0000-4000-8000-000000000001';
+  const TRACK_PUB_B = 'bbbb0002-0000-4000-8000-000000000002';
+  const TRACK_PRIV_1 = 'cccc0003-0000-4000-8000-000000000003';
+  const TRACK_MISSING = 'dddd0004-0000-4000-8000-000000000004';
+  const VALID_TOKEN = 'valid-opaque-token';
+  const EXPIRED_TOKEN = 'expired-opaque-token';
+
+  const samplePoints = srv.buildPresetTrackPoints('monza', 1600, 900);
+  const trackStore = new Map([
+    [TRACK_PUB_A, { id: TRACK_PUB_A, owner_id: OWNER_ID, owner_name: 'Karel', name: 'Public A', map_size: 'standard', biome: 'europe', length: 3200, is_public: true, created_at: '2026-02-01T00:00:00.000Z', points: samplePoints }],
+    [TRACK_PUB_B, { id: TRACK_PUB_B, owner_id: OWNER_ID, owner_name: 'Karel', name: 'Public B', map_size: 'standard', biome: 'monaco', length: 3100, is_public: true, created_at: '2026-02-02T00:00:00.000Z', points: samplePoints }],
+    [TRACK_PRIV_1, { id: TRACK_PRIV_1, owner_id: OWNER_ID, owner_name: 'Karel', name: 'Private 1', map_size: 'standard', biome: 'desert', length: 2900, is_public: false, created_at: '2026-02-03T00:00:00.000Z', points: samplePoints }]
+  ]);
+  const toMeta = (t) => {
+    const { points, ...meta } = t;
+    return meta;
+  };
+
+  let publicListCalls = 0;
+  let detailCallsById = new Map();
+  let holdDetailId = null;
+  let heldDetailStarted = null;
+  let releaseHeldDetail = null;
+  let deleteReturn204 = false;
+  let lastDeletePrefer = null;
+  let lastDeleteSelect = null;
+  let nextCreatedIdx = 10;
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const auth = req.headers.authorization || '';
+    const bearer = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+
+    if (u.pathname === '/auth/v1/user') {
+      if (bearer === VALID_TOKEN) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ id: OWNER_ID, email: 'karel@f1.cz', user_metadata: { full_name: 'Karel' } }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_token' }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.method === 'POST') {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const id = `eeee00${String(nextCreatedIdx++).padStart(2, '0')}-0000-4000-8000-000000000000`;
+          const row = {
+            id,
+            owner_id: body.owner_id,
+            owner_name: body.owner_name,
+            name: body.name,
+            map_size: body.map_size,
+            biome: body.biome,
+            length: body.length,
+            is_public: Boolean(body.is_public),
+            created_at: '2026-02-04T00:00:00.000Z',
+            points: body.points
+          };
+          trackStore.set(id, row);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([toMeta(row)]));
+          return;
+        }
+        if (req.method === 'PATCH') {
+          const idParam = u.searchParams.get('id') || '';
+          const id = idParam.startsWith('eq.') ? idParam.slice(3) : '';
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const existing = trackStore.get(id);
+          if (!existing) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify([]));
+            return;
+          }
+          const updated = { ...existing, ...body };
+          trackStore.set(id, updated);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([toMeta(updated)]));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          lastDeletePrefer = req.headers.prefer || '';
+          lastDeleteSelect = u.searchParams.get('select') || '';
+          const idParam = u.searchParams.get('id') || '';
+          const id = idParam.startsWith('eq.') ? idParam.slice(3) : '';
+          const existing = trackStore.get(id);
+          if (existing) trackStore.delete(id);
+          if (deleteReturn204) {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(existing ? [{ is_public: existing.is_public }] : []));
+          return;
+        }
+
+        const idParam = u.searchParams.get('id');
+        if (idParam && idParam.startsWith('eq.')) {
+          const id = idParam.slice(3);
+          detailCallsById.set(id, (detailCallsById.get(id) || 0) + 1);
+          const respond = () => {
+            const row = trackStore.get(id);
+            const publicOnly = u.searchParams.get('is_public') === 'eq.true';
+            const visible = row && (!publicOnly || row.is_public === true);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(visible ? [row] : []));
+          };
+          if (holdDetailId === id) {
+            holdDetailId = null;
+            releaseHeldDetail = respond;
+            if (heldDetailStarted) heldDetailStarted();
+            return;
+          }
+          respond();
+          return;
+        }
+
+        if (u.searchParams.get('is_public') === 'eq.true') {
+          publicListCalls++;
+          const rows = Array.from(trackStore.values()).filter((t) => t.is_public).map(toMeta);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(rows));
+          return;
+        }
+
+        if (u.searchParams.get('owner_id') === `eq.${OWNER_ID}`) {
+          const rows = Array.from(trackStore.values()).filter((t) => t.owner_id === OWNER_ID).map(toMeta);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(rows));
+          return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
+      });
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not_found' }));
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbUrl = `http://127.0.0.1:${mockSb.address().port}`;
+  const app = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTracksCacheTtlMs: 60 * 1000,
+    publicTrackDetailCacheTtlMs: 60 * 1000
+  });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+
+  const appDisabled = srv.createAppServer(undefined, {
+    SUPABASE_URL: sbUrl,
+    SUPABASE_ANON_KEY: 'anon-key'
+  }, {
+    publicTracksCacheTtlMs: 0
+  });
+  await new Promise((r) => appDisabled.server.listen(0, '127.0.0.1', r));
+  const baseDisabled = `http://127.0.0.1:${appDisabled.server.address().port}`;
+
+  const rawHttpGet = (urlStr, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.get(urlStr, { headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+  });
+
+  const zlibMod = require('node:zlib');
+  const origBrotli = zlibMod.brotliCompress;
+  const origGzip = zlibMod.gzip;
+  let brotliCalls = 0;
+  let gzipCalls = 0;
+  zlibMod.brotliCompress = (...args) => { brotliCalls++; return origBrotli(...args); };
+  zlibMod.gzip = (...args) => { gzipCalls++; return origGzip(...args); };
+
+  try {
+    // 1. Pre-encoded br/gzip/identity reuse and 304 short-circuit before compression
+    const br1 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'br' });
+    const br2 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'br' });
+    assert.equal(br1.status, 200);
+    assert.equal(br2.status, 200);
+    assert.equal(publicListCalls, 1, 'Unauthenticated GET /api/tracks must hit Supabase once per TTL window');
+    assert.equal(brotliCalls, 1, 'Pre-encoded brotli buffer must be compressed once and reused');
+    assert.equal(br1.headers['cache-control'], 'public, max-age=15, stale-while-revalidate=30');
+    assert.equal(br1.headers.vary, 'Accept-Encoding');
+    assert.equal(br1.headers['content-encoding'], 'br');
+    assert.ok(br1.headers.etag && br1.headers.etag.endsWith('-br"'));
+    assert.equal(br2.headers.etag, br1.headers.etag);
+    const brPayload = JSON.parse(zlib.brotliDecompressSync(br1.body).toString('utf8'));
+    assert.deepEqual(brPayload.myTracks, []);
+    assert.equal(brPayload.publicTracks.length, 2);
+
+    // 304 short-circuit for gzip BEFORE gzip has ever been compressed
+    const id1 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(id1.status, 200);
+    assert.equal(id1.headers['content-encoding'], undefined);
+    assert.equal(id1.headers['cache-control'], 'public, max-age=15, stale-while-revalidate=30');
+    const digest = id1.headers.etag.slice(1, -'-identity"'.length);
+    const gzipEtag = `"${digest}-gzip"`;
+    const r304Gzip = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'gzip', 'If-None-Match': gzipEtag });
+    assert.equal(r304Gzip.status, 304);
+    assert.equal(r304Gzip.body.length, 0);
+    assert.equal(r304Gzip.headers['cache-control'], 'public, max-age=15, stale-while-revalidate=30');
+    assert.equal(r304Gzip.headers.vary, 'Accept-Encoding');
+    assert.equal(r304Gzip.headers.etag, gzipEtag);
+    assert.equal(gzipCalls, 0, 'Matching If-None-Match must short-circuit 304 before running gzip compression');
+
+    // Lazy gzip compression runs once and reuses cached buffer
+    const gz1 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'gzip' });
+    const gz2 = await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'gzip' });
+    assert.equal(gz1.status, 200);
+    assert.equal(gz2.status, 200);
+    assert.equal(gz1.headers['content-encoding'], 'gzip');
+    assert.equal(gzipCalls, 1, 'Gzip buffer must be compressed lazily once per cache entry');
+    assert.equal(JSON.parse(zlib.gunzipSync(gz1.body).toString('utf8')).publicTracks.length, 2);
+
+    // 2. Invalid/expired token reuses cached buffer/ETag with Cache-Control: private, no-cache
+    const expiredRes = await rawHttpGet(`${base}/api/tracks`, {
+      Authorization: `Bearer ${EXPIRED_TOKEN}`,
+      'Accept-Encoding': 'br'
+    });
+    assert.equal(expiredRes.status, 200);
+    assert.equal(expiredRes.headers['cache-control'], 'private, no-cache', 'Invalid/expired token response must not be publicly cached');
+    assert.equal(expiredRes.headers.etag, br1.headers.etag);
+    assert.equal(publicListCalls, 1, 'Invalid/expired token must reuse publicTracksCache');
+    assert.equal(brotliCalls, 1, 'Invalid/expired token must reuse pre-encoded brotli buffer');
+
+    // Authenticated GET /api/tracks returns private, no-cache with myTracks
+    const authRes = await rawHttpGet(`${base}/api/tracks`, {
+      Authorization: `Bearer ${VALID_TOKEN}`,
+      'Accept-Encoding': 'identity'
+    });
+    assert.equal(authRes.status, 200);
+    assert.equal(authRes.headers['cache-control'], 'private, no-cache');
+    const authJson = JSON.parse(authRes.body.toString('utf8'));
+    assert.equal(authJson.myTracks.length, 3);
+    assert.equal(authJson.publicTracks.length, 2);
+    assert.equal(publicListCalls, 1);
+
+    // 3. Private mutations & zero-row mutations must NOT invalidate publicTracksCache
+    const privPost = await fetch(`${base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'New Private', map_size: 'standard', biome: 'europe', points: samplePoints, is_public: false })
+    });
+    assert.equal(privPost.status, 201);
+    const createdPrivId = (await privPost.json()).track.id;
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 1, 'Private POST must not invalidate publicTracksCache');
+
+    const privPatch = await fetch(`${base}/api/tracks/${createdPrivId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Renamed Private' })
+    });
+    assert.equal(privPatch.status, 200);
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 1, 'Private rename-only PATCH must not invalidate publicTracksCache');
+
+    const noopPatch = await fetch(`${base}/api/tracks/${TRACK_MISSING}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(noopPatch.status, 200);
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 1, 'Zero-row PATCH must not invalidate publicTracksCache');
+
+    const privDel = await fetch(`${base}/api/tracks/${createdPrivId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}` }
+    });
+    assert.equal(privDel.status, 200);
+    assert.equal(lastDeletePrefer, 'return=representation');
+    assert.equal(lastDeleteSelect, 'is_public');
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 1, 'Private DELETE must not invalidate publicTracksCache');
+
+    const noopDel = await fetch(`${base}/api/tracks/${TRACK_MISSING}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}` }
+    });
+    assert.equal(noopDel.status, 200);
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 1, 'Zero-row DELETE must not invalidate publicTracksCache');
+
+    // 4. Public mutations immediately invalidate publicTracksCache & publicTrackDetailCache
+    const pubPost = await fetch(`${base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'New Public', map_size: 'standard', biome: 'europe', points: samplePoints, is_public: true })
+    });
+    assert.equal(pubPost.status, 201);
+    const createdPubId = (await pubPost.json()).track.id;
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 2, 'Public POST must immediately invalidate publicTracksCache');
+
+    // Populate detail cache for createdPubId, then toggle is_public: false -> immediate eviction + 404
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${createdPubId}`)).status, 200);
+    const unpubPatch = await fetch(`${base}/api/tracks/${createdPubId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(unpubPatch.status, 200);
+    assert.equal((await rawHttpGet(`${base}/api/tracks/${createdPubId}`)).status, 404, 'PATCH is_public=false must evict detail cache immediately');
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 3, 'Visibility-toggling PATCH must immediately invalidate publicTracksCache');
+
+    // Public DELETE invalidates immediately
+    const pubDel = await fetch(`${base}/api/tracks/${TRACK_PUB_B}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}` }
+    });
+    assert.equal(pubDel.status, 200);
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 4, 'Public DELETE must immediately invalidate publicTracksCache');
+
+    // Fail-safe HTTP 204 DELETE (non-array body) still invalidates safely
+    deleteReturn204 = true;
+    const del204 = await fetch(`${base}/api/tracks/${TRACK_MISSING}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}` }
+    });
+    assert.equal(del204.status, 200);
+    deleteReturn204 = false;
+    await rawHttpGet(`${base}/api/tracks`, { 'Accept-Encoding': 'identity' });
+    assert.equal(publicListCalls, 5, 'HTTP 204 DELETE fallback must safely invalidate publicTracksCache');
+
+    // 5. Per-key publicTrackDetailCache fill isolation: concurrent PATCH on another track preserves in-flight fill for TRACK_PUB_A
+    detailCallsById.clear();
+    const heldStartedPromise = new Promise((resolve) => { heldDetailStarted = resolve; });
+    holdDetailId = TRACK_PUB_A;
+    const inflightPubAGet = rawHttpGet(`${base}/api/tracks/${TRACK_PUB_A}`);
+    await heldStartedPromise;
+
+    // Publish TRACK_PRIV_1 concurrently (triggers invalidatePublicTrackDetailCache(TRACK_PRIV_1), a different key)
+    const otherPatch = await fetch(`${base}/api/tracks/${TRACK_PRIV_1}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${VALID_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(otherPatch.status, 200);
+
+    // Release in-flight GET for TRACK_PUB_A: it must STILL populate the cache for TRACK_PUB_A
+    releaseHeldDetail();
+    releaseHeldDetail = null;
+    const pubARes1 = await inflightPubAGet;
+    assert.equal(pubARes1.status, 200);
+    assert.equal(detailCallsById.get(TRACK_PUB_A), 1);
+
+    const pubARes2 = await rawHttpGet(`${base}/api/tracks/${TRACK_PUB_A}`);
+    assert.equal(pubARes2.status, 200);
+    assert.equal(detailCallsById.get(TRACK_PUB_A), 1, 'Unrelated concurrent PATCH must not abort in-flight cache fill for TRACK_PUB_A');
+
+    // 6. Disabled-cache mode (publicTracksCacheTtlMs = 0) fetches fresh every time without storing state
+    const callsBeforeDisabled = publicListCalls;
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks`, { 'Accept-Encoding': 'identity' })).status, 200);
+    assert.equal((await rawHttpGet(`${baseDisabled}/api/tracks`, { 'Accept-Encoding': 'identity' })).status, 200);
+    assert.equal(publicListCalls - callsBeforeDisabled, 2, 'Disabled publicTracksCache (ttl=0) must query Supabase on every request');
+  } finally {
+    if (releaseHeldDetail) {
+      const fn = releaseHeldDetail;
+      releaseHeldDetail = null;
+      fn();
+    }
+    zlibMod.brotliCompress = origBrotli;
+    zlibMod.gzip = origGzip;
+    for (const inst of [app, appDisabled]) {
+      if (typeof inst.server.closeAllConnections === 'function') inst.server.closeAllConnections();
+      await inst.close();
+    }
+    if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+    await new Promise((r) => mockSb.close(r));
   }
 });
