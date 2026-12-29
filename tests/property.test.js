@@ -21817,3 +21817,24 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('Right-hand layout unconditionally mirrors .draw-close-loop-btn and preserves .has-pan-pad clearance', () => {
+  const baseRule = /\.draw-close-loop-btn\s*\{[^}]*right:\s*10px;[^}]*bottom:\s*10px;/;
+  const rightHandRule = /body\[data-hand="right"\]\s+\.draw-close-loop-btn\s*\{[^}]*right:\s*auto;[^}]*left:\s*10px;/;
+  const panPadLeftRule = /\.draw-canvas-wrap\.has-pan-pad\s+\.draw-close-loop-btn\s*\{[^}]*right:\s*auto;[^}]*left:\s*10px;/;
+  const panPadRightRule = /body\[data-hand="right"\]\s+\.draw-canvas-wrap\.has-pan-pad\s+\.draw-close-loop-btn\s*\{[^}]*left:\s*auto;[^}]*right:\s*10px;/;
+
+  const baseMatch = INDEX_HTML.match(baseRule);
+  const rightHandMatch = INDEX_HTML.match(rightHandRule);
+  const panPadLeftMatch = INDEX_HTML.match(panPadLeftRule);
+  const panPadRightMatch = INDEX_HTML.match(panPadRightRule);
+
+  assert.ok(baseMatch, 'Base .draw-close-loop-btn rule must anchor right: 10px; bottom: 10px;');
+  assert.ok(rightHandMatch, 'body[data-hand="right"] .draw-close-loop-btn must mirror to right: auto; left: 10px; without requiring .has-pan-pad');
+  assert.ok(panPadLeftMatch, '.draw-canvas-wrap.has-pan-pad .draw-close-loop-btn must keep left clearance rule');
+  assert.ok(panPadRightMatch, 'body[data-hand="right"] .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn must keep right clearance rule');
+
+  assert.ok(baseMatch.index < rightHandMatch.index, 'Unconditional right-hand rule must follow base .draw-close-loop-btn rule');
+  assert.ok(rightHandMatch.index < panPadLeftMatch.index, '.has-pan-pad clearance rule must follow unconditional right-hand rule');
+  assert.ok(panPadLeftMatch.index < panPadRightMatch.index, 'Right-hand .has-pan-pad clearance rule must follow default .has-pan-pad rule');
+});

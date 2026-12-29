@@ -5772,6 +5772,165 @@ test.describe('Track Editor landscape DOM order & focus order with handedness', 
       await server.close();
     }
   });
+
+  test('mirrors #closeLoopBtn under right-hand touch layout without .has-pan-pad and stays clear of #drawPanPad when active', async ({ browser }) => {
+    const server = await startFreshServer();
+    const ctx = await browser.newContext({
+      viewport: { width: 844, height: 390 },
+      hasTouch: true,
+    });
+    const page = await ctx.newPage();
+
+    const drawOpenTouchStroke = async () => {
+      const box = await page.locator('#drawCanvas').boundingBox();
+      expect(box).not.toBeNull();
+      const dispatchPointer = async (type, pointerId, clientX, clientY) => {
+        await page.evaluate(({ t, id, x, y }) => {
+          const canvas = document.getElementById('drawCanvas');
+          canvas.dispatchEvent(new PointerEvent(t, {
+            pointerId: id,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: x,
+            clientY: y,
+            bubbles: true,
+            cancelable: true,
+          }));
+        }, { t: type, id: pointerId, x: clientX, y: clientY });
+      };
+      const steps = 16;
+      const startX = box.x + box.width * 0.16;
+      const startY = box.y + box.height * 0.65;
+      await dispatchPointer('pointerdown', 1, startX, startY);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const px = startX + t * (box.width * 0.65);
+        const py = startY - Math.sin(t * Math.PI * 0.75) * (box.height * 0.40);
+        await dispatchPointer('pointermove', 1, px, py);
+      }
+      await dispatchPointer('pointerup', 1, startX + box.width * 0.65, startY - Math.sin(Math.PI * 0.75) * (box.height * 0.40));
+      await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
+      await expect(page.locator('#closeLoopBtn')).toBeVisible();
+    };
+
+    const getCloseLoopGeometry = async () => page.evaluate(() => {
+      const wrap = document.querySelector('#drawScreen .draw-canvas-wrap');
+      const btn = document.getElementById('closeLoopBtn');
+      const pad = document.getElementById('drawPanPad');
+      const wrapRect = wrap.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      const padVisible = pad && !pad.hidden && getComputedStyle(pad).display !== 'none';
+      const padRect = padVisible ? pad.getBoundingClientRect() : null;
+      return {
+        hand: document.body.dataset.hand || 'left',
+        hasPanPad: wrap.classList.contains('has-pan-pad'),
+        wrapRect: { left: wrapRect.left, right: wrapRect.right, top: wrapRect.top, bottom: wrapRect.bottom, width: wrapRect.width },
+        btnRect: { left: btnRect.left, right: btnRect.right, top: btnRect.top, bottom: btnRect.bottom, width: btnRect.width, height: btnRect.height },
+        padVisible: Boolean(padVisible),
+        padRect: padRect ? { left: padRect.left, right: padRect.right, top: padRect.top, bottom: padRect.bottom } : null,
+      };
+    });
+
+    const rectsOverlap = (a, b) => (
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    );
+
+    const setHandLayout = async (hand) => {
+      await page.evaluate((h) => {
+        document.querySelector(`#tabSettings .hand-layout-btn[data-hand-layout="${h}"]`).click();
+      }, hand);
+      await expect(page.locator('body')).toHaveAttribute('data-hand', hand);
+    };
+
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'TouchHand');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnSettings');
+      await page.click('#personalPrefsDetails > summary');
+      await page.click('#tabSettings .hand-layout-btn[data-hand-layout="right"]');
+      await expect(page.locator('body')).toHaveAttribute('data-hand', 'right');
+
+      await page.click('#tabBtnRace');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      // 1. Landscape touch (844x390) without .has-pan-pad: right-hand -> left edge, left-hand -> right edge
+      await drawOpenTouchStroke();
+      const landRight = await getCloseLoopGeometry();
+      expect(landRight.hand).toBe('right');
+      expect(landRight.hasPanPad).toBe(false);
+      expect(landRight.padVisible).toBe(false);
+      expect(landRight.btnRect.left - landRight.wrapRect.left).toBeLessThanOrEqual(16);
+      expect(landRight.wrapRect.right - landRight.btnRect.right).toBeGreaterThan(landRight.btnRect.left - landRight.wrapRect.left + 40);
+
+      await setHandLayout('left');
+      const landLeft = await getCloseLoopGeometry();
+      expect(landLeft.hand).toBe('left');
+      expect(landLeft.hasPanPad).toBe(false);
+      expect(landLeft.wrapRect.right - landLeft.btnRect.right).toBeLessThanOrEqual(16);
+      expect(landLeft.btnRect.left - landLeft.wrapRect.left).toBeGreaterThan(landLeft.wrapRect.right - landLeft.btnRect.right + 40);
+
+      // 2. Portrait touch (390x844) without .has-pan-pad: right-hand -> left edge, left-hand -> right edge
+      await page.setViewportSize({ width: 390, height: 844 });
+      await setHandLayout('right');
+      const portRight = await getCloseLoopGeometry();
+      expect(portRight.hand).toBe('right');
+      expect(portRight.hasPanPad).toBe(false);
+      expect(portRight.btnRect.left - portRight.wrapRect.left).toBeLessThanOrEqual(16);
+      expect(portRight.wrapRect.right - portRight.btnRect.right).toBeGreaterThan(portRight.btnRect.left - portRight.wrapRect.left + 40);
+
+      await setHandLayout('left');
+      const portLeft = await getCloseLoopGeometry();
+      expect(portLeft.hand).toBe('left');
+      expect(portLeft.hasPanPad).toBe(false);
+      expect(portLeft.wrapRect.right - portLeft.btnRect.right).toBeLessThanOrEqual(16);
+      expect(portLeft.btnRect.left - portLeft.wrapRect.left).toBeGreaterThan(portLeft.wrapRect.right - portLeft.btnRect.right + 40);
+
+      // 3. With .has-pan-pad active (zoomed + keyboard focus on #drawCanvas): zero overlap in both left and right hand modes
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawZoomResetChip')).toBeVisible();
+      // Trigger :focus-visible on #drawCanvas via Tab navigation so #drawPanPad and .has-pan-pad activate on coarse pointer
+      for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Tab');
+        const focusedId = await page.evaluate(() => document.activeElement?.id || '');
+        if (focusedId === 'drawCanvas') break;
+      }
+      await expect(page.locator('#drawCanvas')).toBeFocused();
+      await expect(page.locator('#drawScreen .draw-canvas-wrap')).toHaveClass(/has-pan-pad/);
+      await expect(page.locator('#drawPanPad')).toBeVisible();
+
+      const panLeftHand = await getCloseLoopGeometry();
+      expect(panLeftHand.hand).toBe('left');
+      expect(panLeftHand.hasPanPad).toBe(true);
+      expect(panLeftHand.padVisible).toBe(true);
+      expect(rectsOverlap(panLeftHand.btnRect, panLeftHand.padRect)).toBe(false);
+      expect(panLeftHand.btnRect.right).toBeLessThan(panLeftHand.padRect.left);
+
+      await setHandLayout('right');
+      // Re-focus #drawCanvas via keyboard if focus shifted during click
+      for (let i = 0; i < 20; i++) {
+        const focusedId = await page.evaluate(() => document.activeElement?.id || '');
+        if (focusedId === 'drawCanvas') break;
+        await page.keyboard.press('Tab');
+      }
+      await expect(page.locator('#drawScreen .draw-canvas-wrap')).toHaveClass(/has-pan-pad/);
+      await expect(page.locator('#drawPanPad')).toBeVisible();
+
+      const panRightHand = await getCloseLoopGeometry();
+      expect(panRightHand.hand).toBe('right');
+      expect(panRightHand.hasPanPad).toBe(true);
+      expect(panRightHand.padVisible).toBe(true);
+      expect(rectsOverlap(panRightHand.btnRect, panRightHand.padRect)).toBe(false);
+      expect(panRightHand.padRect.right).toBeLessThan(panRightHand.btnRect.left);
+    } finally {
+      await ctx.close();
+      await server.close();
+    }
+  });
 });
 
 test.describe('Finish screen compact results & pinned self summary', () => {
