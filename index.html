@@ -324,6 +324,7 @@
     .draw-close-loop-btn:hover:not(:disabled) { background: rgba(4, 120, 87, 0.98); border-color: #6ee7b7; }
     .draw-close-loop-btn:active:not(:disabled) { transform: scale(0.97); }
     .draw-close-loop-btn[hidden] { display: none; }
+    body[data-hand="right"] .draw-close-loop-btn { right: auto; left: 10px; }
     .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { right: auto; left: 10px; }
     body[data-hand="right"] .draw-canvas-wrap.has-pan-pad .draw-close-loop-btn { left: auto; right: 10px; }
     .draw-pan-btn { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; min-width: var(--touch-min); min-height: var(--touch-min); padding: 0; border-radius: 12px; background: rgba(15, 23, 42, 0.88); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 18px; font-weight: 700; line-height: 1; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; }
