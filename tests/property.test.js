@@ -7666,16 +7666,21 @@ test('PROP-28 [high-DPI]: raceCanvas scales backing buffer up to 2x DPR, handles
 
   // 7. Listener registration & guarded visualViewport check
   assert.ok(
-    INDEX_HTML.includes("window.addEventListener('resize', handleRaceViewportResize);"),
-    'window resize must call handleRaceViewportResize'
+    INDEX_HTML.includes("window.addEventListener('resize', scheduleRaceViewportResize);"),
+    'window resize must call scheduleRaceViewportResize'
   );
   assert.ok(
-    INDEX_HTML.includes("window.addEventListener('orientationchange', handleRaceViewportResize);"),
-    'window orientationchange must call handleRaceViewportResize'
+    INDEX_HTML.includes("window.addEventListener('orientationchange', scheduleRaceViewportResize);"),
+    'window orientationchange must call scheduleRaceViewportResize'
   );
   assert.ok(
-    /if\s*\(\s*window\.visualViewport\s*&&\s*typeof\s+window\.visualViewport\.addEventListener\s*===\s*'function'\s*\)\s*\{\s*window\.visualViewport\.addEventListener\('resize',\s*handleRaceViewportResize\);/.test(INDEX_HTML),
-    'visualViewport resize listener must be feature-guarded'
+    /if\s*\(\s*window\.visualViewport\s*&&\s*typeof\s+window\.visualViewport\.addEventListener\s*===\s*'function'\s*\)\s*\{\s*window\.visualViewport\.addEventListener\('resize',\s*scheduleRaceViewportResize\);/.test(INDEX_HTML),
+    'visualViewport resize listener must be feature-guarded and call scheduleRaceViewportResize'
+  );
+  const scheduleResizeMatch = INDEX_HTML.match(/function scheduleRaceViewportResize\(\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(
+    scheduleResizeMatch && scheduleResizeMatch[0].includes('scheduleHudLayout(') && scheduleResizeMatch[0].includes('handleRaceViewportResize()'),
+    'scheduleRaceViewportResize must coalesce via scheduleHudLayout with handleRaceViewportResize fallback'
   );
 
   // 8. renderLoop applies DPR transform and uses CSS pixel dimensions instead of raw raceCanvas.width/height
@@ -21816,4 +21821,281 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
+});
+
+// PROP-38 [perf]: Unified frame-coalesced HUD layout scheduler eliminates duplicate scans, write-read interleaving, and uncoalesced resize bursts
+test('PROP-38 [perf]: Unified HUD layout scheduler coalesces observer/resize/leaderboard triggers into single non-interleaved rAF pass', () => {
+  const vm = require('node:vm');
+
+  const wheelBlockMatch = INDEX_HTML.match(/function getActiveViewportSize\(\)\s*\{[\s\S]*?steeringZone\.addEventListener\('pointerdown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n      \}\);/);
+  const minimapFnMatch = INDEX_HTML.match(/function resizeMinimapCanvas\(\)\s*\{[\s\S]*?\n      \}/);
+  const resizeBlockMatch = INDEX_HTML.match(/function handleRaceViewportResize\(\)\s*\{[\s\S]*?window\.addEventListener\('resize',[^\n]+\n      window\.addEventListener\('orientationchange',[^\n]+\n      if \(window\.visualViewport[\s\S]*?\n      \}/);
+  const updateLbMatch = INDEX_HTML.match(/function updateLeaderboard\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(wheelBlockMatch && minimapFnMatch && resizeBlockMatch && updateLbMatch, 'HUD layout scheduler, resizeMinimapCanvas, viewport resize block, and updateLeaderboard must exist');
+
+  // 1. Static wiring checks: no duplicate refreshArrowObstacleRects inside hudBarResizeObserver or handleRaceViewportResize
+  const roMatch = wheelBlockMatch[0].match(/const hudBarResizeObserver = new ResizeObserver\(\(entries\)[\s\S]*?\}\);/);
+  assert.ok(roMatch, 'hudBarResizeObserver must exist');
+  assert.ok(roMatch[0].includes('scheduleHudLayout('), 'hudBarResizeObserver must schedule coalesced flush via scheduleHudLayout');
+  assert.ok(!roMatch[0].includes('refreshArrowObstacleRects()'), 'hudBarResizeObserver must not invoke synchronous duplicate refreshArrowObstacleRects');
+  assert.ok(updateLbMatch[0].includes('hudLeaderboardObserved') && updateLbMatch[0].includes('scheduleHudLayout('), 'updateLeaderboard must skip sync scan when ResizeObserver observes #leaderboard and coalesce fallback');
+
+  function createHarness({ withRaf = true, withResizeObserver = true } = {}) {
+    const events = [];
+    const perElRects = new Map();
+    let rectCalls = 0;
+    let styleCalls = 0;
+    let writeCalls = 0;
+    let interleavedReads = 0;
+    let sawRead = false;
+    let sawWriteAfterRead = false;
+    let resizeRaceCalls = 0;
+    let renderMinimapCalls = 0;
+    let roCallback = null;
+    const observedTargets = [];
+    const winListeners = {};
+    const vvListeners = {};
+    const rafQueue = [];
+
+    const resetMetrics = () => {
+      events.length = 0;
+      perElRects.clear();
+      rectCalls = 0;
+      styleCalls = 0;
+      writeCalls = 0;
+      interleavedReads = 0;
+      sawRead = false;
+      sawWriteAfterRead = false;
+      resizeRaceCalls = 0;
+      renderMinimapCalls = 0;
+    };
+    const recordRead = (el, isStyle) => {
+      if (isStyle) {
+        styleCalls++;
+        events.push(`style:${el.id || 'el'}`);
+      } else {
+        rectCalls++;
+        perElRects.set(el.id, (perElRects.get(el.id) || 0) + 1);
+        events.push(`rect:${el.id}`);
+      }
+      if (sawWriteAfterRead) interleavedReads++;
+      sawRead = true;
+    };
+    const recordWrite = (label) => {
+      writeCalls++;
+      events.push(`write:${label}`);
+      if (sawRead) sawWriteAfterRead = true;
+    };
+    const mkEl = (id, rect) => {
+      let tf = '';
+      return {
+        id,
+        hidden: false,
+        width: 136,
+        height: 77,
+        clientWidth: 136,
+        clientHeight: 77,
+        _rect: rect,
+        style: {
+          get transform() { return tf; },
+          set transform(v) { recordWrite(`${id}.transform`); tf = v; },
+          setProperty(prop, val) { recordWrite(`${id}.${prop}=${val}`); this[prop] = val; }
+        },
+        classList: { contains: (c) => c === 'active', add() {}, remove() {}, toggle() {} },
+        getBoundingClientRect() { recordRead(this, false); return this._rect; }
+      };
+    };
+
+    const hudBar = mkEl('hud-bar', { left: 0, top: 0, right: 390, bottom: 52, width: 390, height: 52 });
+    const hudTop = mkEl('hud-top', { left: 0, top: 0, right: 390, bottom: 88, width: 390, height: 88 });
+    const raceCanvas = mkEl('raceCanvas', { left: 0, top: 0, right: 390, bottom: 844, width: 390, height: 844 });
+    const minimapCanvas = mkEl('minimapCanvas', { left: 240, top: 60, right: 380, bottom: 140, width: 140, height: 80 });
+    const leaderboardEl = mkEl('leaderboard', { left: 240, top: 148, right: 380, bottom: 260, width: 140, height: 112 });
+    const raceMenuBtn = mkEl('raceMenuBtn', { left: 8, top: 8, right: 48, bottom: 48, width: 40, height: 40 });
+    const steeringWheel = mkEl('steeringWheel', { left: 18, top: 680, right: 148, bottom: 810, width: 130, height: 130 });
+    const gasPedal = mkEl('gasPedal', { left: 290, top: 680, right: 374, bottom: 810, width: 84, height: 130 });
+    const wheelModeCue = mkEl('wheelModeCue', { left: 18, top: 646, right: 186, bottom: 670, width: 168, height: 24 });
+    const wheelCompassCue = mkEl('wheelCompassCue', { left: 18, top: 680, right: 148, bottom: 810, width: 130, height: 130 });
+    const raceStyle = {
+      props: {},
+      setProperty(k, v) { recordWrite(`race.${k}=${v}`); this.props[k] = v; }
+    };
+    let curW = 390;
+    let curH = 844;
+
+    const sb = {
+      WeakMap, Map, Math, Number, Boolean,
+      getComputedStyle: (el) => { recordRead(el, true); return { display: 'block', visibility: 'visible', opacity: '1' }; },
+      window: {
+        get innerWidth() { return curW; },
+        get innerHeight() { return curH; },
+        devicePixelRatio: 2,
+        get visualViewport() {
+          return {
+            width: curW,
+            height: curH,
+            addEventListener: (t, fn) => { vvListeners[t] = fn; }
+          };
+        },
+        addEventListener: (t, fn) => { winListeners[t] = fn; },
+        matchMedia: () => ({ matches: true })
+      },
+      screens: {
+        race: {
+          classList: { contains: (c) => c === 'active' },
+          style: raceStyle,
+          querySelector: (sel) => (sel === '.hud-bar' ? hudBar : (sel === '.hud-top' ? hudTop : null))
+        },
+        draw: { classList: { contains: () => false } },
+        lobby: { classList: { contains: () => false } }
+      },
+      arrowObstacleRects: [],
+      arrowObstaclePool: [],
+      minimapMetrics: null,
+      raceCanvas, minimapCanvas, leaderboardEl, raceMenuBtn, steeringWheel, gasPedal, wheelModeCue, wheelCompassCue,
+      steeringPointerId: null,
+      steeringOriginX: null,
+      steeringOriginY: null,
+      cachedWheelSize: 130,
+      oneThumbThrottleActive: false,
+      oneThumbCoastSteering: false,
+      steeringZone: { addEventListener() {}, setPointerCapture() {}, releasePointerCapture() {}, hasPointerCapture: () => false },
+      resizeRaceCanvas() { resizeRaceCalls++; },
+      renderMinimap() { renderMinimapCalls++; },
+      updateGasVisual() {},
+      setThumbNubOffset() {},
+      ensureAudio() {}
+    };
+    if (withRaf) {
+      sb.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+    }
+    if (withResizeObserver) {
+      sb.ResizeObserver = class {
+        constructor(cb) { roCallback = cb; }
+        observe(el) { observedTargets.push(el); }
+      };
+    }
+
+    vm.runInNewContext(
+      `${wheelBlockMatch[0]}\n${minimapFnMatch[0]}\n${resizeBlockMatch[0]}\nthis.syncSteeringZoneTop = syncSteeringZoneTop; this.refreshSteeringLayoutCache = refreshSteeringLayoutCache; this.refreshArrowObstacleRects = refreshArrowObstacleRects; this.handleRaceViewportResize = handleRaceViewportResize; this.scheduleHudLayout = scheduleHudLayout; this.resetSteeringInput = resetSteeringInput; this.getHudLeaderboardObserved = () => hudLeaderboardObserved; this.getDeferredSteering = () => hudLayoutDeferredSteering;`,
+      sb
+    );
+
+    const flushRaf = () => {
+      let runs = 0;
+      while (rafQueue.length > 0) {
+        const fn = rafQueue.shift();
+        fn();
+        runs++;
+      }
+      return runs;
+    };
+
+    return {
+      sb, hudBar, hudTop, raceCanvas, minimapCanvas, leaderboardEl, steeringWheel, raceStyle,
+      winListeners, vvListeners, rafQueue, observedTargets,
+      getRoCallback: () => roCallback,
+      setViewport: (w, h) => { curW = w; curH = h; },
+      flushRaf, resetMetrics,
+      stats: () => ({
+        rectCalls, styleCalls, totalReads: rectCalls + styleCalls, writeCalls, interleavedReads,
+        resizeRaceCalls, renderMinimapCalls,
+        maxReadsPerEl: Math.max(0, ...Array.from(perElRects.values())),
+        perElRects: Object.fromEntries(perElRects.entries()),
+        events: [...events]
+      })
+    };
+  }
+
+  // 2. Live .hud-top alert toggle coalesces into 1 rAF pass with <= 1 rect read per HUD element and 0 write-read interleaving
+  const h = createHarness();
+  h.sb.syncSteeringZoneTop();
+  h.sb.refreshSteeringLayoutCache();
+  assert.equal(h.sb.getHudLeaderboardObserved(), true, 'ResizeObserver must mark hudLeaderboardObserved when observing #leaderboard');
+  h.resetMetrics();
+
+  h.hudTop._rect = { left: 0, top: 0, right: 390, bottom: 112, width: 390, height: 112 };
+  h.getRoCallback()([{ target: h.hudTop, borderBoxSize: [{ blockSize: 112 }] }]);
+  // Multiple alert height toggles in the same frame coalesce into 1 rAF
+  h.hudTop._rect = { left: 0, top: 0, right: 390, bottom: 128, width: 390, height: 128 };
+  h.getRoCallback()([{ target: h.hudTop, borderBoxSize: [{ blockSize: 128 }] }]);
+  assert.equal(h.rafQueue.length, 1, 'Multiple .hud-top ResizeObserver entries in one frame must schedule only 1 rAF');
+  assert.equal(h.stats().rectCalls, 0, 'Observer callback must not read layout synchronously before rAF');
+
+  assert.equal(h.flushRaf(), 1);
+  const hudTopStats = h.stats();
+  assert.equal(hudTopStats.interleavedReads, 0, 'HUD alert flush must have 0 interleaved write-read transitions');
+  assert.equal(hudTopStats.maxReadsPerEl, 1, `Each HUD element must be measured at most once per frame: ${JSON.stringify(hudTopStats.perElRects)}`);
+  assert.ok(hudTopStats.rectCalls <= 7, `Expected <= 7 rect reads on .hud-top toggle, got ${hudTopStats.rectCalls}`);
+  assert.equal(h.sb.arrowObstacleRects.length, 6, 'All 6 visible HUD obstacles must be refreshed');
+
+  // 3. .hud-bar height change updates --steering-zone-top and steeringLayoutCache with shared rects and 0 interleaving
+  h.resetMetrics();
+  h.hudBar._rect = { left: 0, top: 0, right: 390, bottom: 64, width: 390, height: 64 };
+  h.getRoCallback()([{ target: h.hudBar, borderBoxSize: [{ blockSize: 64 }] }]);
+  assert.equal(h.flushRaf(), 1);
+  const hudBarStats = h.stats();
+  assert.equal(hudBarStats.interleavedReads, 0, '.hud-bar flush must not interleave --steering-zone-top or transform writes between reads');
+  assert.equal(hudBarStats.maxReadsPerEl, 1, `.hud-bar and #steeringWheel must each be measured once: ${JSON.stringify(hudBarStats.perElRects)}`);
+  assert.equal(h.raceStyle.props['--steering-zone-top'], '64px', '--steering-zone-top must update in post-read write phase');
+
+  // 4. Viewport resize burst (window resize + orientationchange + visualViewport resize) coalesces into 1 flush & 1 obstacle pass
+  h.resetMetrics();
+  h.setViewport(844, 390);
+  h.hudBar._rect = { left: 0, top: 0, right: 844, bottom: 48, width: 844, height: 48 };
+  h.winListeners.resize();
+  h.winListeners.orientationchange();
+  h.vvListeners.resize();
+  assert.equal(h.rafQueue.length, 1, 'resize + orientationchange + visualViewport resize burst must queue only 1 rAF');
+  assert.equal(h.stats().rectCalls, 0, 'Viewport resize burst must not execute synchronous layout reads before rAF');
+
+  assert.equal(h.flushRaf(), 1);
+  const burstStats = h.stats();
+  assert.equal(burstStats.resizeRaceCalls, 1, 'resizeRaceCanvas must run once per coalesced resize burst');
+  assert.equal(burstStats.renderMinimapCalls, 1, 'renderMinimap must run once per coalesced resize burst');
+  assert.equal(burstStats.interleavedReads, 0, 'Viewport resize flush must have 0 write-read interleaving');
+  assert.equal(burstStats.maxReadsPerEl, 1, `Shared elements (.hud-bar, #minimapCanvas, #steeringWheel, #raceCanvas) must each be read once: ${JSON.stringify(burstStats.perElRects)}`);
+  assert.equal(burstStats.perElRects.minimapCanvas, 1, '#minimapCanvas must be measured once across resizeMinimapCanvas and refreshArrowObstacleRects');
+  assert.equal(burstStats.perElRects.steeringWheel, 1, '#steeringWheel must be measured once across refreshArrowObstacleRects and refreshSteeringLayoutCache');
+  assert.equal(burstStats.perElRects.raceCanvas, 1, '#raceCanvas must be measured once');
+  assert.equal(burstStats.perElRects['hud-bar'], 1, '.hud-bar must be measured once');
+  assert.equal(h.raceStyle.props['--steering-zone-top'], '48px');
+
+  // 5. Active touch steering defers transform clear & steering cache refresh during ResizeObserver, then refreshes on touch end
+  h.resetMetrics();
+  h.sb.steeringPointerId = 42;
+  h.sb.steeringOriginX = 80;
+  h.sb.steeringOriginY = 300;
+  h.steeringWheel.style.transform = 'translate3d(12.0px, -24.0px, 0)';
+  h.resetMetrics();
+  h.hudBar._rect = { left: 0, top: 0, right: 844, bottom: 54, width: 844, height: 54 };
+  h.getRoCallback()([{ target: h.hudBar, borderBoxSize: [{ blockSize: 54 }] }]);
+  assert.equal(h.flushRaf(), 1);
+  assert.equal(h.steeringWheel.style.transform, 'translate3d(12.0px, -24.0px, 0)', 'Active touch steering wheel transform must not be cleared during ResizeObserver flush');
+  assert.equal(h.sb.getDeferredSteering(), true, 'Steering cache refresh must be marked deferred while steeringPointerId !== null');
+  assert.equal(h.stats().interleavedReads, 0);
+
+  // Ending touch schedules deferred steering cache refresh
+  h.resetMetrics();
+  h.sb.resetSteeringInput();
+  assert.equal(h.sb.getDeferredSteering(), false);
+  assert.equal(h.rafQueue.length, 1, 'resetSteeringInput must schedule deferred steering layout refresh');
+  assert.equal(h.flushRaf(), 1);
+  assert.equal(h.stats().perElRects.steeringWheel, 1, 'Deferred steering cache refresh must measure #steeringWheel once');
+
+  // 6. Direct synchronous entry points and no-rAF fallback execute immediately with fresh geometry
+  const noRaf = createHarness({ withRaf: false, withResizeObserver: false });
+  assert.equal(noRaf.sb.getHudLeaderboardObserved(), false, 'Without ResizeObserver, hudLeaderboardObserved must be false');
+  noRaf.sb.scheduleHudLayout({ hudTop: true, obstacles: true, steering: true });
+  assert.equal(noRaf.sb.arrowObstacleRects.length, 6, 'Without requestAnimationFrame, scheduleHudLayout must flush synchronously');
+  assert.equal(noRaf.raceStyle.props['--steering-zone-top'], '52px');
+  assert.equal(noRaf.stats().interleavedReads, 0);
+  assert.equal(noRaf.stats().maxReadsPerEl, 1);
+
+  noRaf.resetMetrics();
+  noRaf.hudBar._rect = { left: 0, top: 0, right: 390, bottom: 58, width: 390, height: 58 };
+  noRaf.sb.handleRaceViewportResize();
+  assert.equal(noRaf.raceStyle.props['--steering-zone-top'], '58px', 'Direct handleRaceViewportResize() must execute synchronously');
+  assert.equal(noRaf.stats().interleavedReads, 0);
+  assert.equal(noRaf.stats().maxReadsPerEl, 1);
 });
