@@ -12445,11 +12445,15 @@
       const leaderboardSortBuf = [];
       let leaderboardListEl = null;
       let leaderboardCutlineEl = null;
+      const leaderboardRawNameCache = new Map();
+      const leaderboardCleanNameCache = new Map();
+      let leaderboardDriverCodeCache = new Map();
 
       function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {
-        const dropIds = new Set();
         if (mode !== 'elimination' || isQualifying || !Array.isArray(cars) || cars.length === 0) {
-          return { active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds };
+          return computeEliminationContext._empty || (computeEliminationContext._empty = {
+            active: false, victimCount: 0, activeCount: 0, safeCount: 0, nextCutLap: 1, activeCars: [], dropIds: new Set()
+          });
         }
         const activeCars = [];
         let anyFinished = false;
@@ -12464,8 +12468,10 @@
           if (lapNum > maxActiveLap) maxActiveLap = lapNum;
         }
         if (anyFinished || activeCars.length <= 1) {
-          return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds };
+          const emptyDropIds = computeEliminationContext._emptyDropIds || (computeEliminationContext._emptyDropIds = new Set());
+          return { active: false, victimCount: 0, activeCount: activeCars.length, safeCount: activeCars.length, nextCutLap: maxActiveLap, activeCars, dropIds: emptyDropIds };
         }
+        const dropIds = new Set();
         activeCars.sort((a, b) => (a.rank || 99) - (b.rank || 99));
         const actLen = activeCars.length;
         const targetLaps = Math.max(1, Number(lapsTarget) || 3);
@@ -12535,19 +12541,22 @@
         }
         leaderboardActiveCount = 0;
         leaderboardRowPool.length = 0;
+        leaderboardRawNameCache.clear();
+        leaderboardCleanNameCache.clear();
+        leaderboardDriverCodeCache.clear();
       }
 
       function stripBotPrefix(name) {
         return String(name || 'Hráč').replace(/^\[BOT\]\s*/i, '').trim() || 'Hráč';
       }
 
-      function buildDriverCodeMap(cars) {
+      function buildDriverCodeMap(cars, cleanNameMap) {
         const groups = new Map();
         const usedCodes = new Set();
         const codeMap = new Map();
         for (let i = 0; i < cars.length; i++) {
           const car = cars[i];
-          const clean = stripBotPrefix(car.name);
+          const clean = (cleanNameMap && cleanNameMap.get(car.id)) || stripBotPrefix(car.name);
           const ascii = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
           const alnum = ascii.replace(/[^A-Z0-9]/g, '');
           const base = alnum.length > 0 ? alnum.slice(0, 3) : 'HRA';
@@ -12595,6 +12604,7 @@
         if (!leaderboardEl || !serverState || !serverState.cars) return;
         const lbList = ensureLeaderboardList();
         if (!lbList) return;
+        const precomputed = arguments.length > 0 && arguments[0] && typeof arguments[0] === 'object' ? arguments[0] : null;
         const cars = serverState.cars;
         const meta = typeof raceMeta !== 'undefined' && raceMeta ? raceMeta : null;
         const lobby = typeof lobbyState !== 'undefined' && lobbyState ? lobbyState : null;
@@ -12602,15 +12612,45 @@
         const isQualifying = Boolean(serverState.isQualifying);
         const lapsTarget = serverState.lapsTarget || (meta && meta.lapsTarget) || 3;
         const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
-        const elimCtx = isLivePhase ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying) : null;
+        const elimCtx = (precomputed && precomputed.elimCtx !== undefined)
+          ? precomputed.elimCtx
+          : ((isLivePhase && activeMode === 'elimination' && !isQualifying)
+            ? computeEliminationContext(cars, lapsTarget, activeMode, isQualifying)
+            : null);
         const showElimCutline = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0);
         const isExplosionMode = activeMode === 'explosion' && !isQualifying;
         const offThresh = typeof EXPLOSION_OFF_THRESHOLD === 'number' ? EXPLOSION_OFF_THRESHOLD : 0.05;
-        const myCar = cars.find(c => c.id === myId) || null;
+        const myCar = (precomputed && precomputed.myCar !== undefined)
+          ? precomputed.myCar
+          : (cars.find(c => c.id === myId) || null);
         const myCarActive = Boolean(myCar && !myCar.finished && !myCar.eliminated && !myCar.exploded);
         const myOff = myCarActive ? Math.max(0, Number(myCar.offSecondsLap) || 0) : 0;
-        const expThreat = isExplosionMode ? computeExplosionThreat(myCar, cars) : null;
-        const codeMap = buildDriverCodeMap(cars);
+        const expThreat = (precomputed && precomputed.expThreat !== undefined)
+          ? precomputed.expThreat
+          : (isExplosionMode ? computeExplosionThreat(myCar, cars) : null);
+
+        let driverCacheValid = leaderboardRawNameCache.size === cars.length;
+        if (driverCacheValid) {
+          for (let i = 0; i < cars.length; i++) {
+            const car = cars[i];
+            const cachedRaw = leaderboardRawNameCache.get(car.id);
+            if (cachedRaw !== car.name || (cachedRaw === undefined && !leaderboardRawNameCache.has(car.id))) {
+              driverCacheValid = false;
+              break;
+            }
+          }
+        }
+        if (!driverCacheValid) {
+          leaderboardRawNameCache.clear();
+          leaderboardCleanNameCache.clear();
+          for (let i = 0; i < cars.length; i++) {
+            const car = cars[i];
+            leaderboardRawNameCache.set(car.id, car.name);
+            leaderboardCleanNameCache.set(car.id, stripBotPrefix(car.name));
+          }
+          leaderboardDriverCodeCache = buildDriverCodeMap(cars, leaderboardCleanNameCache);
+        }
+        const codeMap = leaderboardDriverCodeCache;
 
         leaderboardSortBuf.length = cars.length;
         for (let i = 0; i < cars.length; i++) leaderboardSortBuf[i] = cars[i];
@@ -12666,7 +12706,7 @@
                   ? `${offSec.toFixed(1)}s`
                   : formatLiveGap(car, isLeader);
           const rankText = String(car.rank || '?');
-          const cleanName = stripBotPrefix(car.name);
+          const cleanName = leaderboardCleanNameCache.get(car.id) || stripBotPrefix(car.name);
           const codeText = codeMap.get(car.id) || 'HRA';
           const fullText = `${cleanName}${car.id === myId ? ' (ty)' : ''}`;
           const isBot = Boolean(car.isBot);
@@ -12754,7 +12794,9 @@
         const hudNow = performance.now();
         if (!force && hudNow - lastHudUpdate < 100) return;
         lastHudUpdate = hudNow;
-        const cars = serverState.cars, myCar = cars.find(c => c.id === myId) || cars[0];
+        const cars = serverState.cars;
+        const ownCar = cars.find(c => c.id === myId) || null;
+        const myCar = ownCar || cars[0];
         if (!myCar) return;
 
         const hc = (typeof hudCache !== 'undefined' && hudCache) ? hudCache : (updateHUD._cache || (updateHUD._cache = {}));
@@ -12774,6 +12816,8 @@
           ? startLightNodes
           : (startLightsEl && typeof startLightsEl.querySelectorAll === 'function' ? startLightsEl.querySelectorAll('.light') : []);
 
+        let elimCtx;
+        let expThreat;
         if (spectating) {
           const inKnockoutHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive(hudNow);
           const activeCars = getActiveSpectatorCars(cars);
@@ -12985,8 +13029,8 @@
 
           const activeMode = raceMeta.mode || lobbyState.mode;
           const isLivePhase = serverState.phase === 'countdown' || serverState.phase === 'race';
-          const elimCtx = (isLivePhase && typeof computeEliminationContext === 'function')
-            ? computeEliminationContext(cars, lapsTarget, activeMode, Boolean(serverState.isQualifying))
+          elimCtx = (isLivePhase && activeMode === 'elimination' && !serverState.isQualifying && typeof computeEliminationContext === 'function')
+            ? computeEliminationContext(cars, lapsTarget, activeMode, false)
             : null;
           if (typeof hudElimStatus !== 'undefined' && hudElimStatus) {
             const showElimChip = Boolean(elimCtx && elimCtx.active && elimCtx.victimCount > 0 && !myCar.finished && !myCar.eliminated && !myCar.exploded);
@@ -13028,7 +13072,7 @@
             }
           }
 
-          const expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
+          expThreat = (showOffLap && typeof computeExplosionThreat === 'function')
             ? computeExplosionThreat(myCar, cars)
             : null;
           const nextOffLapDisplay = showOffLap ? 'block' : 'none';
@@ -13104,7 +13148,7 @@
         }
 
         const activeWeather = raceMeta.weather || lobbyState.weather || 'sunny';
-        updateLeaderboard();
+        updateLeaderboard({ myCar: ownCar, elimCtx, expThreat });
         if (spectating) {
           updateEngineSound(0, false, false);
         } else {

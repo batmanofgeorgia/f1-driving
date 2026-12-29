@@ -21817,3 +21817,256 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [perf]: Driver code & cleaned name cache reuse/invalidation, resetLeaderboard cache clearing, and HUD context reuse
+test('PROP-38 [perf]: Leaderboard caches driver codes & cleaned names by roster, invalidates on roster/name change or reset, and reuses precomputed HUD context', () => {
+  const vm = require('vm');
+  const lbBlockMatch = INDEX_HTML.match(
+    /const leaderboardRowPool = \[\];[\s\S]*?function updateLeaderboard\(\) \{[\s\S]*?\n      \}/
+  );
+  const hudMatch = INDEX_HTML.match(/function updateHUD\(force = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(lbBlockMatch, 'Leaderboard block must exist with zero-argument updateLeaderboard() signature');
+  assert.ok(hudMatch, 'updateHUD must exist in index.html');
+
+  function makeNode(tag = 'div') {
+    const cls = new Set();
+    const attrs = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      textContent: '',
+      hidden: false,
+      style: {},
+      dataset: {},
+      parentNode: null,
+      childNodes: [],
+      nextSibling: null,
+      classList: {
+        add(...a) { a.forEach(x => cls.add(x)); },
+        remove(...a) { a.forEach(x => cls.delete(x)); },
+        toggle(x, f) {
+          if (f === undefined) { cls.has(x) ? cls.delete(x) : cls.add(x); }
+          else if (f) { cls.add(x); }
+          else { cls.delete(x); }
+        },
+        contains: x => cls.has(x)
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      querySelector(sel) {
+        if (sel === 'ol.lb-list') return node.childNodes.find(c => c.tagName === 'OL' && c.className === 'lb-list') || null;
+        return null;
+      },
+      querySelectorAll() { return []; },
+      append(...children) {
+        for (const c of children) { c.parentNode = node; node.childNodes.push(c); }
+      },
+      appendChild(c) {
+        c.parentNode = node;
+        node.childNodes.push(c);
+        return c;
+      },
+      insertBefore(c, ref) {
+        if (c.parentNode) {
+          const idx = c.parentNode.childNodes.indexOf(c);
+          if (idx !== -1) c.parentNode.childNodes.splice(idx, 1);
+        }
+        c.parentNode = node;
+        const refIdx = node.childNodes.indexOf(ref);
+        if (refIdx !== -1) node.childNodes.splice(refIdx, 0, c);
+        else node.childNodes.push(c);
+        for (let i = 0; i < node.childNodes.length; i++) node.childNodes[i].nextSibling = node.childNodes[i + 1] || null;
+        return c;
+      },
+      replaceChildren(...children) {
+        for (const c of node.childNodes) c.parentNode = null;
+        node.childNodes = [];
+        for (const c of children) node.appendChild(c);
+      },
+      remove() {
+        if (node.parentNode) {
+          const idx = node.parentNode.childNodes.indexOf(node);
+          if (idx !== -1) node.parentNode.childNodes.splice(idx, 1);
+          node.parentNode = null;
+        }
+      }
+    };
+    return node;
+  }
+
+  const leaderboardEl = makeNode('div');
+  const sb = {
+    performance: { now: () => sb._now },
+    _now: 1000,
+    EXPLOSION_OFF_THRESHOLD: 0.05,
+    leaderboardEl,
+    mkEl: (t, c, txt) => { const e = makeNode(t); e.className = c || ''; if (txt) e.textContent = txt; return e; },
+    mkColorDot: (c, col) => { const e = makeNode('span'); e.className = c; e.style.backgroundColor = col; return e; },
+    myId: 1,
+    raceMeta: { mode: 'elimination', lapsTarget: 3, weather: 'sunny' },
+    lobbyState: { mode: 'elimination', weather: 'sunny' },
+    serverState: null,
+    hudCache: {},
+    hudQual: makeNode(),
+    hudSlipBadge: makeNode(),
+    startLightNodes: [],
+    startLightsEl: makeNode(),
+    startLightsLabel: makeNode(),
+    hudPos: makeNode(),
+    hudLap: makeNode(),
+    hudLapTime: makeNode(),
+    hudSpeed: makeNode(),
+    hudSpeedFill: makeNode(),
+    hudElimStatus: makeNode(),
+    hudOffLap: makeNode(),
+    hudOffWarn: makeNode(),
+    hudExplodedWarn: makeNode(),
+    hudWrongWay: makeNode(),
+    goBannerUntil: 0,
+    goBannerEl: makeNode(),
+    countdownBanner: makeNode(),
+    spectatorState: { mode: 'overview' },
+    wasMyCarSlip: false,
+    wasMyCarOff: false,
+    wasMyCarWrongWay: false,
+    offTrackNearest: null,
+    gasPressed: true,
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastWrongWayCueAt: 0,
+    WRONG_WAY_CUE_INTERVAL_MS: 2000,
+    spectatorReasonOverride: null,
+    getLocalSpectatorReason: () => sb.spectatorReasonOverride,
+    getActiveSpectatorCars: (cars) => cars.filter(c => !c.finished && !c.eliminated && !c.exploded),
+    resolveSpectatorTarget: (active) => active[0] || null,
+    updateSpectatorPillUI: () => {},
+    announceStatus: () => {},
+    triggerTactileFeedback: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    formatRaceTime: t => `${Number(t || 0).toFixed(1)}s`,
+    $: () => makeNode()
+  };
+
+  // Instrument buildDriverCodeMap, stripBotPrefix, computeEliminationContext, computeExplosionThreat
+  const instrumentedLb = lbBlockMatch[0]
+    .replace('function buildDriverCodeMap(cars, cleanNameMap) {', 'let __buildCodeCalls = 0; function buildDriverCodeMap(cars, cleanNameMap) { __buildCodeCalls++;')
+    .replace('function stripBotPrefix(name) {', 'let __stripCalls = 0; function stripBotPrefix(name) { __stripCalls++;')
+    .replace('function computeEliminationContext(cars, lapsTarget, mode, isQualifying) {', 'let __elimCalls = 0; function computeEliminationContext(cars, lapsTarget, mode, isQualifying) { __elimCalls++;')
+    .replace('function computeExplosionThreat(myCar, cars) {', 'let __expCalls = 0; function computeExplosionThreat(myCar, cars) { __expCalls++;');
+
+  vm.runInNewContext(`
+    ${instrumentedLb}
+    ${hudMatch[0]}
+    this.updateLeaderboard = updateLeaderboard;
+    this.resetLeaderboard = resetLeaderboard;
+    this.updateHUD = updateHUD;
+    this.computeEliminationContext = computeEliminationContext;
+    this.getCounts = () => ({ buildCode: __buildCodeCalls, strip: __stripCalls, elim: __elimCalls, exp: __expCalls });
+    this.resetCounts = () => { __buildCodeCalls = 0; __stripCalls = 0; __elimCalls = 0; __expCalls = 0; };
+    this.getCacheSizes = () => ({
+      raw: leaderboardRawNameCache.size,
+      clean: leaderboardCleanNameCache.size,
+      code: leaderboardDriverCodeCache.size
+    });
+  `, sb);
+
+  const makeCars = () => [
+    { id: 1, rank: 1, name: 'Novák', color: '#ef4444', lap: 1, liveGap: 0, offSecondsLap: 0.3, speedKmh: 160, lapTime: 10.1, isBot: false, finished: false, eliminated: false, exploded: false },
+    { id: 2, rank: 2, name: '[BOT] Hamilton', color: '#38bdf8', lap: 1, liveGap: 0.5, offSecondsLap: 0.1, speedKmh: 155, lapTime: 10.6, isBot: true, finished: false, eliminated: false, exploded: false },
+    { id: 3, rank: 3, name: '[BOT] Verstappen', color: '#22c55e', lap: 1, liveGap: 1.1, offSecondsLap: 0.0, speedKmh: 150, lapTime: 11.2, isBot: true, finished: false, eliminated: false, exploded: false },
+    { id: 4, rank: 4, name: 'Černý', color: '#f59e0b', lap: 1, liveGap: 1.8, offSecondsLap: 0.0, speedKmh: 145, lapTime: 11.9, isBot: false, finished: false, eliminated: false, exploded: false }
+  ];
+
+  // 1. Initial zero-argument updateLeaderboard() populates cache once; repeated ticks & rank swaps reuse cache with 0 rebuilds
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: makeCars() };
+  sb.updateLeaderboard();
+  let c = sb.getCounts();
+  assert.equal(c.buildCode, 1, 'Initial tick must build driver code map once');
+  assert.equal(c.strip, 4, 'Initial tick must clean each car name once (reused in buildDriverCodeMap & row loop)');
+  assert.equal(c.elim, 1, 'Zero-arg updateLeaderboard must compute elimination context in elimination mode');
+  assert.equal(c.exp, 0, 'Elimination mode must not call computeExplosionThreat');
+
+  sb.resetCounts();
+  const reordered = makeCars();
+  reordered[0].rank = 2; reordered[0].liveGap = 0.4;
+  reordered[1].rank = 1; reordered[1].liveGap = 0;
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: [reordered[1], reordered[0], reordered[2], reordered[3]] };
+  for (let i = 0; i < 10; i++) sb.updateLeaderboard();
+  c = sb.getCounts();
+  assert.equal(c.buildCode, 0, 'Unchanged roster (even with rank/order swaps) must reuse cached driver codes');
+  assert.equal(c.strip, 0, 'Unchanged roster must reuse cached cleaned names without calling stripBotPrefix');
+
+  // 2. Roster size change invalidates cache
+  sb.resetCounts();
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: makeCars().slice(0, 3) };
+  sb.updateLeaderboard();
+  c = sb.getCounts();
+  assert.equal(c.buildCode, 1, 'Roster shrink must invalidate and rebuild driver code cache');
+  assert.equal(c.strip, 3);
+
+  // 3. Name change with same roster size invalidates cache and updates rendered text
+  sb.resetCounts();
+  const renamed = makeCars().slice(0, 3);
+  renamed[1].name = '[BOT] Leclerc';
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: renamed };
+  sb.updateLeaderboard();
+  c = sb.getCounts();
+  assert.equal(c.buildCode, 1, 'Name change must invalidate driver code cache');
+  const lbList = leaderboardEl.querySelector('ol.lb-list');
+  assert.equal(lbList.childNodes[1].childNodes[2].childNodes[0].textContent, 'LEC');
+  assert.equal(lbList.childNodes[1].childNodes[2].childNodes[1].textContent, 'Leclerc');
+
+  // 4. resetLeaderboard clears all three caches and forces rebuild on next tick
+  sb.resetLeaderboard();
+  const clearedSizes = sb.getCacheSizes();
+  assert.equal(clearedSizes.raw, 0, 'resetLeaderboard must clear leaderboardRawNameCache');
+  assert.equal(clearedSizes.clean, 0, 'resetLeaderboard must clear leaderboardCleanNameCache');
+  assert.equal(clearedSizes.code, 0, 'resetLeaderboard must clear leaderboardDriverCodeCache');
+  sb.resetCounts();
+  sb.updateLeaderboard();
+  assert.equal(sb.getCounts().buildCode, 1, 'First tick after resetLeaderboard must rebuild driver code cache');
+
+  // 5. updateHUD driving tick in elimination mode computes elimination context ONCE (reused by updateLeaderboard)
+  sb.resetCounts();
+  sb.raceMeta.mode = 'elimination';
+  sb.lobbyState.mode = 'elimination';
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: makeCars() };
+  sb._now += 200;
+  sb.updateHUD(true);
+  c = sb.getCounts();
+  assert.equal(c.elim, 1, 'updateHUD + updateLeaderboard must compute elimination context only once per driving tick');
+  assert.equal(c.exp, 0, 'Elimination mode driving tick must not compute explosion threat');
+  assert.ok(lbList.childNodes.some(n => n.className === 'lb-cutline'), 'Elimination cutline must still render from reused context');
+
+  // 6. updateHUD driving tick in explosion mode computes explosion threat ONCE and skips elimination context
+  sb.resetCounts();
+  sb.raceMeta.mode = 'explosion';
+  sb.lobbyState.mode = 'explosion';
+  sb._now += 200;
+  sb.updateHUD(true);
+  c = sb.getCounts();
+  assert.equal(c.elim, 0, 'Explosion mode must skip computeEliminationContext');
+  assert.equal(c.exp, 1, 'updateHUD + updateLeaderboard must compute explosion threat only once per driving tick');
+
+  // 7. Late-join spectator (myId not in cars) passes ownCar === null so cars[0] is NOT highlighted as (ty), and computes elimCtx on demand
+  sb.resetCounts();
+  sb.raceMeta.mode = 'elimination';
+  sb.lobbyState.mode = 'elimination';
+  sb.myId = 999;
+  sb.spectatorReasonOverride = 'late_join';
+  sb.serverState = { phase: 'race', isQualifying: false, lapsTarget: 3, cars: makeCars() };
+  sb._now += 200;
+  sb.updateHUD(true);
+  c = sb.getCounts();
+  assert.equal(c.elim, 1, 'Spectating tick must compute elimination context on demand inside updateLeaderboard');
+  assert.equal(lbList.childNodes[0].childNodes[2].childNodes[1].textContent, 'Novák', 'Late-join spectator must not tag cars[0] with (ty)');
+
+  // 8. Inactive computeEliminationContext returns stable inactive context without extra allocations
+  const inactiveA = sb.computeEliminationContext(makeCars(), 3, 'time', false);
+  const inactiveB = sb.computeEliminationContext(makeCars(), 3, 'elimination', true);
+  assert.equal(inactiveA.active, false);
+  assert.equal(inactiveA.dropIds.size, 0);
+  assert.strictEqual(inactiveA, inactiveB, 'Inactive computeEliminationContext calls should reuse the empty sentinel');
+});
+
