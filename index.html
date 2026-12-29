@@ -3815,9 +3815,13 @@
           });
         }
         updateGasVisual();
-        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
-        if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
+        if (typeof scheduleHudLayout === 'function') {
+          scheduleHudLayout({ obstacles: true, steering: true });
+        } else {
+          if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
+          if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
+        }
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try {
@@ -3944,8 +3948,12 @@
         if (resetSteering && typeof resetSteeringInput === 'function') {
           resetSteeringInput();
         }
-        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
-        if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
+        if (typeof scheduleHudLayout === 'function') {
+          scheduleHudLayout({ obstacles: true, steering: true });
+        } else {
+          if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
+          if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
+        }
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(HAND_LAYOUT_KEY, handLayout); } catch {}
@@ -11163,6 +11171,49 @@
         compassLeft: 0,
         compassTop: 0
       };
+      var hudLayoutDirty = {
+        hudTop: false,
+        obstacles: false,
+        steering: false,
+        viewport: false,
+        deferSteeringIfHeld: false
+      };
+      var hudLayoutRafId = null;
+      var hudLayoutDeferredSteering = false;
+      var hudLeaderboardObserved = false;
+      var activeHudLayoutFrame = null;
+      function beginHudLayoutFrame() {
+        activeHudLayoutFrame = {
+          rects: new Map(),
+          hudBottom: null,
+          transformsCleared: false,
+          pendingSteeringZoneTopPx: null
+        };
+        return activeHudLayoutFrame;
+      }
+      function getHudLayoutRect(el) {
+        if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+        if (activeHudLayoutFrame && activeHudLayoutFrame.rects.has(el)) {
+          return activeHudLayoutFrame.rects.get(el);
+        }
+        const rect = el.getBoundingClientRect();
+        if (activeHudLayoutFrame) {
+          activeHudLayoutFrame.rects.set(el, rect);
+        }
+        return rect;
+      }
+      function commitHudLayoutFrameWrites() {
+        if (!activeHudLayoutFrame) return;
+        const nextTopPx = activeHudLayoutFrame.pendingSteeringZoneTopPx;
+        activeHudLayoutFrame.pendingSteeringZoneTopPx = null;
+        if (nextTopPx !== null && nextTopPx > 0 && nextTopPx !== lastSteeringZoneTopPx && screens && screens.race && screens.race.style) {
+          lastSteeringZoneTopPx = nextTopPx;
+          screens.race.style.setProperty('--steering-zone-top', `${nextTopPx}px`);
+        }
+      }
+      function endHudLayoutFrame() {
+        activeHudLayoutFrame = null;
+      }
       function clearSteeringTransforms() {
         if (typeof steeringWheel !== 'undefined' && steeringWheel && steeringWheel.style) {
           steeringWheel.style.transform = '';
@@ -11175,12 +11226,19 @@
         }
       }
       function getHudBarBottom() {
+        if (activeHudLayoutFrame && activeHudLayoutFrame.hudBottom !== null) {
+          return activeHudLayoutFrame.hudBottom;
+        }
         const bar = (screens && screens.race && typeof screens.race.querySelector === 'function')
           ? screens.race.querySelector('.hud-bar')
           : (typeof document !== 'undefined' && typeof document.querySelector === 'function' ? document.querySelector('#raceScreen .hud-bar') : null);
         if (!bar || typeof bar.getBoundingClientRect !== 'function') return 0;
-        const rect = bar.getBoundingClientRect();
-        return (Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
+        const rect = getHudLayoutRect(bar);
+        const bottom = (rect && Number.isFinite(rect.bottom) && rect.bottom > 0) ? rect.bottom : 0;
+        if (activeHudLayoutFrame) {
+          activeHudLayoutFrame.hudBottom = bottom;
+        }
+        return bottom;
       }
       function refreshArrowObstacleRects() {
         if (typeof arrowObstacleRects === 'undefined') return [];
@@ -11195,7 +11253,7 @@
           arrowObstacleRects.length = 0;
           return arrowObstacleRects;
         }
-        const canvasRect = canvasEl.getBoundingClientRect();
+        const canvasRect = getHudLayoutRect(canvasEl);
         if (!canvasRect || !Number.isFinite(canvasRect.width) || !Number.isFinite(canvasRect.height) || canvasRect.width <= 0 || canvasRect.height <= 0) {
           arrowObstacleRects.length = 0;
           return arrowObstacleRects;
@@ -11221,7 +11279,7 @@
             const cs = getStyle(el);
             if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0')) continue;
           }
-          const rect = el.getBoundingClientRect();
+          const rect = getHudLayoutRect(el);
           if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) || rect.width <= 0 || rect.height <= 0) continue;
           const left = Math.max(0, rect.left - canvasRect.left);
           const top = Math.max(0, rect.top - canvasRect.top);
@@ -11248,9 +11306,11 @@
           steeringLayoutCache.valid = false;
           return steeringLayoutCache;
         }
-        clearSteeringTransforms();
+        if (!activeHudLayoutFrame || !activeHudLayoutFrame.transformsCleared) {
+          clearSteeringTransforms();
+        }
         if (typeof steeringWheel !== 'undefined' && steeringWheel && typeof steeringWheel.getBoundingClientRect === 'function') {
-          const wheelRect = steeringWheel.getBoundingClientRect();
+          const wheelRect = getHudLayoutRect(steeringWheel);
           if (wheelRect && wheelRect.width > 0) {
             cachedWheelSize = wheelRect.width;
             steeringLayoutCache.wheelSize = wheelRect.width;
@@ -11261,7 +11321,7 @@
         }
         steeringLayoutCache.hudBottom = getHudBarBottom();
         if (typeof wheelModeCue !== 'undefined' && wheelModeCue && typeof wheelModeCue.getBoundingClientRect === 'function') {
-          const cueRect = wheelModeCue.getBoundingClientRect();
+          const cueRect = getHudLayoutRect(wheelModeCue);
           if (cueRect && Number.isFinite(cueRect.width) && cueRect.width > 0 && Number.isFinite(cueRect.height) && cueRect.height > 0) {
             steeringLayoutCache.cueWidth = cueRect.width;
             steeringLayoutCache.cueHeight = cueRect.height;
@@ -11275,7 +11335,7 @@
           }
         }
         if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && typeof wheelCompassCue.getBoundingClientRect === 'function') {
-          const compassRect = wheelCompassCue.getBoundingClientRect();
+          const compassRect = getHudLayoutRect(wheelCompassCue);
           if (compassRect && Number.isFinite(compassRect.left) && Number.isFinite(compassRect.top) && (compassRect.width > 0 || compassRect.height > 0)) {
             steeringLayoutCache.compassLeft = compassRect.left;
             steeringLayoutCache.compassTop = compassRect.top;
@@ -11294,13 +11354,101 @@
         if (!screens || !screens.race || !screens.race.classList.contains('active')) return;
         const hudBottom = getHudBarBottom();
         const nextTopPx = Math.ceil(hudBottom);
+        if (steeringLayoutCache) {
+          steeringLayoutCache.hudBottom = hudBottom;
+        }
+        if (activeHudLayoutFrame) {
+          if (nextTopPx > 0 && nextTopPx !== lastSteeringZoneTopPx) {
+            activeHudLayoutFrame.pendingSteeringZoneTopPx = nextTopPx;
+          }
+          return;
+        }
+        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
         if (nextTopPx > 0 && nextTopPx !== lastSteeringZoneTopPx) {
           lastSteeringZoneTopPx = nextTopPx;
           screens.race.style.setProperty('--steering-zone-top', `${nextTopPx}px`);
         }
-        if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
-        if (steeringLayoutCache) {
-          steeringLayoutCache.hudBottom = hudBottom;
+      }
+      function flushHudLayout() {
+        if (!hudLayoutDirty) return;
+        const needHudTop = hudLayoutDirty.hudTop;
+        const needObstacles = hudLayoutDirty.obstacles;
+        const needSteering = hudLayoutDirty.steering;
+        const needViewport = hudLayoutDirty.viewport;
+        const deferIfHeld = hudLayoutDirty.deferSteeringIfHeld;
+        hudLayoutDirty.hudTop = false;
+        hudLayoutDirty.obstacles = false;
+        hudLayoutDirty.steering = false;
+        hudLayoutDirty.viewport = false;
+        hudLayoutDirty.deferSteeringIfHeld = false;
+
+        if (!needHudTop && !needObstacles && !needSteering && !needViewport) return;
+
+        if (needViewport && typeof handleRaceViewportResize === 'function') {
+          hudLayoutDeferredSteering = false;
+          handleRaceViewportResize();
+          return;
+        }
+
+        const raceActive = Boolean(screens && screens.race && screens.race.classList && screens.race.classList.contains('active'));
+        if (!raceActive) {
+          if (needSteering && steeringLayoutCache) steeringLayoutCache.valid = false;
+          if (needObstacles && typeof arrowObstacleRects !== 'undefined') arrowObstacleRects.length = 0;
+          return;
+        }
+
+        const isSteeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
+        const doSteering = needSteering && !(deferIfHeld && isSteeringHeld);
+        if (needSteering && !doSteering) {
+          hudLayoutDeferredSteering = true;
+        } else if (doSteering) {
+          hudLayoutDeferredSteering = false;
+        }
+
+        beginHudLayoutFrame();
+        try {
+          if (doSteering) {
+            clearSteeringTransforms();
+            activeHudLayoutFrame.transformsCleared = true;
+          }
+          if (needHudTop) {
+            syncSteeringZoneTop();
+          }
+          if (needObstacles && typeof refreshArrowObstacleRects === 'function') {
+            refreshArrowObstacleRects();
+          }
+          if (doSteering) {
+            refreshSteeringLayoutCache();
+          }
+          commitHudLayoutFrameWrites();
+        } finally {
+          endHudLayoutFrame();
+        }
+      }
+      function scheduleHudLayout(flags) {
+        if (!flags || !hudLayoutDirty) return;
+        if (flags.hudTop) hudLayoutDirty.hudTop = true;
+        if (flags.obstacles) hudLayoutDirty.obstacles = true;
+        if (flags.steering) {
+          if (hudLayoutDirty.steering) {
+            if (!flags.deferSteeringIfHeld) hudLayoutDirty.deferSteeringIfHeld = false;
+          } else {
+            hudLayoutDirty.steering = true;
+            hudLayoutDirty.deferSteeringIfHeld = Boolean(flags.deferSteeringIfHeld);
+          }
+        }
+        if (flags.viewport) {
+          hudLayoutDirty.viewport = true;
+          hudLayoutDirty.deferSteeringIfHeld = false;
+        }
+        if (hudLayoutRafId !== null) return;
+        if (typeof requestAnimationFrame === 'function') {
+          hudLayoutRafId = requestAnimationFrame(() => {
+            hudLayoutRafId = null;
+            flushHudLayout();
+          });
+        } else {
+          flushHudLayout();
         }
       }
       if (typeof ResizeObserver === 'function' && screens.race) {
@@ -11312,6 +11460,7 @@
           let lastHudBarBlockSize = -1;
           const hudBarResizeObserver = new ResizeObserver((entries) => {
             let changed = false;
+            let hudBarChanged = false;
             for (let i = 0; i < entries.length; i++) {
               const entry = entries[i];
               let nextBlockSize = -1;
@@ -11327,16 +11476,23 @@
                 if (target) lastHudBlockSizes.set(target, nextBlockSize);
                 if (!target || target === hudBarObserveTarget) lastHudBarBlockSize = nextBlockSize;
               }
+              if (!target || target === hudBarObserveTarget) hudBarChanged = true;
               changed = true;
             }
             if (!changed) return;
-            syncSteeringZoneTop();
-            if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
-            if (steeringPointerId === null) refreshSteeringLayoutCache();
+            scheduleHudLayout({
+              hudTop: hudBarChanged || lastSteeringZoneTopPx <= 0,
+              obstacles: true,
+              steering: hudBarChanged || !steeringLayoutCache.valid,
+              deferSteeringIfHeld: true
+            });
           });
           if (hudBarObserveTarget) hudBarResizeObserver.observe(hudBarObserveTarget);
           if (hudTopObserveTarget) hudBarResizeObserver.observe(hudTopObserveTarget);
-          if (lbObserveTarget) hudBarResizeObserver.observe(lbObserveTarget);
+          if (lbObserveTarget) {
+            hudBarResizeObserver.observe(lbObserveTarget);
+            hudLeaderboardObserved = true;
+          }
         }
       }
       function positionFloatingWheel(cx, cy) {
@@ -11444,6 +11600,10 @@
           } catch {}
         }
         if (typeof updateGasVisual === 'function') updateGasVisual();
+        if (typeof hudLayoutDeferredSteering !== 'undefined' && hudLayoutDeferredSteering) {
+          hudLayoutDeferredSteering = false;
+          if (typeof scheduleHudLayout === 'function') scheduleHudLayout({ steering: true });
+        }
       }
       function updateSteeringFromClientPoint(cx, cy) {
         if (steeringOriginX === null || steeringOriginY === null) return;
@@ -11563,8 +11723,12 @@
                 : (typeof CONTROL_MODE_COPY !== 'undefined' ? CONTROL_MODE_COPY.oneThumbCueIdle : 'VOLNOBĚH · TÁHNI VEN = PLYN'));
             if (wheelModeCue.textContent !== cueText) {
               wheelModeCue.textContent = cueText;
-              if (!steeringHeld && typeof refreshSteeringLayoutCache === 'function') {
-                refreshSteeringLayoutCache();
+              if (!steeringHeld) {
+                if (typeof scheduleHudLayout === 'function') {
+                  scheduleHudLayout({ steering: true, deferSteeringIfHeld: true });
+                } else if (typeof refreshSteeringLayoutCache === 'function') {
+                  refreshSteeringLayoutCache();
+                }
               }
             }
           }
@@ -12743,8 +12907,14 @@
           leaderboardCutlineEl.remove();
         }
         const hasCutline = Boolean(leaderboardCutlineEl && leaderboardCutlineEl.parentNode);
-        if ((count !== prevCount || hasCutline !== hadCutline || (typeof arrowObstacleRects !== 'undefined' && arrowObstacleRects.length === 0)) && typeof refreshArrowObstacleRects === 'function') {
-          refreshArrowObstacleRects();
+        const obstaclesEmpty = typeof arrowObstacleRects !== 'undefined' && arrowObstacleRects.length === 0;
+        const lbObserved = typeof hudLeaderboardObserved !== 'undefined' && hudLeaderboardObserved;
+        if (obstaclesEmpty || (!lbObserved && (count !== prevCount || hasCutline !== hadCutline))) {
+          if (typeof scheduleHudLayout === 'function') {
+            scheduleHudLayout({ obstacles: true });
+          } else if (typeof refreshArrowObstacleRects === 'function') {
+            refreshArrowObstacleRects();
+          }
         }
       }
 
@@ -13775,7 +13945,9 @@
         if (!minimapCanvas) return null;
         const rawDpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Number(window.devicePixelRatio) : 1;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
-        const rect = typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null;
+        const rect = typeof getHudLayoutRect === 'function'
+          ? getHudLayoutRect(minimapCanvas)
+          : (typeof minimapCanvas.getBoundingClientRect === 'function' ? minimapCanvas.getBoundingClientRect() : null);
         const cssW = (rect && rect.width > 0) ? rect.width : (minimapCanvas.clientWidth > 0 ? minimapCanvas.clientWidth : 136);
         const cssH = (rect && rect.height > 0) ? rect.height : (minimapCanvas.clientHeight > 0 ? minimapCanvas.clientHeight : 77);
         const targetW = Math.max(1, Math.round(cssW * dpr));
@@ -14002,20 +14174,49 @@
       }
 
       function handleRaceViewportResize() {
+        if (typeof hudLayoutDirty !== 'undefined' && hudLayoutDirty) {
+          hudLayoutDirty.viewport = false;
+        }
         if (screens.race.classList.contains('active')) {
-          resizeRaceCanvas();
-          resizeMinimapCanvas();
-          renderMinimap();
-          syncSteeringZoneTop();
-          refreshSteeringLayoutCache();
-          if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
-            positionFloatingWheel(steeringOriginX, steeringOriginY);
-          } else {
-            steeringWheel.style.transform = '';
-            if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style) wheelModeCue.style.transform = '';
-            if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style) wheelCompassCue.style.transform = '';
+          if (typeof hudLayoutDirty !== 'undefined' && hudLayoutDirty) {
+            hudLayoutDirty.hudTop = false;
+            hudLayoutDirty.obstacles = false;
+            hudLayoutDirty.steering = false;
+            hudLayoutDirty.deferSteeringIfHeld = false;
           }
-          if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
+          if (typeof hudLayoutDeferredSteering !== 'undefined') hudLayoutDeferredSteering = false;
+          const ownsFrame = typeof beginHudLayoutFrame === 'function' && !activeHudLayoutFrame;
+          if (ownsFrame) beginHudLayoutFrame();
+          try {
+            // Phase 1: pre-read writes
+            resizeRaceCanvas();
+            if (typeof clearSteeringTransforms === 'function') {
+              clearSteeringTransforms();
+              if (activeHudLayoutFrame) activeHudLayoutFrame.transformsCleared = true;
+            }
+            // Phase 2: batched reads with shared rect cache
+            if (typeof getHudLayoutRect === 'function' && typeof minimapCanvas !== 'undefined' && minimapCanvas) {
+              getHudLayoutRect(minimapCanvas);
+            }
+            syncSteeringZoneTop();
+            if (typeof refreshArrowObstacleRects === 'function') refreshArrowObstacleRects();
+            refreshSteeringLayoutCache();
+            // Phase 3: post-read writes
+            if (ownsFrame && typeof commitHudLayoutFrameWrites === 'function') {
+              commitHudLayoutFrameWrites();
+            }
+            resizeMinimapCanvas();
+            renderMinimap();
+            if (steeringPointerId !== null && steeringOriginX !== null && steeringOriginY !== null) {
+              positionFloatingWheel(steeringOriginX, steeringOriginY);
+            } else {
+              if (steeringWheel.style.transform) steeringWheel.style.transform = '';
+              if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.style && wheelModeCue.style.transform) wheelModeCue.style.transform = '';
+              if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.style && wheelCompassCue.style.transform) wheelCompassCue.style.transform = '';
+            }
+          } finally {
+            if (ownsFrame && typeof endHudLayoutFrame === 'function') endHudLayoutFrame();
+          }
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
         if (screens.lobby.classList.contains('active')) {
@@ -14023,10 +14224,17 @@
           if (typeof syncCarGridScrollIndicators === 'function') syncCarGridScrollIndicators();
         }
       }
-      window.addEventListener('resize', handleRaceViewportResize);
-      window.addEventListener('orientationchange', handleRaceViewportResize);
+      function scheduleRaceViewportResize() {
+        if (typeof scheduleHudLayout === 'function') {
+          scheduleHudLayout({ viewport: true, hudTop: true, obstacles: true, steering: true });
+        } else {
+          handleRaceViewportResize();
+        }
+      }
+      window.addEventListener('resize', scheduleRaceViewportResize);
+      window.addEventListener('orientationchange', scheduleRaceViewportResize);
       if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
-        window.visualViewport.addEventListener('resize', handleRaceViewportResize);
+        window.visualViewport.addEventListener('resize', scheduleRaceViewportResize);
       }
 
       function computeCameraViewSpan(cw, ch, activeWeather, isDeadSpectator, activeSpeed) {
