@@ -11957,14 +11957,14 @@ test('PROP-31 [mobile race menu]: #raceMenuPopover anchors in safe band and coor
   );
   const portraitBlocks = styleBlock.match(/@media\s*\(max-width:\s*600px\)\s+and\s+\(orientation:\s*portrait\)\s*\{[\s\S]*?\n    \}/g) || [];
   assert.ok(
-    portraitBlocks.some(b => /\.race-menu-popover\s*\{[^}]*bottom:\s*calc\(max\(var\(--gas-h\),\s*var\(--wheel-size\)\s*\+\s*38px\)\s*\+\s*12px\)/.test(b)),
-    'Portrait .race-menu-popover must clear both #gasPedal and #wheelModeCue above #steeringWheel'
+    portraitBlocks.some(b => /\.race-quick-menu\s*\{[^}]*top:\s*calc\(var\(--hud-pad-top\)\s*\+\s*\d+px\)/.test(b) && /\.race-menu-popover\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\)[^}]*bottom:\s*auto/.test(b)),
+    'Portrait .race-quick-menu must anchor below #hudBar and open .race-menu-popover downward'
   );
   const landscapeBlock = styleBlock.match(/@media\s*\(orientation:\s*landscape\)\s+and\s+\(max-height:\s*500px\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(
     landscapeBlock &&
-    /\.race-menu-popover\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(3,\s*auto\)[^}]*max-width:\s*calc\(100vw\s*-\s*2\s*\*\s*max\(/.test(landscapeBlock[0]),
-    'Compact landscape .race-menu-popover must use a centered two-row grid bounded to the horizontal safe gap'
+    /\.race-menu-popover\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\)[^}]*bottom:\s*auto[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(3,\s*auto\)/.test(landscapeBlock[0]),
+    'Compact landscape .race-menu-popover must open downward as a compact 3-column grid'
   );
   const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(
