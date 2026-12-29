@@ -33,10 +33,13 @@ create table if not exists public.tracks (
   map_size text not null default 'standard' check (map_size in ('standard', 'large')),
   biome text not null default 'europe' check (biome in ('europe', 'desert', 'monaco')),
   points jsonb not null,
+  preview_path text,
   length numeric not null check (length >= 700),
   is_public boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+alter table public.tracks add column if not exists preview_path text;
 
 create index if not exists idx_tracks_owner_created on public.tracks (owner_id, created_at desc);
 create index if not exists idx_tracks_public_created on public.tracks (is_public, created_at desc) where is_public = true;

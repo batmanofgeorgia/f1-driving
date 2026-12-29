@@ -21817,3 +21817,397 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [track-preview-persistence]: Persisted preview_path in Postgres, decoupled trackPreviewCache, zero redundant JSON.parse, and IntersectionObserver lazy fallback
+test('PROP-38 [track-preview-persistence]: schema, POST/PATCH persistence, cold GET /api/tracks, warm private & expired-public /preview cache hits, and IntersectionObserver lazy loading', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const http = require('http');
+  const vm = require('node:vm');
+
+  // 1. Static checks: supabase/schema.sql & server.js
+  const schemaSql = fs.readFileSync(path.join(__dirname, '..', 'supabase', 'schema.sql'), 'utf8');
+  assert.match(schemaSql, /create table if not exists public\.tracks\s*\([\s\S]*?\bpreview_path\s+text\b/i, 'public.tracks must define nullable preview_path text column');
+  assert.match(schemaSql, /alter table public\.tracks add column if not exists preview_path text\b/i, 'schema.sql must include idempotent ALTER TABLE for preview_path');
+  assert.match(schemaSql, /create policy "tracks_select_public_or_own" on public\.tracks/i, 'RLS select policy must be preserved');
+
+  const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.equal(serverSrc.includes("JSON.parse(entry.raw.toString('utf8'))"), false, 'server.js must read entry.track directly instead of JSON.parse(entry.raw.toString("utf8"))');
+
+  // 2. End-to-end HTTP tests with mock Supabase tracking queries & selects
+  const USER_A = '11111111-1111-4111-8111-111111111111';
+  const USER_B = '22222222-2222-4222-8222-222222222222';
+  const TRACK_PUB_LEGACY = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  const TRACK_PRIV_LEGACY = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2';
+  const monzaPts = srv.buildPresetTrackPoints('monza', 1600, 900);
+  const monzaBuilt = srv.buildAndValidateTrackForWorld(monzaPts, 1600, 900);
+  const monacoPts = srv.buildPresetTrackPoints('monaco', 1600, 900);
+  const monacoBuilt = srv.buildAndValidateTrackForWorld(monacoPts, 1600, 900);
+  assert.equal(monzaBuilt.ok, true);
+  assert.equal(monacoBuilt.ok, true);
+  const expectedMonzaPreview = srv.buildTrackPreviewPath(monzaBuilt.track.center);
+  const expectedMonacoPreview = srv.buildTrackPreviewPath(monacoBuilt.track.center);
+  assert.notEqual(expectedMonzaPreview, expectedMonacoPreview);
+
+  const store = new Map([
+    [TRACK_PUB_LEGACY, {
+      id: TRACK_PUB_LEGACY, owner_id: USER_A, owner_name: 'Hostik', name: 'Legacy Public',
+      map_size: 'standard', biome: 'europe', length: 2400, is_public: true, preview_path: null,
+      created_at: '2026-01-01T00:00:00Z', points: monzaBuilt.track.center
+    }],
+    [TRACK_PRIV_LEGACY, {
+      id: TRACK_PRIV_LEGACY, owner_id: USER_A, owner_name: 'Hostik', name: 'Legacy Private',
+      map_size: 'standard', biome: 'monaco', length: 2200, is_public: false, preview_path: null,
+      created_at: '2026-01-01T00:00:00Z', points: monacoBuilt.track.center
+    }]
+  ]);
+
+  let nextIdCounter = 10;
+  let restTrackQueries = [];
+  let lastInsertBody = null;
+  let lastPatchBody = null;
+
+  const projectRow = (row, selectParam) => {
+    if (!selectParam) return { ...row };
+    const cols = selectParam.split(',').map((s) => s.trim()).filter(Boolean);
+    const out = {};
+    for (const col of cols) {
+      if (col in row) out[col] = row[col];
+    }
+    return out;
+  };
+
+  const mockSb = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const authHeader = req.headers.authorization || '';
+    const bearer = authHeader.replace(/^Bearer\s+/i, '');
+    const callerId = bearer === 'tok-a' ? USER_A : (bearer === 'tok-b' ? USER_B : null);
+
+    if (u.pathname === '/auth/v1/user') {
+      if (!callerId) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        id: callerId,
+        email: callerId === USER_A ? 'a@test.local' : 'b@test.local',
+        user_metadata: { full_name: callerId === USER_A ? 'Hostik' : 'Souper' }
+      }));
+      return;
+    }
+
+    if (u.pathname === '/rest/v1/tracks') {
+      const selectParam = u.searchParams.get('select') || '';
+      const idParam = (u.searchParams.get('id') || '').replace(/^eq\./, '');
+      const isPublicParam = u.searchParams.get('is_public') || '';
+      const ownerParam = (u.searchParams.get('owner_id') || '').replace(/^eq\./, '');
+      restTrackQueries.push({ method: req.method, select: selectParam, id: idParam, url: req.url });
+
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        if (req.method === 'POST') {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          lastInsertBody = body;
+          const id = `cccccccc-cccc-4ccc-8ccc-${String(nextIdCounter++).padStart(12, '0')}`;
+          const row = {
+            id,
+            owner_id: body.owner_id,
+            owner_name: body.owner_name,
+            name: body.name,
+            map_size: body.map_size,
+            biome: body.biome,
+            points: body.points,
+            preview_path: body.preview_path ?? null,
+            length: body.length,
+            is_public: Boolean(body.is_public),
+            created_at: '2026-01-02T00:00:00Z'
+          };
+          store.set(id, row);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([projectRow(row, selectParam)]));
+          return;
+        }
+        if (req.method === 'PATCH') {
+          const patch = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          lastPatchBody = patch;
+          const existing = store.get(idParam);
+          if (!existing || existing.owner_id !== callerId) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end('[]');
+            return;
+          }
+          const next = { ...existing, ...patch };
+          store.set(idParam, next);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([projectRow(next, selectParam)]));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          const existing = store.get(idParam);
+          if (existing && existing.owner_id === callerId) store.delete(idParam);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        // GET
+        let rows = Array.from(store.values());
+        // Simulate RLS: public or owned by caller
+        rows = rows.filter((r) => r.is_public === true || (callerId && r.owner_id === callerId));
+        if (idParam) rows = rows.filter((r) => r.id === idParam);
+        if (isPublicParam === 'eq.true') rows = rows.filter((r) => r.is_public === true);
+        if (ownerParam) rows = rows.filter((r) => r.owner_id === ownerParam);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(rows.map((r) => projectRow(r, selectParam))));
+      });
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise((r) => mockSb.listen(0, '127.0.0.1', r));
+  const sbPort = mockSb.address().port;
+
+  // Use a very short publicTrackDetailCacheTtlMs (15ms) to verify trackPreviewCache outlives detail TTL
+  const startServer = async () => {
+    const app = srv.createAppServer(undefined, {
+      SUPABASE_URL: `http://127.0.0.1:${sbPort}`,
+      SUPABASE_ANON_KEY: 'anon-key'
+    }, { publicTracksCacheTtlMs: 0, publicTrackDetailCacheTtlMs: 15 });
+    await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+    return { app, base: `http://127.0.0.1:${app.server.address().port}` };
+  };
+
+  let createdTrackId = null;
+  let srv1 = await startServer();
+  try {
+    // 2a. POST /api/tracks persists preview_path and returns it
+    const postRes = await fetch(`${srv1.base}/api/tracks`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Saved Monza',
+        map_size: 'standard',
+        biome: 'europe',
+        is_public: true,
+        points: monzaPts
+      })
+    });
+    assert.equal(postRes.status, 201);
+    const postJson = await postRes.json();
+    createdTrackId = postJson.track.id;
+    assert.equal(lastInsertBody.preview_path, expectedMonzaPreview, 'POST /api/tracks must persist preview_path in Supabase');
+    assert.equal(postJson.track.preview_path, expectedMonzaPreview, 'POST /api/tracks must return preview_path');
+
+    // 2b. PATCH /api/tracks/:id with new points persists updated preview_path
+    const patchPtsRes = await fetch(`${srv1.base}/api/tracks/${createdTrackId}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ points: monacoPts })
+    });
+    assert.equal(patchPtsRes.status, 200);
+    const patchPtsJson = await patchPtsRes.json();
+    assert.equal(lastPatchBody.preview_path, expectedMonacoPreview, 'PATCH /api/tracks/:id must persist updated preview_path');
+    assert.equal(patchPtsJson.track.preview_path, expectedMonacoPreview, 'PATCH /api/tracks/:id must return updated preview_path');
+
+    // 2c. Visibility toggle public -> private immediately blocks guests & USER_B from cached /preview
+    const togglePrivRes = await fetch(`${srv1.base}/api/tracks/${createdTrackId}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: false })
+    });
+    assert.equal(togglePrivRes.status, 200);
+    restTrackQueries = [];
+    const guestAfterPriv = await fetch(`${srv1.base}/api/tracks/${createdTrackId}/preview`);
+    assert.equal(guestAfterPriv.status, 404, 'Guest must get 404 after track becomes private');
+    const userBAfterPriv = await fetch(`${srv1.base}/api/tracks/${createdTrackId}/preview`, {
+      headers: { Authorization: 'Bearer tok-b' }
+    });
+    assert.equal(userBAfterPriv.status, 404, 'Other user must get 404 for private track');
+    const ownerAfterPriv = await fetch(`${srv1.base}/api/tracks/${createdTrackId}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(ownerAfterPriv.status, 200, 'Owner must get 200 for warm private track');
+    assert.equal((await ownerAfterPriv.json()).preview_path, expectedMonacoPreview);
+    assert.equal(restTrackQueries.length, 0, 'Warm private /preview hit and 404 denials must trigger 0 Supabase DB queries');
+
+    // Toggle back to public for cold-server test
+    const togglePubRes = await fetch(`${srv1.base}/api/tracks/${createdTrackId}`, {
+      method: 'PATCH',
+      headers: { Authorization: 'Bearer tok-a', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_public: true })
+    });
+    assert.equal(togglePubRes.status, 200);
+  } finally {
+    await srv1.app.close();
+  }
+
+  // 2d. Cold-server restart: fresh app instance with empty trackPreviewCache
+  let srv2 = await startServer();
+  try {
+    restTrackQueries = [];
+    const listRes = await fetch(`${srv2.base}/api/tracks`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.ok(restTrackQueries.every((q) => q.select.includes('preview_path') && !q.select.includes('points')), 'GET /api/tracks must select preview_path and never points');
+    const migratedPub = listJson.publicTracks.find((t) => t.id === createdTrackId);
+    assert.ok(migratedPub && migratedPub.preview_path === expectedMonacoPreview, 'Cold GET /api/tracks must return persisted preview_path');
+
+    // 2e. Unauthenticated cold miss on legacy public track (reads entry.track without JSON.parse) + warm hit past detail TTL
+    restTrackQueries = [];
+    const pubMiss = await fetch(`${srv2.base}/api/tracks/${TRACK_PUB_LEGACY}/preview`);
+    assert.equal(pubMiss.status, 200);
+    assert.equal((await pubMiss.json()).preview_path, expectedMonzaPreview);
+    assert.equal(restTrackQueries.length, 1, 'Cold legacy public /preview miss should query Supabase once');
+
+    // Wait past publicTrackDetailCacheTtlMs (15ms)
+    await new Promise((r) => setTimeout(r, 35));
+    restTrackQueries = [];
+    const pubWarmAfterTtl = await fetch(`${srv2.base}/api/tracks/${TRACK_PUB_LEGACY}/preview`);
+    assert.equal(pubWarmAfterTtl.status, 200);
+    assert.equal((await pubWarmAfterTtl.json()).preview_path, expectedMonzaPreview);
+    assert.equal(restTrackQueries.length, 0, 'Warm public /preview past detail cache TTL must trigger 0 Supabase queries');
+
+    // 2f. Legacy private track: cold miss warms cache, then repeat owner request triggers 0 Supabase queries, other user gets 404
+    restTrackQueries = [];
+    const privMiss = await fetch(`${srv2.base}/api/tracks/${TRACK_PRIV_LEGACY}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(privMiss.status, 200);
+    assert.equal((await privMiss.json()).preview_path, expectedMonacoPreview);
+    assert.equal(restTrackQueries.length, 1);
+
+    restTrackQueries = [];
+    const privWarm = await fetch(`${srv2.base}/api/tracks/${TRACK_PRIV_LEGACY}/preview`, {
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(privWarm.status, 200);
+    assert.equal((await privWarm.json()).preview_path, expectedMonacoPreview);
+    const privOther = await fetch(`${srv2.base}/api/tracks/${TRACK_PRIV_LEGACY}/preview`, {
+      headers: { Authorization: 'Bearer tok-b' }
+    });
+    assert.equal(privOther.status, 404);
+    assert.equal(restTrackQueries.length, 0, 'Warm private /preview hit and unauthorized 404 must trigger 0 Supabase queries');
+
+    // 2g. DELETE invalidates trackPreviewCache
+    const delRes = await fetch(`${srv2.base}/api/tracks/${createdTrackId}`, {
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer tok-a' }
+    });
+    assert.equal(delRes.status, 200);
+    const afterDelPrev = await fetch(`${srv2.base}/api/tracks/${createdTrackId}/preview`);
+    assert.equal(afterDelPrev.status, 404, 'Deleted track preview must be invalidated and return 404');
+  } finally {
+    await srv2.app.close();
+    await new Promise((r) => mockSb.close(r));
+  }
+
+  // 3. Client-side buildTrackPreviewBox IntersectionObserver lazy loading & fallback
+  const scriptSrc = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const sliceStart = scriptSrc.indexOf('const trackPointsCache = new Map();');
+  const sliceEnd = scriptSrc.indexOf('function getOverwriteTargetTrack()');
+  assert.ok(sliceStart > 0 && sliceEnd > sliceStart, 'Must locate track preview helpers in index.html');
+  const previewBlock = scriptSrc.slice(sliceStart, sliceEnd);
+
+  const runPreviewHarness = ({ withObserver }) => {
+    const fetchCalls = [];
+    const observed = [];
+    const unobserved = [];
+    let observerCb = null;
+
+    const makeEl = (tag) => {
+      const attrs = {};
+      return {
+        tagName: tag,
+        isConnected: true,
+        children: [],
+        attrs,
+        setAttribute(k, v) { attrs[k] = v; },
+        getAttribute(k) { return attrs[k]; },
+        appendChild(c) { this.children.push(c); return c; }
+      };
+    };
+
+    const sandbox = {
+      Map, Set, WeakMap, Array, String, Number, Boolean, Math, RegExp, Object,
+      encodeURIComponent,
+      document: {
+        createElementNS(_ns, tag) { return makeEl(tag); }
+      },
+      mkEl(tag, cls) {
+        const el = makeEl(tag);
+        el.className = cls || '';
+        return el;
+      },
+      apiFetch(url) {
+        fetchCalls.push(url);
+        return Promise.resolve({ preview_path: 'M10 10L50 10L50 50Z' });
+      }
+    };
+
+    if (withObserver) {
+      sandbox.IntersectionObserver = class MockIntersectionObserver {
+        constructor(cb, options) {
+          observerCb = cb;
+          this.options = options;
+        }
+        observe(el) { observed.push(el); }
+        unobserve(el) { unobserved.push(el); }
+      };
+    }
+
+    vm.runInNewContext(previewBlock, sandbox);
+    return {
+      sandbox,
+      fetchCalls,
+      observed,
+      unobserved,
+      triggerIntersect(el) {
+        observerCb([{ target: el, isIntersecting: true }], { unobserve: (t) => unobserved.push(t) });
+      }
+    };
+  };
+
+  // 3a. With IntersectionObserver: persisted preview_path triggers 0 fetches; legacy null-preview defers until intersecting
+  const hObs = runPreviewHarness({ withObserver: true });
+  const boxPersisted = hObs.sandbox.buildTrackPreviewBox({
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Persisted',
+    preview_path: expectedMonzaPreview
+  });
+  assert.equal(boxPersisted.children[0].children[0].getAttribute('d'), expectedMonzaPreview);
+  assert.equal(hObs.observed.length, 0, 'Persisted preview_path must not be observed');
+  assert.equal(hObs.fetchCalls.length, 0, 'Persisted preview_path must trigger 0 /preview fetches');
+
+  const legacyId = '22222222-2222-4222-8222-222222222222';
+  const boxLegacy = hObs.sandbox.buildTrackPreviewBox({
+    id: legacyId,
+    name: 'Legacy',
+    preview_path: null
+  });
+  assert.equal(hObs.observed.length, 1, 'Legacy null-preview box must be observed');
+  assert.equal(hObs.fetchCalls.length, 0, 'Off-screen legacy row must not fetch before intersection');
+  hObs.triggerIntersect(boxLegacy);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hObs.unobserved.length, 1, 'Box must be unobserved once intersecting');
+  assert.deepEqual(hObs.fetchCalls, [`/api/tracks/${legacyId}/preview`]);
+  assert.equal(boxLegacy.children[0].children[1].getAttribute('d'), 'M10 10L50 10L50 50Z');
+
+  // 3b. Without IntersectionObserver: falls back to immediate pumpTrackPreviewQueue()
+  const hFallback = runPreviewHarness({ withObserver: false });
+  const boxFallback = hFallback.sandbox.buildTrackPreviewBox({
+    id: legacyId,
+    name: 'Legacy No IO',
+    preview_path: null
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(hFallback.fetchCalls, [`/api/tracks/${legacyId}/preview`]);
+  assert.equal(boxFallback.children[0].children[1].getAttribute('d'), 'M10 10L50 10L50 50Z');
+});
+

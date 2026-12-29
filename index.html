@@ -4951,6 +4951,9 @@
       const trackPreviewPathCache = new Map();
       const trackPreviewRequested = new Set();
       const trackPreviewQueue = [];
+      const trackPreviewActiveEls = new Map();
+      const trackPreviewPendingJobs = new WeakMap();
+      let trackPreviewObserver = null;
       let trackPreviewInFlight = 0;
       const CLOUD_TRACKS_MIN_REFRESH_MS = 15000;
       let cloudMyTracks = [];
@@ -5091,6 +5094,46 @@
         return FALLBACK_SILHOUETTE_PATHS[hash % FALLBACK_SILHOUETTE_PATHS.length];
       }
 
+      function enqueueTrackPreviewFetch(id, pathEls) {
+        if (!id) return;
+        const cached = trackPreviewPathCache.get(String(id));
+        if (cached) {
+          for (const el of pathEls) {
+            if (el && el.isConnected) el.setAttribute('d', cached);
+          }
+          return;
+        }
+        let activeSet = trackPreviewActiveEls.get(id);
+        if (!activeSet) {
+          activeSet = new Set();
+          trackPreviewActiveEls.set(id, activeSet);
+        }
+        for (const el of pathEls) {
+          if (el) activeSet.add(el);
+        }
+        if (trackPreviewRequested.has(id)) return;
+        trackPreviewRequested.add(id);
+        trackPreviewQueue.push({ id, pathEls });
+        pumpTrackPreviewQueue();
+      }
+
+      function getTrackPreviewObserver() {
+        if (trackPreviewObserver) return trackPreviewObserver;
+        if (typeof IntersectionObserver !== 'function') return null;
+        trackPreviewObserver = new IntersectionObserver((entries, observer) => {
+          for (const entry of entries) {
+            if (!entry || !entry.isIntersecting) continue;
+            const box = entry.target;
+            observer.unobserve(box);
+            const job = trackPreviewPendingJobs.get(box);
+            trackPreviewPendingJobs.delete(box);
+            if (!job) continue;
+            enqueueTrackPreviewFetch(job.id, job.pathEls);
+          }
+        }, { rootMargin: '120px 0px' });
+        return trackPreviewObserver;
+      }
+
       function pumpTrackPreviewQueue() {
         while (trackPreviewInFlight < 3 && trackPreviewQueue.length > 0) {
           const job = trackPreviewQueue.shift();
@@ -5100,11 +5143,13 @@
             const p = data && typeof data.preview_path === 'string' ? data.preview_path : '';
             if (p) {
               trackPreviewPathCache.set(job.id, p);
-              for (const el of job.pathEls) {
+              const targets = trackPreviewActiveEls.get(job.id) || job.pathEls;
+              for (const el of targets) {
                 if (el && el.isConnected) el.setAttribute('d', p);
               }
             }
           }).catch(() => {}).finally(() => {
+            trackPreviewActiveEls.delete(job.id);
             trackPreviewInFlight--;
             pumpTrackPreviewQueue();
           });
@@ -5129,7 +5174,9 @@
           pathD = buildClientTrackPreviewPath(trackPointsCache.get(track.id));
           if (pathD) trackPreviewPathCache.set(String(track.id), pathD);
         }
-        const needsFetch = !pathD && track && typeof track.id === 'string' && /^[0-9a-f-]{36}$/i.test(track.id) && !trackPreviewRequested.has(track.id);
+        const hasValidId = Boolean(track && typeof track.id === 'string' && /^[0-9a-f-]{36}$/i.test(track.id));
+        const needsFetch = !pathD && hasValidId && !trackPreviewRequested.has(track.id);
+        const joinInFlight = !pathD && hasValidId && trackPreviewRequested.has(track.id) && trackPreviewActiveEls.has(track.id);
         if (!pathD) pathD = getFallbackPreviewPath(track);
 
         const glowPath = document.createElementNS(svgNS, 'path');
@@ -5152,9 +5199,19 @@
         box.appendChild(svg);
 
         if (needsFetch) {
-          trackPreviewRequested.add(track.id);
-          trackPreviewQueue.push({ id: track.id, pathEls: [glowPath, strokePath] });
-          pumpTrackPreviewQueue();
+          const observer = getTrackPreviewObserver();
+          if (observer) {
+            trackPreviewPendingJobs.set(box, { id: track.id, pathEls: [glowPath, strokePath] });
+            observer.observe(box);
+          } else {
+            enqueueTrackPreviewFetch(track.id, [glowPath, strokePath]);
+          }
+        } else if (joinInFlight) {
+          const activeSet = trackPreviewActiveEls.get(track.id);
+          if (activeSet) {
+            activeSet.add(glowPath);
+            activeSet.add(strokePath);
+          }
         }
         return box;
       }
@@ -5404,6 +5461,12 @@
           container._inlineConfirms = [];
         }
         if (typeof destroyTrackListConfirms === 'function') destroyTrackListConfirms(container);
+        if (typeof trackPreviewObserver !== 'undefined' && trackPreviewObserver && container && typeof container.querySelectorAll === 'function') {
+          for (const oldBox of container.querySelectorAll('.track-row-preview')) {
+            trackPreviewObserver.unobserve(oldBox);
+            if (typeof trackPreviewPendingJobs !== 'undefined') trackPreviewPendingJobs.delete(oldBox);
+          }
+        }
         container.replaceChildren();
         const rowConfirms = [];
         const filteredList = typeof filterCloudTracks === 'function' ? filterCloudTracks(list) : list;
