@@ -2439,7 +2439,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, '17 non-Settings-panel section titles must be <h2 class="section-title">');
   assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
@@ -21815,5 +21815,144 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     sb.syncSpectatorMode(sb.serverState);
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
+  }
+});
+
+// PROP-38 (lobby steering picker): Host & guest segmented steering pickers, summary, dynamic hints, and tall-details scroll target
+test('PROP-38 [lobby-steering-picker]: Host and guest lobby steering pickers stay synced with summary, hints, localStorage, and #steeringModeBtn', () => {
+  const vm = require('node:vm');
+
+  // 1. HTML structure: both #guestPersonalPrefsPanel and #personalPrefsDetails include 2-col Řízení (jen pro tebe) picker above gas mode
+  const guestPanelMatch = INDEX_HTML.match(/<section id="guestPersonalPrefsPanel"[\s\S]*?<\/section>/);
+  const hostDetailsMatch = INDEX_HTML.match(/<details id="personalPrefsDetails"[\s\S]*?<\/details>/);
+  assert.ok(guestPanelMatch, '#guestPersonalPrefsPanel must exist');
+  assert.ok(hostDetailsMatch, '#personalPrefsDetails must exist');
+
+  for (const [label, html, toggleId, gasId, titleId] of [
+    ['Guest', guestPanelMatch[0], 'steeringModeToggleGuest', 'autoGasToggleGuest', 'guestSteeringModeTitle'],
+    ['Host', hostDetailsMatch[0], 'steeringModeToggleHost', 'autoGasToggleHost', 'hostSteeringModeTitle']
+  ]) {
+    const toggleIdx = html.indexOf(`id="${toggleId}"`);
+    const gasIdx = html.indexOf(`id="${gasId}"`);
+    assert.ok(toggleIdx !== -1 && gasIdx !== -1 && toggleIdx < gasIdx, `${label} panel must render #${toggleId} above #${gasId}`);
+    assert.ok(html.includes(`id="${titleId}">Řízení (jen pro tebe)</h2>`), `${label} panel must label steering group "Řízení (jen pro tebe)"`);
+    assert.ok(html.includes(`role="group" aria-labelledby="${titleId}"`), `${label} steering group must use role="group" and aria-labelledby`);
+    assert.ok(html.includes('class="seg-btn steering-mode-btn" aria-pressed="true" data-steering-mode="wheel">Volant</button>'), `${label} panel must include Volant button`);
+    assert.ok(html.includes('class="seg-btn steering-mode-btn" aria-pressed="false" data-steering-mode="buttons">Tlačítka</button>'), `${label} panel must include Tlačítka button`);
+  }
+
+  // 2. Landscape guest grid places #steeringModeToggleGuest in row 1 col 1 alongside #handLayoutToggleGuest
+  assert.ok(
+    INDEX_HTML.includes('#tabGuestSetup #steeringModeToggleGuest { grid-column: 1; grid-row: 1; }'),
+    'Landscape CSS must place #steeringModeToggleGuest in row 1 col 1'
+  );
+
+  // 3. scrollPrefsDetailsIntoView prioritizes #steeringModeToggleHost / #steeringModeToggleGuest
+  const scrollFnMatch = INDEX_HTML.match(/function scrollPrefsDetailsIntoView\(detailsEl\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(scrollFnMatch, 'scrollPrefsDetailsIntoView must exist');
+  assert.ok(
+    scrollFnMatch[0].includes('#steeringModeToggleHost, #steeringModeToggleGuest'),
+    'scrollPrefsDetailsIntoView must target the new steering mode wrapper on short viewports'
+  );
+
+  // 4. Behavioral VM check: applySteeringModePref, syncControlModeHints, and updatePersonalPrefsSummary stay synchronized
+  const extractFn = (name) => {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Function ${name} must exist in index.html`);
+    return m[0];
+  };
+  const copyMatch = INDEX_HTML.match(/const CONTROL_MODE_LABELS = [\s\S]*?const CONTROL_MODE_COPY = \{[\s\S]*?\};/);
+  assert.ok(copyMatch, 'CONTROL_MODE_COPY must exist');
+
+  const makeBtn = (mode) => {
+    const attrs = { 'aria-pressed': mode === 'wheel' ? 'true' : 'false' };
+    const classes = new Set(mode === 'wheel' ? ['selected'] : []);
+    return {
+      dataset: { steeringMode: mode },
+      classList: {
+        toggle: (c, force) => (force ? classes.add(c) : classes.delete(c)),
+        contains: (c) => classes.has(c)
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k]
+    };
+  };
+  const btns = [makeBtn('wheel'), makeBtn('buttons'), makeBtn('wheel'), makeBtn('buttons')];
+  const hints = [{ textContent: '' }, { textContent: '' }];
+  const summaryEl = { textContent: '' };
+  const guestSummaryEl = { textContent: '' };
+  const storage = {};
+  const announcements = [];
+  const steeringModeBtnStateSpan = { textContent: ': Volant' };
+  const steeringModeBtnAttrs = {};
+  const raceClasses = new Set();
+
+  const sb = {
+    steeringMode: 'buttons',
+    controlMode: 'one_thumb',
+    autoGasEnabled: false,
+    soundOn: true,
+    soundPreset: 'f1',
+    handLayout: 'left',
+    STEERING_MODE_KEY: 'f1DrivingSteeringModeV11',
+    SOUND_PRESET_LABELS: { f1: 'F1', v8: 'V8', electro: 'Elektro' },
+    $: (id) => (id === 'personalPrefsSummary' ? summaryEl : (id === 'guestPersonalPrefsSummary' ? guestSummaryEl : null)),
+    getHapticsCopy: () => ({ fullLabel: 'Vibrace: Plné' }),
+    screens: { race: { classList: { toggle: (c, f) => (f ? raceClasses.add(c) : raceClasses.delete(c)) }, dataset: {} } },
+    tapSteeringPad: { hidden: true, contains: () => false },
+    gasPedal: { hidden: true },
+    steeringModeBtn: {
+      dataset: {},
+      querySelector: (sel) => (sel === '.hud-toggle-state' ? steeringModeBtnStateSpan : null),
+      setAttribute: (k, v) => { steeringModeBtnAttrs[k] = v; }
+    },
+    setPressedState: (el, active) => {
+      el.classList.toggle('selected', active);
+      el.setAttribute('aria-pressed', String(active));
+    },
+    document: {
+      activeElement: null,
+      querySelectorAll: (sel) => {
+        if (sel === '.steering-mode-btn') return btns;
+        if (sel.includes('.control-mode-hint')) return hints;
+        return [];
+      }
+    },
+    localStorage: { setItem: (k, v) => { storage[k] = v; } },
+    announceStatus: (msg) => announcements.push(msg),
+    syncRaceHelpContent: () => {},
+    resetSteeringInput: () => {},
+    clearTapSteeringInputs: () => {},
+    updateGasVisual: () => {}
+  };
+  vm.runInNewContext(
+    `${copyMatch[0]}\n${extractFn('syncCycleButtonState')}\n${extractFn('updatePersonalPrefsSummary')}\n${extractFn('syncControlModeHints')}\n${extractFn('applySteeringModePref')}\nthis.applySteeringModePref = applySteeringModePref;`,
+    sb
+  );
+
+  sb.applySteeringModePref(true, true);
+  assert.equal(storage.f1DrivingSteeringModeV11, 'buttons');
+  assert.equal(steeringModeBtnStateSpan.textContent, ': Tlačítka');
+  assert.equal(sb.tapSteeringPad.hidden, false, '#tapSteeringPad must be visible in buttons mode');
+  assert.equal(sb.gasPedal.hidden, false, '#gasPedal must remain visible in buttons + one_thumb mode');
+  assert.deepEqual(btns.map(b => b.getAttribute('aria-pressed')), ['false', 'true', 'false', 'true']);
+  assert.deepEqual(btns.map(b => b.classList.contains('selected')), [false, true, false, true]);
+  assert.ok(summaryEl.textContent.includes('Řízení: Tlačítka'), `Summary must include Řízení: Tlačítka, got: ${summaryEl.textContent}`);
+  assert.equal(guestSummaryEl.textContent, summaryEl.textContent);
+  for (const h of hints) {
+    assert.ok(h.textContent.includes('← Vlevo') && h.textContent.includes('Vpravo →') && h.textContent.includes('PLYN'), `Buttons hint must explain tap buttons and PLYN pedal fallback: ${h.textContent}`);
+  }
+  assert.equal(announcements.length, 1);
+
+  sb.steeringMode = 'wheel';
+  sb.applySteeringModePref(true, false);
+  assert.equal(storage.f1DrivingSteeringModeV11, 'wheel');
+  assert.equal(steeringModeBtnStateSpan.textContent, ': Volant');
+  assert.equal(sb.tapSteeringPad.hidden, true);
+  assert.equal(sb.gasPedal.hidden, true, '#gasPedal must hide again in wheel + one_thumb mode');
+  assert.deepEqual(btns.map(b => b.getAttribute('aria-pressed')), ['true', 'false', 'true', 'false']);
+  assert.ok(summaryEl.textContent.includes('Řízení: Volant'), `Summary must include Řízení: Volant, got: ${summaryEl.textContent}`);
+  for (const h of hints) {
+    assert.ok(h.textContent.includes('360°') && h.textContent.includes('volnoběh'), `Wheel hint must explain 360° steering and radial throttle: ${h.textContent}`);
   }
 });
