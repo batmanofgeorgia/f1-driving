@@ -5219,7 +5219,7 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       await pointsBtn.click();
       await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
 
-      // 3. Tap 8 waypoints around an oval without dragging to form a valid closed loop
+      // 3. Tap 8 waypoints around an oval without dragging -> stays open until closed via #closeLoopBtn
       const canvas = page.locator('#drawCanvas');
       const box = await canvas.boundingBox();
       const waypoints = [
@@ -5230,7 +5230,14 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
         await page.mouse.click(box.x + box.width * rx, box.y + box.height * ry);
       }
 
+      const closeLoopBtn = page.locator('#closeLoopBtn');
       const saveBtn = page.locator('#saveTrackBtn');
+      await expect(closeLoopBtn).toBeVisible();
+      await expect(saveBtn).toBeDisabled();
+      await expect(page.locator('#drawStatusPill')).toHaveClass(/is-neutral/);
+
+      await closeLoopBtn.click();
+      await expect(closeLoopBtn).toBeHidden();
       await expect(saveBtn).toBeEnabled();
       await expect(page.locator('#drawStatusPill')).toHaveClass(/is-valid/);
 
@@ -5242,6 +5249,202 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       await saveBtn.click();
       await expect(page.locator('#lobbyScreen.active')).toBeVisible();
     } finally {
+      await server.close();
+    }
+  });
+
+  test('390x844 mobile Body & keyboard waypoints share open-stroke helper: preset reset+undo, open validation, snap-close, #closeLoopBtn, and Body->Kreslit continuation', async ({ browser }) => {
+    const server = await startIsolatedServer();
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+      deviceScaleFactor: 2,
+    });
+    const page = await ctx.newPage();
+    try {
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'MobileBody');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+
+      const canvas = page.locator('#drawCanvas');
+      const pointsBtn = page.locator('#drawPointsModeBtn');
+      const undoBtn = page.locator('#undoTrackBtn');
+      const clearBtn = page.locator('#clearTrackBtn');
+      const closeLoopBtn = page.locator('#closeLoopBtn');
+      const saveBtn = page.locator('#saveTrackBtn');
+      const statusPill = page.locator('#drawStatusPill');
+      const statusText = page.locator('#drawStatusText');
+      const kbStatus = page.locator('#drawKeyboardStatus');
+
+      const worldToClient = async (wx, wy) => {
+        const box = await canvas.boundingBox();
+        const scale = Math.min(box.width / 1600, box.height / 900);
+        return {
+          x: box.x + box.width * 0.5 + (wx - 800) * scale,
+          y: box.y + box.height * 0.5 + (wy - 450) * scale,
+        };
+      };
+
+      const tapWorld = async (wx, wy) => {
+        const pt = await worldToClient(wx, wy);
+        await page.touchscreen.tap(pt.x, pt.y);
+      };
+
+      const clearTrack = async () => {
+        if (await clearBtn.isEnabled()) {
+          await clearBtn.click();
+          await clearBtn.click();
+        }
+        await expect(clearBtn).toBeDisabled();
+      };
+
+      // 1. Tapping once in Body mode on default Monza preset replaces the 360-point closed loop
+      //    with a 1-point open stroke, and clicking #undoTrackBtn restores Monza in closed state.
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+      await pointsBtn.click();
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
+
+      await tapWorld(360, 220);
+      await expect(statusText).toContainText('Otevřená trať');
+      await expect(statusText).not.toContainText('kříží sama sebe');
+      await expect(statusPill).toHaveClass(/is-neutral/);
+      await expect(kbStatus).toContainText('Body: 1 (min. 6)');
+      await expect(saveBtn).toBeDisabled();
+      await expect(closeLoopBtn).toBeHidden();
+      await expect(undoBtn).toBeEnabled();
+
+      await undoBtn.click();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+      await expect(kbStatus).toContainText('Body: 360 (min. 6)');
+
+      // 2. Tapping 6 non-overlapping arc points on a cleared canvas keeps open state,
+      //    shows open-stroke status (no false "Příliš málo bodů" or "Překryv silnice"),
+      //    unhides #closeLoopBtn, and clicking #closeLoopBtn closes the loop.
+      await clearTrack();
+      const sixArc = [
+        [320, 220], [760, 150], [1220, 220],
+        [1320, 480], [1160, 740], [660, 760],
+      ];
+      for (const [wx, wy] of sixArc) {
+        await tapWorld(wx, wy);
+      }
+      await expect(kbStatus).toContainText('Body: 6 (min. 6)');
+      await expect(statusText).toContainText('Otevřená trať');
+      await expect(statusText).not.toContainText('Příliš málo bodů');
+      await expect(statusText).not.toContainText('Překryv silnice');
+      await expect(statusPill).toHaveClass(/is-neutral/);
+      await expect(closeLoopBtn).toBeVisible();
+      await expect(closeLoopBtn).toBeEnabled();
+      await expect(saveBtn).toBeDisabled();
+
+      await closeLoopBtn.click();
+      await expect(closeLoopBtn).toBeHidden();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+
+      // 3. Snap-close: placing a 6th-or-later waypoint within DRAW_SNAP_RADIUS of point 0 closes the loop
+      await clearTrack();
+      const ovalWithSnap = [
+        [320, 240], [800, 150], [1280, 240],
+        [1300, 560], [980, 760], [420, 740],
+        [340, 260], // dist ~28 <= DRAW_SNAP_RADIUS (68) of point 0
+      ];
+      for (const [wx, wy] of ovalWithSnap) {
+        await tapWorld(wx, wy);
+      }
+      await expect(closeLoopBtn).toBeHidden();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+
+      // 4. Switching from Body to Kreslit during an open stroke and dragging appends freehand points
+      await clearTrack();
+      const firstFour = [
+        [320, 240], [800, 150], [1280, 240], [1300, 540],
+      ];
+      for (const [wx, wy] of firstFour) {
+        await tapWorld(wx, wy);
+      }
+      await expect(kbStatus).toContainText('Body: 4 (min. 6)');
+      await expect(statusText).toContainText('Otevřená trať');
+
+      // Toggle Body -> Kreslit
+      await pointsBtn.click();
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(kbStatus).toContainText('Body: 4 (min. 6)');
+
+      // Freehand drag continuing from [1300, 540] around bottom-left
+      const dragWorldPts = [
+        [1240, 660], [1040, 760], [740, 770], [440, 720], [260, 540],
+      ];
+      const dragStart = await worldToClient(dragWorldPts[0][0], dragWorldPts[0][1]);
+      await page.mouse.move(dragStart.x, dragStart.y);
+      await page.mouse.down();
+      for (let i = 1; i < dragWorldPts.length; i++) {
+        const pt = await worldToClient(dragWorldPts[i][0], dragWorldPts[i][1]);
+        await page.mouse.move(pt.x, pt.y, { steps: 4 });
+      }
+      await page.mouse.up();
+
+      const draftAfterDrag = await page.evaluate(() => {
+        const raw = sessionStorage.getItem('f1_draw_draft');
+        return raw ? JSON.parse(raw) : null;
+      });
+      expect(draftAfterDrag).not.toBeNull();
+      expect(draftAfterDrag.strokeState).toBe('open');
+      expect(draftAfterDrag.points.length).toBeGreaterThanOrEqual(8);
+      // Original Body waypoints must be preserved at the start of rawDrawPoints (not wiped)
+      expect(Math.hypot(draftAfterDrag.points[0].x - 320, draftAfterDrag.points[0].y - 240)).toBeLessThan(15);
+      expect(Math.hypot(draftAfterDrag.points[1].x - 800, draftAfterDrag.points[1].y - 150)).toBeLessThan(15);
+      await expect(closeLoopBtn).toBeVisible();
+      await closeLoopBtn.click();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+
+      // 5. Keyboard Spacebar parity: resets closed loop to 1-point open stroke, undo restores closed loop,
+      //    and empty-canvas Spacebar waypoints stay open at 6 points and snap-close near point 0.
+      await canvas.focus();
+      await page.keyboard.press('Space');
+      await expect(kbStatus).toContainText('Body: 1 (min. 6)');
+      await expect(statusText).toContainText('Otevřená trať');
+      await expect(saveBtn).toBeDisabled();
+
+      await undoBtn.click();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+
+      await clearTrack();
+      await canvas.focus();
+      // Place 6 waypoints in a boundary-safe loop using Arrow keys + Spacebar (default step = 64 world units on 1600x900)
+      await page.keyboard.press('Space'); // p0
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('Space'); // p1: -384, 0
+      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('Space'); // p2: -384, -256
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Space'); // p3: 0, -256
+      for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Space'); // p4: +128, -256
+      for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Space'); // p5: +128, -128 -> dist ~181 from p0 (> 68)
+      await expect(kbStatus).toContainText('Body: 6 (min. 6)');
+      await expect(statusText).toContainText('Otevřená trať');
+      await expect(closeLoopBtn).toBeVisible();
+
+      // Move within DRAW_SNAP_RADIUS (68) of p0 and press Space -> snap-closes!
+      for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowDown'); // 0, -64 -> dist 64 from p0 (<= 68)
+      await page.keyboard.press('Space');
+      await expect(closeLoopBtn).toBeHidden();
+      await expect(saveBtn).toBeEnabled();
+      await expect(statusPill).toHaveClass(/is-valid/);
+    } finally {
+      await ctx.close();
       await server.close();
     }
   });
