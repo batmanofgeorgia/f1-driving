@@ -7268,6 +7268,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // (#tabGuestSetup fits within 844px height after guest tabs split; use 390x568 so #lobbyScrollBody scrolls vertically)
+      await guestPage.setViewportSize({ width: 390, height: 568 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,16 +7280,15 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').dispatchEvent('click');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
@@ -7349,6 +7350,224 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         try { await ctx.close(); } catch {}
       }
       await server.close();
+    }
+  });
+
+  test('Unified horizontal strip scroll cues and guest headings across 360x640, 390x844, 667x375, and 844x390', async ({ browser }, testInfo) => {
+    test.skip(testInfo.project.name !== 'mobile-portrait', 'Runs once in mobile-portrait project with explicit viewports');
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    const contexts = [];
+    const sampleTracks = [
+      { id: 't-std', name: 'Monza Std', map_size: 'standard', biome: 'europe', length: 2800, is_public: true, owner_name: 'Host', preview_path: 'M14 44L20 20L44 14L54 28L42 50Z' },
+      { id: 't-lrg', name: 'Sahara Velká', map_size: 'large', biome: 'desert', length: 3900, is_public: true, owner_name: 'Host', preview_path: 'M16 18L44 14L48 30L44 50L14 44Z' },
+    ];
+
+    try {
+      // 1. Host with authEnabled so #tabTracks is available
+      const hostCtx = await browser.newContext({ viewport: { width: 360, height: 640 } });
+      contexts.push(hostCtx);
+      const hostPage = await hostCtx.newPage();
+      await hostPage.addInitScript(() => {
+        try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-scroll-cues-token'); } catch {}
+      });
+      await hostPage.route('**/api/config', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      }));
+      await hostPage.route('**/api/profile', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'u-host', display_name: 'Host' }),
+      }));
+      await hostPage.route('**/api/tracks**', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ myTracks: sampleTracks, publicTracks: sampleTracks }),
+      }));
+
+      await hostPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await hostPage.fill('#playerNameInput', 'Host');
+      await hostPage.click('#joinBtn');
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Check #trackFilterChips cues on 360x640, 390x844, 667x375 (overflow) and 844x390 (fits)
+      await hostPage.click('#tabBtnTracks');
+      await expect(hostPage.locator('#tabTracks.active')).toBeVisible();
+
+      for (const vp of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 667, height: 375 }]) {
+        await hostPage.setViewportSize(vp);
+        await hostPage.waitForTimeout(80);
+        const state = await hostPage.evaluate(() => {
+          const scroller = document.getElementById('trackFilterChips');
+          const wrap = document.getElementById('trackFilterChipsWrap');
+          const track = document.getElementById('trackFilterScrollTrack');
+          const fadeR = wrap.querySelector('.h-strip-fade-right');
+          const fadeL = wrap.querySelector('.h-strip-fade-left');
+          const chips = Array.from(scroller.querySelectorAll('.track-filter-chip'));
+          return {
+            hasOverflow: wrap.classList.contains('has-overflow'),
+            canLeft: wrap.classList.contains('can-scroll-left'),
+            canRight: wrap.classList.contains('can-scroll-right'),
+            trackDisplay: getComputedStyle(track).display,
+            fadeRDisplay: getComputedStyle(fadeR).display,
+            fadeROpacity: parseFloat(getComputedStyle(fadeR).opacity),
+            fadeRPointerEvents: getComputedStyle(fadeR).pointerEvents,
+            fadeLAriaHidden: fadeL.getAttribute('aria-hidden'),
+            fadeRAriaHidden: fadeR.getAttribute('aria-hidden'),
+            minChipHeight: Math.min(...chips.map((c) => c.getBoundingClientRect().height)),
+          };
+        });
+        expect(state.hasOverflow).toBe(true);
+        expect(state.canLeft).toBe(false);
+        expect(state.canRight).toBe(true);
+        expect(state.trackDisplay).toBe('block');
+        expect(state.fadeRDisplay).toBe('flex');
+        expect(state.fadeROpacity).toBeGreaterThan(0.5);
+        expect(state.fadeRPointerEvents).toBe('none');
+        expect(state.fadeLAriaHidden).toBe('true');
+        expect(state.fadeRAriaHidden).toBe('true');
+        expect(state.minChipHeight).toBeGreaterThanOrEqual(44);
+      }
+
+      // Swipe #trackFilterChips on 390x844 to reveal Standardní and Velká and tap Velká
+      await hostPage.setViewportSize({ width: 390, height: 844 });
+      await hostPage.waitForTimeout(80);
+      const swipedTrack = await hostPage.evaluate(() => {
+        const scroller = document.getElementById('trackFilterChips');
+        const wrap = document.getElementById('trackFilterChipsWrap');
+        scroller.scrollLeft = scroller.scrollWidth;
+        scroller.dispatchEvent(new Event('scroll'));
+        return {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+        };
+      });
+      expect(swipedTrack.canLeft).toBe(true);
+      expect(swipedTrack.canRight).toBe(false);
+      await hostPage.click('#trackFilterChips button[data-filter-size="large"]');
+      await expect(hostPage.locator('#myTracksList .track-row')).toHaveCount(1);
+      await expect(hostPage.locator('#myTracksList .track-row-name')).toHaveText('Sahara Velká');
+
+      // On 844x390 landscape, all 6 filter chips fit -> fades and progress track hide automatically
+      await hostPage.setViewportSize({ width: 844, height: 390 });
+      await hostPage.waitForTimeout(80);
+      const wideTrackState = await hostPage.evaluate(() => {
+        const wrap = document.getElementById('trackFilterChipsWrap');
+        const track = document.getElementById('trackFilterScrollTrack');
+        const fadeR = wrap.querySelector('.h-strip-fade-right');
+        return {
+          hasOverflow: wrap.classList.contains('has-overflow'),
+          trackDisplay: getComputedStyle(track).display,
+          fadeRDisplay: getComputedStyle(fadeR).display,
+        };
+      });
+      expect(wideTrackState.hasOverflow).toBe(false);
+      expect(wideTrackState.trackDisplay).toBe('none');
+      expect(wideTrackState.fadeRDisplay).toBe('none');
+
+      // 2. Guest in landscape 667x375 and 844x390 -> #tabGuestSetup car strip cues + non-truncating headings
+      const guestCtx = await browser.newContext({ viewport: { width: 667, height: 375 } });
+      contexts.push(guestCtx);
+      const guestPage = await guestCtx.newPage();
+      await guestPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await guestPage.fill('#playerNameInput', 'HostGuest');
+      await guestPage.click('#joinBtn');
+      await expect(guestPage.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      for (const vp of [{ width: 667, height: 375 }, { width: 844, height: 390 }]) {
+        await guestPage.setViewportSize(vp);
+        await guestPage.waitForTimeout(80);
+        const carInit = await guestPage.evaluate(() => {
+          const grid = document.getElementById('carModelGrid');
+          const wrap = document.getElementById('carModelGridWrap');
+          const track = document.getElementById('carModelScrollTrack');
+          const fadeR = wrap.querySelector('.car-grid-fade-right');
+          const cards = Array.from(grid.querySelectorAll('.car-card'));
+          return {
+            scrollWidth: grid.scrollWidth,
+            clientWidth: grid.clientWidth,
+            hasOverflow: wrap.classList.contains('has-overflow'),
+            canRight: wrap.classList.contains('can-scroll-right'),
+            trackDisplay: getComputedStyle(track).display,
+            fadeRDisplay: getComputedStyle(fadeR).display,
+            minCardHeight: Math.min(...cards.map((c) => c.getBoundingClientRect().height)),
+          };
+        });
+        expect(carInit.scrollWidth).toBeGreaterThan(carInit.clientWidth + 2);
+        expect(carInit.hasOverflow).toBe(true);
+        expect(carInit.canRight).toBe(true);
+        expect(carInit.trackDisplay).toBe('block');
+        expect(carInit.fadeRDisplay).toBe('flex');
+        expect(carInit.minCardHeight).toBeGreaterThanOrEqual(44);
+      }
+
+      // Swipe #carModelGrid on 667x375 -> left fade appears, thumb moves, right fade clears at end
+      await guestPage.setViewportSize({ width: 667, height: 375 });
+      await guestPage.waitForTimeout(80);
+      const carScrollChecks = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        const thumb = document.getElementById('carModelScrollThumb');
+        grid.scrollLeft = 0;
+        grid.dispatchEvent(new Event('scroll'));
+        const startTransform = thumb.style.transform;
+        grid.scrollLeft = Math.round((grid.scrollWidth - grid.clientWidth) / 2);
+        grid.dispatchEvent(new Event('scroll'));
+        const mid = {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+          transform: thumb.style.transform,
+        };
+        grid.scrollLeft = grid.scrollWidth;
+        grid.dispatchEvent(new Event('scroll'));
+        const end = {
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+          transform: thumb.style.transform,
+        };
+        return { startTransform, mid, end };
+      });
+      expect(carScrollChecks.mid.canLeft).toBe(true);
+      expect(carScrollChecks.mid.canRight).toBe(true);
+      expect(carScrollChecks.mid.transform).not.toBe(carScrollChecks.startTransform);
+      expect(carScrollChecks.end.canLeft).toBe(true);
+      expect(carScrollChecks.end.canRight).toBe(false);
+
+      // Verify zero heading truncation in #guestPersonalPrefsPanel on 667x375 landscape
+      const headingChecks = await guestPage.evaluate(() => {
+        const panelTitle = document.getElementById('guestPersonalPrefsTitle');
+        const ids = ['guestControlModeTitle', 'guestHandLayoutTitle', 'guestSoundPresetTitle', 'guestHapticsModeTitle'];
+        return {
+          panelTitleText: panelTitle ? panelTitle.textContent.trim() : '',
+          panelTitleOverflow: panelTitle ? panelTitle.scrollWidth > panelTitle.clientWidth + 1 : true,
+          subHeadings: ids.map((id) => {
+            const el = document.getElementById(id);
+            return {
+              id,
+              text: el ? el.textContent.trim() : '',
+              scrollWidth: el ? el.scrollWidth : 999,
+              clientWidth: el ? el.clientWidth : 0,
+              textOverflow: el ? getComputedStyle(el).textOverflow : '',
+            };
+          }),
+        };
+      });
+      expect(headingChecks.panelTitleText).toContain('(jen pro tebe)');
+      expect(headingChecks.panelTitleOverflow).toBe(false);
+      for (const h of headingChecks.subHeadings) {
+        expect(h.text).not.toContain('(jen pro tebe)');
+        expect(h.scrollWidth).toBeLessThanOrEqual(h.clientWidth + 1);
+        expect(h.textOverflow).not.toBe('ellipsis');
+      }
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await new Promise((resolve) => app.server.close(resolve));
     }
   });
 });

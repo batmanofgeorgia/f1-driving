@@ -2439,8 +2439,8 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
-  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 11, '11 non-Settings-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 12, '12 Settings panel subsection titles must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -21817,3 +21817,154 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 (scroll-cues-guest-headings): Generalized horizontal strip scroll cues for #carModelGrid & #trackFilterChips, tab triggers, and #guestPersonalPrefsPanel scope header
+test('PROP-38 [scroll-cues-guest-headings]: Unified horizontal strip scroll cues, tab triggers, and guest personal prefs header', () => {
+  const vm = require('node:vm');
+
+  // 1. Base CSS enables fade & scroll-track cues via .has-overflow outside @media (max-width: 440px)
+  const styleMatch = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/);
+  assert.ok(styleMatch, '<style> block must exist');
+  const styleText = styleMatch[1];
+  const before440 = styleText.split('@media (max-width: 440px)')[0];
+  assert.ok(
+    before440.includes('.car-grid-wrap.has-overflow .car-grid-fade') &&
+    before440.includes('.h-strip-wrap.has-overflow .h-strip-fade'),
+    'Base CSS must enable fade overlays whenever .has-overflow is present'
+  );
+  assert.ok(
+    before440.includes('.car-grid-wrap.has-overflow + .car-grid-scroll-track') &&
+    before440.includes('.h-strip-wrap.has-overflow + .h-strip-scroll-track'),
+    'Base CSS must enable scroll progress track whenever .has-overflow is present'
+  );
+  assert.ok(
+    /#tabGuestSetup\s+\.section-title\s*\{[^}]*white-space:\s*normal/.test(styleText),
+    'Landscape #tabGuestSetup .section-title must allow wrapping instead of nowrap ellipsis clipping'
+  );
+
+  // 2. #trackFilterChips wrapped with shared strip container, aria-hidden fades, and progress track
+  assert.ok(
+    /<div id="trackFilterChipsWrap" class="h-strip-wrap">[\s\S]*?<div id="trackFilterChips"[\s\S]*?class="h-strip-fade h-strip-fade-left" aria-hidden="true"[\s\S]*?class="h-strip-fade h-strip-fade-right" aria-hidden="true"[\s\S]*?<div id="trackFilterScrollTrack" class="h-strip-scroll-track" aria-hidden="true">[\s\S]*?<div id="trackFilterScrollThumb" class="h-strip-scroll-thumb">/.test(INDEX_HTML),
+    '#trackFilterChips must be wrapped in #trackFilterChipsWrap with aria-hidden fades and progress track'
+  );
+
+  // 3. #guestPersonalPrefsPanel has one panel-level (jen pro tebe) header and shortened subsection titles
+  const guestPanelMatch = INDEX_HTML.match(/<section id="guestPersonalPrefsPanel"[\s\S]*?<\/section>/);
+  assert.ok(guestPanelMatch, '#guestPersonalPrefsPanel must exist');
+  const guestPanelHtml = guestPanelMatch[0];
+  assert.ok(
+    /<h2 class="settings-panel-title" id="guestPersonalPrefsTitle">[^<]*\(jen pro tebe\)<\/h2>/.test(guestPanelHtml),
+    '#guestPersonalPrefsPanel must have one panel-level scope header stating (jen pro tebe)'
+  );
+  for (const [id, expected] of [
+    ['guestControlModeTitle', 'Režim plynu'],
+    ['guestHandLayoutTitle', 'Rozložení ovládání'],
+    ['guestSoundPresetTitle', 'Zvuk motoru'],
+    ['guestHapticsModeTitle', 'Vibrace a odezva']
+  ]) {
+    assert.ok(
+      new RegExp(`<h3 class="section-title" id="${id}">${expected}</h3>`).test(guestPanelHtml),
+      `#${id} must be shortened to "${expected}" without repeated (jen pro tebe) suffix`
+    );
+  }
+  assert.equal(
+    (guestPanelHtml.match(/\(jen pro tebe\)/g) || []).length,
+    1,
+    '#guestPersonalPrefsPanel must state (jen pro tebe) exactly once'
+  );
+
+  // 4. Generalized syncCarGridScrollIndicators handles both #carModelGrid and #trackFilterChips
+  const stripFnMatch = INDEX_HTML.match(/const HORIZONTAL_SCROLL_STRIPS = \[[\s\S]*?function syncCarGridScrollIndicators\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(stripFnMatch, 'HORIZONTAL_SCROLL_STRIPS and syncCarGridScrollIndicators must exist');
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      toggle: (name, force) => { if (force) set.add(name); else set.delete(name); },
+      contains: (name) => set.has(name)
+    };
+  };
+  const makeScroller = (clientWidth, scrollWidth, scrollLeft = 0) => {
+    const listeners = {};
+    return {
+      clientWidth,
+      scrollWidth,
+      scrollLeft,
+      addEventListener: (ev, fn) => { listeners[ev] = fn; },
+      dispatchScroll: () => { if (listeners.scroll) listeners.scroll(); }
+    };
+  };
+  const els = {
+    carModelGrid: makeScroller(393, 747, 0),
+    carModelGridWrap: { classList: makeClassList() },
+    carModelScrollThumb: { style: {} },
+    trackFilterChips: makeScroller(310, 468, 0),
+    trackFilterChipsWrap: { classList: makeClassList() },
+    trackFilterScrollThumb: { style: {} }
+  };
+  const stripSandbox = { $: (id) => els[id] || null, WeakSet, Math };
+  vm.runInNewContext(`${stripFnMatch[0]}\nthis.syncCarGridScrollIndicators = syncCarGridScrollIndicators;`, stripSandbox);
+
+  stripSandbox.syncCarGridScrollIndicators();
+  assert.equal(els.carModelGridWrap.classList.contains('has-overflow'), true);
+  assert.equal(els.carModelGridWrap.classList.contains('can-scroll-left'), false);
+  assert.equal(els.carModelGridWrap.classList.contains('can-scroll-right'), true);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('has-overflow'), true);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-left'), false);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-right'), true);
+  assert.ok(els.trackFilterScrollThumb.style.width && els.trackFilterScrollThumb.style.transform);
+
+  // Scroll #trackFilterChips to end -> left fade on, right fade off
+  els.trackFilterChips.scrollLeft = 158;
+  els.trackFilterChips.dispatchScroll();
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-left'), true);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-right'), false);
+
+  // Wide viewport where all chips fit -> hides overflow cues
+  els.trackFilterChips.clientWidth = 526;
+  els.trackFilterChips.scrollLeft = 0;
+  stripSandbox.syncCarGridScrollIndicators();
+  assert.equal(els.trackFilterChipsWrap.classList.contains('has-overflow'), false);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-left'), false);
+  assert.equal(els.trackFilterChipsWrap.classList.contains('can-scroll-right'), false);
+
+  // 5. activateLobbyTab triggers syncCarGridScrollIndicators for race, guestSetup, and tracks
+  const tabMatch = INDEX_HTML.match(/function activateLobbyTab\(tabName, moveFocus = false\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(tabMatch, 'activateLobbyTab must exist');
+  const makePane = (active) => {
+    const s = new Set(active ? ['active'] : []);
+    return { classList: { contains: (c) => s.has(c), toggle: (c, f) => { if (f) s.add(c); else s.delete(c); } } };
+  };
+  let syncCalls = 0;
+  const tabSandbox = {
+    isHost: false,
+    appConfig: { authEnabled: true },
+    authUser: null,
+    cloudTracksLoadedAt: Date.now(),
+    cloudTracksLoadedAuthKey: '',
+    CLOUD_TRACKS_MIN_REFRESH_MS: 60000,
+    fetchCloudTracks: () => {},
+    lobbyTabButtons: [],
+    lobbyTabPanes: { guestSetup: makePane(false), race: makePane(true), settings: makePane(false), tracks: makePane(false) },
+    screens: { lobby: { classList: { contains: () => true } } },
+    applyFocusSafeState: (_el, fn) => fn(),
+    syncDocumentTitle: () => {},
+    syncCarGridScrollIndicators: () => { syncCalls++; },
+    isElementFocusable: () => false,
+    $: () => ({ scrollTop: 0, hidden: false }),
+    Object,
+    Boolean,
+    String,
+    Date
+  };
+  vm.runInNewContext(`${tabMatch[0]}\nthis.activateLobbyTab = activateLobbyTab;`, tabSandbox);
+  tabSandbox.activateLobbyTab('guestSetup');
+  assert.equal(syncCalls, 1, 'activateLobbyTab("guestSetup") must sync scroll indicators');
+  tabSandbox.isHost = true;
+  tabSandbox.activateLobbyTab('settings');
+  assert.equal(syncCalls, 1, 'activateLobbyTab("settings") should not sync strip indicators');
+  tabSandbox.activateLobbyTab('tracks');
+  assert.equal(syncCalls, 2, 'activateLobbyTab("tracks") must sync scroll indicators');
+  tabSandbox.activateLobbyTab('race');
+  assert.equal(syncCalls, 3, 'activateLobbyTab("race") must sync scroll indicators');
+});
+
