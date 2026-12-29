@@ -3443,11 +3443,14 @@ function createPublicTrackDetailCacheEntry(track) {
     },
     br: null,
     gzip: null,
+    brPromise: null,
+    gzipPromise: null,
     expiresAt: 0
   };
 }
 
 function sendCachedPublicTrackDetail(req, res, entry) {
+  if (res.writableEnded || res.destroyed) return Promise.resolve();
   const encoding = negotiateJsonEncoding(req);
   const etag = entry.etags[encoding];
   if (matchesIfNoneMatch(req && req.headers && req.headers['if-none-match'], etag)) {
@@ -3457,36 +3460,89 @@ function sendCachedPublicTrackDetail(req, res, entry) {
       Vary: 'Accept-Encoding'
     }));
     res.end();
-    return;
+    return Promise.resolve();
   }
 
-  let body = entry.raw;
-  const headers = {
+  const baseHeaders = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': PUBLIC_TRACK_DETAIL_CACHE_CONTROL,
-    Vary: 'Accept-Encoding',
-    ETag: etag
+    Vary: 'Accept-Encoding'
   };
-  if (encoding === 'br') {
-    if (!entry.br) {
-      entry.br = zlib.brotliCompressSync(entry.raw, {
-        params: {
-          [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
-          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
-        }
-      });
-    }
-    body = entry.br;
-    headers['Content-Encoding'] = 'br';
-  } else if (encoding === 'gzip') {
-    if (!entry.gzip) {
-      entry.gzip = zlib.gzipSync(entry.raw, { level: 6 });
-    }
-    body = entry.gzip;
-    headers['Content-Encoding'] = 'gzip';
+
+  if (encoding === 'identity') {
+    res.writeHead(200, withSecurityHeaders(req, { ...baseHeaders, ETag: etag }));
+    res.end(entry.raw);
+    return Promise.resolve();
   }
-  res.writeHead(200, withSecurityHeaders(req, headers));
-  res.end(body);
+
+  const cached = encoding === 'br' ? entry.br : entry.gzip;
+  if (cached) {
+    res.writeHead(200, withSecurityHeaders(req, {
+      ...baseHeaders,
+      ETag: etag,
+      'Content-Encoding': encoding
+    }));
+    res.end(cached);
+    return Promise.resolve();
+  }
+
+  const promiseKey = encoding === 'br' ? 'brPromise' : 'gzipPromise';
+  let pending = entry[promiseKey];
+  if (!pending) {
+    let settled = false;
+    pending = new Promise((resolve) => {
+      const onCompressed = (err, compressed) => {
+        if (settled) return;
+        settled = true;
+        if (entry[promiseKey] === pending) {
+          entry[promiseKey] = null;
+        }
+        if (err || !compressed) {
+          resolve(null);
+          return;
+        }
+        if (encoding === 'br') entry.br = compressed;
+        else entry.gzip = compressed;
+        resolve(compressed);
+      };
+
+      try {
+        if (encoding === 'br') {
+          zlib.brotliCompress(entry.raw, {
+            params: {
+              [zlib.constants.BROTLI_PARAM_QUALITY]: 5,
+              [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT
+            }
+          }, onCompressed);
+        } else {
+          zlib.gzip(entry.raw, { level: 6 }, onCompressed);
+        }
+      } catch (err) {
+        onCompressed(err);
+      }
+    });
+    if (!settled) {
+      entry[promiseKey] = pending;
+    }
+  }
+
+  return pending.then((compressed) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (!compressed) {
+      res.writeHead(200, withSecurityHeaders(req, {
+        ...baseHeaders,
+        ETag: entry.etags.identity
+      }));
+      res.end(entry.raw);
+      return;
+    }
+    res.writeHead(200, withSecurityHeaders(req, {
+      ...baseHeaders,
+      ETag: etag,
+      'Content-Encoding': encoding
+    }));
+    res.end(compressed);
+  });
 }
 
 const indexHtmlPaths = [path.join(__dirname, 'index.html'), path.join(__dirname, 'public', 'index.html')];
@@ -4485,5 +4541,6 @@ module.exports = {
   segmentsIntersect, resampleClosedLoop, buildAndValidateTrackForWorld, compareCars,
   getLateralOffsets, isCarActive, parseAllowedOrigins, isWebSocketOriginAllowed, getClientIp,
   DEFAULT_JSON_MIN_COMPRESS_BYTES, sendJson,
+  createPublicTrackDetailCacheEntry, sendCachedPublicTrackDetail,
   createGameEngine, createSupabaseClient, createAppServer
 };
