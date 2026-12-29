@@ -2091,6 +2091,7 @@
         if (name === 'join') {
           if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
         } else if (name === 'lobby') {
+          if (typeof syncLobbyGridDomOrder === 'function') syncLobbyGridDomOrder();
           screens.lobby.scrollTop = 0;
           const lobbyScrollBody = $('lobbyScrollBody');
           if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
@@ -3910,8 +3911,46 @@
           }
         }
       }
+      function syncLobbyGridDomOrder() {
+        const lobbyEl = typeof screens !== 'undefined' && screens && screens.lobby
+          ? screens.lobby
+          : (typeof document !== 'undefined' ? document.getElementById('lobbyScreen') : null);
+        const card = lobbyEl ? lobbyEl.querySelector('.card') : null;
+        if (!card) return;
+        const scrollBody = card.querySelector('#lobbyScrollBody');
+        const dock = card.querySelector('.lobby-bottom-dock');
+        if (!scrollBody || !dock || scrollBody.parentNode !== card || dock.parentNode !== card) return;
+        const isCompactLandscape = drawLandscapeQuery
+          ? Boolean(drawLandscapeQuery.matches)
+          : (typeof window !== 'undefined' && window.innerWidth > window.innerHeight && window.innerHeight <= 500);
+        const shouldMirror = handLayout === 'right' && isCompactLandscape;
+        const isMirroredNow = dock.nextElementSibling === scrollBody;
+        if (shouldMirror ? isMirroredNow : scrollBody.nextElementSibling === dock) return;
+        const prevScrollBodyTop = scrollBody.scrollTop;
+        const prevDockScrollTop = dock.scrollTop;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        const focusInDock = Boolean(active && dock.contains(active));
+        const focusInScroll = Boolean(active && scrollBody.contains(active));
+        if (shouldMirror) {
+          card.insertBefore(dock, scrollBody);
+        } else {
+          card.insertBefore(dock, scrollBody.nextSibling);
+        }
+        if (scrollBody.scrollTop !== prevScrollBodyTop) scrollBody.scrollTop = prevScrollBodyTop;
+        if (dock.scrollTop !== prevDockScrollTop) dock.scrollTop = prevDockScrollTop;
+        if ((focusInDock || focusInScroll) && active && document.activeElement !== active && typeof active.focus === 'function') {
+          try {
+            active.focus({ preventScroll: true });
+          } catch {
+            active.focus();
+          }
+        }
+      }
       if (drawLandscapeQuery) {
-        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        const onDrawLandscapeChange = () => {
+          syncDrawWorkspaceOrder();
+          syncLobbyGridDomOrder();
+        };
         if (typeof drawLandscapeQuery.addEventListener === 'function') {
           drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
         } else if (typeof drawLandscapeQuery.addListener === 'function') {
@@ -3926,6 +3965,7 @@
           document.body.dataset.hand = handLayout;
         }
         syncDrawWorkspaceOrder();
+        syncLobbyGridDomOrder();
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;
@@ -8203,6 +8243,7 @@
         }
         hostLobbyControls.style.display = isHost ? 'flex' : 'none';
         if (screens.lobby) screens.lobby.classList.toggle('is-host', isHost);
+        if (typeof syncLobbyGridDomOrder === 'function') syncLobbyGridDomOrder();
         const isHostEditingTrack = Boolean(lobbyState.hostEditingTrack);
         const showHostGraceBanner = Boolean(hostReconnecting && !isHost);
         guestLobbyNotice.textContent = isHostEditingTrack ? GUEST_LOBBY_EDITING_NOTICE : GUEST_LOBBY_DEFAULT_NOTICE;
@@ -14019,6 +14060,7 @@
         }
         if (screens.draw.classList.contains('active')) { resizeDrawCanvas(); renderDrawCanvas(); }
         if (screens.lobby.classList.contains('active')) {
+          if (typeof syncLobbyGridDomOrder === 'function') syncLobbyGridDomOrder();
           if (typeof drawTrackPreview === 'function') drawTrackPreview(lobbyTrackCanvas, trackData);
           if (typeof syncCarGridScrollIndicators === 'function') syncCarGridScrollIndicators();
         }
