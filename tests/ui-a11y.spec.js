@@ -5282,21 +5282,25 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       await expect(rightBtn).toBeVisible();
       await expect(page.locator('#steeringWheel')).toBeHidden();
 
-      // Verify >= 44x44 targets and no overlap with Ovládání pill
+      // Verify >= 44x44 targets and zero bounding-box overlap with relocated top-left Ovládání pill
       const leftBox = await leftBtn.boundingBox();
       const rightBox = await rightBtn.boundingBox();
       const menuBox = await page.locator('#raceMenuBtn').boundingBox();
+      const boxesOverlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
       expect(leftBox.width).toBeGreaterThanOrEqual(44);
       expect(leftBox.height).toBeGreaterThanOrEqual(44);
       expect(rightBox.width).toBeGreaterThanOrEqual(44);
       expect(rightBox.height).toBeGreaterThanOrEqual(44);
-      expect(rightBox.x + rightBox.width).toBeLessThanOrEqual(menuBox.x + 2);
+      expect(boxesOverlap(leftBox, menuBox)).toBe(false);
+      expect(boxesOverlap(rightBox, menuBox)).toBe(false);
+      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(leftBox.y);
 
       // Verify handLayout mirroring moves tapSteeringPad to right side
       await page.click('#handLayoutBtn');
       await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
       const swappedLeftBox = await leftBtn.boundingBox();
-      expect(swappedLeftBox.x).toBeGreaterThan(menuBox.x + menuBox.width - 2);
+      expect(swappedLeftBox.x).toBeGreaterThan(leftBox.x);
+      expect(boxesOverlap(swappedLeftBox, menuBox)).toBe(false);
       // Mirror back to left
       await page.click('#handLayoutBtn');
 
@@ -5355,6 +5359,232 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       await expect(helpSheet).toContainText('← / →');
       await page.keyboard.press('Escape');
       await expect(helpSheet).toBeHidden();
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('Relocated top-left race menu, unified progressive rocker pad, and buttons throttle mode filtering', async ({ page }) => {
+    const server = await startIsolatedServer();
+    try {
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto(server.url);
+      await page.fill('#playerNameInput', 'RockerTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#tabBtnSettings');
+      await page.click('.mode-btn[data-mode="time"]');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnRace');
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      const raceScreen = page.locator('#raceScreen');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const raceMenuPopover = page.locator('#raceMenuPopover');
+      const autoGasBtn = page.locator('#autoGasBtn');
+      const steeringModeBtn = page.locator('#steeringModeBtn');
+      const gasPedal = page.locator('#gasPedal');
+      const pad = page.locator('#tapSteeringPad');
+      const leftBtn = page.locator('#steerLeftBtn');
+      const rightBtn = page.locator('#steerRightBtn');
+
+      // 1. Switch wheel mode to one_thumb, then switch to buttons -> falls back to manual; switch back -> restores one_thumb
+      await raceMenuBtn.click();
+      await expect(raceMenuPopover).toBeVisible();
+      await autoGasBtn.click(); // manual -> auto_gas
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'auto_gas');
+      await autoGasBtn.click(); // auto_gas -> one_thumb
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'one_thumb');
+      await expect(raceScreen).toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toBeHidden();
+
+      await steeringModeBtn.click(); // wheel -> buttons
+      await expect(steeringModeBtn).toHaveAttribute('data-steering-mode', 'buttons');
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+      await expect(raceScreen).not.toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toBeVisible();
+      await expect(gasPedal).toHaveText('PLYN');
+
+      await steeringModeBtn.click(); // buttons -> wheel (must restore one_thumb)
+      await expect(steeringModeBtn).toHaveAttribute('data-steering-mode', 'wheel');
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'one_thumb');
+      await expect(raceScreen).toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toBeHidden();
+
+      // Switch back to buttons mode and verify Plyn cycles only between manual and auto_gas
+      await steeringModeBtn.click();
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+      await expect(raceScreen).not.toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toHaveText('PLYN');
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'auto_gas');
+      await expect(raceScreen).not.toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toHaveText('UBRAT');
+
+      await autoGasBtn.click();
+      await expect(autoGasBtn).toHaveAttribute('data-control-mode', 'manual');
+      await expect(raceScreen).not.toHaveClass(/one-thumb-active/);
+      await expect(gasPedal).toHaveText('PLYN');
+      await raceMenuBtn.click(); // close popover
+
+      // 2. Zero overlap across 360x640, 375x667, and 390x844 in normal & controls-swapped layouts + inner-edge hit-testing
+      const boxesOverlap = (a, b) => !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+      const viewports = [
+        { width: 360, height: 640 },
+        { width: 375, height: 667 },
+        { width: 390, height: 844 },
+      ];
+      for (const vp of viewports) {
+        await page.setViewportSize(vp);
+        for (const swapped of [false, true]) {
+          const isSwapped = await raceScreen.evaluate((el) => el.classList.contains('controls-swapped'));
+          if (isSwapped !== swapped) {
+            await raceMenuBtn.click();
+            await page.click('#handLayoutBtn');
+            await raceMenuBtn.click();
+          }
+          const padBox = await pad.boundingBox();
+          const menuBox = await page.locator('#raceQuickMenu').boundingBox();
+          const menuBtnBox = await raceMenuBtn.boundingBox();
+          const gasBox = await gasPedal.boundingBox();
+          const rightBox = await rightBtn.boundingBox();
+          const leftBox = await leftBtn.boundingBox();
+          const hudBarBox = await page.locator('#hudBar').boundingBox();
+
+          expect(boxesOverlap(padBox, menuBox), `pad vs menu at ${vp.width}x${vp.height} swapped=${swapped}`).toBe(false);
+          expect(boxesOverlap(padBox, gasBox), `pad vs gas at ${vp.width}x${vp.height} swapped=${swapped}`).toBe(false);
+          expect(boxesOverlap(menuBox, gasBox), `menu vs gas at ${vp.width}x${vp.height} swapped=${swapped}`).toBe(false);
+          expect(menuBtnBox.y).toBeGreaterThanOrEqual(hudBarBox.y + hudBarBox.height - 1);
+          expect(menuBtnBox.width).toBeGreaterThanOrEqual(44);
+          expect(menuBtnBox.height).toBeGreaterThanOrEqual(44);
+          expect(leftBox.width).toBeGreaterThanOrEqual(44);
+          expect(leftBox.height).toBeGreaterThanOrEqual(44);
+          expect(rightBox.width).toBeGreaterThanOrEqual(44);
+          expect(rightBox.height).toBeGreaterThanOrEqual(44);
+
+          // Inner-edge hit-testing of #steerRightBtn returns #steerRightBtn or #tapSteeringPad
+          const hitId = await page.evaluate(({ x, y }) => {
+            const el = document.elementFromPoint(x, y);
+            return el ? el.id : null;
+          }, { x: rightBox.x + 2, y: rightBox.y + rightBox.height / 2 });
+          expect(['steerRightBtn', 'tapSteeringPad']).toContain(hitId);
+
+          // Open popover downward and verify zero overlap with pad and gasPedal
+          await raceMenuBtn.click();
+          await expect(raceMenuPopover).toBeVisible();
+          const popBox = await raceMenuPopover.boundingBox();
+          expect(popBox.y).toBeGreaterThanOrEqual(menuBtnBox.y + menuBtnBox.height);
+          expect(boxesOverlap(popBox, padBox), `popover vs pad at ${vp.width}x${vp.height} swapped=${swapped}`).toBe(false);
+          expect(boxesOverlap(popBox, gasBox), `popover vs gas at ${vp.width}x${vp.height} swapped=${swapped}`).toBe(false);
+          await raceMenuBtn.click();
+          await expect(raceMenuPopover).toBeHidden();
+        }
+      }
+      // Restore normal (non-swapped) layout
+      if (await raceScreen.evaluate((el) => el.classList.contains('controls-swapped'))) {
+        await raceMenuBtn.click();
+        await page.click('#handLayoutBtn');
+        await raceMenuBtn.click();
+      }
+
+      // 3. Continuous single-pointer slide from #steerLeftBtn to #steerRightBtn without lifting
+      await page.setViewportSize({ width: 360, height: 640 });
+      const leftBox = await leftBtn.boundingBox();
+      const rightBox = await rightBtn.boundingBox();
+      const leftCenter = { x: leftBox.x + leftBox.width * 0.5, y: leftBox.y + leftBox.height * 0.5 };
+      const rightCenter = { x: rightBox.x + rightBox.width * 0.5, y: rightBox.y + rightBox.height * 0.5 };
+
+      await page.evaluate(({ lx, ly }) => {
+        const left = document.getElementById('steerLeftBtn');
+        left.dispatchEvent(new PointerEvent('pointerdown', {
+          bubbles: true, cancelable: true, pointerId: 42, pointerType: 'touch', clientX: lx, clientY: ly, isPrimary: true
+        }));
+      }, { lx: leftCenter.x, ly: leftCenter.y });
+      await expect(leftBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(rightBtn).toHaveAttribute('aria-pressed', 'false');
+
+      await page.evaluate(({ rx, ry }) => {
+        const padEl = document.getElementById('tapSteeringPad');
+        padEl.dispatchEvent(new PointerEvent('pointermove', {
+          bubbles: true, cancelable: true, pointerId: 42, pointerType: 'touch', clientX: rx, clientY: ry, isPrimary: true
+        }));
+      }, { rx: rightCenter.x, ry: rightCenter.y });
+      await expect(leftBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(rightBtn).toHaveAttribute('aria-pressed', 'true');
+
+      await page.evaluate(({ rx, ry }) => {
+        const padEl = document.getElementById('tapSteeringPad');
+        padEl.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, cancelable: true, pointerId: 42, pointerType: 'touch', clientX: rx, clientY: ry, isPrimary: true
+        }));
+      }, { rx: rightCenter.x, ry: rightCenter.y });
+      await expect(leftBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(rightBtn).toHaveAttribute('aria-pressed', 'false');
+
+      // 4. Holding #steerRightBtn for 80ms, 165ms, and 195ms produces strictly increasing heading delta with zero post-release jump
+      const readHeadingDeg = async () => page.evaluate(() => {
+        const rotor = document.getElementById('wheelRotor');
+        const m = (rotor?.getAttribute('transform') || '').match(/rotate\(([-\d.]+)/);
+        return m ? parseFloat(m[1]) : 0;
+      });
+      const angleDiffDeg = (a, b) => {
+        let d = b - a;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        return d;
+      };
+      const measureHold = async (holdMs) => {
+        const startDeg = await readHeadingDeg();
+        await page.evaluate(({ x, y }) => {
+          const btn = document.getElementById('steerRightBtn');
+          btn.dispatchEvent(new PointerEvent('pointerdown', {
+            bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', clientX: x, clientY: y, isPrimary: true
+          }));
+        }, { x: rightCenter.x, y: rightCenter.y });
+        await page.waitForTimeout(holdMs);
+        const { beforeUpDeg, afterUpDeg } = await page.evaluate(({ x, y }) => {
+          const readDeg = () => {
+            const rotor = document.getElementById('wheelRotor');
+            const m = (rotor?.getAttribute('transform') || '').match(/rotate\(([-\d.]+)/);
+            return m ? parseFloat(m[1]) : 0;
+          };
+          const before = readDeg();
+          const padEl = document.getElementById('tapSteeringPad');
+          padEl.dispatchEvent(new PointerEvent('pointerup', {
+            bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', clientX: x, clientY: y, isPrimary: true
+          }));
+          const after = readDeg();
+          return { beforeUpDeg: before, afterUpDeg: after };
+        }, { x: rightCenter.x, y: rightCenter.y });
+        await page.waitForTimeout(50);
+        const settledDeg = await readHeadingDeg();
+        return {
+          totalDelta: angleDiffDeg(startDeg, settledDeg),
+          postReleaseDelta: Math.abs(angleDiffDeg(beforeUpDeg, afterUpDeg)),
+          settledPostReleaseDelta: Math.abs(angleDiffDeg(afterUpDeg, settledDeg)),
+        };
+      };
+
+      const r80 = await measureHold(80);
+      const r165 = await measureHold(165);
+      const r195 = await measureHold(195);
+
+      expect(r80.postReleaseDelta).toBeLessThan(0.01);
+      expect(r165.postReleaseDelta).toBeLessThan(0.01);
+      expect(r195.postReleaseDelta).toBeLessThan(0.01);
+      expect(r80.settledPostReleaseDelta).toBeLessThan(0.01);
+      expect(r165.settledPostReleaseDelta).toBeLessThan(0.01);
+      expect(r195.settledPostReleaseDelta).toBeLessThan(0.01);
+      expect(r80.totalDelta).toBeGreaterThan(2);
+      expect(r165.totalDelta).toBeGreaterThan(r80.totalDelta);
+      expect(r195.totalDelta).toBeGreaterThan(r165.totalDelta);
     } finally {
       await server.close();
     }
