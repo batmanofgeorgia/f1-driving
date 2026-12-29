@@ -8407,7 +8407,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(/triggerTactileFeedback\('kerb'/.test(INDEX_HTML), 'Kerb contact must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('slipstream'/.test(INDEX_HTML), 'Slipstream must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('startLight'/.test(INDEX_HTML), 'Start lights must route through triggerTactileFeedback');
-  assert.ok(/triggerTactileFeedback\('startGo'\)/.test(INDEX_HTML), 'Start GO must route through triggerTactileFeedback');
+  assert.ok(/triggerTactileFeedback\('startGo'/.test(INDEX_HTML), 'Start GO must route through triggerTactileFeedback');
   assert.ok(/triggerTactileFeedback\('finish'/.test(INDEX_HTML), 'Finish must route through triggerTactileFeedback');
   assert.ok(/function processLapFeedback[\s\S]*?triggerTactileFeedback\(lapEvent\)/.test(INDEX_HTML), 'processLapFeedback must route through triggerTactileFeedback');
 
@@ -8587,11 +8587,13 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(tones.length >= 4 && noises.length >= 2, 'kerb, slipstream, and finish must synthesize subtle tone/noise cues');
   assert.ok(tones.every(x => x.vol <= 0.08) && noises.every(x => x.vol <= 0.1), 'Micro-audio volume must stay subtle to avoid clipping engine audio');
 
-  // Reconnected finish must skip tactile audio cue
+  // Reconnected finish must suppress all tactile channels (vibration, visual, and audio)
   tones.length = 0;
   const reconFinishRes = sandbox.triggerTactileFeedback('finish', { now: 10500, reconnected: true });
-  assert.equal(reconFinishRes.fired, true);
-  assert.equal(reconFinishRes.visual, true);
+  assert.equal(reconFinishRes.fired, false, 'Reconnected finish must be suppressed');
+  assert.equal(reconFinishRes.reason, 'reconnected');
+  assert.equal(reconFinishRes.vibrated, false);
+  assert.equal(reconFinishRes.visual, false);
   assert.equal(reconFinishRes.audio, false, 'Reconnected finish must not play audio cue');
   assert.equal(tones.length, 0);
 
@@ -21816,4 +21818,360 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
+});
+
+// PROP-38 (haptics/gating): Centralized driver-only haptics gating in triggerTactileFeedback and lifecycle call sites
+test('PROP-38 [haptics/gating]: Centralized driver-only haptics gating suppresses spectator and reconnected startLight, startGo, and finish cues while preserving active driver feedback', () => {
+  const vm = require('node:vm');
+
+  const dispatcherBlockMatch = INDEX_HTML.match(/const HAPTICS_STORAGE_KEY = 'f1DrivingHapticsV1';[\s\S]*?function triggerTactileFeedback\(event, options = \{\}\)[\s\S]*?\n      \}/);
+  assert.ok(dispatcherBlockMatch, 'Unified haptics dispatcher block must exist');
+  const handleMsgMatch = INDEX_HTML.match(/function handleServerMessage\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(handleMsgMatch, 'handleServerMessage must exist');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Expected ${name} in index.html`);
+    return m[0];
+  };
+
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add(...cls) { for (const c of cls) set.add(c); },
+      remove(...cls) { for (const c of cls) set.delete(c); },
+      contains(c) { return set.has(c); },
+      toggle(c, force) {
+        if (force === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+        if (force) set.add(c); else set.delete(c);
+        return Boolean(force);
+      }
+    };
+  };
+
+  // 1. Direct unit tests for triggerTactileFeedback & emitTactileAudio
+  const vibrations = [];
+  const visuals = [];
+  const tones = [];
+  const noises = [];
+  let localSpectatingFlag = false;
+
+  const gateSb = {
+    ROAD_HALF: 58,
+    hapticsEnabled: true,
+    soundOn: true,
+    prefersReducedMotion: false,
+    audioCtx: { state: 'running' },
+    wasMyCarOff: false,
+    wasMyCarSlip: false,
+    wasMyCarKerb: false,
+    wasMyCarWrongWay: false,
+    lastWrongWayCueAt: 0,
+    navigator: { vibrate: (p) => { vibrations.push(p); return true; } },
+    steeringWheel: { classList: makeClassList() },
+    startLightsEl: { classList: makeClassList() },
+    countdownBanner: { classList: makeClassList() },
+    screens: { finish: { classList: makeClassList() } },
+    playTone: (...args) => tones.push(args),
+    playNoiseBurst: (...args) => noises.push(args),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    isLocalSpectating: () => localSpectatingFlag,
+    onVisualSpy: (...args) => visuals.push(args)
+  };
+
+  vm.runInNewContext(
+    `${dispatcherBlockMatch[0]}\n` +
+    `const Haptics = createHapticsManager({\n` +
+    `  navigatorRef: navigator,\n` +
+    `  storageRef: null,\n` +
+    `  isReducedMotion: () => prefersReducedMotion,\n` +
+    `  isSoundOn: () => soundOn,\n` +
+    `  isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state === 'running'),\n` +
+    `  onVisual: (...args) => { onVisualSpy(...args); emitTactileVisual(...args); },\n` +
+    `  onAudio: emitTactileAudio,\n` +
+    `  onClearVisuals: clearTactileVisuals\n` +
+    `});\n` +
+    `this.Haptics = Haptics;\n` +
+    `this.emitTactileAudio = emitTactileAudio;\n` +
+    `this.triggerTactileFeedback = triggerTactileFeedback;`,
+    gateSb
+  );
+
+  // Suppressed by options.reconnected
+  const rReconn = gateSb.triggerTactileFeedback('finish', { reconnected: true, now: 1000 });
+  assert.equal(rReconn.fired, false);
+  assert.equal(rReconn.reason, 'reconnected');
+  assert.equal(rReconn.vibrated, false);
+  assert.equal(rReconn.visual, false);
+  assert.equal(rReconn.audio, false);
+  assert.equal(vibrations.length, 0);
+  assert.equal(visuals.length, 0);
+  assert.equal(tones.length, 0);
+
+  // Suppressed by options.spectating
+  const rSpecOpt = gateSb.triggerTactileFeedback('startLight', { spectating: true, lightsOn: 1, now: 1200 });
+  assert.equal(rSpecOpt.fired, false);
+  assert.equal(rSpecOpt.reason, 'spectating');
+  assert.equal(rSpecOpt.vibrated, false);
+  assert.equal(rSpecOpt.visual, false);
+  assert.equal(rSpecOpt.audio, false);
+  assert.equal(vibrations.length, 0);
+  assert.equal(visuals.length, 0);
+
+  // Suppressed by isLocalSpectating() === true even when options omit spectating
+  localSpectatingFlag = true;
+  const rSpecFn = gateSb.triggerTactileFeedback('startGo', { now: 1500 });
+  assert.equal(rSpecFn.fired, false);
+  assert.equal(rSpecFn.reason, 'spectating');
+  assert.equal(rSpecFn.vibrated, false);
+  assert.equal(rSpecFn.visual, false);
+  assert.equal(rSpecFn.audio, false);
+  assert.equal(vibrations.length, 0);
+  assert.equal(visuals.length, 0);
+
+  // emitTactileAudio suppresses finish chime for both reconnected and spectating
+  assert.equal(gateSb.emitTactileAudio('finish', { reconnected: true }, 'full'), false);
+  assert.equal(gateSb.emitTactileAudio('finish', { spectating: true }, 'full'), false);
+  assert.equal(tones.length, 0);
+  assert.equal(gateSb.emitTactileAudio('finish', { reconnected: false, spectating: false }, 'full'), true);
+  assert.equal(tones.length, 2);
+
+  // Active driver fires cleanly in both full and light modes
+  localSpectatingFlag = false;
+  tones.length = 0;
+  const rActiveFull = gateSb.triggerTactileFeedback('finish', { reconnected: false, spectating: false, now: 2000 });
+  assert.equal(rActiveFull.fired, true);
+  assert.equal(rActiveFull.vibrated, true);
+  assert.equal(rActiveFull.audio, true);
+  assert.equal(vibrations.length, 1);
+
+  gateSb.Haptics.setMode('light', true);
+  const rActiveLight = gateSb.triggerTactileFeedback('startGo', { spectating: false, now: 4000 });
+  assert.equal(rActiveLight.fired, true);
+  assert.equal(rActiveLight.vibrated, true);
+  assert.equal(vibrations.length, 2);
+
+  // 2. Lifecycle integration: late spectator countdown (startLight), startGo, and finish vs active driver
+  const lifecycleVib = [];
+  const lifecycleTones = [];
+  const shownScreens = [];
+  let nowMs = 10000;
+  const raceCL = makeClassList(['active']);
+  const finishCL = makeClassList();
+  const startLightsCL = makeClassList();
+  const countdownBannerCL = makeClassList();
+  const finishTitleEl = { textContent: '' };
+  const qualNoteEl = { style: { display: '' }, textContent: '' };
+  const hudQualEl = { style: { display: 'none' }, textContent: '' };
+  const hudSlipEl = { style: { display: 'none' }, textContent: '' };
+
+  const lcSb = {
+    ROAD_HALF: 58,
+    performance: { now: () => nowMs },
+    document: { activeElement: null },
+    $: (id) => {
+      if (id === 'finishTitle') return finishTitleEl;
+      if (id === 'qualNote') return qualNoteEl;
+      if (id === 'hudQual') return hudQualEl;
+      if (id === 'hudSlipBadge') return hudSlipEl;
+      return null;
+    },
+    navigator: { vibrate: (p) => { lifecycleVib.push(p); return true; } },
+    hapticsEnabled: true,
+    soundOn: false,
+    prefersReducedMotion: false,
+    audioCtx: null,
+    myId: null,
+    isHost: false,
+    trackData: null,
+    lobbyState: { phase: 'countdown', mode: 'time', weather: 'sunny', biome: 'europe', laps: 3 },
+    raceMeta: { lapsTarget: 3, mode: 'time', weather: 'sunny', biome: 'europe' },
+    serverState: null,
+    renderCars: new Map(),
+    lateSpectator: { active: true, queued: true, queuePosition: 1, roomFull: false },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null },
+    screens: {
+      join: { classList: makeClassList() },
+      lobby: { classList: makeClassList() },
+      draw: { classList: makeClassList() },
+      race: { classList: raceCL },
+      finish: { classList: finishCL }
+    },
+    steeringWheel: { classList: makeClassList() },
+    startLightsEl: { style: { display: 'none' }, classList: startLightsCL, querySelectorAll: () => [], removeAttribute() {}, setAttribute() {} },
+    startLightsLabel: { textContent: '' },
+    countdownBanner: { style: { display: 'none' }, classList: countdownBannerCL, textContent: '' },
+    hudBar: { classList: makeClassList() },
+    hudSpectatorTag: { hidden: true },
+    hudPos: { hidden: false, textContent: '' },
+    hudLap: { textContent: '' },
+    hudLapTime: { textContent: '' },
+    hudSpeed: { textContent: '' },
+    hudSpeedFill: { style: { transform: '' } },
+    hudOffLap: { style: { display: 'none' }, textContent: '', classList: makeClassList(), dataset: {} },
+    hudOffWarn: { style: { display: 'none' }, textContent: '' },
+    hudWrongWay: { style: { display: 'none' }, textContent: '' },
+    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: makeClassList() },
+    spectatorPill: { hidden: true },
+    spectatorPrevBtn: { disabled: false },
+    spectatorNextBtn: { disabled: false },
+    spectatorOverviewBtn: { setAttribute() {} },
+    spectatorLabel: { textContent: '' },
+    spectatorDot: { hidden: false, style: { backgroundColor: '' } },
+    autoGasBtn: { hidden: false, blur() {} },
+    hapticsToggleBtn: { hidden: false, blur() {} },
+    handLayoutBtn: { hidden: false, blur() {} },
+    gasPedal: { hidden: false, blur() {} },
+    goBannerUntil: 0,
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastCountdownNum: -1,
+    lastWrongWayCueAt: 0,
+    WRONG_WAY_CUE_INTERVAL_MS: 2000,
+    wasMyCarOff: false,
+    wasMyCarSlip: false,
+    wasMyCarKerb: false,
+    wasMyCarWrongWay: false,
+    offTrackNearest: null,
+    gasPressed: false,
+    finishMode: 'race',
+    finishScreenMode: null,
+    particleCount: 0,
+    playedExplodedIds: new Set(),
+    playedEliminatedIds: new Set(),
+    lastCollisionSoundAt: Object.create(null),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    lastStateQual: false,
+    knownCars: new Map(),
+    decodeCarTuple: (c) => c,
+    stateMsgCount: 0,
+    processLapFeedback: () => {},
+    ensureBiomeAssetsLoaded: () => {},
+    ensureWeatherAssetsLoaded: () => {},
+    decodeStateCars: (raw) => raw,
+    pushSnapshot: () => {},
+    resetRaceFeelState: () => {},
+    clearSkidMarks: () => {},
+    clearDrivingInputs: () => {},
+    updateWheelVisual: () => {},
+    updateLeaderboard: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {},
+    announceStatus: () => {},
+    playTone: (...args) => lifecycleTones.push(args),
+    playNoiseBurst: () => {},
+    updateLobbyUI: () => {},
+    renderResultsList: () => {},
+    showScreen: (name) => {
+      shownScreens.push(name);
+      if (name === 'finish') {
+        lcSb.serverState = null;
+        lcSb.spectatorState.active = false;
+      }
+    },
+    syncClientLoops: () => {}
+  };
+
+  vm.runInNewContext(
+    `${dispatcherBlockMatch[0]}\n` +
+    `const Haptics = createHapticsManager({\n` +
+    `  navigatorRef: navigator,\n` +
+    `  storageRef: null,\n` +
+    `  isReducedMotion: () => prefersReducedMotion,\n` +
+    `  isSoundOn: () => soundOn,\n` +
+    `  isAudioActive: () => Boolean(soundOn && audioCtx && audioCtx.state === 'running'),\n` +
+    `  onVisual: emitTactileVisual,\n` +
+    `  onAudio: emitTactileAudio,\n` +
+    `  onClearVisuals: clearTactileVisuals\n` +
+    `});\n` +
+    `${extractFn('formatRaceTime')}\n` +
+    `${extractFn('getLocalSpectatorReason')}\n` +
+    `${extractFn('isLocalSpectating')}\n` +
+    `${extractFn('getActiveSpectatorCars')}\n` +
+    `${extractFn('resolveSpectatorTarget')}\n` +
+    `${extractFn('updateSpectatorPillUI')}\n` +
+    `${extractFn('syncSpectatorMenuItems')}\n` +
+    `${extractFn('resetSpectatorState')}\n` +
+    `${extractFn('syncSpectatorMode')}\n` +
+    `${extractFn('updateHUD')}\n` +
+    `${handleMsgMatch[0]}\n` +
+    `this.Haptics = Haptics;\n` +
+    `this.handleServerMessage = handleServerMessage;\n` +
+    `this.updateHUD = updateHUD;`,
+    lcSb
+  );
+
+  // Late spectator during countdown -> startLight ticks produce 0 vibrations & 0 visual pulses
+  const carsCountdown = [
+    { id: 1, name: 'Driver', rank: 1, lap: 1, lapTime: 0, speedKmh: 0, offSecondsLap: 0, color: '#ef4444' }
+  ];
+  lcSb.handleServerMessage({ type: 'state', phase: 'countdown', countdownT: 2.5, cars: carsCountdown, delta: false });
+  nowMs += 300;
+  lcSb.handleServerMessage({ type: 'state', phase: 'countdown', countdownT: 1.2, cars: carsCountdown, delta: false });
+  assert.equal(lifecycleVib.length, 0, 'Late spectator must receive 0 vibrations on startLight');
+  assert.equal(startLightsCL.contains('tactile-pulse'), false, 'Late spectator must receive 0 startLight visual pulses');
+  assert.equal(lcSb.hapticsToggleBtn.hidden, true, '#hapticsToggleBtn must stay hidden in spectator mode');
+
+  // Late spectator during countdown -> race transition (startGo) produces 0 vibrations & 0 visual flashes
+  nowMs += 400;
+  lcSb.handleServerMessage({ type: 'state', phase: 'race', countdownT: 0, cars: carsCountdown, delta: false });
+  assert.equal(lifecycleVib.length, 0, 'Late spectator must receive 0 vibrations on startGo');
+  assert.equal(countdownBannerCL.contains('tactile-go'), false, 'Late spectator must receive 0 startGo visual flashes');
+
+  // Late spectator receives broadcast finish (no msg.spectating flag, only lateSpectator.active === true)
+  lifecycleTones.length = 0;
+  nowMs += 1000;
+  lcSb.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, id: 1, name: 'Driver' }] });
+  assert.equal(lifecycleVib.length, 0, 'Late spectator must receive 0 vibrations on broadcast finish');
+  assert.equal(finishCL.contains('tactile-finish'), false, 'Late spectator must receive 0 finish visual flashes');
+  assert.equal(lifecycleTones.length, 0, 'Late spectator must not hear victory fanfare on broadcast finish');
+
+  // Late spectator joining already-finished race (msg.spectating: true)
+  nowMs += 1500;
+  lcSb.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, id: 1, name: 'Driver' }], spectating: true });
+  assert.equal(lifecycleVib.length, 0, 'Finish with spectating: true must produce 0 vibrations');
+  assert.equal(finishCL.contains('tactile-finish'), false);
+  assert.equal(lifecycleTones.length, 0);
+
+  // Reconnecting player joining already-finished race (msg.reconnected: true)
+  lcSb.lateSpectator.active = false;
+  lcSb.myId = 1;
+  nowMs += 1500;
+  lcSb.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, id: 1, name: 'Driver' }], reconnected: true });
+  assert.equal(lifecycleVib.length, 0, 'Finish with reconnected: true must produce 0 vibrations');
+  assert.equal(finishCL.contains('tactile-finish'), false);
+  assert.equal(lifecycleTones.length, 0);
+
+  // Active driver baseline: receives startLight, startGo, and finish (even after finishing earlier in the race)
+  lcSb.lastStartLightsOn = 0;
+  lcSb.serverState = null;
+  lcSb.Haptics.reset();
+  nowMs += 2000;
+  lcSb.handleServerMessage({ type: 'state', phase: 'countdown', countdownT: 2.5, cars: carsCountdown, delta: false });
+  assert.equal(lifecycleVib.length, 1, 'Active driver must vibrate on startLight');
+  assert.equal(startLightsCL.contains('tactile-pulse'), true, 'Active driver must get startLight visual pulse when muted');
+
+  nowMs += 1000;
+  lcSb.handleServerMessage({ type: 'state', phase: 'race', countdownT: 0, cars: carsCountdown, delta: false });
+  assert.equal(lifecycleVib.length, 2, 'Active driver must vibrate on startGo');
+  assert.equal(countdownBannerCL.contains('tactile-go'), true, 'Active driver must get startGo visual pulse when muted');
+
+  // Active driver crosses finish line early (car.finished = true -> temporarily spectating other cars) then race ends
+  nowMs += 1500;
+  lcSb.handleServerMessage({
+    type: 'state',
+    phase: 'race',
+    countdownT: 0,
+    cars: [{ ...carsCountdown[0], finished: true }],
+    delta: false
+  });
+  lifecycleTones.length = 0;
+  nowMs += 1500;
+  lcSb.handleServerMessage({ type: 'finish', mode: 'time', results: [{ position: 1, id: 1, name: 'Driver' }] });
+  assert.equal(lifecycleVib.length, 3, 'Active driver must still vibrate on race finish');
+  assert.equal(finishCL.contains('tactile-finish'), true, 'Active driver must get finish visual class');
+  assert.equal(lifecycleTones.length, 4, 'Active driver must hear victory fanfare on live finish');
 });

@@ -3157,7 +3157,7 @@
           if (typeof playNoiseBurst === 'function') playNoiseBurst(0.07, 0.045 * gainScale, 1600);
           return true;
         }
-        if (eventKind === 'finish' && !(options && options.reconnected)) {
+        if (eventKind === 'finish' && !(options && (options.reconnected || options.spectating))) {
           if (typeof playTone === 'function') {
             playTone(880, 0.08, 'triangle', 0.055 * gainScale, 0);
             playTone(1046, 0.11, 'sine', 0.055 * gainScale, 0.06);
@@ -3374,7 +3374,7 @@
           const soundEnabled = Boolean(getSoundOn());
           const skipLightFallbackVisual = !hasNativeVibrate && mode === 'light' && (eventKind === 'kerb' || eventKind === 'slipstream');
           const shouldEmitVisual = (!hasNativeVibrate || reducedMotion || !soundEnabled) && !skipLightFallbackVisual;
-          const audioCapable = eventKind === 'kerb' || eventKind === 'slipstream' || (eventKind === 'finish' && !(options && options.reconnected));
+          const audioCapable = eventKind === 'kerb' || eventKind === 'slipstream' || (eventKind === 'finish' && !(options && (options.reconnected || options.spectating)));
           const shouldEmitAudio = Boolean(getAudioActive() && onAudio && audioCapable);
 
           if (!motorAllowed && !shouldEmitVisual && !shouldEmitAudio) {
@@ -3466,10 +3466,19 @@
       }
 
       function triggerTactileFeedback(event, options = {}) {
-        if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.dispatch === 'function') {
-          return Haptics.dispatch(event, options);
+        const opts = options && typeof options === 'object' ? options : {};
+        const reducedMotion = typeof prefersReducedMotion !== 'undefined' ? Boolean(prefersReducedMotion) : false;
+        if (opts.reconnected) {
+          return { fired: false, reason: 'reconnected', event, vibrated: false, visual: false, audio: false, reducedMotion };
         }
-        return { fired: false, reason: 'disabled', event, vibrated: false, visual: false, audio: false, reducedMotion: Boolean(prefersReducedMotion) };
+        const spectating = Boolean(opts.spectating) || (typeof isLocalSpectating === 'function' && isLocalSpectating());
+        if (spectating) {
+          return { fired: false, reason: 'spectating', event, vibrated: false, visual: false, audio: false, reducedMotion };
+        }
+        if (typeof Haptics !== 'undefined' && Haptics && typeof Haptics.dispatch === 'function') {
+          return Haptics.dispatch(event, opts);
+        }
+        return { fired: false, reason: 'disabled', event, vibrated: false, visual: false, audio: false, reducedMotion };
       }
 
       const SOUND_PRESET_LABELS = { f1: 'F1', v8: 'V8', electro: 'Elektro' };
@@ -7874,7 +7883,12 @@
             }
           }
           if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
-          if (prevPhase === 'countdown' && msg.phase === 'race') { goBannerUntil = performance.now() + 900; playTone(880, 0.4, 'sine', 0.2, 0); if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('startGo'); }
+          if (prevPhase === 'countdown' && msg.phase === 'race') {
+            goBannerUntil = performance.now() + 900;
+            playTone(880, 0.4, 'sine', 0.2, 0);
+            const isSpectatingStart = typeof isLocalSpectating === 'function' && isLocalSpectating(serverState);
+            if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('startGo', { spectating: isSpectatingStart });
+          }
 
           pushSnapshot(cars, prevPhase !== null && prevPhase !== msg.phase);
           if (isPhaseTransition) resetRaceFeelState();
@@ -7979,6 +7993,7 @@
           if (typeof startQualCountdown === 'function') startQualCountdown(msg.pauseMs);
           syncClientLoops();
         } else if (msg.type === 'finish') {
+          const isSpectatingFinish = Boolean(msg.spectating || (typeof lateSpectator !== 'undefined' && lateSpectator && lateSpectator.active));
           finishScreenMode = 'finish';
           if (typeof resetBackToLobbyConfirm === 'function') resetBackToLobbyConfirm();
           if (typeof clearQualCountdown === 'function') clearQualCountdown();
@@ -7987,7 +8002,7 @@
           $('qualNote').style.display = 'none';
           updateEngineSound(0, false, false); updateRainSound('sunny', false);
           if (!msg.reconnected) {
-            if (!msg.spectating) {
+            if (!isSpectatingFinish) {
               [[523, 0.25, 0], [659, 0.25, 0.15], [784, 0.3, 0.3], [1046, 0.5, 0.45]].forEach(([f, d, dl]) => playTone(f, d, 'sine', 0.18, dl));
             }
           }
@@ -7998,7 +8013,7 @@
           if (typeof syncFinishStatusAnnouncement === 'function') syncFinishStatusAnnouncement();
           if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
           if (typeof syncDocumentTitle === 'function') syncDocumentTitle();
-          if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected) });
+          if (typeof triggerTactileFeedback === 'function') triggerTactileFeedback('finish', { reconnected: Boolean(msg.reconnected), spectating: isSpectatingFinish });
           syncClientLoops();
         }
       }
@@ -13131,7 +13146,7 @@
             startLightsEl.setAttribute('aria-label', lightsText);
             hc.startLightsAnnounced = lightsText;
             announceStatus(lightsText, 'polite', { key: 'startLights' });
-            triggerTactileFeedback('startLight', { lightsOn, now: hudNow });
+            triggerTactileFeedback('startLight', { lightsOn, now: hudNow, spectating });
           }
           if (hc.countdownDisplay !== 'none') {
             hc.countdownDisplay = 'none';
