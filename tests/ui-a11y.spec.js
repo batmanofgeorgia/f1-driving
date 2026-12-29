@@ -7352,3 +7352,204 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Overlay button touch targets (44px --touch-min)', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    let closed = false;
+    const close = async () => {
+      if (closed) return;
+      closed = true;
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('enforces >=44x44px touch targets with zero overlap on 360x640 and 667x375', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const viewports = [
+      { width: 360, height: 640 },
+      { width: 667, height: 375 },
+    ];
+
+    const openPlayer = async (name, viewport = viewports[0]) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      return page;
+    };
+
+    try {
+      // 1. Host joins lobby -> verify #lobbyHostHandoffClose on both mobile viewports
+      const hostPage = await openPlayer('Hostitel', viewports[0]);
+      await expect(hostPage.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+
+      await hostPage.evaluate(() => {
+        const banner = document.getElementById('lobbyHostHandoffBanner');
+        const msg = document.getElementById('lobbyHostHandoffMsg');
+        msg.textContent = 'Role hostitele byla předána hráči Karel. Pokračuješ jako host.';
+        banner.classList.add('is-promoted');
+        banner.style.display = 'block';
+      });
+
+      for (const vp of viewports) {
+        await hostPage.setViewportSize(vp);
+        const m = await hostPage.evaluate(() => {
+          const banner = document.getElementById('lobbyHostHandoffBanner').getBoundingClientRect();
+          const msg = document.getElementById('lobbyHostHandoffMsg').getBoundingClientRect();
+          const closeBtn = document.getElementById('lobbyHostHandoffClose').getBoundingClientRect();
+          const scrollBody = document.getElementById('lobbyScrollBody').getBoundingClientRect();
+          return { banner, msg, closeBtn, scrollBody };
+        });
+        const label = `${vp.width}x${vp.height}`;
+        expect(m.closeBtn.width, `#lobbyHostHandoffClose width at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.closeBtn.height, `#lobbyHostHandoffClose height at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.closeBtn.left, `#lobbyHostHandoffClose overlaps msg at ${label}`).toBeGreaterThanOrEqual(m.msg.right - 0.5);
+        expect(m.closeBtn.right, `#lobbyHostHandoffClose clips right edge of banner at ${label}`).toBeLessThanOrEqual(m.banner.right + 0.5);
+        expect(m.closeBtn.top, `#lobbyHostHandoffClose clips top edge of banner at ${label}`).toBeGreaterThanOrEqual(m.banner.top - 0.5);
+        expect(m.closeBtn.bottom, `#lobbyHostHandoffClose clips bottom edge of banner at ${label}`).toBeLessThanOrEqual(m.banner.bottom + 0.5);
+        expect(m.banner.bottom, `#lobbyHostHandoffBanner overlaps #lobbyScrollBody at ${label}`).toBeLessThanOrEqual(m.scrollBody.top + 0.5);
+      }
+
+      // Hide lobby handoff banner and start a race so a late joiner enters late-spectator-mode
+      await hostPage.evaluate(() => {
+        const banner = document.getElementById('lobbyHostHandoffBanner');
+        banner.style.display = 'none';
+        banner.classList.remove('is-promoted');
+      });
+      await hostPage.setViewportSize(viewports[0]);
+      await hostPage.click('#tabBtnSettings');
+      await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
+      await hostPage.click('.bot-count-btn[data-bots="1"]');
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
+      await hostPage.click('#startRaceBtn');
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+
+      // 2. Late spectator joins mid-race -> verify #spectatorLeaveBtn & #lateSpectatorBar clearance
+      const specPage = await openPlayer('Divak', viewports[0]);
+      await expect(specPage.locator('#raceScreen.active.late-spectator-mode')).toBeVisible({ timeout: 5000 });
+      await expect(specPage.locator('#lateSpectatorBar')).toBeVisible();
+
+      for (const vp of viewports) {
+        await specPage.setViewportSize(vp);
+        const m = await specPage.evaluate(() => {
+          const bar = document.getElementById('lateSpectatorBar').getBoundingClientRect();
+          const info = document.querySelector('#lateSpectatorBar .late-spectator-info').getBoundingClientRect();
+          const btn = document.getElementById('spectatorLeaveBtn').getBoundingClientRect();
+          const hudTop = document.querySelector('#raceScreen .hud-top').getBoundingClientRect();
+          const hudRight = document.querySelector('#raceScreen .hud-right-stack').getBoundingClientRect();
+          return { bar, info, btn, hudTop, hudRight, vw: window.innerWidth, vh: window.innerHeight };
+        });
+        const label = `${vp.width}x${vp.height}`;
+        expect(m.btn.width, `#spectatorLeaveBtn width at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.btn.height, `#spectatorLeaveBtn height at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.btn.left, `#spectatorLeaveBtn overlaps info at ${label}`).toBeGreaterThanOrEqual(m.info.right - 0.5);
+        expect(m.btn.right, `#spectatorLeaveBtn clips right edge of bar at ${label}`).toBeLessThanOrEqual(m.bar.right + 0.5);
+        expect(m.btn.top, `#spectatorLeaveBtn clips top edge of bar at ${label}`).toBeGreaterThanOrEqual(m.bar.top - 0.5);
+        expect(m.btn.bottom, `#spectatorLeaveBtn clips bottom edge of bar at ${label}`).toBeLessThanOrEqual(m.bar.bottom + 0.5);
+        expect(m.bar.bottom, `#lateSpectatorBar overlaps .hud-top at ${label}`).toBeLessThanOrEqual(m.hudTop.top + 0.5);
+        expect(m.bar.bottom, `#lateSpectatorBar overlaps .hud-right-stack at ${label}`).toBeLessThanOrEqual(m.hudRight.top + 0.5);
+        expect(m.bar.right, `#lateSpectatorBar overflows viewport at ${label}`).toBeLessThanOrEqual(m.vw + 0.5);
+      }
+
+      // Stop server so WS reconnects cannot push race state frames during synthetic knockout-hold & finish checks
+      await server.close();
+
+      // 3. Verify #knockoutSkipBtn & #knockoutHoldPill clearance above .race-quick-menu on host race screen
+      await hostPage.evaluate(() => {
+        const pill = document.getElementById('knockoutHoldPill');
+        pill.hidden = false;
+      });
+      await expect(hostPage.locator('#knockoutHoldPill')).toBeVisible();
+
+      for (const vp of viewports) {
+        await hostPage.setViewportSize(vp);
+        const m = await hostPage.evaluate(() => {
+          const pill = document.getElementById('knockoutHoldPill').getBoundingClientRect();
+          const info = document.querySelector('#knockoutHoldPill .knockout-hold-info').getBoundingClientRect();
+          const skipBtn = document.getElementById('knockoutSkipBtn').getBoundingClientRect();
+          const menuBtn = document.getElementById('raceMenuBtn').getBoundingClientRect();
+          return { pill, info, skipBtn, menuBtn, vw: window.innerWidth, vh: window.innerHeight };
+        });
+        const label = `${vp.width}x${vp.height}`;
+        expect(m.skipBtn.width, `#knockoutSkipBtn width at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.skipBtn.height, `#knockoutSkipBtn height at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.skipBtn.left, `#knockoutSkipBtn overlaps info at ${label}`).toBeGreaterThanOrEqual(m.info.right - 0.5);
+        expect(m.skipBtn.right, `#knockoutSkipBtn clips right edge of pill at ${label}`).toBeLessThanOrEqual(m.pill.right + 0.5);
+        expect(m.skipBtn.top, `#knockoutSkipBtn clips top edge of pill at ${label}`).toBeGreaterThanOrEqual(m.pill.top - 0.5);
+        expect(m.skipBtn.bottom, `#knockoutSkipBtn clips bottom edge of pill at ${label}`).toBeLessThanOrEqual(m.pill.bottom + 0.5);
+        expect(m.pill.bottom, `#knockoutHoldPill overlaps #raceMenuBtn at ${label}`).toBeLessThanOrEqual(m.menuBtn.top + 0.5);
+        expect(m.pill.left, `#knockoutHoldPill clips left viewport at ${label}`).toBeGreaterThanOrEqual(-0.5);
+        expect(m.pill.right, `#knockoutHoldPill clips right viewport at ${label}`).toBeLessThanOrEqual(m.vw + 0.5);
+      }
+
+      // 4. Verify #finishHostHandoffClose & #finishSpectatorLeaveBtn on #finishScreen
+      await specPage.evaluate(() => {
+        document.getElementById('raceScreen').classList.remove('active');
+        document.getElementById('finishScreen').classList.add('active');
+        const handoff = document.getElementById('finishHostHandoffBanner');
+        const msg = document.getElementById('finishHostHandoffMsg');
+        msg.textContent = 'Role hostitele byla předána hráči Karel. Pokračuješ jako host.';
+        handoff.classList.add('is-demoted');
+        handoff.style.display = 'block';
+        const bar = document.getElementById('finishSpectatorBar');
+        bar.hidden = false;
+      });
+      await expect(specPage.locator('#finishHostHandoffBanner')).toBeVisible();
+      await expect(specPage.locator('#finishSpectatorBar')).toBeVisible();
+
+      for (const vp of viewports) {
+        await specPage.setViewportSize(vp);
+        const m = await specPage.evaluate(() => {
+          const card = document.querySelector('#finishScreen > .card').getBoundingClientRect();
+          const handoff = document.getElementById('finishHostHandoffBanner').getBoundingClientRect();
+          const handoffMsg = document.getElementById('finishHostHandoffMsg').getBoundingClientRect();
+          const handoffClose = document.getElementById('finishHostHandoffClose').getBoundingClientRect();
+          const bottomAction = document.getElementById('finishBottomAction').getBoundingClientRect();
+          const specBar = document.getElementById('finishSpectatorBar').getBoundingClientRect();
+          const specInfo = document.querySelector('#finishSpectatorBar .late-spectator-info').getBoundingClientRect();
+          const specBtn = document.getElementById('finishSpectatorLeaveBtn').getBoundingClientRect();
+          return { card, handoff, handoffMsg, handoffClose, bottomAction, specBar, specInfo, specBtn };
+        });
+        const label = `${vp.width}x${vp.height}`;
+        expect(m.handoffClose.width, `#finishHostHandoffClose width at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.handoffClose.height, `#finishHostHandoffClose height at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.handoffClose.left, `#finishHostHandoffClose overlaps msg at ${label}`).toBeGreaterThanOrEqual(m.handoffMsg.right - 0.5);
+        expect(m.handoffClose.right, `#finishHostHandoffClose clips banner right at ${label}`).toBeLessThanOrEqual(m.handoff.right + 0.5);
+        expect(m.handoffClose.top, `#finishHostHandoffClose clips banner top at ${label}`).toBeGreaterThanOrEqual(m.handoff.top - 0.5);
+        expect(m.handoffClose.bottom, `#finishHostHandoffClose clips banner bottom at ${label}`).toBeLessThanOrEqual(m.handoff.bottom + 0.5);
+        expect(m.handoff.bottom, `#finishHostHandoffBanner overlaps #finishBottomAction at ${label}`).toBeLessThanOrEqual(m.bottomAction.top + 0.5);
+
+        expect(m.specBtn.width, `#finishSpectatorLeaveBtn width at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.specBtn.height, `#finishSpectatorLeaveBtn height at ${label}`).toBeGreaterThanOrEqual(44);
+        expect(m.specBtn.left, `#finishSpectatorLeaveBtn overlaps info at ${label}`).toBeGreaterThanOrEqual(m.specInfo.right - 0.5);
+        expect(m.specBtn.right, `#finishSpectatorLeaveBtn clips bar right at ${label}`).toBeLessThanOrEqual(m.specBar.right + 0.5);
+        expect(m.specBtn.top, `#finishSpectatorLeaveBtn clips bar top at ${label}`).toBeGreaterThanOrEqual(m.specBar.top - 0.5);
+        expect(m.specBtn.bottom, `#finishSpectatorLeaveBtn clips bar bottom at ${label}`).toBeLessThanOrEqual(m.specBar.bottom + 0.5);
+        expect(m.specBar.right, `#finishSpectatorBar overflows card at ${label}`).toBeLessThanOrEqual(m.card.right + 0.5);
+      }
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
