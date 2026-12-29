@@ -4996,8 +4996,9 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
     ${extractFn('computeCameraZoom')}
     ${extractFn('computePortraitBiasPx')}
     ${extractFn('clampCameraCenter')}
+    ${extractFn('updateMobileCameraLookahead')}
     ${extractFn('computeClampedOffTrackArrow')}
-    return { computeCameraViewSpan, computeCameraZoom, computePortraitBiasPx, clampCameraCenter, computeClampedOffTrackArrow };
+    return { computeCameraViewSpan, computeCameraZoom, computePortraitBiasPx, clampCameraCenter, updateMobileCameraLookahead, computeClampedOffTrackArrow };
   `)();
 
   const MAX_SPEED = 376;
@@ -5327,9 +5328,150 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
   assert.equal(badZoomRes.x, 123);
   assert.equal(badZoomRes.y, 456);
 
-  // 6. renderLoop integration checks: world-clamped car center without look-ahead sway, offset culling, fogHalfSq on focusCar, own-car top-layer highlight
-  assert.ok(INDEX_HTML.includes('clampCameraCenter(focusCar.x, focusCar.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);'), 'renderLoop must clamp focusCar camera center to world bounds');
-  assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Dynamic look-ahead camera sway must be removed');
+  // 5d. updateMobileCameraLookahead: bounded mobile velocity lookahead, damping convergence, HUD-safe bounds, desktop & reduced-motion zero-offset
+  const makeLookState = () => ({ x: 0, y: 0, prevVx: 0, prevVy: 0, prevSpeed: 0 });
+  const stepLookahead = (state, car, cw, ch, activeWeather, activeSpeed, steps, dt = 1 / 60, opts = {}) => {
+    const span = helpers.computeCameraViewSpan(cw, ch, activeWeather, Boolean(opts.isSpectating), activeSpeed);
+    const zoom = helpers.computeCameraZoom(cw, ch, span);
+    const anchorY = ch / 2 - helpers.computePortraitBiasPx(cw, ch);
+    for (let i = 0; i < steps; i++) {
+      const res = helpers.updateMobileCameraLookahead(
+        state,
+        car,
+        cw,
+        ch,
+        zoom,
+        anchorY,
+        dt,
+        activeWeather,
+        Boolean(opts.isSpectating),
+        opts.isRacePhase !== undefined ? opts.isRacePhase : true,
+        Boolean(opts.reducedMotion)
+      );
+      assert.equal(res, state, 'updateMobileCameraLookahead must reuse state object (allocation-free)');
+    }
+    return { span, zoom, anchorY };
+  };
+
+  // Desktop viewports (>= 500 short axis) must stay strictly zero and reset prior state
+  for (const [cw, ch] of [[1280, 720], [1024, 768], [500, 800]]) {
+    const st = { x: 42, y: -35, prevVx: 300, prevVy: -100, prevSpeed: 316 };
+    stepLookahead(st, { vx: MAX_SPEED, vy: 0, heading: 0, speedKmh: 150 }, cw, ch, 'sunny', 'normal', 10);
+    assert.equal(st.x, 0, `Desktop ${cw}x${ch} must zero camLookState.x`);
+    assert.equal(st.y, 0, `Desktop ${cw}x${ch} must zero camLookState.y`);
+  }
+
+  // Spectator, non-race phase, eliminated/finished/exploded, and prefersReducedMotion must reset to zero immediately
+  for (const gateCase of [
+    { name: 'spectating', car: { vx: 0, vy: -MAX_SPEED }, opts: { isSpectating: true } },
+    { name: 'countdown', car: { vx: 0, vy: -MAX_SPEED }, opts: { isRacePhase: false } },
+    { name: 'reducedMotion', car: { vx: 0, vy: -MAX_SPEED }, opts: { reducedMotion: true } },
+    { name: 'finished', car: { vx: 0, vy: -MAX_SPEED, finished: true }, opts: {} },
+    { name: 'eliminated', car: { vx: 0, vy: -MAX_SPEED, eliminated: true }, opts: {} },
+    { name: 'exploded', car: { vx: 0, vy: -MAX_SPEED, exploded: true }, opts: {} },
+    { name: 'null focusCar', car: null, opts: {} },
+  ]) {
+    const st = { x: 25, y: -40, prevVx: 0, prevVy: -376, prevSpeed: 376 };
+    stepLookahead(st, gateCase.car, 667, 375, 'sunny', 'normal', 1, 1 / 60, gateCase.opts);
+    assert.equal(st.x, 0, `Gate ${gateCase.name} must reset x to 0`);
+    assert.equal(st.y, 0, `Gate ${gateCase.name} must reset y to 0`);
+  }
+
+  // Low-speed deadzone (< 60 u/s) produces zero offset
+  {
+    const st = makeLookState();
+    stepLookahead(st, { vx: 0, vy: -59.5 }, 667, 375, 'sunny', 'normal', 120);
+    assert.equal(st.x, 0, 'Below 60 u/s deadzone must keep x at 0');
+    assert.equal(st.y, 0, 'Below 60 u/s deadzone must keep y at 0');
+  }
+
+  // Heading + speedKmh * 2.5 fallback when vx/vy are absent
+  {
+    const st = makeLookState();
+    const { zoom } = stepLookahead(st, { heading: -Math.PI / 2, speedKmh: 150.4 }, 667, 375, 'sunny', 'normal', 240);
+    assert.ok(Math.abs(st.x) < 1e-3, 'North heading fallback should keep x near 0');
+    assert.ok(st.y < -100 && st.y > -110, `North heading fallback at 376 u/s should converge near -105.28, got ${st.y}`);
+    assert.ok(zoom > 0);
+  }
+
+  // Landscape phones (667x375, 844x390) driving north: unobstructed visibility below 69px top HUD >= 1.05s (normal sunny) and >= 1.00s (fast sunny)
+  for (const [cw, ch] of [[667, 375], [844, 390]]) {
+    for (const [speedTier, speedUnits, minSec] of [['normal', MAX_SPEED, 1.05], ['fast', FAST_SPEED, 1.00]]) {
+      const st = makeLookState();
+      const { zoom, anchorY } = stepLookahead(st, { vx: 0, vy: -speedUnits }, cw, ch, 'sunny', speedTier, 240);
+      const carScreenY = anchorY - st.y * zoom;
+      assert.ok(carScreenY >= 96 - 1e-6 && carScreenY <= ch - 56 + 1e-6, `Landscape ${cw}x${ch} (${speedTier}) carScreenY=${carScreenY} outside [96, ${ch - 56}]`);
+      const unobstructedPx = carScreenY - 69;
+      const unobstructedSec = (unobstructedPx / zoom) / speedUnits;
+      assert.ok(
+        unobstructedSec >= minSec,
+        `Landscape ${cw}x${ch} (${speedTier}) north visibility ${unobstructedSec.toFixed(3)}s < ${minSec}s`
+      );
+    }
+  }
+
+  // Portrait phones (360x640, 390x844): horizontal lookahead > 1.35s (fast sunny) & > 1.00s (fast foggy), and car stays in HUD-safe box for N/S/E/W
+  for (const [cw, ch] of [[360, 640], [390, 844]]) {
+    for (const [weather, minHorizSec, expectedMaxLead] of [['sunny', 1.35, 0.28], ['foggy', 1.00, 0.18]]) {
+      const stE = makeLookState();
+      const { zoom } = stepLookahead(stE, { vx: FAST_SPEED, vy: 0 }, cw, ch, weather, 'fast', 240);
+      const carScreenX = cw / 2 - stE.x * zoom;
+      const horizVisSec = ((cw - carScreenX) / zoom) / FAST_SPEED;
+      assert.ok(horizVisSec > minHorizSec, `Portrait ${cw}x${ch} fast ${weather} horizontal visibility ${horizVisSec.toFixed(3)}s <= ${minHorizSec}s`);
+      assert.ok(Math.abs(stE.x / FAST_SPEED - expectedMaxLead) < 0.005, `Portrait ${cw}x${ch} fast ${weather} lead time should cap near ${expectedMaxLead}s, got ${(stE.x / FAST_SPEED).toFixed(4)}s`);
+    }
+
+    for (const [dirName, vx, vy] of [
+      ['north', 0, -FAST_SPEED],
+      ['south', 0, FAST_SPEED],
+      ['east', FAST_SPEED, 0],
+      ['west', -FAST_SPEED, 0],
+    ]) {
+      const st = makeLookState();
+      const { zoom, anchorY } = stepLookahead(st, { vx, vy }, cw, ch, 'sunny', 'fast', 240);
+      const carScreenX = cw / 2 - st.x * zoom;
+      const carScreenY = anchorY - st.y * zoom;
+      assert.ok(carScreenX >= cw * 0.28 - 1e-6 && carScreenX <= cw * 0.72 + 1e-6, `Portrait ${cw}x${ch} ${dirName} carScreenX=${carScreenX} out of [${cw * 0.28}, ${cw * 0.72}]`);
+      assert.ok(carScreenY >= 112 - 1e-6 && carScreenY <= ch - 236 + 1e-6, `Portrait ${cw}x${ch} ${dirName} carScreenY=${carScreenY} out of [112, ${ch - 236}]`);
+    }
+  }
+
+  // Frame-rate-independent damping convergence, slower tau=0.40s on reversal/deceleration, and decay to zero on off-track/wrong-way
+  {
+    const st60 = makeLookState();
+    const st30 = makeLookState();
+    stepLookahead(st60, { vx: 0, vy: -MAX_SPEED }, 667, 375, 'sunny', 'normal', 30, 1 / 60);
+    stepLookahead(st30, { vx: 0, vy: -MAX_SPEED }, 667, 375, 'sunny', 'normal', 15, 1 / 30);
+    assert.ok(Math.abs(st60.y - st30.y) < 1e-6, `Damping must be frame-rate independent (60Hz=${st60.y}, 30Hz=${st30.y})`);
+
+    // Steady tau = 0.28s vs reversal tau = 0.40s: one step of 0.1s moves a smaller fraction during reversal
+    const stSteady = makeLookState();
+    stepLookahead(stSteady, { vx: 0, vy: -MAX_SPEED }, 667, 375, 'sunny', 'normal', 1, 0.1);
+    const targetSteady = -MAX_SPEED * 0.28;
+    const steadyRatio = stSteady.y / targetSteady;
+    assert.ok(Math.abs(steadyRatio - (1 - Math.exp(-0.1 / 0.28))) < 1e-6, `Steady damping should use tau=0.28s, got ratio ${steadyRatio}`);
+
+    const stRev = { x: 0, y: targetSteady, prevVx: 0, prevVy: -MAX_SPEED, prevSpeed: MAX_SPEED };
+    stepLookahead(stRev, { vx: 0, vy: MAX_SPEED }, 667, 375, 'sunny', 'normal', 1, 0.1);
+    const expectedRev = targetSteady + (-targetSteady - targetSteady) * (1 - Math.exp(-0.1 / 0.40));
+    assert.ok(Math.abs(stRev.y - expectedRev) < 1e-6, `Reversal damping should use tau=0.40s (got ${stRev.y}, expected ${expectedRev})`);
+
+    // Off-track & wrong-way decay smoothly toward 0
+    for (const flag of ['off', 'wrongWay']) {
+      const stFlag = makeLookState();
+      stepLookahead(stFlag, { vx: 0, vy: -MAX_SPEED }, 667, 375, 'sunny', 'normal', 180);
+      assert.ok(Math.abs(stFlag.y) > 90, `Precondition failed before ${flag} decay`);
+      stepLookahead(stFlag, { vx: 0, vy: -MAX_SPEED, [flag]: true }, 667, 375, 'sunny', 'normal', 360);
+      assert.ok(Math.abs(stFlag.y) < 0.05, `${flag} must decay lookahead to 0, got ${stFlag.y}`);
+    }
+  }
+
+  // 6. renderLoop integration checks: damped mobile lookahead + world clamping, reduced-motion reset, offset culling, fogHalfSq on focusCar, own-car top-layer highlight
+  assert.ok(INDEX_HTML.includes('const camLookState = { x: 0, y: 0, prevVx: 0, prevVy: 0, prevSpeed: 0 };'), 'index.html must pre-allocate camLookState alongside camCenterOut');
+  assert.ok(INDEX_HTML.includes('camLookState.x = 0; camLookState.y = 0;'), 'prefersReducedMotion listener must immediately reset camLookState');
+  assert.ok(INDEX_HTML.includes('updateMobileCameraLookahead('), 'renderLoop must call updateMobileCameraLookahead');
+  assert.ok(INDEX_HTML.includes('clampCameraCenter(focusCar.x + camLookState.x, focusCar.y + camLookState.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);'), 'renderLoop must clamp focusCar + camLookState camera center to world bounds');
+  assert.ok(!INDEX_HTML.includes('camLookX') && !INDEX_HTML.includes('camLookY') && !INDEX_HTML.includes('lookAheadDist'), 'Legacy look-ahead camera sway globals must remain absent');
   assert.ok(INDEX_HTML.includes('Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh'), 'Opponent culling must use offset camera center');
   assert.ok(INDEX_HTML.includes('(car.x - focusCar.x) ** 2 + (car.y - focusCar.y) ** 2 > fogHalfSq'), 'Foggy opponent visibility must stay centered on focusCar');
   assert.ok(INDEX_HTML.includes('if (isOwnCar && !car.eliminated && !car.exploded)'), 'Own car must draw colored under-car highlight ring while active');
