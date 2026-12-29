@@ -3657,7 +3657,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/#minimapCanvas\s*\{[^}]*width:\s*112px[^}]*height:\s*63px/.test(portraitBlock), 'Portrait <=440px query must compact #minimapCanvas to 112x63px');
   const portraitRaceRule = portraitBlock.match(/#raceScreen\s*\{[^}]*\}/);
   assert.ok(portraitRaceRule, 'Portrait <=440px query must update #raceScreen grid tokens');
-  assert.ok(/--hud-right-col:\s*124px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must set --hud-right-col: 124px');
+  assert.ok(/--hud-right-col:\s*clamp\(124px,\s*38vw,\s*156px\)/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must set --hud-right-col: clamp(124px, 38vw, 156px)');
   assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
