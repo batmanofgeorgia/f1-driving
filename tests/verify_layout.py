@@ -396,7 +396,10 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                     return {
                         hasName: Boolean(nameEl),
                         hasStatus: Boolean(statusEl),
-                        nameOverflowStyle: nameEl ? getComputedStyle(nameEl).textOverflow : '',
+                        nameWhiteSpace: nameEl ? getComputedStyle(nameEl).whiteSpace : '',
+                        nameScrollW: nameEl ? nameEl.scrollWidth : 0,
+                        nameClientW: nameEl ? nameEl.clientWidth : 0,
+                        nameText: nameEl ? nameEl.textContent : '',
                         nameRight: nR ? nR.right : 0,
                         statusLeft: sR ? sR.left : 0,
                         statusRight: sR ? sR.right : 0,
@@ -509,8 +512,12 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                 assert row["hasName"] and row["hasStatus"], (
                     f"Leaderboard row {idx} missing .lb-name or .lb-status at {vw}x{vh}"
                 )
-                assert row["nameOverflowStyle"] == "ellipsis", (
-                    f"Leaderboard row {idx} .lb-name text-overflow={row['nameOverflowStyle']!r} != 'ellipsis' at {vw}x{vh}"
+                assert row["nameWhiteSpace"] == "normal", (
+                    f"Leaderboard row {idx} .lb-name white-space={row['nameWhiteSpace']!r} != 'normal' at {vw}x{vh}"
+                )
+                assert row["nameScrollW"] <= row["nameClientW"] + 0.5, (
+                    f"Leaderboard row {idx} .lb-name ({row['nameText']!r}) clipped horizontally at {vw}x{vh}: "
+                    f"scrollW={row['nameScrollW']} > clientW={row['nameClientW']}"
                 )
                 assert row["statusScrollW"] <= row["statusClientW"] + 0.5, (
                     f"Leaderboard row {idx} .lb-status ({row['statusText']!r}) clipped at {vw}x{vh}: "

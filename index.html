@@ -347,7 +347,7 @@
     @media (max-width: 600px) and (orientation: portrait) {
       .orientation-hint:not(.dismissed) { display: flex; }
     }
-    #raceScreen { padding: 0; overflow: hidden; --hud-right-col: 152px; --hud-gap: 8px; --hud-pad-top: calc(8px + env(safe-area-inset-top, 0px)); --hud-pad-right: calc(8px + env(safe-area-inset-right, 0px)); --hud-pad-bottom: env(safe-area-inset-bottom, 0px); --hud-pad-left: calc(8px + env(safe-area-inset-left, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 38px); }
+    #raceScreen { padding: 0; overflow: hidden; --hud-right-col: clamp(152px, 24vw, 210px); --hud-gap: 8px; --hud-pad-top: calc(8px + env(safe-area-inset-top, 0px)); --hud-pad-right: calc(8px + env(safe-area-inset-right, 0px)); --hud-pad-bottom: env(safe-area-inset-bottom, 0px); --hud-pad-left: calc(8px + env(safe-area-inset-left, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 38px); }
     #raceCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
     .race-hud-grid { position: fixed; inset: 0; width: 100%; height: 100%; height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) var(--hud-right-col); grid-template-rows: auto auto minmax(0, 1fr); gap: var(--hud-gap); padding: var(--hud-pad-top) var(--hud-pad-right) var(--hud-pad-bottom) var(--hud-pad-left); pointer-events: none; }
     .hud-top { grid-column: 1; grid-row: 1; align-self: start; justify-self: start; position: relative; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
@@ -467,7 +467,7 @@
     .player-item.player-disconnected { opacity: 0.72; }
     #minimapCanvas { position: relative; width: 136px; height: 77px; flex-shrink: 0; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); pointer-events: none; z-index: 20; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.65); }
     #leaderboard { position: relative; width: 100%; background: rgba(9, 13, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.28); border-radius: var(--radius-hud-md); padding: 5px 5px; font-size: 10px; font-weight: 700; color: #f8fafc; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 20; }
-    #leaderboard .lb-row { display: flex; align-items: center; gap: 3px; padding: 1.5px 2px; border-radius: 4px; white-space: nowrap; overflow: hidden; }
+    #leaderboard .lb-row { display: flex; align-items: flex-start; gap: 3px; padding: 1.5px 2px; border-radius: 4px; }
     #leaderboard .lb-row.is-me { background: rgba(245, 184, 0, 0.16); box-shadow: inset 2px 0 0 #f5b800; }
     #leaderboard .lb-row.is-drop-zone { background: rgba(153, 27, 27, 0.36); border-left: 2px solid #ef4444; box-shadow: none; color: #fee2e2; }
     #leaderboard .lb-row.is-rival-vulnerable { background: rgba(146, 64, 14, 0.32); border-left: 2px solid #fbbf24; box-shadow: none; }
@@ -477,11 +477,11 @@
     #leaderboard .lb-cutline::after { content: ""; flex: 1 1 auto; border-top: 1.5px dashed #ef4444; }
     #leaderboard .lb-rank { flex: 0 0 auto; min-width: 10px; text-align: center; color: #cbd5e1; font-variant-numeric: tabular-nums; }
     #leaderboard .lb-row.is-me .lb-rank { color: #f5b800; }
-    #leaderboard .lb-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-    #leaderboard .lb-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #leaderboard .lb-dot { width: 7px; height: 7px; margin-top: 0.35em; border-radius: 50%; flex-shrink: 0; }
+    #leaderboard .lb-name { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
     #leaderboard .lb-code { display: none; letter-spacing: 0.04em; }
     #leaderboard .lb-full { display: inline; }
-    #leaderboard .lb-ai { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding: 1px 2.5px; border-radius: 3px; background: #7bd0ff; color: #00354a; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
+    #leaderboard .lb-ai { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; margin-top: 0.15em; padding: 1px 2.5px; border-radius: 3px; background: #7bd0ff; color: #00354a; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
     #leaderboard .lb-ai[hidden] { display: none; }
     #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #leaderboard .lb-row.is-me .lb-status { color: #f8fafc; font-weight: 800; }
@@ -741,7 +741,7 @@
       .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
       .preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; min-width: 0; }
       .preset-row .preset-track-btn { min-width: 0; min-height: var(--touch-min); padding: 6px 5px; border-radius: 999px; font-size: 11.5px; line-height: 1.15; }
-      #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
+      #raceScreen { --hud-right-col: clamp(124px, 38vw, 156px); --hud-gap: 6px; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 4px; font-size: 9.5px; line-height: 1.2; }
       #leaderboard .lb-row { gap: 2px; padding: 1.5px 2px; }
@@ -773,7 +773,7 @@
       #lobbyTrackCanvas { max-width: 208px; max-height: 117px; }
     }
     @media (max-width: 600px) and (orientation: portrait) {
-      #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
+      #raceScreen { --hud-right-col: clamp(124px, 38vw, 156px); --hud-gap: 6px; }
       .hud-top { gap: 4px; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
       .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
@@ -858,7 +858,7 @@
       #joinScreen label { font-size: 12px; margin-bottom: 3px; }
       #joinScreen input[type="text"] { margin-bottom: 6px; }
       #joinScreen .portrait-bottom-action { margin-top: 0; }
-      #raceScreen { --hud-right-col: 138px; --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 32px); }
+      #raceScreen { --hud-right-col: clamp(138px, 24vw, 184px); --hud-gap: 6px; --hud-pad-top: calc(6px + env(safe-area-inset-top, 0px)); --steering-zone-top: calc(var(--hud-pad-top) + 32px); }
       .hud-top { gap: 3px; }
       .hud-bar { padding: 4px 8px; font-size: 11.5px; gap: 6px; }
       .hud-bar > :not([hidden]) ~ :not([hidden]) { padding-left: 6px; }

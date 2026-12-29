@@ -7351,4 +7351,127 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       await server.close();
     }
   });
+
+  test('Race leaderboard wraps names without clipping under WCAG 2.2 SC 1.4.12 text spacing across viewports', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Alex');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Add 3 AI bots and select a preset track so the race starts with 4 drivers
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.bot-count-btn[data-bots="3"]');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(4);
+
+      // Inject WCAG 2.2 SC 1.4.12 text-spacing overrides via existing stylesheet (CSP-safe)
+      await page.evaluate(() => {
+        const sheet = document.styleSheets[0];
+        sheet.insertRule('* { line-height: 1.5 !important; letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }', sheet.cssRules.length);
+        sheet.insertRule('p { margin-bottom: 2em !important; }', sheet.cssRules.length);
+      });
+
+      const viewports = [
+        { width: 320, height: 568, expectFullName: false },
+        { width: 390, height: 844, expectFullName: false },
+        { width: 667, height: 375, expectFullName: false },
+        { width: 1280, height: 800, expectFullName: true },
+      ];
+
+      for (const vp of viewports) {
+        const vpLabel = `${vp.width}x${vp.height}`;
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+        const metrics = await page.evaluate(() => {
+          const rectOf = (el) => {
+            const r = el.getBoundingClientRect();
+            return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          };
+          const overlap = (a, b) => {
+            const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+            const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+            return ox > 0.5 && oy > 0.5;
+          };
+          const lb = document.getElementById('leaderboard');
+          const hudBar = document.querySelector('#raceScreen .hud-bar');
+          const minimap = document.getElementById('minimapCanvas');
+          const lbRect = rectOf(lb);
+          const hudBarRect = rectOf(hudBar);
+          const minimapRect = rectOf(minimap);
+
+          const rows = Array.from(lb.querySelectorAll('.lb-row')).map((row) => {
+            const nameEl = row.querySelector('.lb-name');
+            const fullEl = row.querySelector('.lb-full');
+            const statusEl = row.querySelector('.lb-status');
+            const nameCs = nameEl ? getComputedStyle(nameEl) : null;
+            const fullCs = fullEl ? getComputedStyle(fullEl) : null;
+            const statusRect = statusEl ? rectOf(statusEl) : null;
+            return {
+              isMe: row.classList.contains('is-me'),
+              nameWhiteSpace: nameCs ? nameCs.whiteSpace : '',
+              nameScrollW: nameEl ? nameEl.scrollWidth : 0,
+              nameClientW: nameEl ? nameEl.clientWidth : 0,
+              nameText: nameEl ? nameEl.textContent : '',
+              fullDisplay: fullCs ? fullCs.display : '',
+              fullText: fullEl ? fullEl.textContent : '',
+              statusScrollW: statusEl ? statusEl.scrollWidth : 0,
+              statusClientW: statusEl ? statusEl.clientWidth : 0,
+              statusText: statusEl ? statusEl.textContent : '',
+              statusRight: statusRect ? statusRect.right : 0,
+              statusLeft: statusRect ? statusRect.left : 0,
+            };
+          });
+
+          return {
+            lbRect,
+            overlapsHudBar: overlap(lbRect, hudBarRect),
+            overlapsMinimap: overlap(lbRect, minimapRect),
+            hudBarScrollW: hudBar.scrollWidth,
+            hudBarClientW: hudBar.clientWidth,
+            rows,
+          };
+        });
+
+        expect(metrics.rows.length, `Expected >=4 leaderboard rows at ${vpLabel}`).toBeGreaterThanOrEqual(4);
+        expect(metrics.overlapsHudBar, `#leaderboard must not overlap .hud-bar at ${vpLabel}`).toBe(false);
+        expect(metrics.overlapsMinimap, `#leaderboard must not overlap #minimapCanvas at ${vpLabel}`).toBe(false);
+
+        const meRow = metrics.rows.find((r) => r.isMe);
+        expect(meRow, `Expected .lb-row.is-me at ${vpLabel}`).toBeTruthy();
+        if (vp.expectFullName) {
+          expect(meRow.fullDisplay, `Expected .lb-full visible at ${vpLabel}`).not.toBe('none');
+          expect(meRow.fullText, `Expected (ty) self-indicator at ${vpLabel}`).toContain('(ty)');
+        }
+
+        for (let i = 0; i < metrics.rows.length; i++) {
+          const row = metrics.rows[i];
+          expect(row.nameWhiteSpace, `Row ${i} .lb-name white-space at ${vpLabel}`).toBe('normal');
+          expect(
+            row.nameScrollW,
+            `Row ${i} .lb-name (${row.nameText}) clipped at ${vpLabel}: scrollW=${row.nameScrollW} > clientW=${row.nameClientW}`
+          ).toBeLessThanOrEqual(row.nameClientW + 0.5);
+          expect(
+            row.statusScrollW,
+            `Row ${i} .lb-status (${row.statusText}) clipped at ${vpLabel}: scrollW=${row.statusScrollW} > clientW=${row.statusClientW}`
+          ).toBeLessThanOrEqual(row.statusClientW + 0.5);
+          expect(row.statusRight, `Row ${i} .lb-status right overflow at ${vpLabel}`).toBeLessThanOrEqual(metrics.lbRect.right + 0.5);
+          expect(row.statusLeft, `Row ${i} .lb-status left overflow at ${vpLabel}`).toBeGreaterThanOrEqual(metrics.lbRect.left - 0.5);
+        }
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });
