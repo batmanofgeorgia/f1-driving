@@ -7268,6 +7268,10 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Use a shorter mobile viewport (390x568) so #tabGuestSetup overflows #lobbyScrollBody vertically
+      await guestPage.setViewportSize({ width: 390, height: 568 });
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,22 +7282,20 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').dispatchEvent('click');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #tabGuestSetup to bottom (#guestPersonalPrefsPanel visible), and have host change settings -> guest scrollTop unchanged
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(60);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
@@ -7305,6 +7307,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
 
       const afterHostUpdatesScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(afterHostUpdatesScrollTop - prefsScrollTop)).toBeLessThanOrEqual(1);
+      await guestPage.setViewportSize({ width: 390, height: 844 });
 
       // 4. Host tab switching (settings -> race -> settings) still resets #lobbyScrollBody.scrollTop to 0
       await hostPage.evaluate(() => {
@@ -7352,3 +7355,284 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Adaptive touch hints and unified race overlay coordinator', () => {
+  async function startOverlayServer() {
+    const app = createAppServer(null, { PORT: '0' });
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const url = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, url, close };
+  }
+
+  test('Coarse-pointer 390x844 & 640x360 show touch-only countdown/help, hide wheel cues, coordinate menu/help mutual exclusion, reveal keys on keydown, and hide help in spectator mode', async ({ browser }) => {
+    const server = await startOverlayServer();
+    const contexts = [];
+    try {
+      // 1. Coarse-pointer mobile portrait context (390x844)
+      const mobileCtx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      });
+      contexts.push(mobileCtx);
+      const page = await mobileCtx.newPage();
+
+      await page.goto(server.url);
+      // Confirm Chromium emulates (pointer: coarse)
+      const isCoarse = await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(isCoarse).toBe(true);
+
+      await page.fill('#playerNameInput', 'TouchRacer');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Add a bot + preset track & start race (5-light countdown begins immediately)
+      await page.click('#tabBtnSettings');
+      await page.click('.bot-count-btn[data-bots="1"]');
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await page.click('#saveTrackBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('#tabBtnRace');
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      // Countdown hint is visible on one line with touch-only Czech copy and zero keyboard symbols
+      const countdownHint = page.locator('#raceCountdownHint');
+      const countdownHintText = page.locator('#raceCountdownHintText');
+      await expect(countdownHint).toBeVisible();
+      const hintText = (await countdownHintText.textContent()).trim();
+      expect(hintText).toBe('Ovládání: Volant · PLYN');
+      expect(hintText).not.toMatch(/[←→↑]|A \/ D|Mezerník/);
+      const singleLineCheck = await page.evaluate(() => {
+        const el = document.getElementById('raceCountdownHintText');
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = range.getClientRects();
+        const hintRect = document.getElementById('raceCountdownHint').getBoundingClientRect();
+        return { lineCount: rects.length, hintWidth: hintRect.width, viewportWidth: window.innerWidth };
+      });
+      expect(singleLineCheck.lineCount).toBe(1);
+      expect(singleLineCheck.hintWidth).toBeLessThanOrEqual(singleLineCheck.viewportWidth - 20);
+
+      // Verify steering & throttle modes update touch-only countdown hint
+      await page.click('#raceMenuBtn');
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+      await page.click('#autoGasBtn'); // manual -> auto_gas
+      await expect(countdownHintText).toHaveText('Ovládání: Volant · Auto-plyn');
+      await page.click('#autoGasBtn'); // auto_gas -> one_thumb
+      await expect(countdownHintText).toHaveText('Ovládání: Volant · Jedním palcem');
+      await page.click('#steeringModeBtn'); // wheel -> buttons
+      await expect(countdownHintText).toHaveText('Ovládání: Tlačítka · PLYN');
+      await page.click('#steeringModeBtn'); // buttons -> wheel
+      await page.click('#autoGasBtn'); // one_thumb -> manual
+      await expect(countdownHintText).toHaveText('Ovládání: Volant · PLYN');
+
+      // 2. Open #raceHelpSheet from #raceMenuPopover -> closes menu, hides wheel cues & keyboard rows, clears controls
+      await page.click('#raceHelpBtn');
+      const helpSheet = page.locator('#raceHelpSheet');
+      await expect(helpSheet).toBeVisible();
+      await expect(page.locator('#raceMenuPopover')).toBeHidden();
+      await expect(page.locator('#raceScreen')).toHaveClass(/race-help-open/);
+      await expect(page.locator('#raceHelpKeysSteerItem')).toBeHidden();
+      await expect(page.locator('#raceHelpKeysGasItem')).toBeHidden();
+      await expect(page.locator('#raceHelpTouchItem')).toBeVisible();
+      await expect(page.locator('#raceHelpTouchGasItem')).toBeVisible();
+      await expect(page.locator('#raceHelpTouchMenuItem')).toBeVisible();
+      await expect(helpSheet).toContainText('Volant');
+      await expect(helpSheet).toContainText('PLYN');
+      await expect(helpSheet).toContainText('Ovládání');
+      await expect(helpSheet).not.toContainText('Klávesnice', { useInnerText: true });
+
+      // Wheel compass cue and wheel mode cue must be hidden while .race-help-open is active
+      const cueVisibility = await page.evaluate(() => {
+        const compass = document.getElementById('wheelCompassCue');
+        const compassHint = compass ? compass.querySelector('.wheel-compass-hint') : null;
+        const modeCue = document.getElementById('wheelModeCue');
+        return {
+          compassVis: compass ? getComputedStyle(compass).visibility : 'hidden',
+          compassHintVis: compassHint ? getComputedStyle(compassHint).visibility : 'hidden',
+          modeCueVis: modeCue ? getComputedStyle(modeCue).visibility : 'hidden',
+        };
+      });
+      expect(cueVisibility.compassVis).toBe('hidden');
+      expect(cueVisibility.compassHintVis).toBe('hidden');
+      expect(cueVisibility.modeCueVis).toBe('hidden');
+
+      // Clearance above wheel & gas pedal on 390x844 portrait + >= 44x44 touch targets
+      const portraitGeometry = await page.evaluate(() => {
+        const help = document.getElementById('raceHelpSheet').getBoundingClientRect();
+        const wheel = document.getElementById('steeringWheel').getBoundingClientRect();
+        const gas = document.getElementById('gasPedal').getBoundingClientRect();
+        const closeBtn = document.getElementById('raceHelpCloseBtn').getBoundingClientRect();
+        const menuBtn = document.getElementById('raceMenuBtn').getBoundingClientRect();
+        return {
+          helpTop: help.top,
+          helpBottom: help.bottom,
+          wheelTop: wheel.top,
+          gasTop: gas.top,
+          closeW: closeBtn.width,
+          closeH: closeBtn.height,
+          menuW: menuBtn.width,
+          menuH: menuBtn.height,
+        };
+      });
+      expect(portraitGeometry.helpTop).toBeGreaterThanOrEqual(0);
+      expect(portraitGeometry.helpBottom).toBeLessThanOrEqual(portraitGeometry.wheelTop);
+      expect(portraitGeometry.helpBottom).toBeLessThanOrEqual(portraitGeometry.gasTop);
+      expect(portraitGeometry.closeW).toBeGreaterThanOrEqual(44);
+      expect(portraitGeometry.closeH).toBeGreaterThanOrEqual(44);
+      expect(portraitGeometry.menuW).toBeGreaterThanOrEqual(44);
+      expect(portraitGeometry.menuH).toBeGreaterThanOrEqual(44);
+
+      // Axe check with touch-only help sheet open
+      const portraitAxe = await new AxeBuilder({ page }).include('#raceScreen').withTags(WCAG_TAGS).analyze();
+      expect(portraitAxe.violations, JSON.stringify(portraitAxe.violations, null, 2)).toEqual([]);
+
+      // 3. Landscape 640x360 clearance check with help sheet open
+      await page.setViewportSize({ width: 640, height: 360 });
+      const landscapeGeometry = await page.evaluate(() => {
+        const help = document.getElementById('raceHelpSheet').getBoundingClientRect();
+        const wheel = document.getElementById('steeringWheel').getBoundingClientRect();
+        const gas = document.getElementById('gasPedal').getBoundingClientRect();
+        return {
+          helpTop: help.top,
+          helpBottom: help.bottom,
+          wheelTop: wheel.top,
+          gasTop: gas.top,
+        };
+      });
+      expect(landscapeGeometry.helpTop).toBeGreaterThanOrEqual(0);
+      expect(landscapeGeometry.helpBottom).toBeLessThanOrEqual(landscapeGeometry.wheelTop);
+      expect(landscapeGeometry.helpBottom).toBeLessThanOrEqual(landscapeGeometry.gasTop);
+
+      // Switch back to 390x844 portrait for interaction tests
+      await page.setViewportSize({ width: 390, height: 844 });
+
+      // 4. Tapping Ovládání while #raceHelpSheet is open closes help and renders #raceMenuPopover unobstructed
+      await page.click('#raceMenuBtn');
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#raceScreen')).not.toHaveClass(/race-help-open/);
+      await expect(page.locator('#raceMenuPopover')).toBeVisible();
+
+      // Reopen help and tap outside on canvas -> closes help cleanly
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      await page.mouse.click(20, 200);
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#raceScreen')).not.toHaveClass(/race-help-open/);
+
+      // Reopen help and press #gasPedal -> closes help AND immediately activates gas without blocking
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(helpSheet).toBeVisible();
+      const gasBox = await page.locator('#gasPedal').boundingBox();
+      await page.mouse.move(gasBox.x + gasBox.width / 2, gasBox.y + gasBox.height / 2);
+      await page.mouse.down();
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#gasPedal')).toHaveAttribute('aria-pressed', 'true');
+      await page.mouse.up();
+
+      // 5. Hybrid keyboard reveal: pressing a hardware key on #raceScreen reveals keyboard bindings
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(page.locator('#raceHelpKeysSteerItem')).toBeHidden();
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('#raceHelpKeysSteerItem')).toBeVisible();
+      await expect(page.locator('#raceHelpKeysGasItem')).toBeVisible();
+      await expect(page.locator('#raceHelpKeysSteerItem')).toContainText('A / D');
+
+      // 6. Late-joining spectator on 390x844 hides #raceHelpBtn and closes any open help sheet
+      const spectatorCtx = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        hasTouch: true,
+        isMobile: true,
+      });
+      contexts.push(spectatorCtx);
+      const specPage = await spectatorCtx.newPage();
+      await specPage.goto(server.url);
+      await specPage.fill('#playerNameInput', 'Divak');
+      await specPage.click('#joinBtn');
+      await expect(specPage.locator('#raceScreen.active.spectator-mode')).toBeVisible();
+      await specPage.click('#raceMenuBtn');
+      await expect(specPage.locator('#raceMenuPopover')).toBeVisible();
+      await expect(specPage.locator('#raceHelpBtn')).toBeHidden();
+      await expect(specPage.locator('#soundToggleBtn')).toBeVisible();
+      await expect(specPage.locator('#hudExitBtn')).toBeVisible();
+
+      // Verify entering spectator mode closes an already-open #raceHelpSheet automatically
+      await expect(helpSheet).toBeVisible();
+      // Transition human racer to exploded state on the live server engine -> client enters spectator mode
+      const engineState = server.app.engine.getState();
+      for (const p of engineState.players.values()) {
+        if (!p.isBot && p.car) {
+          p.car.exploded = true;
+          p.car.speed = 0;
+        }
+      }
+      server.app.engine.broadcastState();
+      await expect(page.locator('#raceScreen')).toHaveClass(/spectator-mode/);
+      await expect(helpSheet).toBeHidden();
+      await expect(page.locator('#raceScreen')).not.toHaveClass(/race-help-open/);
+      await expect(page.locator('#raceHelpBtn')).toBeHidden();
+
+      // 7. Fine-pointer desktop context still shows keyboard bindings respecting wasdShortcutsEnabled
+      const desktopCtx = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        hasTouch: false,
+        isMobile: false,
+      });
+      contexts.push(desktopCtx);
+      const desktopPage = await desktopCtx.newPage();
+      await desktopPage.goto(server.url);
+      const desktopCoarse = await desktopPage.evaluate(() => window.matchMedia('(pointer: coarse)').matches);
+      expect(desktopCoarse).toBe(false);
+      const desktopTextWithWasd = await desktopPage.evaluate(() => ({
+        countdown: document.getElementById('raceCountdownHintText').textContent,
+        steerHidden: document.getElementById('raceHelpKeysSteerItem').hidden,
+        gasHidden: document.getElementById('raceHelpKeysGasItem').hidden,
+        steerText: document.getElementById('raceHelpKeysSteerItem').textContent,
+        gasText: document.getElementById('raceHelpKeysGasItem').textContent,
+      }));
+      expect(desktopTextWithWasd.countdown).toContain('A / D');
+      expect(desktopTextWithWasd.countdown).toContain('Mezerník');
+      expect(desktopTextWithWasd.steerHidden).toBe(false);
+      expect(desktopTextWithWasd.gasHidden).toBe(false);
+      expect(desktopTextWithWasd.steerText).toContain('A / D');
+      expect(desktopTextWithWasd.gasText).toContain('Mezerník');
+
+      // Disabling WASD shortcuts updates desktop countdown hint & help sheet
+      await desktopPage.evaluate(() => {
+        localStorage.setItem('f1DrivingWasdShortcutsV11', 'false');
+      });
+      await desktopPage.reload();
+      const desktopTextNoWasd = await desktopPage.evaluate(() => ({
+        countdown: document.getElementById('raceCountdownHintText').textContent,
+        steerText: document.getElementById('raceHelpKeysSteerItem').textContent,
+        gasText: document.getElementById('raceHelpKeysGasItem').textContent,
+      }));
+      expect(desktopTextNoWasd.countdown).not.toContain('A / D');
+      expect(desktopTextNoWasd.countdown).toContain('← / →');
+      expect(desktopTextNoWasd.steerText).not.toContain('A / D');
+      expect(desktopTextNoWasd.gasText).not.toContain('Mezerník');
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
+

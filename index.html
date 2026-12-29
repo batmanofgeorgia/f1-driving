@@ -216,12 +216,13 @@
     .track-row-preview svg { width: 100%; height: 100%; display: block; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-row-name { font-weight: 700; color: #f8fafc; overflow-wrap: anywhere; white-space: normal; text-overflow: clip; line-height: 1.3; font-size: 13.5px; }
     .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
     .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row-public > .track-row-actions { width: auto; flex-shrink: 0; }
     .track-row-public > .btn-sm { flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
@@ -459,6 +460,7 @@
     .hud-chip.audio-unlock-pill:hover { background: rgba(15, 23, 42, 0.98); border-color: #fde047; }
     .hud-chip.audio-unlock-pill:active { transform: translateX(-50%) scale(0.98); }
     #raceScreen.race-menu-open .hud-chip.audio-unlock-pill { display: none; }
+    #raceScreen.race-help-open .hud-chip.audio-unlock-pill { display: none; }
     #raceScreen.spectator-mode .hud-chip.audio-unlock-pill { left: 50%; right: auto; transform: translateX(-50%); bottom: calc(176px + env(safe-area-inset-bottom, 0px)); }
     #raceScreen.spectator-mode .hud-chip.audio-unlock-pill:active { transform: translateX(-50%) scale(0.98); }
     .audio-unlock-icon { width: 16px; height: 16px; flex-shrink: 0; color: #f5c518; }
@@ -521,6 +523,7 @@
     #raceScreen.one-thumb-active .wheel-mode-cue { display: inline-flex; }
     #raceScreen.one-thumb-active.controls-swapped .wheel-mode-cue { left: auto; right: var(--wheel-right); }
     #raceScreen.race-menu-open .wheel-mode-cue { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s ease, visibility 0s linear 0.12s; }
+    #raceScreen.race-help-open .wheel-mode-cue { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s ease, visibility 0s linear 0s; }
     @keyframes wheelModeCuePulse {
       0% { scale: 1; box-shadow: 0 0 0 0 rgba(245, 197, 24, 0.85), 0 4px 14px rgba(0, 0, 0, 0.6); border-color: #fde047; }
       45% { scale: 1.06; box-shadow: 0 0 0 6px rgba(245, 197, 24, 0.35), 0 4px 18px rgba(245, 197, 24, 0.45); border-color: #fef08a; }
@@ -530,6 +533,9 @@
     .wheel-compass-cue { position: fixed; left: var(--wheel-left); bottom: var(--wheel-bottom); width: var(--wheel-size); height: var(--wheel-size); pointer-events: none; z-index: 31; opacity: 0; visibility: hidden; transition: opacity 0.28s ease, visibility 0.28s ease; }
     .wheel-compass-cue.visible { opacity: 1; visibility: visible; }
     .wheel-compass-cue.dismissed { opacity: 0; visibility: hidden; }
+    #raceScreen.race-help-open #wheelCompassCue,
+    #raceScreen.race-help-open .wheel-compass-cue,
+    #raceScreen.race-help-open .wheel-compass-hint { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.12s ease, visibility 0s linear 0s; }
     #raceScreen.controls-swapped .wheel-compass-cue { left: auto; right: var(--wheel-right); }
     .wheel-compass-arrow { position: absolute; width: 16px; height: 16px; color: rgba(241, 245, 249, 0.72); filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.85)); pointer-events: none; }
     .wheel-compass-arrow.arrow-n { top: -11px; left: 50%; transform: translateX(-50%); }
@@ -571,7 +577,7 @@
     .tap-steer-btn:hover { background-color: rgba(30, 41, 59, 0.95); border-color: #cbd5e1; }
     .tap-steer-btn.pressed,
     .tap-steer-btn:active { background-color: rgba(30, 58, 138, 0.94); background-image: linear-gradient(180deg, rgba(37, 99, 235, 0.92) 0%, rgba(30, 58, 138, 0.96) 100%); border-color: #f8fafc; color: #ffffff; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.28), 0 0 16px rgba(96, 165, 250, 0.45), 0 8px 18px rgba(0, 0, 0, 0.7); }
-    .race-help-sheet { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(max(calc(var(--gas-h) + var(--gas-bottom)), calc(var(--wheel-size) + var(--wheel-bottom))) + 14px); width: min(332px, calc(100vw - 24px)); padding: 12px 14px; border-radius: var(--radius-hud-lg); background: rgba(15, 23, 42, 0.94); border: 1.5px solid rgba(148, 163, 184, 0.5); color: #f8fafc; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.78); z-index: 38; pointer-events: auto; }
+    .race-help-sheet { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(max(calc(var(--gas-h) + var(--gas-bottom)), calc(var(--wheel-size) + var(--wheel-bottom))) + 18px); width: min(332px, calc(100vw - 24px)); max-height: calc(100dvh - max(calc(var(--gas-h) + var(--gas-bottom)), calc(var(--wheel-size) + var(--wheel-bottom))) - 64px); overflow-y: auto; padding: 12px 14px; border-radius: var(--radius-hud-lg); background: rgba(15, 23, 42, 0.94); border: 1.5px solid rgba(148, 163, 184, 0.5); color: #f8fafc; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.78); z-index: 38; pointer-events: auto; }
     .race-help-sheet[hidden] { display: none; }
     .race-help-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
     .race-help-title { font-size: 13.5px; font-weight: 800; color: #ffffff; letter-spacing: 0.25px; margin: 0; }
@@ -594,6 +600,8 @@
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
     #raceScreen.spectator-mode #steeringModeBtn { display: none; }
+    #raceScreen.spectator-mode #raceHelpBtn { display: none; }
+    #raceScreen.spectator-mode #raceHelpSheet { display: none; }
     .race-bottom-dock { display: contents; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 72px); }
     #raceScreen.late-spectator-mode .race-hud-grid { grid-template-rows: auto auto auto minmax(0, 1fr); }
@@ -758,9 +766,12 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row,
+      .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: flex-start; gap: 8px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-actions,
+      .track-row-public > .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -900,6 +911,7 @@
       .wheel-compass-arrow.arrow-w { left: -9px; }
       .wheel-compass-hint { bottom: calc(100% + 12px); font-size: 10px; padding: 2px 8px; }
       #raceScreen.one-thumb-active .wheel-compass-hint { bottom: calc(100% + 32px); }
+      .race-help-sheet { bottom: calc(max(calc(var(--gas-h) + var(--gas-bottom)), calc(var(--wheel-size) + var(--wheel-bottom))) + 12px); max-height: calc(100dvh - max(calc(var(--gas-h) + var(--gas-bottom)), calc(var(--wheel-size) + var(--wheel-bottom))) - 52px); padding: 10px 12px; }
       #finishScreen.active { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px)); }
       #finishScreen > .card { margin: 0; padding: 10px 18px 18px; min-height: calc(100dvh - 6px - env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; }
       #finishTitle { font-size: 18px; line-height: 1.15; margin-bottom: 2px; }
@@ -956,6 +968,8 @@
       #drawPanPad { display: none; }
       .draw-main:has(#drawCanvas:focus-visible) #drawPanPad:not([hidden]),
       #drawPanPad:focus-within:not([hidden]) { display: grid; }
+      #raceScreen:not(.has-keyboard-input) #raceHelpKeysSteerItem,
+      #raceScreen:not(.has-keyboard-input) #raceHelpKeysGasItem { display: none; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -1716,6 +1730,8 @@
       </div>
       <ul id="raceHelpList" class="race-help-list">
         <li id="raceHelpTouchItem">Dotyk (Volant): táhni volant pro řízení, PLYN plyn</li>
+        <li id="raceHelpTouchGasItem" hidden>Plyn: podrž PLYN pro zrychlení</li>
+        <li id="raceHelpTouchMenuItem" hidden>Režimy řízení a plynu změníš v Ovládání</li>
         <li id="raceHelpKeysSteerItem">Klávesnice: ← / → nebo A / D řízení</li>
         <li id="raceHelpKeysGasItem">Klávesnice: ↑ / W / Mezerník plyn</li>
       </ul>
@@ -2353,10 +2369,15 @@
 
       const coarsePointerQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(pointer: coarse)') : null;
       let isCoarsePointerDevice = Boolean(coarsePointerQuery && coarsePointerQuery.matches);
+      let hasKeyboardInput = false;
+      function shouldShowKeyboardRaceHints() {
+        return !isCoarsePointerDevice || hasKeyboardInput;
+      }
       if (coarsePointerQuery) {
         const onCoarsePointerChange = (e) => {
           isCoarsePointerDevice = Boolean(e.matches);
           if (screens.draw && screens.draw.classList.contains('active') && typeof updateZoomPillUI === 'function') updateZoomPillUI();
+          if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
         };
         if (typeof coarsePointerQuery.addEventListener === 'function') {
           coarsePointerQuery.addEventListener('change', onCoarsePointerChange);
@@ -2437,7 +2458,7 @@
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), steeringModeBtn = $('steeringModeBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), raceHelpBtn = $('raceHelpBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const tapSteeringPad = $('tapSteeringPad'), steerLeftBtn = $('steerLeftBtn'), steerRightBtn = $('steerRightBtn');
-      const raceHelpSheet = $('raceHelpSheet'), raceHelpCloseBtn = $('raceHelpCloseBtn'), raceHelpTouchItem = $('raceHelpTouchItem'), raceHelpKeysSteerItem = $('raceHelpKeysSteerItem'), raceHelpKeysGasItem = $('raceHelpKeysGasItem');
+      const raceHelpSheet = $('raceHelpSheet'), raceHelpCloseBtn = $('raceHelpCloseBtn'), raceHelpTouchItem = $('raceHelpTouchItem'), raceHelpTouchGasItem = $('raceHelpTouchGasItem'), raceHelpTouchMenuItem = $('raceHelpTouchMenuItem'), raceHelpKeysSteerItem = $('raceHelpKeysSteerItem'), raceHelpKeysGasItem = $('raceHelpKeysGasItem');
       const raceCountdownHint = $('raceCountdownHint'), raceCountdownHintText = $('raceCountdownHintText'), raceCountdownHintCloseBtn = $('raceCountdownHintCloseBtn');
       const spectatorPill = $('spectatorPill'), spectatorPrevBtn = $('spectatorPrevBtn'), spectatorNextBtn = $('spectatorNextBtn'), spectatorOverviewBtn = $('spectatorOverviewBtn'), spectatorLabel = $('spectatorLabel'), spectatorDot = $('spectatorDot');
       const knockoutHoldPill = $('knockoutHoldPill'), knockoutHoldLabel = $('knockoutHoldLabel'), knockoutSkipBtn = $('knockoutSkipBtn');
@@ -3961,28 +3982,64 @@
         const isTapButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
         const mode = typeof controlMode === 'string' ? controlMode : 'manual';
         const wasdOn = typeof wasdShortcutsEnabled === 'boolean' ? wasdShortcutsEnabled : true;
+        const showKeys = typeof shouldShowKeyboardRaceHints === 'function' ? shouldShowKeyboardRaceHints() : true;
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList) {
+          screens.race.classList.toggle('has-keyboard-input', Boolean(hasKeyboardInput));
+        }
         const gasTouchDesc = mode === 'auto_gas'
           ? 'UBRAT pro volnoběh (auto-plyn)'
           : (mode === 'one_thumb' && !isTapButtons ? 'táhni dál od středu pro PLYN' : 'PLYN pro zrychlení');
         if (typeof raceHelpTouchItem !== 'undefined' && raceHelpTouchItem) {
-          raceHelpTouchItem.textContent = isTapButtons
-            ? `Dotyk (Tlačítka): ← Vlevo / Vpravo → řízení, ${gasTouchDesc}`
-            : `Dotyk (Volant): táhni volant pro řízení, ${gasTouchDesc}`;
+          if (showKeys) {
+            raceHelpTouchItem.textContent = isTapButtons
+              ? `Dotyk (Tlačítka): ← Vlevo / Vpravo → řízení, ${gasTouchDesc}`
+              : `Dotyk (Volant): táhni volant pro řízení, ${gasTouchDesc}`;
+          } else {
+            raceHelpTouchItem.textContent = isTapButtons
+              ? 'Řízení (Tlačítka): klepni nebo podrž Vlevo / Vpravo'
+              : 'Řízení (Volant): táhni volant ve směru jízdy';
+          }
+        }
+        if (typeof raceHelpTouchGasItem !== 'undefined' && raceHelpTouchGasItem) {
+          raceHelpTouchGasItem.hidden = showKeys;
+          if (!showKeys) {
+            raceHelpTouchGasItem.textContent = mode === 'auto_gas'
+              ? 'Auto-plyn: jedeš sám, podrž UBRAT pro volnoběh'
+              : (mode === 'one_thumb' && !isTapButtons
+                ? 'Jedním palcem: u středu volnoběh, k okraji plyn'
+                : 'Plyn: podrž PLYN pro zrychlení');
+          }
+        }
+        if (typeof raceHelpTouchMenuItem !== 'undefined' && raceHelpTouchMenuItem) {
+          raceHelpTouchMenuItem.hidden = showKeys;
+          if (!showKeys) {
+            raceHelpTouchMenuItem.textContent = 'Režimy řízení a plynu změníš v Ovládání';
+          }
         }
         if (typeof raceHelpKeysSteerItem !== 'undefined' && raceHelpKeysSteerItem) {
+          raceHelpKeysSteerItem.hidden = !showKeys;
           raceHelpKeysSteerItem.textContent = wasdOn
             ? 'Klávesnice: ← / → nebo A / D řízení'
             : 'Klávesnice: ← / → řízení';
         }
         if (typeof raceHelpKeysGasItem !== 'undefined' && raceHelpKeysGasItem) {
+          raceHelpKeysGasItem.hidden = !showKeys;
           raceHelpKeysGasItem.textContent = wasdOn
             ? 'Klávesnice: ↑ / W / Mezerník plyn'
             : 'Klávesnice: ↑ plyn';
         }
         if (typeof raceCountdownHintText !== 'undefined' && raceCountdownHintText) {
-          const steerShort = isTapButtons ? '← Vlevo / Vpravo →' : 'Volant';
-          const keysShort = wasdOn ? '← / →, A / D · ↑ / W / Mezerník' : '← / → · ↑';
-          raceCountdownHintText.textContent = `Ovládání: ${steerShort} · ${keysShort}`;
+          if (showKeys) {
+            const steerShort = isTapButtons ? '← Vlevo / Vpravo →' : 'Volant';
+            const keysShort = wasdOn ? '← / →, A / D · ↑ / W / Mezerník' : '← / → · ↑';
+            raceCountdownHintText.textContent = `Ovládání: ${steerShort} · ${keysShort}`;
+          } else {
+            const steerTouchLabel = isTapButtons ? 'Tlačítka' : 'Volant';
+            const gasTouchLabel = mode === 'auto_gas'
+              ? 'Auto-plyn'
+              : (mode === 'one_thumb' && !isTapButtons ? 'Jedním palcem' : 'PLYN');
+            raceCountdownHintText.textContent = `Ovládání: ${steerTouchLabel} · ${gasTouchLabel}`;
+          }
         }
       }
 
@@ -3994,9 +4051,20 @@
 
       function openRaceHelpSheet(focusClose = false) {
         if (typeof raceHelpSheet === 'undefined' || !raceHelpSheet) return;
+        if (typeof closeRaceMenu === 'function') closeRaceMenu(false);
         syncRaceHelpContent();
         raceHelpOpen = true;
         raceHelpSheet.hidden = false;
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList) {
+          screens.race.classList.add('race-help-open');
+        }
+        if (typeof wheelModeCuePulseTimer !== 'undefined' && wheelModeCuePulseTimer) {
+          clearTimeout(wheelModeCuePulseTimer);
+          wheelModeCuePulseTimer = null;
+        }
+        if (typeof wheelModeCue !== 'undefined' && wheelModeCue && wheelModeCue.classList) {
+          wheelModeCue.classList.remove('cue-highlight');
+        }
         if (typeof raceHelpBtn !== 'undefined' && raceHelpBtn) {
           raceHelpBtn.setAttribute('aria-expanded', 'true');
         }
@@ -4010,11 +4078,15 @@
 
       function closeRaceHelpSheet(restoreFocus = false) {
         if (typeof raceHelpSheet === 'undefined' || !raceHelpSheet) return;
-        const wasOpen = raceHelpOpen || !raceHelpSheet.hidden;
+        const hasOpenClass = typeof screens !== 'undefined' && screens && screens.race && screens.race.classList && screens.race.classList.contains('race-help-open');
+        const wasOpen = raceHelpOpen || !raceHelpSheet.hidden || hasOpenClass;
         if (!wasOpen) return;
         const hadFocusInside = Boolean(document.activeElement && raceHelpSheet.contains(document.activeElement));
         raceHelpOpen = false;
         raceHelpSheet.hidden = true;
+        if (typeof screens !== 'undefined' && screens && screens.race && screens.race.classList) {
+          screens.race.classList.remove('race-help-open');
+        }
         if (typeof raceHelpBtn !== 'undefined' && raceHelpBtn) {
           raceHelpBtn.setAttribute('aria-expanded', 'false');
         }
@@ -5504,7 +5576,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -6792,6 +6866,7 @@
         if (shouldRestoreFocus) raceMenuBtn.focus();
       }
       function openRaceMenu(focusFirst = false) {
+        if (typeof closeRaceHelpSheet === 'function') closeRaceHelpSheet(false);
         raceMenuOpen = true;
         if (raceMenuPopover) raceMenuPopover.hidden = false;
         if (raceMenuBtn) raceMenuBtn.setAttribute('aria-expanded', 'true');
@@ -6824,8 +6899,17 @@
         });
       }
       document.addEventListener('pointerdown', (e) => {
-        if (!raceMenuOpen) return;
-        if (raceQuickMenu && !raceQuickMenu.contains(e.target)) closeRaceMenu(false);
+        if (raceHelpOpen && raceHelpSheet && !raceHelpSheet.contains(e.target) && (!raceQuickMenu || !raceQuickMenu.contains(e.target))) {
+          closeRaceHelpSheet(false);
+        }
+      }, true);
+      document.addEventListener('pointerdown', (e) => {
+        if (raceMenuOpen && raceQuickMenu && !raceQuickMenu.contains(e.target)) {
+          closeRaceMenu(false);
+        }
+        if (raceHelpOpen && raceHelpSheet && !raceHelpSheet.contains(e.target)) {
+          closeRaceHelpSheet(false);
+        }
       });
 
       function applySoundPref(persist = false, { unlock = false, announce = false } = {}) {
@@ -11800,6 +11884,10 @@
 
       window.addEventListener('keydown', (e) => {
         if (!screens.race.classList.contains('active')) return;
+        if (!hasKeyboardInput && !isTextInputFocused(e.target) && !isTextInputFocused(document.activeElement) && e.key && e.key !== 'Unidentified' && e.key !== 'Process') {
+          hasKeyboardInput = true;
+          if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
+        }
         if (e.key === 'Escape' && raceHelpOpen) {
           e.preventDefault();
           closeRaceHelpSheet(true);
@@ -12164,7 +12252,8 @@
           typeof autoGasBtn !== 'undefined' ? autoGasBtn : null,
           typeof steeringModeBtn !== 'undefined' ? steeringModeBtn : null,
           typeof hapticsToggleBtn !== 'undefined' ? hapticsToggleBtn : null,
-          typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null
+          typeof handLayoutBtn !== 'undefined' ? handLayoutBtn : null,
+          typeof raceHelpBtn !== 'undefined' ? raceHelpBtn : null
         ];
         let hadFocusedDrivingBtn = false;
         for (const btn of drivingBtns) {
@@ -12173,6 +12262,9 @@
             hadFocusedDrivingBtn = true;
           }
           btn.hidden = hideDriving;
+        }
+        if (hideDriving && typeof closeRaceHelpSheet === 'function') {
+          closeRaceHelpSheet(false);
         }
         if (typeof tapSteeringPad !== 'undefined' && tapSteeringPad) {
           tapSteeringPad.hidden = hideDriving || (typeof steeringMode !== 'string' || steeringMode !== 'buttons');
