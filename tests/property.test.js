@@ -21817,3 +21817,330 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [perf/state-sync-dirty-checks]: Cached asset manifests with O(1) batch guards and dirty-checked state sync helpers avoid redundant steady-state DOM writes and asset lookups
+test('PROP-38 [perf/state-sync-dirty-checks]: Asset preloaders and state sync helpers perform zero redundant lookups or DOM writes at steady state', () => {
+  const vm = require('node:vm');
+
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  }
+
+  // 1. Asset manifest caching, O(1) completion guard, error retry, and biome switching
+  const assetSectionMatch = INDEX_HTML.match(/const IMG_ASSETS = \{[\s\S]*?function ensureBiomeAssetsLoaded\(biome\) \{[\s\S]*?\n      \}/);
+  assert.ok(assetSectionMatch, 'Asset loader section must exist');
+  const pendingImages = [];
+  class FakeImage {
+    set src(u) {
+      this._src = u;
+      this.complete = false;
+      this.naturalWidth = 0;
+      pendingImages.push(this);
+    }
+    get src() { return this._src; }
+    triggerLoad() {
+      this.complete = true;
+      this.naturalWidth = 64;
+      if (this.onload) this.onload();
+    }
+    triggerError() {
+      if (this.onerror) this.onerror();
+    }
+  }
+  let rebakeCount = 0;
+  const assetSb = {
+    CAR_MODELS: [{ id: 'f1' }, { id: 'apollo' }, { id: 'ferrari' }],
+    Image: FakeImage,
+    screens: { race: { classList: { contains: () => true } } },
+    raceMeta: { weather: 'sunny', biome: 'europe' },
+    lobbyState: { weather: 'sunny', biome: 'europe' },
+    trackData: { center: [{ x: 0, y: 0 }, { x: 100, y: 0 }] },
+    bakedWorldKey: 'sunny|europe|1600',
+    carSpriteCache: new Map(),
+    bakeRealistic3DTrack: () => { rebakeCount++; }
+  };
+  vm.runInNewContext(
+    `${assetSectionMatch[0]}
+    this.getBiomeAssetUrls = getBiomeAssetUrls;
+    this.ensureCarSpritesLoaded = ensureCarSpritesLoaded;
+    this.ensureBiomeAssetsLoaded = ensureBiomeAssetsLoaded;
+    this.ASSET_LOAD_STATE = ASSET_LOAD_STATE;`,
+    assetSb
+  );
+
+  // Cached manifest identity
+  assert.equal(assetSb.getBiomeAssetUrls('europe'), assetSb.getBiomeAssetUrls('europe'), 'getBiomeAssetUrls must return cached array reference');
+  assert.equal(assetSb.getBiomeAssetUrls('unknown'), assetSb.getBiomeAssetUrls('europe'), 'Unknown biome must return cached europe array');
+
+  // Load all car sprites and europe biome assets
+  assetSb.ensureCarSpritesLoaded();
+  assetSb.ensureBiomeAssetsLoaded('europe');
+  assert.equal(pendingImages.length, 3 + 5, 'Must request 3 car sprites + 5 europe assets');
+  // Fail 1 car sprite first -> batch must NOT be marked complete and must retry
+  pendingImages[0].triggerError();
+  for (let i = 1; i < pendingImages.length; i++) pendingImages[i].triggerLoad();
+  assert.equal(rebakeCount, 1, 'Europe biome completion must rebake once');
+
+  // Retry failed car sprite
+  pendingImages.length = 0;
+  assetSb.ensureCarSpritesLoaded();
+  assert.equal(pendingImages.length, 1, 'Failed car sprite must be retried on next ensureCarSpritesLoaded call');
+  pendingImages[0].triggerLoad();
+
+  // Instrument ASSET_LOAD_STATE.has and .get after all car + europe assets are loaded
+  let hasLookups = 0;
+  let getLookups = 0;
+  const origHas = assetSb.ASSET_LOAD_STATE.has.bind(assetSb.ASSET_LOAD_STATE);
+  const origGet = assetSb.ASSET_LOAD_STATE.get.bind(assetSb.ASSET_LOAD_STATE);
+  assetSb.ASSET_LOAD_STATE.has = (...args) => { hasLookups++; return origHas(...args); };
+  assetSb.ASSET_LOAD_STATE.get = (...args) => { getLookups++; return origGet(...args); };
+
+  for (let tick = 0; tick < 90; tick++) {
+    assetSb.ensureCarSpritesLoaded();
+    assetSb.ensureBiomeAssetsLoaded('europe');
+  }
+  assert.equal(hasLookups, 0, 'Steady-state asset ensure calls must perform 0 ASSET_LOAD_STATE.has lookups');
+  assert.equal(getLookups, 0, 'Steady-state asset ensure calls must perform 0 ASSET_LOAD_STATE.get lookups');
+
+  // Switch biome to desert -> loads only sand.webp and palm.webp, rebakes once, then returns to 0 lookups
+  pendingImages.length = 0;
+  assetSb.raceMeta.biome = 'desert';
+  assetSb.ensureBiomeAssetsLoaded('desert');
+  assert.equal(pendingImages.length, 2, 'Desert switch must request uncached sand and palm');
+  for (const img of pendingImages) img.triggerLoad();
+  assert.equal(rebakeCount, 2, 'Desert biome load must trigger rebake');
+  hasLookups = 0;
+  getLookups = 0;
+  for (let tick = 0; tick < 30; tick++) {
+    assetSb.ensureBiomeAssetsLoaded('desert');
+  }
+  assert.equal(hasLookups, 0, 'Steady-state desert ensure calls must perform 0 ASSET_LOAD_STATE.has lookups');
+  assert.equal(getLookups, 0, 'Steady-state desert ensure calls must perform 0 ASSET_LOAD_STATE.get lookups');
+
+  // 2. syncAudioUnlockUI dirty checks & querySelector caching
+  let audioWrites = 0;
+  let audioQueryCount = 0;
+  let focusSafeCalls = 0;
+  function makeTrackedEl(initialHidden = false) {
+    let _hidden = initialHidden;
+    let _text = '';
+    let _disabled = false;
+    let _bg = '';
+    const attrs = Object.create(null);
+    return {
+      get hidden() { return _hidden; },
+      set hidden(v) { audioWrites++; _hidden = v; },
+      get textContent() { return _text; },
+      set textContent(v) { audioWrites++; _text = v; },
+      get disabled() { return _disabled; },
+      set disabled(v) { audioWrites++; _disabled = v; },
+      attrs,
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { audioWrites++; _bg = v; }
+      },
+      setAttribute(k, v) { audioWrites++; attrs[k] = v; },
+      removeAttribute(k) { audioWrites++; delete attrs[k]; },
+      contains: () => false
+    };
+  }
+  const pillEl = makeTrackedEl(true);
+  const stateSpan = makeTrackedEl(false);
+  const toggleBtnEl = makeTrackedEl(false);
+  toggleBtnEl.querySelector = (sel) => {
+    audioQueryCount++;
+    return sel === '.hud-toggle-state' ? stateSpan : null;
+  };
+  const audioSb = {
+    soundOn: true,
+    audioCtx: { state: 'running' },
+    serverState: { phase: 'race' },
+    screens: { race: { classList: { contains: () => true } } },
+    audioUnlockPill: pillEl,
+    soundToggleBtn: toggleBtnEl,
+    applyFocusSafeState: (target, mutate) => { focusSafeCalls++; mutate(); }
+  };
+  vm.runInNewContext([
+    extractFn('isRaceAudioActivePhase'),
+    extractFn('isRaceAudioLocked'),
+    extractFn('shouldShowAudioUnlockPill'),
+    extractFn('syncAudioUnlockUI'),
+    'this.syncAudioUnlockUI = syncAudioUnlockUI;'
+  ].join('\n'), audioSb);
+
+  audioSb.syncAudioUnlockUI();
+  assert.equal(audioQueryCount, 1, 'syncAudioUnlockUI must query .hud-toggle-state once');
+  assert.equal(stateSpan.textContent, ': ZAP');
+  assert.equal(toggleBtnEl.attrs['aria-pressed'], 'true');
+
+  audioWrites = 0;
+  focusSafeCalls = 0;
+  for (let tick = 0; tick < 90; tick++) audioSb.syncAudioUnlockUI();
+  assert.equal(audioQueryCount, 1, 'Repeated syncAudioUnlockUI must reuse cached .hud-toggle-state element');
+  assert.equal(audioWrites, 0, 'Steady-state syncAudioUnlockUI must perform 0 DOM writes');
+  assert.equal(focusSafeCalls, 0, 'Steady-state syncAudioUnlockUI must skip applyFocusSafeState when hidden is unchanged');
+
+  // State change to locked must update immediately
+  audioSb.audioCtx = null;
+  audioSb.syncAudioUnlockUI();
+  assert.equal(pillEl.hidden, false);
+  assert.equal(stateSpan.textContent, ': Čeká na klepnutí');
+  assert.equal(toggleBtnEl.attrs['aria-pressed'], 'false');
+  assert.equal(toggleBtnEl.attrs['data-audio-locked'], 'true');
+
+  // 3. Steering cue + spectator helpers zero steady-state DOM churn (driving & spectating)
+  let domOps = 0;
+  let matchMediaCalls = 0;
+  let steeringCueSyncCalls = 0;
+  function makeTrackedClassList(initial = []) {
+    const set = new Set(initial);
+    return {
+      set,
+      contains(c) { return set.has(c); },
+      add(c) { domOps++; set.add(c); },
+      remove(c) { domOps++; set.delete(c); },
+      toggle(c, force) {
+        domOps++;
+        if (force === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+        if (force) set.add(c); else set.delete(c);
+        return Boolean(force);
+      }
+    };
+  }
+  function makeTrackedNode(initialHidden = false, initialClasses = []) {
+    let _hidden = initialHidden;
+    let _text = '';
+    let _disabled = false;
+    let _bg = '';
+    const attrs = Object.create(null);
+    return {
+      get hidden() { return _hidden; },
+      set hidden(v) { domOps++; _hidden = v; },
+      get textContent() { return _text; },
+      set textContent(v) { domOps++; _text = v; },
+      get disabled() { return _disabled; },
+      set disabled(v) { domOps++; _disabled = v; },
+      attrs,
+      classList: makeTrackedClassList(initialClasses),
+      style: {
+        get backgroundColor() { return _bg; },
+        set backgroundColor(v) { domOps++; _bg = v; }
+      },
+      setAttribute(k, v) { domOps++; attrs[k] = v; },
+      removeAttribute(k) { domOps++; delete attrs[k]; },
+      contains: () => false
+    };
+  }
+
+  const specSb = {
+    navigator: { maxTouchPoints: 0 },
+    window: { matchMedia: () => { matchMediaCalls++; return { matches: true }; } },
+    performance: { now: () => 5000 },
+    document: { activeElement: null },
+    myId: 'p1',
+    steeringCueSeen: false,
+    steeringMode: 'wheel',
+    controlMode: 'manual',
+    lateSpectator: { active: false, queued: false, queuePosition: null, roomFull: false },
+    raceMeta: { lapsTarget: 3 },
+    lobbyState: {},
+    screens: {
+      race: { classList: makeTrackedClassList(['active']) },
+      finish: { classList: makeTrackedClassList([]) }
+    },
+    wheelCompassCue: makeTrackedNode(false, []),
+    lateSpectatorBar: makeTrackedNode(true, []),
+    lateSpectatorText: makeTrackedNode(false, []),
+    lateSpectatorLap: makeTrackedNode(true, []),
+    finishSpectatorBar: makeTrackedNode(true, []),
+    finishSpectatorText: makeTrackedNode(false, []),
+    knockoutHoldPill: makeTrackedNode(true, []),
+    knockoutHoldLabel: makeTrackedNode(false, []),
+    spectatorPill: makeTrackedNode(true, []),
+    spectatorOverviewBtn: makeTrackedNode(false, []),
+    spectatorLabel: makeTrackedNode(false, []),
+    spectatorDot: makeTrackedNode(false, []),
+    spectatorPrevBtn: makeTrackedNode(false, []),
+    spectatorNextBtn: makeTrackedNode(false, []),
+    autoGasBtn: makeTrackedNode(false, []),
+    steeringModeBtn: makeTrackedNode(false, []),
+    hapticsToggleBtn: makeTrackedNode(false, []),
+    handLayoutBtn: makeTrackedNode(false, []),
+    tapSteeringPad: makeTrackedNode(true, []),
+    gasPedal: makeTrackedNode(false, []),
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null, holdUntil: 0, holdTimerId: null, pendingFocusFromGas: false },
+    serverState: {
+      phase: 'race',
+      cars: [
+        { id: 'p1', name: 'Hráč', rank: 1, lap: 1, color: '#f59e0b', finished: false, eliminated: false, exploded: false },
+        { id: 'b1', name: 'Bot 1', rank: 2, lap: 1, color: '#ef4444', finished: false, eliminated: false, exploded: false },
+        { id: 'b2', name: 'Bot 2', rank: 3, lap: 1, color: '#38bdf8', finished: false, eliminated: false, exploded: false }
+      ]
+    },
+    clearDrivingInputs: () => {},
+    announceStatus: () => {},
+    recordCueCall: () => { steeringCueSyncCalls++; }
+  };
+  vm.runInNewContext([
+    extractFn('isTouchSteeringDevice'),
+    extractFn('syncSteeringOnboardingCue'),
+    extractFn('dismissSteeringOnboardingCue'),
+    extractFn('updateLateSpectatorBar'),
+    extractFn('getLocalSpectatorReason'),
+    extractFn('isLocalSpectating'),
+    extractFn('isKnockoutHoldActive'),
+    extractFn('clearKnockoutHoldTimer'),
+    extractFn('getActiveSpectatorCars'),
+    extractFn('resolveSpectatorTarget'),
+    extractFn('updateKnockoutHoldPillUI'),
+    extractFn('updateSpectatorPillUI'),
+    extractFn('syncSpectatorMenuItems'),
+    extractFn('resetSpectatorState'),
+    extractFn('syncSpectatorMode'),
+    'const _origSyncCue = syncSteeringOnboardingCue;',
+    'syncSteeringOnboardingCue = function() { recordCueCall(); return _origSyncCue(); };',
+    'this.syncSteeringOnboardingCue = syncSteeringOnboardingCue;',
+    'this.dismissSteeringOnboardingCue = dismissSteeringOnboardingCue;',
+    'this.syncSpectatorMode = syncSpectatorMode;',
+    'this.updateSpectatorPillUI = updateSpectatorPillUI;'
+  ].join('\n'), specSb);
+
+  // First driving tick settles DOM state
+  specSb.syncSteeringOnboardingCue();
+  specSb.syncSpectatorMode(specSb.serverState);
+  assert.equal(matchMediaCalls, 1, 'isTouchSteeringDevice must cache coarse-pointer check');
+  assert.equal(specSb.wheelCompassCue.classList.contains('visible'), true);
+
+  // 90 steady-state driving ticks -> 0 DOM ops, 0 duplicate syncSteeringOnboardingCue calls from syncSpectatorMode
+  domOps = 0;
+  steeringCueSyncCalls = 0;
+  for (let tick = 0; tick < 90; tick++) {
+    specSb.syncSteeringOnboardingCue();
+    specSb.syncSpectatorMode(specSb.serverState);
+  }
+  assert.equal(domOps, 0, 'Steady-state driving ticks must perform 0 redundant DOM writes');
+  assert.equal(steeringCueSyncCalls, 90, 'syncSpectatorMode must not duplicate syncSteeringOnboardingCue on steady-state driving ticks');
+  assert.equal(matchMediaCalls, 1, 'isTouchSteeringDevice must not re-query matchMedia');
+
+  // Enter spectator mode (finished) -> settles spectator pill and menu items
+  specSb.serverState.cars[0].finished = true;
+  specSb.syncSteeringOnboardingCue();
+  specSb.syncSpectatorMode(specSb.serverState);
+  assert.equal(specSb.spectatorPill.hidden, false);
+  assert.equal(specSb.spectatorLabel.textContent, 'P2 · Bot 1');
+  assert.equal(specSb.autoGasBtn.hidden, true);
+
+  // 90 steady-state spectating ticks -> 0 DOM ops (including updateSpectatorPillUI from both syncSpectatorMode and updateHUD)
+  domOps = 0;
+  steeringCueSyncCalls = 0;
+  for (let tick = 0; tick < 90; tick++) {
+    specSb.syncSteeringOnboardingCue();
+    specSb.syncSpectatorMode(specSb.serverState);
+    if (tick % 3 === 0) specSb.updateSpectatorPillUI(specSb.serverState.cars);
+  }
+  assert.equal(domOps, 0, 'Steady-state spectating ticks must perform 0 redundant DOM writes');
+  assert.equal(steeringCueSyncCalls, 90, 'syncSpectatorMode must not duplicate syncSteeringOnboardingCue on steady-state spectating ticks');
+});
+

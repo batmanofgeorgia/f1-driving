@@ -1810,19 +1810,50 @@
         desert: { textures: ['sand'], props: ['palm'] },
         monaco: { textures: ['plaza', 'water'], props: ['yacht', 'palm', 'building'] }
       };
+      const CAR_SPRITE_ASSETS = CAR_MODELS.map(m => ({ bucket: 'cars', key: m.id, url: `/assets/cars/${m.id}.webp` }));
+      const BIOME_ASSET_URLS = Object.create(null);
+      for (const biomeKey of Object.keys(BIOME_ASSET_MANIFEST)) {
+        const manifest = BIOME_ASSET_MANIFEST[biomeKey];
+        const list = [];
+        for (const t of SHARED_TRACK_ASSETS.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of SHARED_TRACK_ASSETS.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        for (const t of manifest.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
+        for (const p of manifest.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
+        BIOME_ASSET_URLS[biomeKey] = list;
+      }
+      let carSpritesBatchLoaded = false;
+      const biomeAssetsBatchLoaded = Object.create(null);
+      function refreshAssetBatchCompletion(bucket) {
+        if (bucket === 'cars') {
+          let allLoaded = true;
+          for (let i = 0; i < CAR_SPRITE_ASSETS.length; i++) {
+            if (ASSET_LOAD_STATE.get(CAR_SPRITE_ASSETS[i].url) !== 'loaded') {
+              allLoaded = false;
+              break;
+            }
+          }
+          carSpritesBatchLoaded = allLoaded;
+        } else if (bucket === 'textures' || bucket === 'props') {
+          for (const biomeKey in BIOME_ASSET_URLS) {
+            const list = BIOME_ASSET_URLS[biomeKey];
+            let allLoaded = true;
+            for (let i = 0; i < list.length; i++) {
+              if (ASSET_LOAD_STATE.get(list[i].url) !== 'loaded') {
+                allLoaded = false;
+                break;
+              }
+            }
+            biomeAssetsBatchLoaded[biomeKey] = allLoaded;
+          }
+        }
+      }
       function getActiveBiome() {
         const inRace = screens.race && screens.race.classList.contains('active');
         return (inRace ? (raceMeta.biome || lobbyState.biome) : lobbyState.biome) || 'europe';
       }
       function getBiomeAssetUrls(biome) {
         const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
-        const manifest = BIOME_ASSET_MANIFEST[b];
-        const list = [];
-        for (const t of SHARED_TRACK_ASSETS.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
-        for (const p of SHARED_TRACK_ASSETS.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
-        for (const t of manifest.textures) list.push({ bucket: 'textures', key: t, url: `/assets/textures/${t}.webp` });
-        for (const p of manifest.props) list.push({ bucket: 'props', key: p, url: `/assets/props/${p}.webp` });
-        return list;
+        return BIOME_ASSET_URLS[b];
       }
       function isAssetUsedByBiome(bucket, key, biome) {
         if (bucket !== 'textures' && bucket !== 'props') return false;
@@ -1867,34 +1898,55 @@
         img.onload = () => {
           ASSET_LOAD_STATE.set(url, 'loaded');
           IMG_ASSETS[bucket][key] = img;
+          refreshAssetBatchCompletion(bucket);
           if (bucket === 'cars' && typeof carSpriteCache !== 'undefined') carSpriteCache.clear();
           if (triggersRebake) scheduleTrackRebake(bucket, key, true);
         };
         img.onerror = () => {
           ASSET_LOAD_STATE.delete(url);
+          if (bucket === 'cars') carSpritesBatchLoaded = false;
+          else if (bucket === 'textures' || bucket === 'props') {
+            for (const biomeKey in BIOME_ASSET_URLS) biomeAssetsBatchLoaded[biomeKey] = false;
+          }
           if (triggersRebake) scheduleTrackRebake(bucket, key, false);
         };
         img.src = url;
       }
       function ensureCarSpritesLoaded() {
-        for (const m of CAR_MODELS) preloadImageAsset('cars', m.id, `/assets/cars/${m.id}.webp`, false);
+        if (carSpritesBatchLoaded) return;
+        let allLoaded = true;
+        for (let i = 0; i < CAR_SPRITE_ASSETS.length; i++) {
+          const a = CAR_SPRITE_ASSETS[i];
+          if (ASSET_LOAD_STATE.get(a.url) !== 'loaded') {
+            allLoaded = false;
+            preloadImageAsset(a.bucket, a.key, a.url, false);
+          }
+        }
+        if (allLoaded) carSpritesBatchLoaded = true;
       }
       function ensureBiomeAssetsLoaded(biome) {
         const b = BIOME_ASSET_MANIFEST[biome] ? biome : 'europe';
+        if (biomeAssetsBatchLoaded[b] && raceAssetBatchBiome === b && !biomeBatchHasLoadedAsset) return;
         if (raceAssetBatchBiome !== b) {
           raceAssetBatchBiome = b;
           biomeBatchHasLoadedAsset = false;
         }
+        if (biomeAssetsBatchLoaded[b]) return;
         const batchAssets = getBiomeAssetUrls(b);
         biomeBatchRegistering = true;
+        let allLoaded = true;
         try {
           for (let i = 0; i < batchAssets.length; i++) {
             const a = batchAssets[i];
-            preloadImageAsset(a.bucket, a.key, a.url, true);
+            if (ASSET_LOAD_STATE.get(a.url) !== 'loaded') {
+              allLoaded = false;
+              preloadImageAsset(a.bucket, a.key, a.url, true);
+            }
           }
         } finally {
           biomeBatchRegistering = false;
         }
+        if (allLoaded) biomeAssetsBatchLoaded[b] = true;
         if (biomeBatchHasLoadedAsset) scheduleTrackRebake();
       }
       const MODE_NAMES = { time: 'Časovka', elimination: 'Vyřazování', explosion: 'Výbuch' };
@@ -6150,33 +6202,47 @@
       function syncAudioUnlockUI() {
         const showPill = shouldShowAudioUnlockPill();
         if (typeof audioUnlockPill !== 'undefined' && audioUnlockPill) {
-          const mutate = () => {
-            audioUnlockPill.hidden = !showPill;
-          };
-          if (typeof applyFocusSafeState === 'function') {
-            applyFocusSafeState(audioUnlockPill, mutate, [
-              typeof soundToggleBtn !== 'undefined' ? soundToggleBtn : null,
-              typeof screens !== 'undefined' && screens ? screens.race : null
-            ]);
-          } else {
-            mutate();
+          const nextHidden = !showPill;
+          if (audioUnlockPill.hidden !== nextHidden) {
+            const mutate = () => {
+              audioUnlockPill.hidden = nextHidden;
+            };
+            if (typeof applyFocusSafeState === 'function') {
+              applyFocusSafeState(audioUnlockPill, mutate, [
+                typeof soundToggleBtn !== 'undefined' ? soundToggleBtn : null,
+                typeof screens !== 'undefined' && screens ? screens.race : null
+              ]);
+            } else {
+              mutate();
+            }
           }
         }
         if (typeof soundToggleBtn !== 'undefined' && soundToggleBtn) {
-          const stateEl = soundToggleBtn.querySelector('.hud-toggle-state');
+          let stateEl = soundToggleBtn._hudToggleStateEl;
+          if (stateEl === undefined) {
+            stateEl = typeof soundToggleBtn.querySelector === 'function'
+              ? soundToggleBtn.querySelector('.hud-toggle-state')
+              : null;
+            soundToggleBtn._hudToggleStateEl = stateEl;
+          }
           const audioLockedOnRace = isRaceAudioLocked();
-          if (!soundOn) {
-            if (stateEl) stateEl.textContent = ': VYP';
-            soundToggleBtn.setAttribute('aria-pressed', 'false');
-            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
-          } else if (audioLockedOnRace) {
-            if (stateEl) stateEl.textContent = ': Čeká na klepnutí';
-            soundToggleBtn.setAttribute('aria-pressed', 'false');
-            soundToggleBtn.setAttribute('data-audio-locked', 'true');
-          } else {
-            if (stateEl) stateEl.textContent = ': ZAP';
-            soundToggleBtn.setAttribute('aria-pressed', 'true');
-            if (typeof soundToggleBtn.removeAttribute === 'function') soundToggleBtn.removeAttribute('data-audio-locked');
+          const nextText = !soundOn ? ': VYP' : (audioLockedOnRace ? ': Čeká na klepnutí' : ': ZAP');
+          const nextPressed = (!soundOn || audioLockedOnRace) ? 'false' : 'true';
+          const nextLocked = (soundOn && audioLockedOnRace) ? 'true' : null;
+          if (stateEl && stateEl.textContent !== nextText) {
+            stateEl.textContent = nextText;
+          }
+          if (soundToggleBtn._lastAriaPressed !== nextPressed) {
+            soundToggleBtn._lastAriaPressed = nextPressed;
+            soundToggleBtn.setAttribute('aria-pressed', nextPressed);
+          }
+          if (soundToggleBtn._lastAudioLocked !== nextLocked) {
+            soundToggleBtn._lastAudioLocked = nextLocked;
+            if (nextLocked !== null) {
+              soundToggleBtn.setAttribute('data-audio-locked', nextLocked);
+            } else if (typeof soundToggleBtn.removeAttribute === 'function') {
+              soundToggleBtn.removeAttribute('data-audio-locked');
+            }
           }
         }
       }
@@ -11394,12 +11460,15 @@
         return prevThrottleActive ? (dist > (boundary - hyst)) : (dist >= (boundary + hyst));
       }
       function isTouchSteeringDevice() {
+        if (typeof isTouchSteeringDevice._cached === 'boolean') return isTouchSteeringDevice._cached;
+        let isTouch = false;
         try {
-          if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) return true;
-          if (typeof window !== 'undefined' && 'ontouchstart' in window) return true;
-          if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) return true;
+          if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) isTouch = true;
+          else if (typeof window !== 'undefined' && 'ontouchstart' in window) isTouch = true;
+          else if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) isTouch = true;
         } catch {}
-        return false;
+        isTouchSteeringDevice._cached = isTouch;
+        return isTouch;
       }
       function syncSteeringOnboardingCue() {
         if (typeof wheelCompassCue === 'undefined' || !wheelCompassCue || !wheelCompassCue.classList) return;
@@ -11407,8 +11476,17 @@
         const phaseReady = !serverState || serverState.phase === 'countdown' || serverState.phase === 'race';
         const spectating = (typeof isLocalSpectating === 'function' && isLocalSpectating()) || Boolean(typeof spectatorState !== 'undefined' && spectatorState && spectatorState.active);
         const shouldShow = raceScreenActive && phaseReady && !steeringCueSeen && !spectating && isTouchSteeringDevice();
-        wheelCompassCue.classList.toggle('visible', shouldShow);
-        wheelCompassCue.classList.toggle('dismissed', Boolean(steeringCueSeen));
+        const isDismissed = Boolean(steeringCueSeen);
+        const cl = wheelCompassCue.classList;
+        const hasContains = typeof cl.contains === 'function';
+        if (hasContains ? cl.contains('visible') !== shouldShow : wheelCompassCue._lastVisible !== shouldShow) {
+          cl.toggle('visible', shouldShow);
+        }
+        wheelCompassCue._lastVisible = shouldShow;
+        if (hasContains ? cl.contains('dismissed') !== isDismissed : wheelCompassCue._lastDismissed !== isDismissed) {
+          cl.toggle('dismissed', isDismissed);
+        }
+        wheelCompassCue._lastDismissed = isDismissed;
       }
       function dismissSteeringOnboardingCue() {
         if (!steeringCueSeen) {
@@ -11418,6 +11496,8 @@
         if (typeof wheelCompassCue !== 'undefined' && wheelCompassCue && wheelCompassCue.classList) {
           wheelCompassCue.classList.remove('visible');
           wheelCompassCue.classList.add('dismissed');
+          wheelCompassCue._lastVisible = false;
+          wheelCompassCue._lastDismissed = true;
         }
       }
       function resetSteeringInput() {
@@ -11909,18 +11989,30 @@
           : (lateSpectator.queuePosition && lateSpectator.queuePosition > 1
             ? `Ve frontě na další závod (#${lateSpectator.queuePosition})`
             : 'Ve frontě na další závod');
+        const nextLateOnRace = isLate && onRace;
         if (screens && screens.race && screens.race.classList) {
-          screens.race.classList.toggle('late-spectator-mode', isLate && onRace);
+          const raceCL = screens.race.classList;
+          if (typeof raceCL.contains === 'function' ? raceCL.contains('late-spectator-mode') !== nextLateOnRace : screens.race._lastLateSpectatorMode !== nextLateOnRace) {
+            raceCL.toggle('late-spectator-mode', nextLateOnRace);
+          }
+          screens.race._lastLateSpectatorMode = nextLateOnRace;
         }
         if (typeof lateSpectatorBar !== 'undefined' && lateSpectatorBar) {
-          lateSpectatorBar.hidden = !(isLate && onRace);
-          if (lateSpectatorBar.classList) lateSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          const nextLateHidden = !nextLateOnRace;
+          if (lateSpectatorBar.hidden !== nextLateHidden) lateSpectatorBar.hidden = nextLateHidden;
+          if (lateSpectatorBar.classList) {
+            const barCL = lateSpectatorBar.classList;
+            if (typeof barCL.contains === 'function' ? barCL.contains('is-watch-only') !== isWatchOnly : lateSpectatorBar._lastWatchOnly !== isWatchOnly) {
+              barCL.toggle('is-watch-only', isWatchOnly);
+            }
+            lateSpectatorBar._lastWatchOnly = isWatchOnly;
+          }
           if (typeof lateSpectatorText !== 'undefined' && lateSpectatorText && lateSpectatorText.textContent !== baseText) {
             lateSpectatorText.textContent = baseText;
           }
           if (typeof lateSpectatorLap !== 'undefined' && lateSpectatorLap) {
             let lapText = '';
-            if (isLate && onRace && serverState) {
+            if (nextLateOnRace && serverState) {
               if (serverState.phase === 'countdown') {
                 lapText = '· Start';
               } else if (serverState.phase === 'race' && Array.isArray(serverState.cars) && serverState.cars.length > 0) {
@@ -11929,13 +12021,21 @@
                 if (leader) lapText = `· Kolo ${Math.min(lapsTarget, Math.max(1, leader.lap || 1))}/${lapsTarget}`;
               }
             }
-            lateSpectatorLap.hidden = !lapText;
+            const nextLapHidden = !lapText;
+            if (lateSpectatorLap.hidden !== nextLapHidden) lateSpectatorLap.hidden = nextLapHidden;
             if (lateSpectatorLap.textContent !== lapText) lateSpectatorLap.textContent = lapText;
           }
         }
         if (typeof finishSpectatorBar !== 'undefined' && finishSpectatorBar) {
-          finishSpectatorBar.hidden = !(isLate && onFinish);
-          if (finishSpectatorBar.classList) finishSpectatorBar.classList.toggle('is-watch-only', isWatchOnly);
+          const nextFinishHidden = !(isLate && onFinish);
+          if (finishSpectatorBar.hidden !== nextFinishHidden) finishSpectatorBar.hidden = nextFinishHidden;
+          if (finishSpectatorBar.classList) {
+            const finCL = finishSpectatorBar.classList;
+            if (typeof finCL.contains === 'function' ? finCL.contains('is-watch-only') !== isWatchOnly : finishSpectatorBar._lastWatchOnly !== isWatchOnly) {
+              finCL.toggle('is-watch-only', isWatchOnly);
+            }
+            finishSpectatorBar._lastWatchOnly = isWatchOnly;
+          }
           if (typeof finishSpectatorText !== 'undefined' && finishSpectatorText) {
             const finishText = isWatchOnly
               ? 'Lobby je plná (pouze sledování)'
@@ -11993,13 +12093,13 @@
         if (!holdPill) return;
         const activeHold = Boolean(isKnockoutHoldActive() && screens.race && screens.race.classList.contains('active'));
         if (!activeHold) {
-          holdPill.hidden = true;
+          if (holdPill.hidden !== true) holdPill.hidden = true;
           return;
         }
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
         const nextTarget = activeCars.length > 0 ? activeCars[0] : null;
         if (!nextTarget) {
-          holdPill.hidden = true;
+          if (holdPill.hidden !== true) holdPill.hidden = true;
           return;
         }
         const holdLabel = typeof knockoutHoldLabel !== 'undefined' ? knockoutHoldLabel : null;
@@ -12007,7 +12107,7 @@
           const nextText = `Přepínám na sledování · P${nextTarget.rank || '?'} ${nextTarget.name || 'Jezdec'}`;
           if (holdLabel.textContent !== nextText) holdLabel.textContent = nextText;
         }
-        holdPill.hidden = false;
+        if (holdPill.hidden !== false) holdPill.hidden = false;
       }
 
       function endKnockoutHold(options) {
@@ -12068,19 +12168,23 @@
           if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([typeof gasPedal !== 'undefined' ? gasPedal : null, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
-          spectatorPill.hidden = true;
+          if (spectatorPill.hidden !== true) spectatorPill.hidden = true;
           if (typeof updateKnockoutHoldPillUI === 'function') updateKnockoutHoldPillUI(carsCollection);
           return;
         }
         if (typeof updateKnockoutHoldPillUI === 'function') updateKnockoutHoldPillUI(carsCollection);
-        spectatorPill.hidden = false;
+        if (spectatorPill.hidden !== false) spectatorPill.hidden = false;
 
         const activeCars = getActiveSpectatorCars(carsCollection || (serverState && serverState.cars));
         const target = resolveSpectatorTarget(activeCars);
         const isOverview = spectatorState.mode === 'overview' || !target;
 
         if (spectatorOverviewBtn) {
-          spectatorOverviewBtn.setAttribute('aria-pressed', String(spectatorState.mode === 'overview'));
+          const nextPressed = String(spectatorState.mode === 'overview');
+          if (spectatorOverviewBtn._lastAriaPressed !== nextPressed) {
+            spectatorOverviewBtn._lastAriaPressed = nextPressed;
+            spectatorOverviewBtn.setAttribute('aria-pressed', nextPressed);
+          }
         }
         if (spectatorLabel) {
           const nextLabel = isOverview
@@ -12089,17 +12193,21 @@
           if (spectatorLabel.textContent !== nextLabel) spectatorLabel.textContent = nextLabel;
         }
         if (spectatorDot) {
-          spectatorDot.hidden = isOverview;
+          if (spectatorDot.hidden !== isOverview) spectatorDot.hidden = isOverview;
           if (!isOverview && target && target.color) {
-            spectatorDot.style.backgroundColor = target.color;
+            if (spectatorDot._lastBgColor !== target.color) {
+              spectatorDot._lastBgColor = target.color;
+              spectatorDot.style.backgroundColor = target.color;
+            }
           }
         }
         const canCycle = activeCars.length > 1 || (activeCars.length === 1 && spectatorState.mode === 'overview');
         if (!canCycle && (document.activeElement === spectatorPrevBtn || document.activeElement === spectatorNextBtn) && typeof focusFirstFocusable === 'function') {
           focusFirstFocusable([spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
         }
-        if (spectatorPrevBtn) spectatorPrevBtn.disabled = !canCycle;
-        if (spectatorNextBtn) spectatorNextBtn.disabled = !canCycle;
+        const nextDisabled = !canCycle;
+        if (spectatorPrevBtn && spectatorPrevBtn.disabled !== nextDisabled) spectatorPrevBtn.disabled = nextDisabled;
+        if (spectatorNextBtn && spectatorNextBtn.disabled !== nextDisabled) spectatorNextBtn.disabled = nextDisabled;
       }
 
       function cycleSpectatorTarget(delta) {
@@ -12172,10 +12280,11 @@
           if (hideDriving && typeof document !== 'undefined' && document.activeElement === btn) {
             hadFocusedDrivingBtn = true;
           }
-          btn.hidden = hideDriving;
+          if (btn.hidden !== hideDriving) btn.hidden = hideDriving;
         }
         if (typeof tapSteeringPad !== 'undefined' && tapSteeringPad) {
-          tapSteeringPad.hidden = hideDriving || (typeof steeringMode !== 'string' || steeringMode !== 'buttons');
+          const nextTapHidden = hideDriving || (typeof steeringMode !== 'string' || steeringMode !== 'buttons');
+          if (tapSteeringPad.hidden !== nextTapHidden) tapSteeringPad.hidden = nextTapHidden;
         }
         if (hadFocusedDrivingBtn && typeof focusFirstFocusable === 'function') {
           focusFirstFocusable([
@@ -12242,8 +12351,17 @@
         spectatorState.reason = reason;
 
         if (screens.race && screens.race.classList) {
-          screens.race.classList.toggle('spectator-mode', nowActive);
-          screens.race.classList.toggle('late-spectator-mode', nowActive && reason === 'late_join');
+          const raceCL = screens.race.classList;
+          const hasContains = typeof raceCL.contains === 'function';
+          if (hasContains ? raceCL.contains('spectator-mode') !== nowActive : screens.race._lastSpectatorMode !== nowActive) {
+            raceCL.toggle('spectator-mode', nowActive);
+          }
+          screens.race._lastSpectatorMode = nowActive;
+          const isLateSpectator = nowActive && reason === 'late_join';
+          if (hasContains ? raceCL.contains('late-spectator-mode') !== isLateSpectator : screens.race._lastLateSpectatorMode !== isLateSpectator) {
+            raceCL.toggle('late-spectator-mode', isLateSpectator);
+          }
+          screens.race._lastLateSpectatorMode = isLateSpectator;
         }
         if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
         if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(nowActive);
@@ -12277,8 +12395,6 @@
         } else if (!nowActive && wasActive) {
           resetSpectatorState();
           return;
-        } else if (typeof syncSteeringOnboardingCue === 'function') {
-          syncSteeringOnboardingCue();
         }
 
         if (nowActive) {
