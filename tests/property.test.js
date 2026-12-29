@@ -4469,7 +4469,7 @@ test('PROP-26 [perf]: Skid marks render directly from culled ring buffer with ze
   );
   assert.match(
     INDEX_HTML,
-    /const camC = hasCam \? \{ x: cullX, y: cullY \} : null;[\s\S]*?if \(bakedWorldCanvas\)[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh\);[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);[\s\S]*?renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
+    /const camC = hasCam \? \(camCullOut\.x = cullX, camCullOut\.y = cullY, camCullOut\) : null;[\s\S]*?if \(bakedWorldCanvas\)[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh, blitRect\.sx, blitRect\.sy, blitRect\.sw, blitRect\.sh\);[\s\S]*?ctx\.drawImage\(bakedWorldCanvas, 0, 0\);[\s\S]*?renderSkidMarks\(ctx, camC, hw, hh\);[\s\S]*?updateAndRenderTireParticles\(ctx, dt, activeWeather, camC, hw, hh\);/,
     'renderLoop must compute camC/hw/hh before drawing and call renderSkidMarks between drawImage(bakedWorldCanvas) and updateAndRenderTireParticles'
   );
 });
@@ -21817,3 +21817,243 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [perf]: Windowed track scan parity, per-tick spectator sort caching, direct renderCars lookup, and reusable scratch buffers
+test('PROP-38 [perf]: Windowed track scan parity, per-tick spectator sort cache, direct renderLoop lookup, and scratch-buffer safety', () => {
+  const vm = require('vm');
+
+  function extractFn(name) {
+    const m = INDEX_HTML.match(new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`));
+    assert.ok(m, `Expected function ${name} in index.html`);
+    return m[0];
+  }
+
+  // 1. Static wiring & regression guards
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  const rl = renderLoopMatch[0];
+  assert.ok(rl.includes('findNearestTrackPointWindowed('), 'renderLoop must use findNearestTrackPointWindowed for track centerline scan');
+  assert.ok(!rl.includes('getActiveSpectatorCars('), 'renderLoop must NOT call getActiveSpectatorCars on every frame');
+  assert.ok(!rl.includes('resolveSpectatorTarget('), 'renderLoop must NOT call resolveSpectatorTarget on every frame');
+  assert.ok(rl.includes('resolveSpectatorRenderCar(renderCars)'), 'renderLoop must resolve spectateTargetCar via resolveSpectatorRenderCar(renderCars)');
+  assert.ok(rl.includes('camCullOut.x = cullX, camCullOut.y = cullY, camCullOut'), 'renderLoop must reuse camCullOut instead of allocating camC per frame');
+  assert.ok(!/const camC = hasCam \? \{ x: cullX, y: cullY \}/.test(rl), 'renderLoop must not allocate a fresh camC object literal');
+
+  const getActiveFn = extractFn('getActiveSpectatorCars');
+  assert.ok(!getActiveFn.includes('localeCompare'), 'getActiveSpectatorCars must use deterministic lexicographic comparison instead of localeCompare');
+
+  const resetFeelFn = extractFn('resetRaceFeelState');
+  assert.ok(resetFeelFn.includes('resetTrackNearestCache'), 'resetRaceFeelState must reset track nearest cache');
+  assert.match(INDEX_HTML, /else if \(msg\.type === 'track'\)[\s\S]{0,260}resetTrackNearestCache/, 'track message handler must reset track nearest cache');
+  assert.match(INDEX_HTML, /if \(!msg\.hasTrack\)[\s\S]{0,400}resetTrackNearestCache[\s\S]{0,500}else if \(trackData\)[\s\S]{0,400}resetTrackNearestCache/, 'world-size track reset must reset track nearest cache');
+
+  // 2. Windowed track scan parity across normal driving, 0/359 wrap-around, off-track, teleports, track swap, and reset
+  const trackSb = vm.createContext({
+    ROAD_HALF: 58,
+    Math,
+    Number,
+    Infinity
+  });
+  vm.runInContext(`
+    const KERB_CURV_THRESH = 0.11;
+    const KERB_INNER_SQ = (ROAD_HALF - 14) * (ROAD_HALF - 14);
+    const KERB_OUTER_SQ = (ROAD_HALF + 10) * (ROAD_HALF + 10);
+    const TRACK_NEAREST_WINDOW_HALF = 8;
+    const TRACK_NEAREST_FALLBACK_DSQ = (ROAD_HALF * 2.5) * (ROAD_HALF * 2.5);
+    const nearestTrackPointOut = { idx: -1, dSq: Infinity };
+    const trackNearestCache = { center: null, idx: -1 };
+    ${extractFn('resetTrackNearestCache')}
+    ${extractFn('findNearestTrackPointWindowed')}
+    ${extractFn('isKerbAtPoint')}
+    this.trackNearestCache = trackNearestCache;
+    this.nearestTrackPointOut = nearestTrackPointOut;
+    this.resetTrackNearestCache = resetTrackNearestCache;
+    this.findNearestTrackPointWindowed = findNearestTrackPointWindowed;
+    this.isKerbAtPoint = isKerbAtPoint;
+  `, trackSb);
+
+  const N = 360;
+  const makeTrack = (cx, cy, rx, ry) => {
+    const center = [];
+    const curv = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      center.push({
+        x: cx + Math.cos(a) * rx + Math.sin(a * 3) * 28,
+        y: cy + Math.sin(a) * ry + Math.cos(a * 2) * 22
+      });
+      curv.push(Math.abs(Math.sin(a * 2)) > 0.7 ? 0.16 : 0.03);
+    }
+    return { center, curv };
+  };
+  const fullScan = (center, x, y) => {
+    let bestDSq = Infinity, bestIdx = -1;
+    for (let i = 0; i < center.length; i++) {
+      const dx = center[i].x - x, dy = center[i].y - y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < bestDSq) { bestDSq = dSq; bestIdx = i; }
+    }
+    return { idx: bestIdx, dSq: bestDSq };
+  };
+
+  const trackA = makeTrack(800, 450, 520, 290);
+  const trackB = makeTrack(900, 500, 420, 250);
+  const checkPoint = (track, x, y, label) => {
+    const expected = fullScan(track.center, x, y);
+    const actual = trackSb.findNearestTrackPointWindowed(track.center, x, y, trackSb.trackNearestCache, trackSb.nearestTrackPointOut);
+    assert.equal(actual, trackSb.nearestTrackPointOut, `${label}: must reuse out buffer`);
+    assert.equal(actual.idx, expected.idx, `${label}: nearest idx mismatch`);
+    assert.equal(actual.dSq, expected.dSq, `${label}: nearest dSq mismatch`);
+    assert.equal(
+      trackSb.isKerbAtPoint(actual.idx, actual.dSq, track.curv),
+      trackSb.isKerbAtPoint(expected.idx, expected.dSq, track.curv),
+      `${label}: isKerbAtPoint parity mismatch`
+    );
+  };
+
+  // Normal lap + wrap-around forward across 359 -> 0 (2 full laps, step ~1.5 indices/frame, kerb & off-track offsets)
+  for (let step = 0; step < 500; step++) {
+    const idx = Math.floor((step * 1.5) % N);
+    const pt = trackA.center[idx];
+    const radialOffset = (step % 7 === 0) ? 52 : ((step % 13 === 0) ? 185 : 18);
+    const a = (idx / N) * Math.PI * 2;
+    checkPoint(trackA, pt.x + Math.cos(a) * radialOffset, pt.y + Math.sin(a) * radialOffset, `forward step ${step}`);
+  }
+  // Reverse wrap-around 4 -> 356
+  for (let idx = 4; idx >= -4; idx--) {
+    const w = (idx + N) % N;
+    checkPoint(trackA, trackA.center[w].x + 12, trackA.center[w].y - 10, `reverse wrap ${w}`);
+  }
+  // Sudden teleport across circuit (index 356 -> index 180 -> index 90)
+  checkPoint(trackA, trackA.center[180].x + 5, trackA.center[180].y + 5, 'teleport to 180');
+  checkPoint(trackA, trackA.center[90].x - 190, trackA.center[90].y + 160, 'far off-track teleport to 90');
+  // Track swap to trackB without manual reset
+  checkPoint(trackB, trackB.center[45].x, trackB.center[45].y, 'track swap to trackB');
+  // Manual resetTrackNearestCache
+  trackSb.resetTrackNearestCache();
+  assert.equal(trackSb.trackNearestCache.idx, -1);
+  assert.equal(trackSb.trackNearestCache.center, null);
+  checkPoint(trackB, trackB.center[270].x + 48, trackB.center[270].y, 'post-reset lookup');
+
+  // 3. Spectator caching, deterministic rank/ID tie-break parity, direct renderCars lookup, and drivingBtns reuse
+  let sortCalls = 0;
+  const raceClasses = new Set(['active']);
+  const specSb = vm.createContext({
+    String,
+    Boolean,
+    Map,
+    document: { activeElement: null },
+    screens: { race: { classList: { contains: (c) => raceClasses.has(c), toggle: () => {}, remove: () => {} } } },
+    spectatorState: { active: true, reason: 'eliminated', mode: 'follow', targetId: null, camX: null, camY: null, holdUntil: 0, holdTimerId: null, pendingFocusFromGas: false },
+    spectatorPill: { hidden: true, contains: () => false },
+    spectatorLabel: { textContent: '' },
+    spectatorDot: { hidden: true, style: { backgroundColor: '' } },
+    spectatorOverviewBtn: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+    spectatorPrevBtn: { disabled: false },
+    spectatorNextBtn: { disabled: false },
+    autoGasBtn: { hidden: false },
+    steeringModeBtn: { hidden: false },
+    hapticsToggleBtn: { hidden: false },
+    handLayoutBtn: { hidden: false },
+    tapSteeringPad: { hidden: false },
+    steeringMode: 'wheel',
+    serverState: null,
+    stateTickSeq: 0,
+    renderCars: new Map(),
+    announceStatus: () => {},
+    updateHUD: () => {}
+  });
+  vm.runInContext(`
+    const _origSort = Array.prototype.sort;
+    Array.prototype.sort = function(...args) {
+      this.__sortedHookCalled = true;
+      onSort();
+      return _origSort.apply(this, args);
+    };
+    const spectatorActiveCache = { tick: -1, source: null, list: [] };
+    const spectatorDrivingBtnsBuf = [null, null, null, null];
+    ${extractFn('invalidateSpectatorActiveCache')}
+    ${extractFn('getActiveSpectatorCars')}
+    ${extractFn('resolveSpectatorTarget')}
+    ${extractFn('resolveSpectatorRenderCar')}
+    ${extractFn('updateSpectatorPillUI')}
+    ${extractFn('cycleSpectatorTarget')}
+    ${extractFn('toggleSpectatorOverview')}
+    ${extractFn('syncSpectatorMenuItems')}
+    this.spectatorActiveCache = spectatorActiveCache;
+    this.spectatorDrivingBtnsBuf = spectatorDrivingBtnsBuf;
+    this.invalidateSpectatorActiveCache = invalidateSpectatorActiveCache;
+    this.getActiveSpectatorCars = getActiveSpectatorCars;
+    this.resolveSpectatorTarget = resolveSpectatorTarget;
+    this.resolveSpectatorRenderCar = resolveSpectatorRenderCar;
+    this.updateSpectatorPillUI = updateSpectatorPillUI;
+    this.cycleSpectatorTarget = cycleSpectatorTarget;
+    this.toggleSpectatorOverview = toggleSpectatorOverview;
+    this.syncSpectatorMenuItems = syncSpectatorMenuItems;
+  `, Object.assign(specSb, { onSort: () => { sortCalls++; } }));
+
+  const tick1Cars = [
+    { id: 'c10', name: 'Ten', rank: 2, color: '#ef4444', finished: false, eliminated: false, exploded: false },
+    { id: 'c2', name: 'Two', rank: 2, color: '#38bdf8', finished: false, eliminated: false, exploded: false },
+    { id: 'a1', name: 'Lead', rank: 1, color: '#f59e0b', finished: false, eliminated: false, exploded: false },
+    { id: 'dead', name: 'Out', rank: 1, color: '#999', finished: false, eliminated: true, exploded: false }
+  ];
+  specSb.serverState = { phase: 'race', cars: tick1Cars };
+  specSb.stateTickSeq = 1;
+  sortCalls = 0;
+
+  // Within a single 30 Hz tick: updateSpectatorPillUI + getActiveSpectatorCars + resolveSpectatorTarget(active, true) + cycleSpectatorTarget should sort ONLY ONCE
+  specSb.updateSpectatorPillUI(tick1Cars);
+  const cached1 = specSb.getActiveSpectatorCars(tick1Cars);
+  const resolved1 = specSb.resolveSpectatorTarget(cached1, true);
+  assert.equal(sortCalls, 1, 'Repeated calls within the same stateTickSeq must sort at most once');
+  assert.deepEqual(Array.from(cached1, c => c.id), ['a1', 'c10', 'c2'], 'Active spectator order must sort by rank then deterministic string ID');
+  assert.equal(resolved1.id, 'a1', 'Initial spectator target must be P1');
+  assert.equal(specSb.spectatorLabel.textContent, 'P1 · Lead');
+
+  // Cycling follows exact sorted order without re-sorting on the same tick
+  const next1 = specSb.cycleSpectatorTarget(1);
+  assert.equal(next1.id, 'c10');
+  const next2 = specSb.cycleSpectatorTarget(1);
+  assert.equal(next2.id, 'c2');
+  assert.equal(sortCalls, 1, 'Cycling on the same stateTickSeq must reuse cached sorted list');
+
+  // Direct renderLoop lookup via resolveSpectatorRenderCar does zero sorts
+  const rMap = new Map(tick1Cars.map(c => [c.id, { ...c }]));
+  const rCar = specSb.resolveSpectatorRenderCar(rMap);
+  assert.equal(rCar.id, 'c2', 'resolveSpectatorRenderCar must resolve current targetId directly from renderCars');
+  assert.equal(sortCalls, 1, 'resolveSpectatorRenderCar must not invoke Array.prototype.sort');
+
+  // When target explodes in renderCars, resolveSpectatorRenderCar falls back to highest-ranked active car with zero sorts
+  rMap.get('c2').exploded = true;
+  const rFallback = specSb.resolveSpectatorRenderCar(rMap);
+  assert.equal(rFallback.id, 'a1', 'resolveSpectatorRenderCar must fall back to lead active car when target explodes');
+  assert.equal(sortCalls, 1, 'Fallback in resolveSpectatorRenderCar must remain sort-free');
+
+  // Next 30 Hz tick invalidates cache and reflects updated ranks
+  const tick2Cars = [
+    { id: 'c10', name: 'Ten', rank: 1, color: '#ef4444', finished: false, eliminated: false, exploded: false },
+    { id: 'a1', name: 'Lead', rank: 2, color: '#f59e0b', finished: false, eliminated: false, exploded: false }
+  ];
+  specSb.serverState.cars = tick2Cars;
+  specSb.stateTickSeq = 2;
+  const cached2 = specSb.getActiveSpectatorCars(tick2Cars);
+  assert.equal(sortCalls, 2, 'Advancing stateTickSeq must recompute active spectator list once');
+  assert.equal(cached2, specSb.spectatorActiveCache.list, 'Cached list array must be reused in place');
+  assert.deepEqual(Array.from(cached2, c => c.id), ['c10', 'a1']);
+
+  // syncSpectatorMenuItems reuses spectatorDrivingBtnsBuf
+  specSb.syncSpectatorMenuItems(true);
+  assert.equal(specSb.autoGasBtn.hidden, true);
+  assert.equal(specSb.handLayoutBtn.hidden, true);
+  assert.equal(specSb.spectatorDrivingBtnsBuf[0], specSb.autoGasBtn);
+  specSb.syncSpectatorMenuItems(false);
+  assert.equal(specSb.autoGasBtn.hidden, false);
+
+  // 4. Scratch-buffer safety for serverStateBuf & newlyEliminatedBuf in handleServerMessage
+  assert.ok(INDEX_HTML.includes('const serverStateBuf = {'), 'serverStateBuf must be preallocated');
+  assert.ok(INDEX_HTML.includes('const newlyEliminatedBuf = [];'), 'newlyEliminatedBuf must be preallocated');
+  assert.ok(INDEX_HTML.includes('const camCullOut = { x: 0, y: 0 };'), 'camCullOut must be preallocated');
+  assert.match(INDEX_HTML, /if \(!serverState\) serverState = \(typeof serverStateBuf !== 'undefined' && serverStateBuf\)/, 'handleServerMessage must update serverState in place via serverStateBuf');
+});
+
