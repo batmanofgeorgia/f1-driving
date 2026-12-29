@@ -7215,9 +7215,11 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
       await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
 
-      // 2. Guest joins at 390x844
-      const guestPage = await openPlayer('Karel', { width: 390, height: 844 });
+      // 2. Guest joins on a 390px-wide mobile viewport tall enough to test both horizontal car strip cues and vertical scroll preservation
+      const guestPage = await openPlayer('Karel', { width: 390, height: 640 });
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await expect(guestPage.locator('#carModelGrid .car-card')).toHaveCount(8);
 
       // Verify initial right edge fade visible at scrollLeft=0, both fades mid-scroll, right fade clears at far right
@@ -7278,16 +7280,17 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.evaluate(() => {
+        document.querySelector('#carModelGrid .car-card[data-car-model="bugatti"]').click();
+      });
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
