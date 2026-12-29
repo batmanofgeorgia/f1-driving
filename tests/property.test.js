@@ -21817,3 +21817,160 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-38 [a11y/focus-safe]: applyFocusSafeState accepts resolveFallback callback and showBannerError honors options.fallbackFocus precedence', () => {
+  const vm = require('vm');
+  const focusSafeMatch = INDEX_HTML.match(/function applyFocusSafeState\(target, mutate, fallbacks = \[\]\)\s*\{[\s\S]*?\n      \}/);
+  const bannerMatch = INDEX_HTML.match(/const bannerErrorFields = new WeakMap\(\);[\s\S]*?function showBannerError\(el, msg, options = \{\}\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(focusSafeMatch, 'applyFocusSafeState must exist in index.html');
+  assert.ok(bannerMatch, 'showBannerError helper block must exist in index.html');
+
+  const makeEl = (id, { visible = true, disabled = false, attrs = {} } = {}) => {
+    const el = {
+      id,
+      isConnected: true,
+      disabled,
+      hidden: !visible,
+      style: { display: visible ? 'block' : 'none' },
+      children: [],
+      textContent: '',
+      classList: { contains: () => false },
+      attrs: { ...attrs },
+      focusCount: 0,
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      contains(node) { return node === this || this.children.includes(node); },
+      replaceChildren(...nodes) {
+        for (const c of this.children) c.isConnected = false;
+        this.children = nodes;
+        for (const c of nodes) c.isConnected = true;
+      },
+      focus() {
+        this.focusCount += 1;
+        sandbox.document.activeElement = this;
+      },
+      getClientRects() {
+        return (this.isConnected && !this.hidden && this.style.display !== 'none') ? [{ width: 44, height: 44 }] : [];
+      }
+    };
+    return el;
+  };
+
+  const bodyEl = makeEl('body');
+  const targetBox = makeEl('targetBox');
+  const innerBtn = makeEl('innerBtn');
+  targetBox.children.push(innerBtn);
+  const hiddenBtn = makeEl('hiddenBtn', { visible: false });
+  const resolvedBtn = makeEl('resolvedBtn');
+  const screenDefaultBtn = makeEl('screenDefaultBtn');
+  const outsideBtn = makeEl('outsideBtn');
+  const customFallbackBtn = makeEl('customFallbackBtn');
+  const linkedField = makeEl('linkedField');
+  const playerNameInput = makeEl('playerNameInput');
+  const joinError = makeEl('joinError', { visible: false });
+  const closeBtn = makeEl('closeBtn');
+
+  const elementsById = {
+    playerNameInput,
+    customFallbackBtn,
+    linkedField,
+    joinError,
+    resolvedBtn,
+  };
+
+  const sandbox = {
+    document: {
+      body: bodyEl,
+      documentElement: makeEl('html'),
+      activeElement: innerBtn,
+      querySelector(sel) {
+        if (sel === '#resolvedBtn') return resolvedBtn;
+        if (sel === '#customFallbackBtn') return customFallbackBtn;
+        return null;
+      },
+      createElement(tag) {
+        const el = makeEl(`created-${tag}`);
+        el.append = (...nodes) => { el.children.push(...nodes); };
+        el.appendChild = (node) => { el.children.push(node); };
+        el.addEventListener = (ev, fn) => { el[`on_${ev}`] = fn; };
+        return el;
+      }
+    },
+    window: {
+      getComputedStyle(el) {
+        return { display: el.hidden ? 'none' : (el.style.display || 'block'), visibility: 'visible' };
+      }
+    },
+    isElementFocusable(el) {
+      if (!el || !el.isConnected || el.disabled) return false;
+      if (el.hidden || el.style.display === 'none') return false;
+      if (el === innerBtn && (targetBox.hidden || targetBox.style.display === 'none')) return false;
+      return el.getClientRects().length > 0;
+    },
+    SCREEN_FOCUS_TARGETS: { join: () => screenDefaultBtn },
+    getActiveScreenName: () => 'join',
+    $: (id) => elementsById[id] || null,
+    joinError,
+    announceStatus() {},
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(
+    `${focusSafeMatch[0]}\n${bannerMatch[0]}\nthis.applyFocusSafeState = applyFocusSafeState;\nthis.showBannerError = showBannerError;`,
+    sandbox
+  );
+
+  // 1. resolveFallback callback runs AFTER mutate() and can return a single element or an array
+  let mutateRan = false;
+  sandbox.document.activeElement = innerBtn;
+  const moved1 = sandbox.applyFocusSafeState(
+    targetBox,
+    () => { mutateRan = true; targetBox.hidden = true; },
+    () => {
+      assert.equal(mutateRan, true, 'resolveFallback callback must be evaluated after mutate()');
+      return [hiddenBtn, resolvedBtn];
+    }
+  );
+  assert.equal(moved1, true);
+  assert.equal(sandbox.document.activeElement, resolvedBtn, 'resolveFallback array must focus first focusable candidate');
+
+  // 2. resolveFallback returning a single element directly
+  targetBox.hidden = false;
+  sandbox.document.activeElement = innerBtn;
+  const moved2 = sandbox.applyFocusSafeState(
+    targetBox,
+    () => { targetBox.hidden = true; },
+    () => customFallbackBtn
+  );
+  assert.equal(moved2, true);
+  assert.equal(sandbox.document.activeElement, customFallbackBtn, 'resolveFallback returning single element must focus it');
+
+  // 3. Non-stealing when focus is outside target
+  targetBox.hidden = false;
+  sandbox.document.activeElement = outsideBtn;
+  const moved3 = sandbox.applyFocusSafeState(
+    targetBox,
+    () => { targetBox.hidden = true; },
+    () => resolvedBtn
+  );
+  assert.equal(moved3, false);
+  assert.equal(sandbox.document.activeElement, outsideBtn, 'Must not steal focus when activeElement is outside target');
+
+  // 4. showBannerError honors options.fallbackFocus when no linked field is present
+  sandbox.showBannerError(joinError, 'Custom fallback error', { fallbackFocus: customFallbackBtn });
+  joinError.children = [closeBtn];
+  closeBtn.isConnected = true;
+  sandbox.document.activeElement = closeBtn;
+  sandbox.showBannerError(joinError, '');
+  assert.equal(sandbox.document.activeElement, customFallbackBtn, 'showBannerError clear must focus options.fallbackFocus before screen default');
+
+  // 5. showBannerError prioritizes linked field ahead of options.fallbackFocus
+  sandbox.showBannerError(joinError, 'Linked field error', { field: linkedField, fallbackFocus: customFallbackBtn });
+  joinError.children = [closeBtn];
+  closeBtn.isConnected = true;
+  sandbox.document.activeElement = closeBtn;
+  sandbox.showBannerError(joinError, '');
+  assert.equal(sandbox.document.activeElement, linkedField, 'showBannerError clear must prioritize linked field over options.fallbackFocus');
+});
+

@@ -3478,6 +3478,121 @@ test.describe('Focus-safe hide and disable handoff across all 5 control families
     }
   });
 
+  test('390x844 mobile portrait retains post-frame focus off BODY for draft recovery banner and keeps .error-banner-close >= 44x44px without overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const server = await startMockedServer();
+    try {
+      const draftPoints = [
+        { x: 400, y: 250 }, { x: 800, y: 200 }, { x: 1200, y: 260 },
+        { x: 1300, y: 500 }, { x: 1100, y: 720 }, { x: 650, y: 740 },
+        { x: 350, y: 560 },
+      ];
+      await page.addInitScript((pts) => {
+        localStorage.setItem('f1DrivingAuthTokenV11', 'test-jwt-token');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Mobile Draft',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.route('**/api/profile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            user: { id: 'user-mobile', email: 'mobile@example.com', display_name: 'MobileDriver' },
+            prefs: {},
+          }),
+        });
+      });
+      await page.route('**/api/tracks', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks: [], publicTracks: [] }),
+        });
+      });
+
+      const readPostFrameActive = () => page.evaluate(() => new Promise((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const el = document.activeElement;
+          resolve({
+            tagName: el ? el.tagName : null,
+            id: el ? el.id : null,
+          });
+        }));
+      }));
+
+      // 1. #joinError .error-banner-close is >= 44x44px without overflowing #joinError, and retains focus off BODY post-frame
+      await page.goto(`${server.baseUrl}/?error=access_denied`, { waitUntil: 'domcontentloaded' });
+      const joinBanner = page.locator('#joinError');
+      const joinClose = page.locator('#joinError .error-banner-close');
+      await expect(joinClose).toBeVisible();
+      const closeMetrics = await page.evaluate(() => {
+        const banner = document.getElementById('joinError');
+        const btn = banner && banner.querySelector('.error-banner-close');
+        const br = banner.getBoundingClientRect();
+        const r = btn.getBoundingClientRect();
+        return {
+          width: r.width,
+          height: r.height,
+          overflowX: banner.scrollWidth > banner.clientWidth + 1,
+          withinBanner: r.left >= br.left - 1 && r.right <= br.right + 1 && r.top >= br.top - 1 && r.bottom <= br.bottom + 1,
+        };
+      });
+      expect(closeMetrics.width).toBeGreaterThanOrEqual(43.5);
+      expect(closeMetrics.height).toBeGreaterThanOrEqual(43.5);
+      expect(closeMetrics.overflowX).toBe(false);
+      expect(closeMetrics.withinBanner).toBe(true);
+
+      await joinClose.focus();
+      await page.keyboard.press('Enter');
+      await expect(joinBanner).toBeHidden();
+      const afterJoinPostFrame = await readPostFrameActive();
+      expect(afterJoinPostFrame.tagName).not.toBe('BODY');
+      expect(afterJoinPostFrame.id).toBe('playerNameInput');
+
+      // 2. #dismissTrackDraftBtn keeps focus off BODY after next layout frame
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MobileHost1');
+      await page.click('#joinBtn');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+      await page.locator('#dismissTrackDraftBtn').focus();
+      await page.keyboard.press('Space');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterDismissPostFrame = await readPostFrameActive();
+      expect(afterDismissPostFrame.tagName).not.toBe('BODY');
+      expect(['tabBtnTracks', 'tabBtnRace', 'lobbyTitle']).toContain(afterDismissPostFrame.id);
+
+      // 3. #restoreTrackDraftBtn keeps focus off BODY after next layout frame
+      await page.evaluate((pts) => {
+        sessionStorage.clear();
+        localStorage.removeItem('f1DrivingSessionTokenV11');
+        sessionStorage.setItem('f1DrivingOAuthReturnDraftV11', JSON.stringify({
+          tab: 'tracks',
+          name: 'Mobile Draft',
+          isPublic: false,
+          savedAt: Date.now(),
+          track: { points: pts, biome: 'europe', mapSize: 'standard' },
+        }));
+      }, draftPoints);
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'MobileHost2');
+      await page.click('#joinBtn');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeVisible();
+      await page.locator('#restoreTrackDraftBtn').focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('#trackDraftRecoveryBanner')).toBeHidden();
+      const afterRestorePostFrame = await readPostFrameActive();
+      expect(afterRestorePostFrame.tagName).not.toBe('BODY');
+      expect(['tabBtnTracks', 'tabBtnRace', 'lobbyTitle']).toContain(afterRestorePostFrame.id);
+    } finally {
+      await server.close();
+    }
+  });
+
   test('Cloud Tracks loadBtn keeps focus during fetch and on error, and moves focus to #tabBtnRace on success', async ({ page }) => {
     const server = await startMockedServer();
     try {

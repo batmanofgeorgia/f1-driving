@@ -1946,17 +1946,23 @@
         if (typeof mutate === 'function') mutate();
         if (!hadFocus || isElementFocusable(activeBefore)) return false;
         const tryFocusCandidate = (candidateOrFn) => {
-          const candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
+          let candidate = typeof candidateOrFn === 'function' ? candidateOrFn() : candidateOrFn;
+          if (typeof candidate === 'string' && typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+            try { candidate = document.querySelector(candidate); } catch { candidate = null; }
+          }
           if (candidate && candidate !== activeBefore && isElementFocusable(candidate)) {
             candidate.focus();
             return true;
           }
           return false;
         };
-        if (Array.isArray(fallbacks)) {
-          for (const candidateOrFn of fallbacks) {
+        const resolvedFallbacks = typeof fallbacks === 'function' ? fallbacks() : fallbacks;
+        if (Array.isArray(resolvedFallbacks)) {
+          for (const candidateOrFn of resolvedFallbacks) {
             if (tryFocusCandidate(candidateOrFn)) return true;
           }
+        } else if (resolvedFallbacks) {
+          if (tryFocusCandidate(resolvedFallbacks)) return true;
         }
         const attrSelector = target && typeof target.getAttribute === 'function'
           ? target.getAttribute('data-focus-fallback')
@@ -2733,6 +2739,7 @@
       }
 
       const bannerErrorFields = new WeakMap();
+      const bannerErrorFallbacks = new WeakMap();
       function attachDescribedBy(field, bannerId) {
         if (!field || !bannerId) return;
         const raw = field.getAttribute('aria-describedby') || '';
@@ -2767,6 +2774,10 @@
         if (!el) return;
         const wasVisible = el.style.display !== 'none' && el.style.display !== '';
         const prevLinkedField = (typeof bannerErrorFields !== 'undefined' && bannerErrorFields && bannerErrorFields.get(el)?.field) || null;
+        const prevFallbackFocus = (typeof bannerErrorFallbacks !== 'undefined' && bannerErrorFallbacks && bannerErrorFallbacks.get(el)) || null;
+        if (typeof bannerErrorFallbacks !== 'undefined' && bannerErrorFallbacks) {
+          bannerErrorFallbacks.delete(el);
+        }
         clearBannerFieldError(el);
         const text = msg ? String(msg) : '';
         const opts = options || {};
@@ -2784,7 +2795,7 @@
             el.style.display = 'none';
           };
           if (typeof applyFocusSafeState === 'function') {
-            const fallbacks = [prevLinkedField];
+            const fallbacks = [prevLinkedField, opts.fallbackFocus || null, prevFallbackFocus];
             if (isJoinBanner) {
               fallbacks.push(() => (typeof $ === 'function' ? $('playerNameInput') : null));
             } else if (isLobbyBanner) {
@@ -2843,6 +2854,9 @@
           if (typeof renderDrawCanvas === 'function') renderDrawCanvas();
         }
         if (!text) return;
+        if (opts.fallbackFocus && typeof bannerErrorFallbacks !== 'undefined' && bannerErrorFallbacks) {
+          bannerErrorFallbacks.set(el, opts.fallbackFocus);
+        }
         announceStatus(msg, 'assertive', { repeat: true });
         const field = opts.field || null;
         if (field) {
@@ -6980,6 +6994,8 @@
           );
           applyFocusSafeState(trackDraftRecoveryBannerEl, mutate, [
             activeLobbyTabBtn,
+            () => (typeof $ === 'function' ? $('tabBtnTracks') : null),
+            () => (typeof $ === 'function' ? $('tabBtnRace') : null),
             () => (typeof $ === 'function' ? $('lobbyTitle') : null)
           ]);
         } else {
@@ -8215,7 +8231,7 @@
           applyFocusSafeState(
             soloNoteEl,
             () => { soloNoteEl.style.display = (isHost && isSingleCar) ? 'flex' : 'none'; },
-            [$('inviteBtn'), $('tabBtnRace'), $('lobbyTitle')]
+            [$('inviteBtn'), $('startRaceBtn'), $('openDrawBtn'), $('tabBtnRace'), $('lobbyTitle')]
           );
         }
         const soloSettingsBannerEl = $('soloSettingsBanner');
