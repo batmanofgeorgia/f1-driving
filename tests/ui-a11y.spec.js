@@ -7352,3 +7352,224 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Driver-only haptics gating', () => {
+  async function startFreshHapticsServer() {
+    const app = createAppServer(null, {}, {});
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  function installHapticsProbeScript(hapticsMode = 'full') {
+    return (mode) => {
+      window.__vibrateLog = [];
+      window.__tactileVisualLog = [];
+      window.__toneLog = [];
+      try { localStorage.setItem('f1DrivingHapticsV1', mode); } catch {}
+      const origVibrate = typeof navigator.vibrate === 'function' ? navigator.vibrate.bind(navigator) : null;
+      Object.defineProperty(navigator, 'vibrate', {
+        configurable: true,
+        writable: true,
+        value: (pattern) => {
+          window.__vibrateLog.push(Array.isArray(pattern) ? pattern.slice() : pattern);
+          return origVibrate ? origVibrate(pattern) : true;
+        },
+      });
+      const patchAudioCtx = (Ctor) => {
+        if (!Ctor || !Ctor.prototype || Ctor.prototype.__hapticsPatched) return;
+        const origCreateOsc = Ctor.prototype.createOscillator;
+        if (typeof origCreateOsc === 'function') {
+          Ctor.prototype.createOscillator = function (...args) {
+            const osc = origCreateOsc.apply(this, args);
+            const origStop = typeof osc.stop === 'function' ? osc.stop.bind(osc) : null;
+            if (origStop) {
+              osc.stop = function (...stopArgs) {
+                window.__toneLog.push({ freq: osc.frequency ? osc.frequency.value : null, type: osc.type });
+                return origStop(...stopArgs);
+              };
+            }
+            return osc;
+          };
+        }
+        Ctor.prototype.__hapticsPatched = true;
+      };
+      patchAudioCtx(window.AudioContext);
+      patchAudioCtx(window.webkitAudioContext);
+
+      const TACTILE_CLASSES = ['tactile-pulse', 'tactile-go', 'tactile-finish'];
+      const startObserver = () => {
+        const obs = new MutationObserver((mutations) => {
+          for (const m of mutations) {
+            if (m.type !== 'attributes' || m.attributeName !== 'class' || !m.target || !m.target.classList) continue;
+            for (const cls of TACTILE_CLASSES) {
+              if (m.target.classList.contains(cls)) {
+                window.__tactileVisualLog.push({ id: m.target.id || '', cls });
+              }
+            }
+          }
+        });
+        obs.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      };
+      if (document.documentElement) startObserver();
+      else document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+    };
+  }
+
+  test('suppresses startLight, startGo, and finish haptics/visuals/chimes for late spectators and reconnecting players while preserving active driver cues', async ({ browser }) => {
+    test.setTimeout(60000);
+    const server = await startFreshHapticsServer();
+    const contexts = [];
+    const openClient = async (mode = 'full') => {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.addInitScript(installHapticsProbeScript(mode), mode);
+      return page;
+    };
+
+    try {
+      // 1. Active driver (full mode) creates lobby and starts race
+      const driverPage = await openClient('full');
+      await driverPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await driverPage.fill('#playerNameInput', 'DriverFull');
+      await driverPage.click('#joinBtn');
+      await expect(driverPage.locator('#lobbyScreen.active')).toBeVisible();
+      if (await driverPage.locator('#startRaceBtn').isDisabled()) {
+        await driverPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(driverPage.locator('#startRaceBtn')).toBeEnabled();
+
+      // Pre-load late spectator page on join screen before race starts so it joins immediately during countdown
+      const spectatorPage = await openClient('full');
+      await spectatorPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await spectatorPage.fill('#playerNameInput', 'LateSpec');
+
+      await driverPage.click('#startRaceBtn');
+      await expect(driverPage.locator('#raceScreen.active')).toBeVisible();
+
+      // Late spectator joins during countdown
+      await spectatorPage.click('#joinBtn');
+      await expect(spectatorPage.locator('#raceScreen.active')).toBeVisible();
+      await expect(spectatorPage.locator('#raceScreen')).toHaveClass(/spectator-mode/);
+      await expect(spectatorPage.locator('#hapticsToggleBtn')).toBeHidden();
+
+      // Wait for countdown -> race transition (startGo) to complete (~3.2s countdown)
+      await expect(driverPage.locator('#startLights')).toBeHidden({ timeout: 10000 });
+      await expect(spectatorPage.locator('#startLights')).toBeHidden({ timeout: 10000 });
+      await driverPage.waitForTimeout(250);
+
+      const driverPreFinish = await driverPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+      }));
+      const specPreFinish = await spectatorPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+      }));
+
+      expect(driverPreFinish.vib.some((p) => JSON.stringify(p) === '[18]')).toBe(true);
+      expect(driverPreFinish.vib.some((p) => JSON.stringify(p) === '[70]')).toBe(true);
+      expect(specPreFinish.vib).toEqual([]);
+      expect(specPreFinish.vis).toEqual([]);
+
+      // 2. Finish race via server engine -> broadcast finish reaches both active driver and live late spectator
+      server.app.engine.finishRace();
+      await expect(driverPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(spectatorPage.locator('#finishScreen.active')).toBeVisible();
+      await driverPage.waitForTimeout(200);
+
+      const driverPostFinish = await driverPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+      }));
+      const specPostFinish = await spectatorPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+      }));
+
+      expect(driverPostFinish.vib.some((p) => JSON.stringify(p) === '[45,35,45,35,90]')).toBe(true);
+      expect(specPostFinish.vib).toEqual([]);
+      expect(specPostFinish.vis).toEqual([]);
+
+      // 3. Late spectator joining an ALREADY-FINISHED race (server sends finish with spectating: true)
+      const finishedSpecPage = await openClient('full');
+      await finishedSpecPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await finishedSpecPage.fill('#playerNameInput', 'AfterFinishSpec');
+      await finishedSpecPage.click('#joinBtn');
+      await expect(finishedSpecPage.locator('#finishScreen.active')).toBeVisible();
+      await finishedSpecPage.waitForTimeout(200);
+
+      const finishedSpecMetrics = await finishedSpecPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+        tones: window.__toneLog.slice(),
+      }));
+      expect(finishedSpecMetrics.vib).toEqual([]);
+      expect(finishedSpecMetrics.vis).toEqual([]);
+      expect(finishedSpecMetrics.tones).toEqual([]);
+
+      // 4. Active driver reloads while in finish phase -> server sends finish with reconnected: true
+      await driverPage.reload({ waitUntil: 'domcontentloaded' });
+      await expect(driverPage.locator('#finishScreen.active')).toBeVisible({ timeout: 10000 });
+      await driverPage.waitForTimeout(200);
+
+      const reconnectedMetrics = await driverPage.evaluate(() => ({
+        vib: window.__vibrateLog.slice(),
+        vis: window.__tactileVisualLog.slice(),
+        tones: window.__toneLog.slice(),
+      }));
+      expect(reconnectedMetrics.vib).toEqual([]);
+      expect(reconnectedMetrics.vis).toEqual([]);
+      expect(reconnectedMetrics.tones).toEqual([]);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+
+  test('active driver in light haptics mode receives scaled startLight, startGo, and finish vibrations', async ({ browser }) => {
+    test.setTimeout(45000);
+    const server = await startFreshHapticsServer();
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    try {
+      const page = await ctx.newPage();
+      await page.addInitScript(installHapticsProbeScript('light'), 'light');
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'DriverLight');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect(page.locator('#startLights')).toBeHidden({ timeout: 10000 });
+      await page.waitForTimeout(200);
+
+      server.app.engine.finishRace();
+      await expect(page.locator('#finishScreen.active')).toBeVisible();
+      await page.waitForTimeout(200);
+
+      const vib = await page.evaluate(() => window.__vibrateLog.slice());
+      // Light mode scales patterns by 0.6 (min 8): [18]->[11], [70]->[42], [45,35,45,35,90]->[27,21,27,21,54]
+      expect(vib.some((p) => JSON.stringify(p) === '[11]')).toBe(true);
+      expect(vib.some((p) => JSON.stringify(p) === '[42]')).toBe(true);
+      expect(vib.some((p) => JSON.stringify(p) === '[27,21,27,21,54]')).toBe(true);
+    } finally {
+      try { await ctx.close(); } catch {}
+      await server.close();
+    }
+  });
+});
