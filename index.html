@@ -7607,6 +7607,15 @@
             }
           }
           tryApplyOAuthReturnInLobby({ reconnected: lastWelcomeReconnected });
+        } else if (msg.type === 'hostPromoted') {
+          if (msg.id !== undefined && msg.id !== null) myId = msg.id;
+          if (msg.sessionToken && typeof saveSessionToken === 'function') saveSessionToken(msg.sessionToken);
+          if (typeof detectAndApplyHostRoleChange === 'function') {
+            detectAndApplyHostRoleChange(Boolean(msg.isHost), msg.hostHandoff || null, { reconnected: false });
+          } else {
+            isHost = Boolean(msg.isHost);
+          }
+          if (typeof updateLobbyUI === 'function') updateLobbyUI();
         } else if (msg.type === 'spectatorWelcome') {
           if (typeof releaseJoinPending === 'function') releaseJoinPending();
           if (typeof releaseStartRacePending === 'function') releaseStartRacePending();

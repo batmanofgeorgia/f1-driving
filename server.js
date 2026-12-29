@@ -2103,7 +2103,7 @@ function createGameEngine(options) {
       previousHost.lostHostTo = handoff;
     }
     sendTo(newHost.ws, {
-      type: 'welcome', id: newHost.id, isHost: true, color: newHost.color,
+      type: 'hostPromoted', id: newHost.id, isHost: true, phase: gamePhase, color: newHost.color,
       carModel: newHost.carModel || 'f1', name: newHost.name, sessionToken: newHost.sessionToken,
       hostHandoff: handoff
     });

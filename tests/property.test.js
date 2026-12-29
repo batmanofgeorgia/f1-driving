@@ -674,8 +674,10 @@ test('PROP-18 [E2E]: Live WebSocket server handles join, host failover, track dr
     const hostGraceEntry = capturedHostGraceTimers.pop();
     clearTimeout(hostGraceEntry.handle);
     hostGraceEntry.fn();
-    const promoted = await waitFor(c2.msgs, m => m.type === 'welcome' && m.isHost === true);
+    const promoted = await waitFor(c2.msgs, m => m.type === 'hostPromoted' && m.isHost === true);
     assert.equal(promoted.name, 'GuestB');
+    assert.equal(promoted.phase, 'lobby');
+    assert.ok(promoted.sessionToken);
     assert.ok(promoted.hostHandoff && promoted.hostHandoff.reason === 'grace_expired');
     const postHandoffLobby = await waitFor(c2.msgs, m => m.type === 'lobby' && m.players.some(p => p.name === 'GuestB' && p.isHost === true));
     assert.equal(postHandoffLobby.players.find(p => p.name === 'HostA').isHost, false, 'HostA must lose isHost after 12s grace expires');
@@ -6345,7 +6347,7 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     const slotGraceTimer2 = captured.find(c => c.delay === srv.LOBBY_RECONNECT_GRACE_MS);
     assert.ok(hostGraceTimer2, 'Finish phase host disconnect must schedule 12000 ms LOBBY_HOST_GRACE_MS timer');
     assert.ok(slotGraceTimer2, 'Finish phase disconnect must use 60000 ms slot grace');
-    assert.equal(g2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Guest must not be promoted before 12s host grace expires');
+    assert.equal(g2.inbox.some(m => (m.type === 'hostPromoted' || m.type === 'welcome') && m.isHost === true), false, 'Guest must not be promoted before 12s host grace expires');
     const finishWaitLobby = g2.inbox.find(m => m.type === 'lobby');
     assert.equal(finishWaitLobby.players.find(p => p.id === wh2.id).isHost, true, 'Host keeps isHost during 12s grace');
     assert.ok(finishWaitLobby.hostReconnecting && finishWaitLobby.hostReconnecting.hostId === wh2.id, 'hostReconnecting must be broadcast during finish grace');
@@ -6354,12 +6356,14 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     g2.inbox.length = 0;
     clearTimeout(hostGraceTimer2.handle);
     hostGraceTimer2.fn();
-    const promotedG2Idx = g2.inbox.findIndex(m => m.type === 'welcome' && m.isHost === true);
+    const promotedG2Idx = g2.inbox.findIndex(m => m.type === 'hostPromoted' && m.isHost === true);
     const finishGraceLobbyIdx = g2.inbox.findIndex(m => m.type === 'lobby');
-    assert.ok(promotedG2Idx >= 0, 'Connected guest must receive welcome with isHost: true after 12s host grace expires');
-    assert.ok(finishGraceLobbyIdx > promotedG2Idx, 'welcome must be sent before broadcastLobby()');
+    assert.ok(promotedG2Idx >= 0, 'Connected guest must receive hostPromoted with isHost: true after 12s host grace expires');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome'), false, 'Host promotion must not resend welcome');
+    assert.ok(finishGraceLobbyIdx > promotedG2Idx, 'hostPromoted must be sent before broadcastLobby()');
     const promotedG2 = g2.inbox[promotedG2Idx];
     assert.equal(promotedG2.id, wg2.id, 'Oldest connected guest must become host after grace');
+    assert.equal(promotedG2.phase, 'finish', 'hostPromoted must carry current gamePhase');
     const finishGraceLobby = g2.inbox[finishGraceLobbyIdx];
     const discHost = finishGraceLobby.players.find(p => p.id === wh2.id);
     const activeGuest = finishGraceLobby.players.find(p => p.id === wg2.id);
@@ -6396,12 +6400,13 @@ test('PROP-27: Lobby/finish 60s reconnect grace, host preservation, expired sess
     mHost.disconnect();
     const hostGraceTimer2b = captured.find(c => c.delay === srv.LOBBY_HOST_GRACE_MS);
     assert.ok(hostGraceTimer2b, 'Lobby host disconnect must schedule 12s host grace timer');
-    assert.equal(mGuest1.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Oldest guest must wait for 12s host grace');
+    assert.equal(mGuest1.inbox.some(m => (m.type === 'hostPromoted' || m.type === 'welcome') && m.isHost === true), false, 'Oldest guest must wait for 12s host grace');
     clearTimeout(hostGraceTimer2b.handle);
     hostGraceTimer2b.fn();
-    const mGuest1Promoted = mGuest1.inbox.find(m => m.type === 'welcome' && m.isHost === true);
+    const mGuest1Promoted = mGuest1.inbox.find(m => m.type === 'hostPromoted' && m.isHost === true);
     assert.ok(mGuest1Promoted && mGuest1Promoted.id === wmGuest1.id, 'Oldest connected human must receive host handoff after 12s grace');
-    assert.equal(mGuest2.inbox.some(m => m.type === 'welcome' && m.isHost === true), false, 'Newer guest must not receive host handoff');
+    assert.equal(mGuest1.inbox.some(m => m.type === 'welcome'), false, 'Host promotion must not resend welcome');
+    assert.equal(mGuest2.inbox.some(m => (m.type === 'hostPromoted' || m.type === 'welcome') && m.isHost === true), false, 'Newer guest must not receive host handoff');
 
     // Former host reconnects within 60s -> rejoins as guest in preserved seat with handoff metadata naming the new host
     const mHostRe = makeMockSocket(eng2b);
@@ -18998,8 +19003,11 @@ test('PROP-35 [host-grace]: 12s lobby/finish host grace window, immediate leave 
     g2.inbox.length = 0;
     h2.clientSend({ type: 'leave' });
     assert.equal(captured.some(c => c.delay === srv.LOBBY_HOST_GRACE_MS), false, 'Explicit leave must not schedule 12s host grace');
-    const promotedLeave = g2.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(promotedLeave, 'Guest must be promoted immediately on explicit host leave');
+    const promotedLeave = g2.inbox.find(m => m.type === 'hostPromoted' && m.isHost === true);
+    assert.ok(promotedLeave, 'Guest must be promoted immediately on explicit host leave via hostPromoted');
+    assert.equal(g2.inbox.some(m => m.type === 'welcome'), false, 'Explicit leave promotion must not send welcome');
+    assert.equal(promotedLeave.phase, 'lobby');
+    assert.ok(promotedLeave.sessionToken);
     assert.ok(promotedLeave.hostHandoff && promotedLeave.hostHandoff.reason === 'leave', 'Handoff reason must be leave');
     assert.equal(promotedLeave.hostHandoff.previousHostName, 'OdchazejiciHost');
     assert.equal(promotedLeave.hostHandoff.newHostName, 'DalsiHost');
@@ -19143,8 +19151,9 @@ test('PROP-37 [ux/robust]: Exit track editor on host demotion, preserve draw dra
     const hostGraceEntry = hostGraceTimers.pop();
     clearTimeout(hostGraceEntry.handle);
     hostGraceEntry.fn();
-    const guestPromoted = guestWs.inbox.find(m => m.type === 'welcome' && m.isHost === true);
-    assert.ok(guestPromoted, 'Guest must receive host privileges after 12s host grace expires');
+    const guestPromoted = guestWs.inbox.find(m => m.type === 'hostPromoted' && m.isHost === true);
+    assert.ok(guestPromoted, 'Guest must receive host privileges via hostPromoted after 12s host grace expires');
+    assert.equal(guestWs.inbox.some(m => m.type === 'welcome'), false, 'Host grace promotion must not resend welcome');
 
     // New host saves a track normally without interference
     guestWs.inbox.length = 0;
@@ -21816,4 +21825,171 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
+});
+
+test('HOST-PROMOTED: dedicated hostPromoted event keeps promoted host in-place across all phases', () => {
+  // 1. Server emits hostPromoted (never welcome) with phase, id, isHost, sessionToken, hostHandoff across all phases
+  for (const phase of ['lobby', 'countdown', 'race', 'qualPause', 'finish']) {
+    const eng = srv.createGameEngine();
+    try {
+      const host = makeMockSocket(eng);
+      const guest = makeMockSocket(eng);
+      host.clientSend({ type: 'join', name: 'HostPhase' });
+      guest.clientSend({ type: 'join', name: 'GuestPhase' });
+      const wGuest = guest.inbox.find(m => m.type === 'welcome');
+      assert.ok(wGuest && wGuest.isHost === false && wGuest.sessionToken);
+      eng.setConfig({ gamePhase: phase });
+
+      guest.inbox.length = 0;
+      host.clientSend({ type: 'leave' });
+
+      const promoIdx = guest.inbox.findIndex(m => m.type === 'hostPromoted');
+      const lobbyIdx = guest.inbox.findIndex(m => m.type === 'lobby');
+      assert.ok(promoIdx >= 0, `Phase ${phase}: promoted guest must receive hostPromoted`);
+      assert.equal(guest.inbox.some(m => m.type === 'welcome'), false, `Phase ${phase}: promotion must not send welcome`);
+      assert.ok(lobbyIdx > promoIdx, `Phase ${phase}: hostPromoted must precede broadcastLobby`);
+      const promo = guest.inbox[promoIdx];
+      assert.equal(promo.id, wGuest.id);
+      assert.equal(promo.isHost, true);
+      assert.equal(promo.phase, phase);
+      assert.equal(promo.sessionToken, wGuest.sessionToken);
+      assert.ok(promo.hostHandoff && promo.hostHandoff.newHostId === wGuest.id && promo.hostHandoff.reason === 'leave');
+    } finally {
+      eng.clearAllReconnectTimers();
+      eng.clearAllUnjoinedTimers();
+      eng.clearQualTimer();
+    }
+  }
+
+  // 2. Client handleServerMessage processes hostPromoted in-place without calling showScreen('lobby'), clearing serverState, stopping audio, or resetting spectator state
+  const vm = require('node:vm');
+  const scriptBody = INDEX_HTML.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const helperMatch = scriptBody.match(/function clearHostGraceCountdown\(\)[\s\S]*?function detectAndApplyHostRoleChange\([\s\S]*?\n      \}/);
+  const handleStart = scriptBody.indexOf('function handleServerMessage(msg) {');
+  assert.ok(helperMatch && handleStart >= 0, 'handleServerMessage and host handoff helpers must exist');
+  const handleSlice = scriptBody.slice(handleStart, scriptBody.indexOf('\n      function ', handleStart + 1));
+
+  const makeEl = (id) => ({
+    id,
+    style: { display: 'none', width: '' },
+    textContent: '',
+    dataset: {},
+    classList: {
+      _set: new Set(),
+      add(c) { this._set.add(c); },
+      toggle(c, f) { if (f) this._set.add(c); else this._set.delete(c); },
+      remove(...cs) { for (const c of cs) this._set.delete(c); },
+      contains(c) { return this._set.has(c); }
+    },
+    contains: () => false
+  });
+  const els = {
+    lobbyHostReconnectBanner: makeEl('lobbyHostReconnectBanner'),
+    lobbyHostReconnectText: makeEl('lobbyHostReconnectText'),
+    lobbyHostReconnectFill: makeEl('lobbyHostReconnectFill'),
+    finishHostReconnectBanner: makeEl('finishHostReconnectBanner'),
+    finishHostReconnectText: makeEl('finishHostReconnectText'),
+    finishHostReconnectFill: makeEl('finishHostReconnectFill'),
+    lobbyHostHandoffBanner: makeEl('lobbyHostHandoffBanner'),
+    lobbyHostHandoffMsg: makeEl('lobbyHostHandoffMsg'),
+    finishHostHandoffBanner: makeEl('finishHostHandoffBanner'),
+    finishHostHandoffMsg: makeEl('finishHostHandoffMsg'),
+    drawDimsLabel: makeEl('drawDimsLabel')
+  };
+  const showScreenCalls = [];
+  let updateLobbyCount = 0;
+  let engineSoundStops = 0;
+  let rainSoundStops = 0;
+  let spectatorResets = 0;
+  const savedTokens = [];
+  const announced = [];
+
+  const sb = {
+    $: (id) => els[id] || null,
+    document: { activeElement: null, querySelector: () => null },
+    Date,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    myId: 2,
+    myColor: '#2563eb',
+    myCarModel: 'f1',
+    isHost: false,
+    prevIsHost: false,
+    lastWelcomeReconnected: false,
+    serverState: { phase: 'race', cars: [{ id: 2, x: 100, y: 200 }] },
+    raceMeta: { players: new Map() },
+    lobbyState: { phase: 'finish', mapSize: 'standard', weather: 'sunny', biome: 'europe', players: [{ id: 1, name: 'HostA', isHost: true }, { id: 2, name: 'GuestB', isHost: false }] },
+    finishScreenMode: 'finish',
+    WORLD_W: 1600,
+    WORLD_H: 900,
+    MAP_NAMES: { standard: 'Standardní', large: 'Velká' },
+    trackData: null,
+    hostGraceDeadlineMs: 0,
+    hostGraceTotalSec: 12,
+    hostGraceTimerId: null,
+    lastAnnouncedHostGraceKey: null,
+    lastHandledHandoffId: 0,
+    hostHandoffBannerState: null,
+    screens: {
+      join: makeEl('joinScreen'),
+      lobby: makeEl('lobbyScreen'),
+      race: makeEl('raceScreen'),
+      finish: makeEl('finishScreen'),
+      draw: makeEl('drawScreen')
+    },
+    isQualPauseFinishMode: () => false,
+    applyFocusSafeState: (_t, mutate) => mutate(),
+    announceStatus: (msg, politeness, opts) => announced.push({ msg, politeness, opts }),
+    saveSessionToken: (tok) => savedTokens.push(tok),
+    updateLobbyUI: () => { updateLobbyCount++; },
+    showScreen: (name) => { showScreenCalls.push(name); },
+    updateEngineSound: () => { engineSoundStops++; },
+    updateRainSound: () => { rainSoundStops++; },
+    resetSpectatorState: () => { spectatorResets++; },
+    resetLateSpectatorState: () => { spectatorResets++; },
+    syncClientLoops: () => {},
+    resetBackToLobbyConfirm: () => {}
+  };
+  sb.screens.finish.classList.add('active');
+
+  vm.runInNewContext(
+    `${helperMatch[0]}\n${handleSlice}\nthis.handleServerMessage = handleServerMessage;`,
+    sb
+  );
+
+  const handoff = { id: 42, newHostId: 2, newHostName: 'GuestB', previousHostId: 1, previousHostName: 'HostA', reason: 'leave' };
+  sb.handleServerMessage({
+    type: 'hostPromoted',
+    id: 2,
+    isHost: true,
+    phase: 'finish',
+    sessionToken: 'tok-guest-2',
+    hostHandoff: handoff
+  });
+
+  assert.equal(sb.isHost, true, 'hostPromoted must set isHost = true');
+  assert.equal(sb.lastHandledHandoffId, 42, 'hostPromoted must record lastHandledHandoffId');
+  assert.equal(updateLobbyCount, 1, 'hostPromoted must call updateLobbyUI()');
+  assert.deepEqual(savedTokens, ['tok-guest-2'], 'hostPromoted must persist sessionToken');
+  assert.deepEqual(showScreenCalls, [], 'hostPromoted must never call showScreen');
+  assert.ok(sb.serverState !== null, 'hostPromoted must not clear serverState');
+  assert.equal(engineSoundStops, 0, 'hostPromoted must not stop engine sound');
+  assert.equal(rainSoundStops, 0, 'hostPromoted must not stop rain sound');
+  assert.equal(spectatorResets, 0, 'hostPromoted must not reset spectator state');
+  assert.equal(els.finishHostHandoffBanner.style.display, 'block', 'finishHostHandoffBanner must be visible');
+  assert.equal(announced.length, 1, 'hostPromoted must announce role change once');
+
+  // Following broadcastLobby() with the same hostHandoff.id must be idempotent (no duplicate announcement, stays on finish)
+  sb.handleServerMessage({
+    type: 'lobby',
+    phase: 'finish',
+    mapSize: 'standard',
+    weather: 'sunny',
+    biome: 'europe',
+    players: [{ id: 2, name: 'GuestB', isHost: true, color: '#2563eb', carModel: 'f1' }],
+    hostHandoff: handoff
+  });
+  assert.equal(announced.length, 1, 'Follow-up lobby broadcast must not duplicate handoff announcement');
+  assert.deepEqual(showScreenCalls, [], 'Follow-up finish lobby broadcast must not switch away from finishScreen');
+  assert.equal(els.finishHostHandoffBanner.style.display, 'block', 'finishHostHandoffBanner must remain visible after follow-up lobby broadcast');
 });
