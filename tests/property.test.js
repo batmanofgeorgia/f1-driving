@@ -2439,8 +2439,8 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
-  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 7, '7 non-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 12, '12 panel subsection titles (8 host settings + 4 shared personal prefs) must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
 });
@@ -3661,12 +3661,12 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(/--hud-gap:\s*[6-9]px/.test(portraitRaceRule[0]), 'Portrait <=440px #raceScreen must keep a positive --hud-gap');
   assert.ok(/\.hud-chip\s*\{[^}]*white-space:\s*normal/.test(portraitBlock), 'Portrait <=440px query must allow .hud-chip wrapping');
   assert.ok(
-    /<div id="tabGuestSetup"[\s\S]*?<div id="autoGasToggleGuest"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabRace"/.test(INDEX_HTML),
-    'Guest control mode selector must exist inside #tabGuestSetup'
+    /<div id="sharedPersonalPrefs"[\s\S]*?<div id="personalControlModeGroup"[\s\S]*?class="seg-btn control-mode-btn"/.test(INDEX_HTML),
+    'Shared personal control mode selector must exist inside #sharedPersonalPrefs'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<div id="autoGasToggleHost"[\s\S]*?class="seg-btn control-mode-btn"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host control mode selector must exist in #tabSettings'
+    /function syncPersonalPrefsPlacement\([\s\S]*?\$\('hostPersonalPrefsSlot'\)[\s\S]*?\$\('guestPersonalPrefsPanel'\)/.test(INDEX_HTML),
+    'syncPersonalPrefsPlacement must mount #sharedPersonalPrefs into host #hostPersonalPrefsSlot or guest #guestPersonalPrefsPanel'
   );
   assert.ok(
     /try\s*\{\s*localStorage\.setItem\(AUTO_GAS_KEY/.test(INDEX_HTML),
@@ -8375,12 +8375,12 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
   );
   assert.ok(
-    /<div id="tabGuestSetup"[\s\S]*?<div id="hapticsToggleGuest">[\s\S]*?role="group" aria-labelledby="guestHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabRace"/.test(INDEX_HTML),
-    'Guest three-state haptics segmented control must exist inside #tabGuestSetup'
+    /<div id="sharedPersonalPrefs"[\s\S]*?<div id="personalHapticsGroup">[\s\S]*?role="group" aria-labelledby="personalHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"/.test(INDEX_HTML),
+    'Shared three-state haptics segmented control must exist inside #sharedPersonalPrefs'
   );
   assert.ok(
-    /<div id="tabSettings"[\s\S]*?<div id="hapticsToggleHost">[\s\S]*?role="group" aria-labelledby="hostHapticsModeTitle"[\s\S]*?data-haptics-mode="full"[\s\S]*?data-haptics-mode="light"[\s\S]*?data-haptics-mode="off"[\s\S]*?<div id="tabTracks"/.test(INDEX_HTML),
-    'Host three-state haptics segmented control must exist in #tabSettings'
+    /<div id="hostPersonalPrefsSlot" class="settings-details-body"><\/div>/.test(INDEX_HTML),
+    'Host #personalPrefsDetails must mount #sharedPersonalPrefs into #hostPersonalPrefsSlot'
   );
   assert.ok(!INDEX_HTML.includes('iOS náhrada'), 'Lobby haptics UI must not expose platform jargon "iOS náhrada"');
   assert.ok(!INDEX_HTML.includes('class="haptics-toggle-input"'), 'Legacy 2-state haptics checkboxes must be replaced by 3-state .haptics-mode-btn buttons');
@@ -10515,11 +10515,9 @@ test('PROP-29 [mobile ergonomics]: Auto-plyn respects controls-swapped hand layo
     '#gasPedal must stopPropagation on pointerup'
   );
 
-  // 3. Guest and host Lobby control-mode hints describe UBRAT coast pedal and preserved wheel side
-  const guestHint = INDEX_HTML.match(/id="autoGasToggleGuest"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
-  const hostHint = INDEX_HTML.match(/id="autoGasToggleHost"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
-  assert.ok(guestHint && /UBRAT/.test(guestHint[1]) && /volantu/i.test(guestHint[1]), 'Guest control-mode hint must mention UBRAT and preserved wheel side');
-  assert.ok(hostHint && /UBRAT/.test(hostHint[1]) && /volantu/i.test(hostHint[1]), 'Host control-mode hint must mention UBRAT and preserved wheel side');
+  // 3. Shared Lobby control-mode hint describes UBRAT coast pedal and preserved wheel side
+  const sharedHint = INDEX_HTML.match(/id="personalControlModeGroup"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  assert.ok(sharedHint && /UBRAT/.test(sharedHint[1]) && /volantu/i.test(sharedHint[1]), 'Shared control-mode hint must mention UBRAT and preserved wheel side');
 
   // 4. Behavioral VM check: applyAutoGasPref syncs #autoGasBtn (single in-race toggle) and toggles .auto-gas-active
   const gasHelpersMatch = INDEX_HTML.match(/function isRaceInputActive\(\)\s*\{[\s\S]*?function clearDrivingInputs\(\)\s*\{[\s\S]*?\n      \}/);
@@ -10602,8 +10600,11 @@ test('PROP-29 [ux]: Grouped host rules, collapsed personal prefs details, horizo
   assert.ok(detailsMatch, '#tabSettings must contain <details id="personalPrefsDetails">');
   assert.ok(!/<details\s+id="personalPrefsDetails"[^>]*\bopen\b/.test(detailsMatch[0]), 'Personal preferences <details> must start collapsed');
   assert.ok(detailsMatch[0].includes('Osobní a pokročilé předvolby'), '<details> summary must be labeled "Osobní a pokročilé předvolby"');
-  for (const id of ['hostSoundPresetTitle', 'autoGasToggleHost', 'hapticsToggleHost', 'hostHandLayoutTitle']) {
-    assert.ok(detailsMatch[0].includes(`id="${id}"`), `Personal preferences <details> must contain #${id}`);
+  assert.ok(detailsMatch[0].includes('id="hostPersonalPrefsSlot"'), 'Personal preferences <details> must provide #hostPersonalPrefsSlot for #sharedPersonalPrefs');
+  const sharedPrefsMatch = INDEX_HTML.match(/<div id="sharedPersonalPrefs"[\s\S]*?<\/section>/);
+  assert.ok(sharedPrefsMatch, '#sharedPersonalPrefs block must exist');
+  for (const id of ['personalControlModeGroup', 'personalHandLayoutTitle', 'personalSoundToggle', 'personalSoundPresetTitle', 'personalHapticsGroup']) {
+    assert.ok(sharedPrefsMatch[0].includes(`id="${id}"`), `Shared personal preferences must contain #${id}`);
   }
 
   // 3. Mobile <= 440px compacts .car-grid into a horizontal flex strip
@@ -10728,10 +10729,10 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
   assert.ok(/#raceScreen\.controls-swapped\s+#gasPedal\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\);/.test(styleBlock), "Swapped mode must anchor #gasPedal to left: var(--gas-left)");
   assert.ok(!/#raceScreen\.controls-swapped\s+(?:#minimapCanvas|#leaderboard|\.hud-top)/.test(styleBlock), "Swapped mode must not move top-screen HUD elements");
 
-  // 3. Host, guest, and HUD markup + focus-visible
-  assert.ok(INDEX_HTML.includes('id="guestHandLayoutTitle"') && INDEX_HTML.includes('id="hostHandLayoutTitle"'), "Both guest and host lobby sections must include handedness controls");
+  // 3. Shared lobby and HUD markup + focus-visible
+  assert.ok(INDEX_HTML.includes('id="personalHandLayoutTitle"'), "Shared lobby personal prefs must include handedness controls");
   const handBtns = INDEX_HTML.match(/class="seg-btn hand-layout-btn"[^>]*data-hand-layout="(?:left|right)"/g) || [];
-  assert.equal(handBtns.length, 4, "Host and guest lobby must each have Volant vlevo and Volant vpravo buttons");
+  assert.equal(handBtns.length, 2, "Shared lobby personal prefs must have Volant vlevo and Volant vpravo buttons without duplication");
   assert.ok(INDEX_HTML.includes(">Volant vlevo</button>") && INDEX_HTML.includes(">Volant vpravo</button>"), "Lobby buttons must use informal Czech copy Volant vlevo / Volant vpravo");
   assert.ok(
     /<button\s+id="handLayoutBtn"\s+type="button"\s+class="hud-sound-btn"\s+data-state="left"[^>]*>Volant vlevo<\/button>/.test(INDEX_HTML) &&
@@ -11027,10 +11028,9 @@ test('PROP-30 [one-thumb]: 3-state controlMode couples throttle to steering touc
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedMatch && forcedMatch[0].includes('#wheelThrottleRing') && forcedMatch[0].includes('.wheel-mode-cue'), 'forced-colors must style #wheelThrottleRing and .wheel-mode-cue');
 
-  // 2. HTML: 3-mode segmented controls in both host #personalPrefsDetails and guest lobby, plus #wheelThrottleRing and #wheelModeCue
-  assert.ok(INDEX_HTML.includes('id="hostControlModeTitle"'), 'Host preferences must expose 3-mode control selector');
-  assert.ok(INDEX_HTML.includes('id="guestControlModeTitle"'), 'Guest lobby must expose 3-mode control selector');
-  assert.equal((INDEX_HTML.match(/class="seg-btn control-mode-btn"[^>]*data-control-mode="one_thumb"/g) || []).length, 2, 'Both host and guest selectors must offer Jedním palcem');
+  // 2. HTML: 3-mode segmented control in shared #sharedPersonalPrefs (mounted for both host and guest), plus #wheelThrottleRing and #wheelModeCue
+  assert.ok(INDEX_HTML.includes('id="personalControlModeTitle"'), 'Shared personal preferences must expose 3-mode control selector');
+  assert.equal((INDEX_HTML.match(/class="seg-btn control-mode-btn"[^>]*data-control-mode="one_thumb"/g) || []).length, 1, 'Shared control-mode selector must offer Jedním palcem without duplication');
   assert.ok(INDEX_HTML.includes('id="wheelThrottleRing"'), '#steeringWheel SVG must include #wheelThrottleRing');
   assert.ok(INDEX_HTML.includes('id="wheelModeCue"'), '#raceScreen must include #wheelModeCue');
 
@@ -11270,9 +11270,11 @@ test('PROP-30 [mobile lobby]: Inline Race-tab invite controls, inline solo bot a
   assert.ok(tabGuestSetupMatch, '#tabGuestSetup must exist');
   const guestPanelMatch = tabGuestSetupMatch[0].match(/<section id="guestPersonalPrefsPanel"[^>]*>[\s\S]*?<\/section>/);
   assert.ok(guestPanelMatch, '#tabGuestSetup must contain expanded <section id="guestPersonalPrefsPanel">');
-  for (const id of ['guestSoundPresetTitle', 'autoGasToggleGuest', 'hapticsToggleGuest', 'guestHandLayoutTitle']) {
-    assert.ok(guestPanelMatch[0].includes(`id="${id}"`), `Guest personal prefs panel must include #${id}`);
+  for (const id of ['personalPrefsHeading', 'personalControlModeGroup', 'personalHandLayoutTitle', 'personalSoundToggle', 'personalSoundPresetTitle', 'personalHapticsGroup']) {
+    assert.ok(guestPanelMatch[0].includes(`id="${id}"`), `Shared personal prefs panel must include #${id}`);
   }
+  assert.ok(!guestPanelMatch[0].includes('(jen pro tebe)'), 'Personal prefs headings must not repeat (jen pro tebe) suffixes');
+  assert.ok(guestPanelMatch[0].includes('Osobní ovládání a zvuk') && guestPanelMatch[0].includes('Platí jen pro tvé zařízení'), 'Shared personal prefs panel must include single scope header');
   const summaryFnMatch = INDEX_HTML.match(/function updatePersonalPrefsSummary\(\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(summaryFnMatch && summaryFnMatch[0].includes("guestPersonalPrefsSummary"), 'updatePersonalPrefsSummary must sync #guestPersonalPrefsSummary');
 
@@ -11844,10 +11846,10 @@ test('PROP-31 [mobile ux]: personal prefs toggle auto-scroll, single-line .contr
   const vm = require('node:vm');
   const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
 
-  // 1. CSS: single-line .control-mode-btn rules and weighted 3-column grid for host & guest
+  // 1. CSS: single-line .control-mode-btn rules and weighted 3-column grid for shared personal control-mode group
   assert.ok(
-    /#autoGasToggleHost\s+\.segmented-group,\s*#autoGasToggleGuest\s+\.segmented-group\s*\{[^}]*grid-template-columns:/.test(styleBlock),
-    'Host and guest control-mode segmented groups must define weighted columns'
+    /#personalControlModeGroup\s+\.segmented-group\s*\{[^}]*grid-template-columns:/.test(styleBlock),
+    'Shared personal control-mode segmented group must define weighted columns'
   );
   assert.ok(
     /\.seg-btn\.control-mode-btn\s*\{[^}]*white-space:\s*nowrap/.test(styleBlock),
@@ -12438,18 +12440,18 @@ test('PROP-31 [audio/mute]: Persisted sound_enabled, lobby toggles, applySoundPr
     return m[0];
   };
 
-  // 1. Lobby markup: #soundToggleGuest and #soundToggleHost exist inside personal prefs above engine sound presets
+  // 1. Lobby markup: #personalSoundToggle exists inside #sharedPersonalPrefs above engine sound presets in canonical order
   const guestPrefsMatch = INDEX_HTML.match(/<section id="guestPersonalPrefsPanel"[\s\S]*?<\/section>/);
   const hostPrefsMatch = INDEX_HTML.match(/<details id="personalPrefsDetails"[\s\S]*?<\/details>/);
   assert.ok(guestPrefsMatch, '#guestPersonalPrefsPanel must exist');
   assert.ok(hostPrefsMatch, '#personalPrefsDetails must exist');
   assert.ok(
-    /<input type="checkbox" id="soundToggleGuest" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="guestSoundPresetTitle"/.test(guestPrefsMatch[0]),
-    '#soundToggleGuest must appear above #guestSoundPresetTitle with Czech label'
+    /<input type="checkbox" id="personalSoundToggle" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="personalSoundPresetTitle"/.test(guestPrefsMatch[0]),
+    '#personalSoundToggle must appear above #personalSoundPresetTitle with Czech label'
   );
   assert.ok(
-    /<input type="checkbox" id="soundToggleHost" class="sound-toggle-input" checked>[\s\S]*?Zvuk závodu \(motor a efekty\)[\s\S]*?id="hostSoundPresetTitle"/.test(hostPrefsMatch[0]),
-    '#soundToggleHost must appear above #hostSoundPresetTitle with Czech label'
+    hostPrefsMatch[0].includes('id="hostPersonalPrefsSlot"'),
+    '#personalPrefsDetails must mount #sharedPersonalPrefs into #hostPersonalPrefsSlot'
   );
 
   // 2. Haptics isAudioActive checks audioCtx.state === 'running' (returns false for interrupted and suspended)
@@ -12955,14 +12957,11 @@ test('PROP-31 [one-thumb coast & cue]: 3-zone radial coasting with hysteresis, #
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedMatch && forcedMatch[0].includes('#wheelCoastRing') && forcedMatch[0].includes('.wheel-compass-hint'), 'forced-colors must style #wheelCoastRing and .wheel-compass-hint');
 
-  // 2. Updated .control-mode-hint in both host and guest panels explains 360° steering and radial coast ring
-  const guestHint = INDEX_HTML.match(/id="autoGasToggleGuest"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
-  const hostHint = INDEX_HTML.match(/id="autoGasToggleHost"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
-  for (const [label, match] of [['Guest', guestHint], ['Host', hostHint]]) {
-    assert.ok(match, `${label} .control-mode-hint must exist`);
-    assert.ok(/360°/.test(match[1]) && /směru jízdy/i.test(match[1]), `${label} hint must explain 360-degree drag-to-point steering`);
-    assert.ok(/středu/i.test(match[1]) && /volnoběh/i.test(match[1]) && /okraji/i.test(match[1]), `${label} hint must explain one-thumb inner coast ring vs outer throttle ring`);
-  }
+  // 2. Updated .control-mode-hint in shared personal prefs panel explains 360° steering and radial coast ring
+  const sharedHint = INDEX_HTML.match(/id="personalControlModeGroup"[\s\S]*?<p class="control-mode-hint">([^<]+)<\/p>/);
+  assert.ok(sharedHint, 'Shared .control-mode-hint must exist');
+  assert.ok(/360°/.test(sharedHint[1]) && /směru jízdy/i.test(sharedHint[1]), 'Shared hint must explain 360-degree drag-to-point steering');
+  assert.ok(/středu/i.test(sharedHint[1]) && /volnoběh/i.test(sharedHint[1]) && /okraji/i.test(sharedHint[1]), 'Shared hint must explain one-thumb inner coast ring vs outer throttle ring');
 
   // 3. Behavioral VM check: 3 concentric zones, radial hysteresis, continuous coast<->throttle transitions, and first-race cue dismissal + localStorage
   const steeringHelpersMatch = INDEX_HTML.match(/function getOneThumbCoastRadiusPx\(wheelSize\)\s*\{[\s\S]*?function updateSteeringFromClientPoint\(cx, cy\)\s*\{[\s\S]*?\n      \}/);
@@ -17576,7 +17575,7 @@ test('PROP-33 [copy]: Centralized Czech error mapping, plain Czech server 503/40
   vm.runInNewContext(`${copyConstMatch[0]}; this.CONTROL_MODE_LABELS = CONTROL_MODE_LABELS; this.CONTROL_MODE_COPY = CONTROL_MODE_COPY;`, copySb);
 
   const hintOccurrences = INDEX_HTML.split(copySb.CONTROL_MODE_COPY.lobbyHint).length - 1;
-  assert.equal(hintOccurrences, 2, 'Both guest and host lobby hints must match CONTROL_MODE_COPY.lobbyHint');
+  assert.equal(hintOccurrences, 1, 'Shared lobby hint must match CONTROL_MODE_COPY.lobbyHint without duplication');
   assert.ok(
     INDEX_HTML.includes(`id="wheelModeCue" class="wheel-mode-cue" aria-hidden="true">${copySb.CONTROL_MODE_COPY.oneThumbCueIdle}</div>`),
     '#wheelModeCue initial text must match CONTROL_MODE_COPY.oneThumbCueIdle'
