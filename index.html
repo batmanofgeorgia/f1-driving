@@ -216,12 +216,13 @@
     .track-row-preview svg { width: 100%; height: 100%; display: block; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-row-name { font-weight: 700; color: #f8fafc; overflow-wrap: anywhere; word-break: break-word; line-height: 1.3; font-size: 13.5px; }
     .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
     .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
+    .track-row.track-row-public .track-row-actions { width: auto; flex-shrink: 0; }
     .track-row-public > .btn-sm { flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
@@ -761,9 +762,12 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row,
+      .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: flex-start; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-actions,
+      .track-row.track-row-public .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -5507,7 +5511,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
