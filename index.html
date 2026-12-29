@@ -2274,6 +2274,7 @@
       let camTrauma = 0, camShakePhase = 0;
       const camShakeOut = { x: 0, y: 0 };
       const camCenterOut = { x: 0, y: 0 };
+      const camLookState = { x: 0, y: 0, prevVx: 0, prevVy: 0, prevSpeed: 0 };
       const WORLD_BLIT_MARGIN = 2;
       const worldBlitRectOut = { sx: 0, sy: 0, sw: 0, sh: 0 };
       let offTrackVignetteCache = null, offTrackVignetteAlpha = 0;
@@ -2339,7 +2340,10 @@
       if (reducedMotionQuery) {
         const onReducedMotionChange = (e) => {
           prefersReducedMotion = Boolean(e.matches);
-          if (prefersReducedMotion) { particleCount = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0; }
+          if (prefersReducedMotion) {
+            particleCount = 0; camTrauma = 0; camShakeOut.x = 0; camShakeOut.y = 0;
+            camLookState.x = 0; camLookState.y = 0; camLookState.prevVx = 0; camLookState.prevVy = 0; camLookState.prevSpeed = 0;
+          }
           if (typeof Haptics !== 'undefined') Haptics.onReducedMotionChange(prefersReducedMotion);
           if (typeof syncClientLoops === 'function') syncClientLoops();
           if (screens.draw && screens.draw.classList.contains('active') && typeof renderDrawCanvas === 'function') renderDrawCanvas();
@@ -6610,6 +6614,13 @@
         camTrauma = 0;
         camShakeOut.x = 0;
         camShakeOut.y = 0;
+        if (typeof camLookState !== 'undefined') {
+          camLookState.x = 0;
+          camLookState.y = 0;
+          camLookState.prevVx = 0;
+          camLookState.prevVy = 0;
+          camLookState.prevSpeed = 0;
+        }
         offTrackVignetteAlpha = 0;
         lastStartLightsOn = 0;
         for (const k in lastCollisionSoundAt) delete lastCollisionSoundAt[k];
@@ -14083,6 +14094,96 @@
         return res;
       }
 
+      function updateMobileCameraLookahead(state, focusCar, cw, ch, zoom, anchorY, dt, activeWeather, isSpectating, isRacePhase, reducedMotion) {
+        const isMobile = Math.min(cw, ch) < 500;
+        if (
+          !isMobile ||
+          isSpectating ||
+          !focusCar ||
+          focusCar.finished ||
+          focusCar.eliminated ||
+          focusCar.exploded ||
+          !isRacePhase ||
+          reducedMotion ||
+          !(zoom > 0) ||
+          !Number.isFinite(zoom)
+        ) {
+          state.x = 0;
+          state.y = 0;
+          state.prevVx = 0;
+          state.prevVy = 0;
+          state.prevSpeed = 0;
+          return state;
+        }
+
+        let vx, vy;
+        if (Number.isFinite(focusCar.vx) && Number.isFinite(focusCar.vy)) {
+          vx = focusCar.vx;
+          vy = focusCar.vy;
+        } else {
+          const fallbackSpd = (Number(focusCar.speedKmh) || 0) * 2.5;
+          const h = Number.isFinite(focusCar.heading) ? focusCar.heading : 0;
+          vx = Math.cos(h) * fallbackSpd;
+          vy = Math.sin(h) * fallbackSpd;
+        }
+
+        const speed = Math.hypot(vx, vy);
+        const isOffOrWrongWay = Boolean(focusCar.off || focusCar.wrongWay);
+        const deadzoneSpeed = 60;
+        const fullLeadSpeed = 376;
+        const maxLeadSec = activeWeather === 'foggy' ? 0.18 : 0.28;
+
+        const isPortrait = ch > cw;
+        const minCarX = cw * 0.28;
+        const maxCarX = cw * 0.72;
+        const topSafePx = isPortrait ? 112 : 96;
+        const bottomSafePx = isPortrait ? (ch - 236) : (ch - 56);
+        const hasValidYBand = bottomSafePx >= topSafePx;
+
+        let targetX = 0;
+        let targetY = 0;
+        if (!isOffOrWrongWay && speed >= deadzoneSpeed) {
+          const speedFrac = Math.min(1, (speed - deadzoneSpeed) / (fullLeadSpeed - deadzoneSpeed));
+          const leadSec = speedFrac * maxLeadSec;
+          const rawTargetX = vx * leadSec;
+          const rawTargetY = vy * leadSec;
+
+          const clampedCarX = Math.max(minCarX, Math.min(maxCarX, cw * 0.5 - rawTargetX * zoom));
+          targetX = (cw * 0.5 - clampedCarX) / zoom;
+
+          if (hasValidYBand) {
+            const clampedCarY = Math.max(topSafePx, Math.min(bottomSafePx, anchorY - rawTargetY * zoom));
+            targetY = (anchorY - clampedCarY) / zoom;
+          }
+        }
+
+        const isDecelerating = speed < state.prevSpeed - 1;
+        const isReversing = (vx * state.x + vy * state.y) < -1e-6 || (vx * state.prevVx + vy * state.prevVy) < -1e-6;
+        const tau = (isOffOrWrongWay || speed < deadzoneSpeed || isDecelerating || isReversing) ? 0.40 : 0.28;
+        const safeDt = (Number.isFinite(dt) && dt > 0) ? dt : 0;
+        const blend = safeDt > 0 ? (1 - Math.exp(-safeDt / tau)) : 0;
+
+        state.x += (targetX - state.x) * blend;
+        state.y += (targetY - state.y) * blend;
+
+        const finalCarX = Math.max(minCarX, Math.min(maxCarX, cw * 0.5 - state.x * zoom));
+        state.x = (cw * 0.5 - finalCarX) / zoom;
+        if (hasValidYBand) {
+          const finalCarY = Math.max(topSafePx, Math.min(bottomSafePx, anchorY - state.y * zoom));
+          state.y = (anchorY - finalCarY) / zoom;
+        } else {
+          state.y = 0;
+        }
+
+        if (targetX === 0 && Math.abs(state.x) < 1e-4) state.x = 0;
+        if (targetY === 0 && Math.abs(state.y) < 1e-4) state.y = 0;
+
+        state.prevVx = vx;
+        state.prevVy = vy;
+        state.prevSpeed = speed;
+        return state;
+      }
+
       const overviewCamOut = { x: 0, y: 0, zoom: 1 };
       function computeOverviewCamera(trackCenter, cw, ch, worldW, worldH, roadHalf, out) {
         const res = out || { x: 0, y: 0, zoom: 1 };
@@ -14383,13 +14484,38 @@
                 if (renderT <= nextS.t) { snapA = snapAt(i); snapB = nextS; break; }
               }
             }
+            const snapDtSec = (snapB.t - snapA.t) / 1000;
             const alpha = snapB.t > snapA.t ? Math.max(0, Math.min(1, (renderT - snapA.t) / (snapB.t - snapA.t))) : 0;
             for (const [id, sc] of snapB.cars) {
               let rc = renderCars.get(id);
               if (!rc) { rc = { ...sc }; renderCars.set(id, rc); }
               const pc = snapA.cars.get(id);
-              if (!pc || snapA === snapB || sc.finished) { rc.x = sc.x; rc.y = sc.y; rc.heading = sc.heading; }
-              else { rc.x = pc.x + (sc.x - pc.x) * alpha; rc.y = pc.y + (sc.y - pc.y) * alpha; rc.heading = lerpAngle(pc.heading, sc.heading, alpha); }
+              if (!pc || snapA === snapB || sc.finished) {
+                rc.x = sc.x; rc.y = sc.y; rc.heading = sc.heading;
+                const fallbackSpd = sc.finished ? 0 : ((Number(sc.speedKmh) || 0) * 2.5);
+                rc.vx = Math.cos(rc.heading) * fallbackSpd;
+                rc.vy = Math.sin(rc.heading) * fallbackSpd;
+              } else {
+                rc.x = pc.x + (sc.x - pc.x) * alpha;
+                rc.y = pc.y + (sc.y - pc.y) * alpha;
+                rc.heading = lerpAngle(pc.heading, sc.heading, alpha);
+                if (snapDtSec >= 0.01) {
+                  const dvx = (sc.x - pc.x) / snapDtSec;
+                  const dvy = (sc.y - pc.y) / snapDtSec;
+                  if (dvx * dvx + dvy * dvy <= 650 * 650) {
+                    rc.vx = dvx;
+                    rc.vy = dvy;
+                  } else {
+                    const fallbackSpd = (Number(sc.speedKmh) || 0) * 2.5;
+                    rc.vx = Math.cos(rc.heading) * fallbackSpd;
+                    rc.vy = Math.sin(rc.heading) * fallbackSpd;
+                  }
+                } else {
+                  const fallbackSpd = (Number(sc.speedKmh) || 0) * 2.5;
+                  rc.vx = Math.cos(rc.heading) * fallbackSpd;
+                  rc.vy = Math.sin(rc.heading) * fallbackSpd;
+                }
+              }
               rc.name = sc.name; rc.color = sc.color; rc.carModel = sc.carModel; rc.steer = sc.steer || 0; rc.slip = Boolean(sc.slip);
               rc.lap = sc.lap; rc.lapTime = sc.lapTime;
               rc.finished = sc.finished; rc.eliminated = sc.eliminated; rc.exploded = sc.exploded;
@@ -14458,9 +14584,23 @@
             spectatorState.camY = null;
           }
 
+          updateMobileCameraLookahead(
+            camLookState,
+            focusCar,
+            cw,
+            ch,
+            zoom,
+            anchorY,
+            dt,
+            activeWeather,
+            isSpectating,
+            Boolean(serverState && serverState.phase === 'race'),
+            prefersReducedMotion
+          );
+
           let camCenterX = 0, camCenterY = 0;
           if (focusCar) {
-            clampCameraCenter(focusCar.x, focusCar.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);
+            clampCameraCenter(focusCar.x + camLookState.x, focusCar.y + camLookState.y, cw, ch, zoom, anchorY, WORLD_W, WORLD_H, camCenterOut);
             camCenterX = camCenterOut.x;
             camCenterY = camCenterOut.y;
           }
