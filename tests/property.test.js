@@ -21817,3 +21817,222 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-42 [ux/knockout-beat]: Deduplicates local explosion alerts and holds winner camera/HUD when zero active rivals remain', () => {
+  const vm = require('node:vm');
+  assert.ok(
+    /if\s*\(newlyExploded\.length > 0\)\s*\{[\s\S]*?const myExploded = newlyExploded\.some\(sc => sc\.id === myId\);[\s\S]*?if\s*\(myExploded\)\s*\{[\s\S]*?localExplodedBannerText =[\s\S]*?\}\s*else if\s*\(expToastText\)\s*\{[\s\S]*?showLapToast\(expToastText, 'explosion'\);/.test(INDEX_HTML),
+    'Local explosions must store collision context in localExplodedBannerText and skip showLapToast'
+  );
+  assert.ok(
+    INDEX_HTML.includes('const soloFinishedWinner = Boolean(!isLateSpec && isSpectating && myFocusCar && myFocusCar.finished')
+    && INDEX_HTML.includes('const focusCar = inKnockoutHold || soloFinishedWinner'),
+    'renderLoop must keep focusCar locked on myFocusCar for solo finished winners'
+  );
+
+  function extractFn(name) {
+    const idx = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(idx !== -1, `Function ${name} not found in index.html`);
+    const bodyStart = INDEX_HTML.indexOf('{', idx);
+    let depth = 0, i = bodyStart;
+    for (; i < INDEX_HTML.length; i++) {
+      if (INDEX_HTML[i] === '{') depth++;
+      else if (INDEX_HTML[i] === '}') { depth--; if (depth === 0) break; }
+    }
+    return INDEX_HTML.slice(idx, i + 1);
+  }
+
+  const makeCL = () => {
+    const s = new Set();
+    return {
+      _set: s,
+      add(...cs) { cs.forEach(c => s.add(c)); },
+      remove(...cs) { cs.forEach(c => s.delete(c)); },
+      toggle(c, force) { if (force === undefined) { if (s.has(c)) s.delete(c); else s.add(c); } else if (force) s.add(c); else s.delete(c); },
+      contains(c) { return s.has(c); }
+    };
+  };
+
+  let fakeNow = 2000;
+  const announcements = [];
+  const toastCL = makeCL();
+  const raceCL = makeCL();
+  raceCL.add('active');
+  const hudBarCL = makeCL();
+  const explodedCL = makeCL();
+  let clearInputsCount = 0;
+  const focusCalls = [];
+
+  const sb = vm.createContext({
+    performance: { now: () => fakeNow },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    document: { activeElement: null },
+    KNOCKOUT_HOLD_MS: 1100,
+    KNOCKOUT_HOLD_REDUCED_MS: 400,
+    LAP_TOAST_DURATION_MS: 2200,
+    lapToastTimer: null,
+    localExplodedBannerText: '',
+    prefersReducedMotion: false,
+    myId: 1,
+    serverState: null,
+    raceMeta: { lapsTarget: 3, mode: 'explosion', players: [{ id: 1, name: 'Dvořák' }, { id: 2, name: 'Novák' }] },
+    lobbyState: { mode: 'explosion' },
+    knownCars: new Map(),
+    renderCars: new Map(),
+    lateSpectator: { active: false },
+    screens: { race: { classList: raceCL } },
+    hudLapToast: { textContent: '', classList: toastCL },
+    hudBar: { classList: hudBarCL },
+    hudSpectatorTag: { hidden: true },
+    hudPos: { hidden: false, textContent: '' },
+    hudLap: { textContent: '' },
+    hudLapTime: { textContent: '' },
+    hudSpeed: { textContent: '' },
+    hudSpeedFill: { style: { transform: '' } },
+    hudOffLap: { style: { display: 'none' }, textContent: '', classList: makeCL(), dataset: {} },
+    hudOffWarn: { style: { display: 'none' }, textContent: '' },
+    hudWrongWay: { style: { display: 'none' }, textContent: '' },
+    hudExplodedWarn: { style: { display: 'none' }, textContent: '', classList: explodedCL },
+    hudElimStatus: { style: { display: 'none' }, textContent: '', classList: makeCL(), dataset: {} },
+    hudQual: { style: { display: 'none' }, textContent: '' },
+    hudSlipBadge: { style: { display: 'none' }, textContent: '' },
+    startLightsEl: { style: { display: 'none' }, querySelectorAll: () => [], removeAttribute() {}, setAttribute() {} },
+    startLightsLabel: { textContent: '' },
+    countdownBanner: { style: { display: 'none' }, textContent: '' },
+    goBannerUntil: 0,
+    gasPedal: { hidden: false },
+    raceMenuBtn: { id: 'raceMenuBtn' },
+    spectatorPill: { hidden: true, contains: () => false },
+    spectatorPrevBtn: { disabled: false },
+    spectatorNextBtn: { disabled: false },
+    spectatorOverviewBtn: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } },
+    spectatorLabel: { textContent: '' },
+    spectatorDot: { hidden: true, style: { backgroundColor: '' } },
+    knockoutHoldPill: { hidden: true, contains: () => false },
+    knockoutHoldLabel: { textContent: '' },
+    spectatorState: { active: false, reason: null, mode: 'follow', targetId: null, camX: null, camY: null, holdUntil: 0, holdTimerId: null, pendingFocusFromGas: false },
+    hudCache: {},
+    lastHudUpdate: 0,
+    lastStartLightsOn: 0,
+    lastCountdownNum: -1,
+    lastWrongWayCueAt: 0,
+    wasMyCarWrongWay: false,
+    wasMyCarSlip: false,
+    wasMyCarOff: false,
+    $: () => ({ style: { display: 'none' }, textContent: '' }),
+    formatRaceTime: (s) => `0:${Number(s || 0).toFixed(1).padStart(4, '0')}`,
+    clearDrivingInputs: () => { clearInputsCount++; },
+    syncSpectatorMenuItems: () => {},
+    syncSteeringOnboardingCue: () => {},
+    focusFirstFocusable: (list) => { focusCalls.push(list); },
+    announceStatus: (msg, priority, opts) => { announcements.push({ msg, priority, opts }); },
+    updateLeaderboard: () => {},
+    updateEngineSound: () => {},
+    updateRainSound: () => {}
+  });
+
+  vm.runInContext([
+    extractFn('resetHudCache'),
+    extractFn('showLapToast'),
+    extractFn('formatExplosionToast'),
+    extractFn('getLocalSpectatorReason'),
+    extractFn('isKnockoutHoldActive'),
+    extractFn('isSoloFinishedWinner'),
+    extractFn('clearKnockoutHoldTimer'),
+    extractFn('getActiveSpectatorCars'),
+    extractFn('resolveSpectatorTarget'),
+    extractFn('updateKnockoutHoldPillUI'),
+    extractFn('updateSpectatorPillUI'),
+    extractFn('resetSpectatorState'),
+    extractFn('syncSpectatorMode'),
+    extractFn('updateHUD'),
+    'this.showLapToast = showLapToast;',
+    'this.formatExplosionToast = formatExplosionToast;',
+    'this.isSoloFinishedWinner = isSoloFinishedWinner;',
+    'this.syncSpectatorMode = syncSpectatorMode;',
+    'this.resetSpectatorState = resetSpectatorState;',
+    'this.updateHUD = updateHUD;'
+  ].join('\n'), sb);
+
+  // 1. Remote explosion shows #hudLapToast when #hudExplodedWarn is hidden
+  const twoCars = [
+    { id: 1, name: 'Dvořák', rank: 2, lap: 1, lapTime: 10.5, speedKmh: 140, color: '#ef4444', exploded: false, eliminated: false, finished: false },
+    { id: 2, name: 'Novák', rank: 1, lap: 1, lapTime: 10.2, speedKmh: 165, color: '#38bdf8', exploded: false, eliminated: false, finished: false }
+  ];
+  const remoteExpMap = new Map([[2, { explodedId: 2, survivorId: 1, reason: 'off_track_collision' }]]);
+  const remoteText = sb.formatExplosionToast([{ ...twoCars[1], exploded: true }], remoteExpMap, 1, twoCars);
+  sb.showLapToast(remoteText, 'explosion');
+  assert.equal(toastCL.contains('visible'), true, 'Remote explosion toast must show when #hudExplodedWarn is hidden');
+  assert.equal(toastCL.contains('explosion'), true);
+
+  // 2. Local explosion clears active .explosion toast, preserves rival context in #hudExplodedWarn, and suppresses future explosion toasts
+  const localExpMap = new Map([[1, { explodedId: 1, survivorId: 2, reason: 'off_track_collision' }]]);
+  sb.localExplodedBannerText = sb.formatExplosionToast([{ ...twoCars[0], exploded: true }], localExpMap, 1, twoCars);
+  sb.serverState = {
+    phase: 'race',
+    isQualifying: false,
+    cars: [
+      { ...twoCars[0], exploded: true, speedKmh: 0 },
+      { ...twoCars[1], finished: true }
+    ]
+  };
+  announcements.length = 0;
+  sb.syncSpectatorMode(sb.serverState);
+  assert.equal(sb.hudExplodedWarn.style.display, 'block');
+  assert.equal(sb.hudExplodedWarn.textContent, 'VYBOUCHL JSI! Srážka s Novák');
+  assert.equal(toastCL.contains('visible'), false, 'Active .explosion toast must be cleared on local knockout');
+  assert.equal(toastCL.contains('explosion'), false);
+  assert.equal(sb.hudLapToast.textContent, '');
+  const expAnns = announcements.filter(a => a.opts && a.opts.key === 'hudExplodedWarn' && a.msg);
+  assert.equal(expAnns.length, 1, 'Local explosion must announce once without duplicates');
+  assert.equal(expAnns[0].priority, 'assertive');
+
+  // Subsequent showLapToast('...', 'explosion') is suppressed while #hudExplodedWarn is visible
+  sb.showLapToast('VYBOUCHL JSI!', 'explosion');
+  assert.equal(toastCL.contains('visible'), false, 'showLapToast must suppress explosion variant when #hudExplodedWarn is visible');
+
+  // 3. Solo finished winner (zero active cars remaining) stays out of spectator-overview and #spectatorPill
+  sb.resetSpectatorState();
+  sb.myId = 2;
+  sb.gasPedal.hidden = false;
+  sb.document.activeElement = sb.gasPedal;
+  clearInputsCount = 0;
+  focusCalls.length = 0;
+  sb.serverState = {
+    phase: 'race',
+    isQualifying: false,
+    cars: [
+      { ...twoCars[0], exploded: true, speedKmh: 0 },
+      { ...twoCars[1], finished: true, rank: 1, lap: 2, lapTime: 18.4, speedKmh: 155 }
+    ]
+  };
+  assert.equal(sb.isSoloFinishedWinner(sb.serverState, 2), true, 'Solo surviving finished car must be detected as soloFinishedWinner');
+  sb.syncSpectatorMode(sb.serverState);
+  assert.equal(clearInputsCount, 1, 'Solo winner must clear driving inputs');
+  assert.equal(sb.gasPedal.hidden, true, 'Solo winner must hide #gasPedal');
+  assert.equal(sb.spectatorPill.hidden, true, 'Solo winner must keep #spectatorPill hidden');
+  assert.equal(hudBarCL.contains('spectator-overview'), false, 'Solo winner #hudBar must not have spectator-overview');
+  assert.equal(hudBarCL.contains('spectator-telemetry'), false, 'Solo winner #hudBar must not have spectator-telemetry');
+  assert.equal(sb.hudSpectatorTag.hidden, true, 'Solo winner #hudSpectatorTag must stay hidden');
+  assert.equal(sb.hudPos.hidden, false, 'Solo winner #hudPos must stay visible');
+  assert.equal(sb.hudPos.textContent, 'P1/2');
+  assert.equal(sb.hudLap.textContent, 'Kolo 2/3');
+  assert.equal(sb.hudExplodedWarn.textContent, 'DOJEL JSI');
+  assert.equal(explodedCL.contains('finished-banner'), true);
+  assert.equal(focusCalls.length, 1, 'Focus from #gasPedal must move cleanly to raceMenuBtn/raceScreen');
+
+  // 4. Finished player with at least one active rival still enters normal spectator mode
+  sb.resetSpectatorState();
+  const threeCars = [
+    { ...twoCars[0], exploded: true, speedKmh: 0 },
+    { ...twoCars[1], finished: true, rank: 1, lap: 3, lapTime: 25.0, speedKmh: 0 },
+    { id: 3, name: 'Svoboda', rank: 2, lap: 2, lapTime: 24.1, speedKmh: 170, color: '#22c55e', exploded: false, eliminated: false, finished: false }
+  ];
+  sb.serverState = { phase: 'race', isQualifying: false, cars: threeCars };
+  assert.equal(sb.isSoloFinishedWinner(sb.serverState, 2), false, 'Finished player with active rival is not soloFinishedWinner');
+  sb.syncSpectatorMode(sb.serverState);
+  assert.equal(sb.spectatorPill.hidden, false, 'Finished player with active rival must show #spectatorPill');
+  assert.equal(hudBarCL.contains('spectator-telemetry'), true, 'Finished player with active rival must show spectator-telemetry');
+  assert.equal(sb.hudSpectatorTag.hidden, false, 'Finished player with active rival must show #hudSpectatorTag');
+});
