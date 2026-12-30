@@ -2091,6 +2091,7 @@
         if (name === 'join') {
           if (typeof loadLobbyStatus === 'function') loadLobbyStatus();
         } else if (name === 'lobby') {
+          if (typeof syncLobbyWorkspaceOrder === 'function') syncLobbyWorkspaceOrder();
           screens.lobby.scrollTop = 0;
           const lobbyScrollBody = $('lobbyScrollBody');
           if (lobbyScrollBody) lobbyScrollBody.scrollTop = 0;
@@ -3910,8 +3911,55 @@
           }
         }
       }
+      function syncLobbyWorkspaceOrder() {
+        const card = screens.lobby
+          ? screens.lobby.querySelector('.card')
+          : (typeof document !== 'undefined' ? document.querySelector('#lobbyScreen > .card') : null);
+        if (!card) return;
+        const scrollBody = $('lobbyScrollBody') || card.querySelector('.lobby-scroll-body');
+        const dock = card.querySelector('.lobby-bottom-dock');
+        if (!scrollBody || !dock || scrollBody.parentElement !== card || dock.parentElement !== card) return;
+        const shouldDockLead = handLayout === 'right' && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        const followingMask = typeof Node !== 'undefined' ? Node.DOCUMENT_POSITION_FOLLOWING : 4;
+        const dockLeadsNow = Boolean(dock.compareDocumentPosition(scrollBody) & followingMask);
+        if (shouldDockLead === dockLeadsNow) return;
+        const prevScrollBodyTop = scrollBody.scrollTop;
+        const prevDockTop = dock.scrollTop;
+        const active = typeof document !== 'undefined' ? document.activeElement : null;
+        const focusInScroll = Boolean(active && scrollBody.contains(active));
+        const focusInDock = Boolean(active && dock.contains(active));
+        if (shouldDockLead) {
+          if (focusInDock && !focusInScroll) {
+            card.insertBefore(scrollBody, dock.nextSibling);
+          } else {
+            card.insertBefore(dock, scrollBody);
+          }
+        } else {
+          if (focusInDock && !focusInScroll) {
+            card.insertBefore(scrollBody, dock);
+          } else {
+            card.insertBefore(dock, scrollBody.nextSibling);
+          }
+        }
+        if ((focusInScroll || focusInDock) && active && document.activeElement !== active && typeof active.focus === 'function') {
+          try {
+            active.focus({ preventScroll: true });
+          } catch {
+            active.focus();
+          }
+        }
+        if (scrollBody.scrollTop !== prevScrollBodyTop) {
+          scrollBody.scrollTop = prevScrollBodyTop;
+        }
+        if (dock.scrollTop !== prevDockTop) {
+          dock.scrollTop = prevDockTop;
+        }
+      }
       if (drawLandscapeQuery) {
-        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        const onDrawLandscapeChange = () => {
+          syncDrawWorkspaceOrder();
+          syncLobbyWorkspaceOrder();
+        };
         if (typeof drawLandscapeQuery.addEventListener === 'function') {
           drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
         } else if (typeof drawLandscapeQuery.addListener === 'function') {
@@ -3926,6 +3974,7 @@
           document.body.dataset.hand = handLayout;
         }
         syncDrawWorkspaceOrder();
+        syncLobbyWorkspaceOrder();
         if (screens.race) {
           screens.race.classList.toggle('controls-swapped', isRight);
           screens.race.dataset.hand = handLayout;

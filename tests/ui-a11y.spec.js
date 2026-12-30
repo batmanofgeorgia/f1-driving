@@ -2490,6 +2490,88 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
     }
   });
 
+  async function collectLobbyTabOrder(page) {
+    await page.locator('#lobbyExitBtn').focus();
+    await expect(page.locator('#lobbyExitBtn')).toBeFocused();
+    const visited = [];
+    const seen = new Set();
+    for (let i = 0; i < 60; i++) {
+      await page.keyboard.press('Tab');
+      const info = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return { outside: true };
+        const card = document.querySelector('#lobbyScreen > .card');
+        if (!card || !card.contains(el)) return { outside: true, id: el.id || '' };
+        const inDock = Boolean(el.closest('.lobby-bottom-dock'));
+        const inScroll = Boolean(el.closest('#lobbyScrollBody'));
+        if (!inDock && !inScroll) return { outside: true, id: el.id || '' };
+        const rect = el.getBoundingClientRect();
+        return {
+          outside: false,
+          id: el.id || el.dataset?.carModel || el.dataset?.handLayout || el.dataset?.controlMode || el.textContent?.trim() || el.tagName,
+          panel: inDock ? 'dock' : 'scroll-body',
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+        };
+      });
+      if (info.outside) {
+        if (visited.length > 0) break;
+        continue;
+      }
+      const key = `${info.panel}:${info.id}:${info.x}:${info.y}`;
+      if (seen.has(key)) break;
+      seen.add(key);
+      visited.push(info);
+    }
+    return visited;
+  }
+
+  async function getLobbyOrderState(page) {
+    return page.evaluate(() => {
+      const card = document.querySelector('#lobbyScreen > .card');
+      const scrollBody = document.getElementById('lobbyScrollBody');
+      const dock = card.querySelector('.lobby-bottom-dock');
+      const children = Array.from(card.children);
+      const scrollIdx = children.indexOf(scrollBody);
+      const dockIdx = children.indexOf(dock);
+      const titleIdx = children.indexOf(document.getElementById('lobbyTitle'));
+      const exitIdx = children.indexOf(document.getElementById('lobbyExitBtn'));
+      const scrollRect = scrollBody.getBoundingClientRect();
+      const dockRect = dock.getBoundingClientRect();
+      const active = document.activeElement;
+      return {
+        hand: document.body.dataset.hand,
+        order: dockIdx < scrollIdx ? ['dock', 'scroll-body'] : ['scroll-body', 'dock'],
+        headerBeforeColumns: titleIdx >= 0 && exitIdx >= 0 && exitIdx < Math.min(scrollIdx, dockIdx),
+        dockLeftOfScroll: dockRect.right <= scrollRect.left + 1,
+        dockRightOfScroll: dockRect.left >= scrollRect.right - 1,
+        scrollAboveDock: scrollRect.bottom <= dockRect.top + 1,
+        scrollBodyTop: Math.round(scrollBody.scrollTop),
+        dockTop: Math.round(dock.scrollTop),
+        activeId: active?.id || '',
+        activeHandLayout: active?.dataset?.handLayout || '',
+      };
+    });
+  }
+
+  function assertLobbyPanelTabOrder(visited, expectedFirstPanel, expectedSecondPanel, checkHorizontal = true) {
+    const firstItems = visited.filter((v) => v.panel === expectedFirstPanel);
+    const secondItems = visited.filter((v) => v.panel === expectedSecondPanel);
+    expect(firstItems.length).toBeGreaterThan(0);
+    expect(secondItems.length).toBeGreaterThan(0);
+
+    const lastFirstIdx = visited.map((v) => v.panel).lastIndexOf(expectedFirstPanel);
+    const firstSecondIdx = visited.findIndex((v) => v.panel === expectedSecondPanel);
+    expect(lastFirstIdx).toBeLessThan(firstSecondIdx);
+
+    if (checkHorizontal) {
+      const maxFirstX = Math.max(...firstItems.map((v) => v.x));
+      const minSecondX = Math.min(...secondItems.map((v) => v.x));
+      expect(maxFirstX).toBeLessThan(minSecondX);
+    }
+  }
+
   test('mirrors landscape host lobby action rail to left column under right-hand steering while keeping guest full-width stacking', async ({ browser }) => {
     const server = await startFreshServer();
     const hostContext = await browser.newContext({ viewport: { width: 844, height: 390 } });
@@ -2502,17 +2584,14 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
       await hostPage.click('#joinBtn');
       await expect(hostPage.locator('#lobbyScreen.active.is-host')).toBeVisible();
 
-      // Default left-hand steering keeps host dock on the right column
-      const defaultOrder = await hostPage.evaluate(() => {
-        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
-        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
-        return {
-          hand: document.body.dataset.hand,
-          dockRightOfScroll: dockRect.left >= scrollRect.right - 1,
-        };
-      });
+      // Default left-hand steering keeps host dock on the right column and after #lobbyScrollBody in DOM & Tab order
+      const defaultOrder = await getLobbyOrderState(hostPage);
       expect(defaultOrder.hand).toBe('left');
       expect(defaultOrder.dockRightOfScroll).toBe(true);
+      expect(defaultOrder.order).toEqual(['scroll-body', 'dock']);
+      expect(defaultOrder.headerBeforeColumns).toBe(true);
+      const defaultHostTab = await collectLobbyTabOrder(hostPage);
+      assertLobbyPanelTabOrder(defaultHostTab, 'scroll-body', 'dock', true);
 
       // Toggle Volant vpravo in host settings
       await hostPage.click('#tabBtnSettings');
@@ -2582,6 +2661,23 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         }
       }
 
+      // Host right-hand landscape DOM & Tab order visits .lobby-bottom-dock before #lobbyScrollBody at 844x390 and 667x375
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      for (const vp of [
+        { width: 844, height: 390 },
+        { width: 667, height: 375 },
+      ]) {
+        await hostPage.setViewportSize(vp);
+        const hostState = await getLobbyOrderState(hostPage);
+        expect(hostState.hand).toBe('right');
+        expect(hostState.order, `host DOM order at ${vp.width}x${vp.height}`).toEqual(['dock', 'scroll-body']);
+        expect(hostState.headerBeforeColumns).toBe(true);
+        expect(hostState.dockLeftOfScroll).toBe(true);
+        const hostTab = await collectLobbyTabOrder(hostPage);
+        assertLobbyPanelTabOrder(hostTab, 'dock', 'scroll-body', true);
+      }
+
       // Guest joins and enables Volant vpravo -> guest landscape lobby also mirrors side rail to left column
       await guestPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
       await guestPage.fill('#playerNameInput', 'HandGuest');
@@ -2594,6 +2690,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
 
       for (const vp of [
         { width: 844, height: 390 },
+        { width: 667, height: 375 },
         { width: 640, height: 360 },
       ]) {
         await guestPage.setViewportSize(vp);
@@ -2613,20 +2710,90 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
         expect(guestMetrics.dockWithinViewport, `guest dock within viewport at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.scrollWithinViewport, `guest scroll within viewport at ${vp.width}x${vp.height}`).toBe(true);
         expect(guestMetrics.hasHorizontalOverflow, `guest no horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+
+        if (vp.width === 844 || vp.width === 667) {
+          const guestState = await getLobbyOrderState(guestPage);
+          expect(guestState.order, `guest DOM order at ${vp.width}x${vp.height}`).toEqual(['dock', 'scroll-body']);
+          expect(guestState.headerBeforeColumns).toBe(true);
+          const guestTab = await collectLobbyTabOrder(guestPage);
+          assertLobbyPanelTabOrder(guestTab, 'dock', 'scroll-body', true);
+        }
       }
 
-      // Switching host back to Volant vlevo restores dock to right column
+      // Portrait transition in right-hand mode restores #lobbyScrollBody before .lobby-bottom-dock while preserving focus & scrollTop
       await hostPage.setViewportSize({ width: 844, height: 390 });
       await hostPage.click('#tabBtnSettings');
       await expect(hostPage.locator('#tabSettings.active')).toBeVisible();
-      await hostPage.click('#personalPrefsDetails .hand-layout-btn[data-hand-layout="left"]');
-      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'left');
-      const restoredRight = await hostPage.evaluate(() => {
-        const scrollRect = document.getElementById('lobbyScrollBody').getBoundingClientRect();
-        const dockRect = document.querySelector('#lobbyScreen .lobby-bottom-dock').getBoundingClientRect();
-        return dockRect.left >= scrollRect.right - 1;
+      const targetScrollTop = await hostPage.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const maxScroll = Math.max(0, scrollBody.scrollHeight - scrollBody.clientHeight);
+        const target = Math.min(60, maxScroll);
+        scrollBody.scrollTop = target;
+        return Math.round(scrollBody.scrollTop);
       });
-      expect(restoredRight).toBe(true);
+      expect(targetScrollTop).toBeGreaterThan(0);
+
+      await hostPage.locator('#openDrawBtn').focus();
+      await expect(hostPage.locator('#openDrawBtn')).toBeFocused();
+      await hostPage.setViewportSize({ width: 390, height: 844 });
+      await expect.poll(async () => (await getLobbyOrderState(hostPage)).order).toEqual(['scroll-body', 'dock']);
+
+      const portraitRightState = await getLobbyOrderState(hostPage);
+      expect(portraitRightState.hand).toBe('right');
+      expect(portraitRightState.headerBeforeColumns).toBe(true);
+      expect(portraitRightState.scrollAboveDock).toBe(true);
+      expect(portraitRightState.activeId).toBe('openDrawBtn');
+      expect(portraitRightState.scrollBodyTop).toBe(targetScrollTop);
+
+      const portraitTab = await collectLobbyTabOrder(hostPage);
+      assertLobbyPanelTabOrder(portraitTab, 'scroll-body', 'dock', false);
+
+      // Rotate back to landscape (844x390) while focus is inside #lobbyScrollBody -> restores dock-first order and preserves focus & scrollTop
+      await hostPage.locator('#personalPrefsDetails .hand-layout-btn[data-hand-layout="right"]').focus();
+      await expect(hostPage.locator('#personalPrefsDetails .hand-layout-btn[data-hand-layout="right"]')).toBeFocused();
+      const rotatedTargetScrollTop = await hostPage.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const maxScroll = Math.max(0, scrollBody.scrollHeight - scrollBody.clientHeight);
+        const target = Math.min(48, maxScroll);
+        scrollBody.scrollTop = target;
+        return Math.round(scrollBody.scrollTop);
+      });
+      expect(rotatedTargetScrollTop).toBeGreaterThan(0);
+      await hostPage.setViewportSize({ width: 844, height: 390 });
+      await expect.poll(async () => (await getLobbyOrderState(hostPage)).order).toEqual(['dock', 'scroll-body']);
+
+      const rotatedLandscapeState = await getLobbyOrderState(hostPage);
+      expect(rotatedLandscapeState.headerBeforeColumns).toBe(true);
+      expect(rotatedLandscapeState.dockLeftOfScroll).toBe(true);
+      expect(rotatedLandscapeState.activeHandLayout).toBe('right');
+      expect(rotatedLandscapeState.scrollBodyTop).toBe(rotatedTargetScrollTop);
+
+      // Switching host back to Volant vlevo restores dock to right column & after #lobbyScrollBody while preserving focus & scrollTop
+      const preLeftScrollTop = await hostPage.evaluate(() => {
+        const scrollBody = document.getElementById('lobbyScrollBody');
+        const maxScroll = Math.max(0, scrollBody.scrollHeight - scrollBody.clientHeight);
+        const target = Math.min(52, maxScroll);
+        scrollBody.scrollTop = target;
+        return Math.round(scrollBody.scrollTop);
+      });
+      expect(preLeftScrollTop).toBeGreaterThan(0);
+      await hostPage.locator('#openDrawBtn').focus();
+      await expect(hostPage.locator('#openDrawBtn')).toBeFocused();
+      await hostPage.evaluate(() => {
+        document.querySelector('#personalPrefsDetails .hand-layout-btn[data-hand-layout="left"]').click();
+      });
+      await expect(hostPage.locator('body')).toHaveAttribute('data-hand', 'left');
+      const restoredLeftState = await getLobbyOrderState(hostPage);
+      expect(restoredLeftState.dockRightOfScroll).toBe(true);
+      expect(restoredLeftState.order).toEqual(['scroll-body', 'dock']);
+      expect(restoredLeftState.headerBeforeColumns).toBe(true);
+      expect(restoredLeftState.activeId).toBe('openDrawBtn');
+      expect(restoredLeftState.scrollBodyTop).toBe(preLeftScrollTop);
+
+      await hostPage.click('#tabBtnRace');
+      await expect(hostPage.locator('#tabRace.active')).toBeVisible();
+      const restoredLeftTab = await collectLobbyTabOrder(hostPage);
+      assertLobbyPanelTabOrder(restoredLeftTab, 'scroll-body', 'dock', true);
     } finally {
       await guestContext.close();
       await hostContext.close();
