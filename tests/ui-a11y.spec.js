@@ -5306,6 +5306,67 @@ test.describe('Tap steering, waypoint tap mode, and race help sheet (WCAG 2.2)',
       await rightBtn.click();
       await leftBtn.click();
 
+      // Narrow portrait regression checks (<= 389px): zero overlap, unobstructed hit-testing, and in-viewport popover in both hand layouts
+      const boxesOverlap = (a, b) => !(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5);
+      for (const vp of [
+        { width: 320, height: 568 },
+        { width: 360, height: 568 },
+        { width: 375, height: 667 },
+      ]) {
+        await page.setViewportSize(vp);
+        for (const swapped of [false, true]) {
+          if (swapped) {
+            await expect(page.locator('#raceScreen')).toHaveClass(/controls-swapped/);
+          } else {
+            await expect(page.locator('#raceScreen')).not.toHaveClass(/controls-swapped/);
+          }
+          const ctx = `${vp.width}x${vp.height} (${swapped ? 'swapped' : 'default'})`;
+          const nLeft = await leftBtn.boundingBox();
+          const nRight = await rightBtn.boundingBox();
+          const nMenu = await page.locator('#raceMenuBtn').boundingBox();
+          const nGas = await page.locator('#gasPedal').boundingBox();
+
+          expect(boxesOverlap(nMenu, nLeft), `#raceMenuBtn overlaps #steerLeftBtn at ${ctx}`).toBe(false);
+          expect(boxesOverlap(nMenu, nRight), `#raceMenuBtn overlaps #steerRightBtn at ${ctx}`).toBe(false);
+          expect(boxesOverlap(nMenu, nGas), `#raceMenuBtn overlaps #gasPedal at ${ctx}`).toBe(false);
+          expect(nMenu.y + nMenu.height, `#raceMenuBtn must clear #tapSteeringPad vertically at ${ctx}`).toBeLessThanOrEqual(Math.min(nLeft.y, nRight.y) - 8);
+
+          const hitIds = await page.evaluate(() => {
+            const hitCenter = (id) => {
+              const r = document.getElementById(id).getBoundingClientRect();
+              const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+              return el ? (el.closest('button')?.id || el.id) : null;
+            };
+            return {
+              left: hitCenter('steerLeftBtn'),
+              right: hitCenter('steerRightBtn'),
+              menu: hitCenter('raceMenuBtn'),
+            };
+          });
+          expect(hitIds, `elementFromPoint center hit-test at ${ctx}`).toEqual({
+            left: 'steerLeftBtn',
+            right: 'steerRightBtn',
+            menu: 'raceMenuBtn',
+          });
+
+          // Open popover and verify bounds stay within viewport and above #raceMenuBtn
+          await page.click('#raceMenuBtn');
+          const popover = page.locator('#raceMenuPopover');
+          await expect(popover).toBeVisible();
+          const popBox = await popover.boundingBox();
+          expect(popBox.y, `popover top in viewport at ${ctx}`).toBeGreaterThanOrEqual(0);
+          expect(popBox.x, `popover left in viewport at ${ctx}`).toBeGreaterThanOrEqual(0);
+          expect(popBox.x + popBox.width, `popover right in viewport at ${ctx}`).toBeLessThanOrEqual(vp.width + 0.5);
+          expect(popBox.y + popBox.height, `popover bottom above #raceMenuBtn at ${ctx}`).toBeLessThanOrEqual(nMenu.y + 0.5);
+
+          // Toggle hand layout for next iteration (or restore default after swapped) and close popover
+          await page.click('#handLayoutBtn');
+          await page.click('#raceMenuBtn');
+          await expect(popover).toBeHidden();
+        }
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+
       // Space on focused steering button must NOT trigger global gas pedal
       await leftBtn.focus();
       await page.keyboard.down('Space');
