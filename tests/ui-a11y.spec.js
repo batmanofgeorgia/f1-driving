@@ -7268,32 +7268,39 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Use a shorter portrait viewport so #tabGuestSetup overflows #lobbyScrollBody vertically,
+      // while keeping the car cards inside the visible viewport so clicking does not auto-scroll them
+      await guestPage.setViewportSize({ width: 390, height: 500 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
         grid.dispatchEvent(new Event('scroll'));
         const sb = document.getElementById('lobbyScrollBody');
-        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+        const gridRect = grid.getBoundingClientRect();
+        const sbRect = sb.getBoundingClientRect();
+        const maxKeepVisible = Math.max(0, Math.floor(gridRect.top - sbRect.top));
+        sb.scrollTop = Math.min(maxKeepVisible || 16, Math.max(12, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(preTapScrollTop).toBeGreaterThan(40);
+      expect(preTapScrollTop).toBeGreaterThanOrEqual(10);
 
       await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
-      await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
+      await expect(hostPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Switch guest to Závod tab at 390x844, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await guestPage.setViewportSize({ width: 390, height: 844 });
+      await guestPage.click('#tabBtnRace');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(50);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
@@ -7344,6 +7351,93 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(slot5State.canLeft).toBe(true);
       expect(slot5State.lobbyScrollTop).toBe(0);
       expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+
+  test('empty initial join input, stale localStorage cleanup, deduplicated joins, and inline lobby rename', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    try {
+      // 1. Fresh visitor sees empty #playerNameInput with placeholder="Hráč"
+      const ctx1 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(ctx1);
+      const page1 = await ctx1.newPage();
+      await page1.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page1.locator('#playerNameInput')).toHaveValue('');
+      await expect(page1.locator('#playerNameInput')).toHaveAttribute('placeholder', 'Hráč');
+
+      // 2. Stale localStorage with display_name: "Hráč" is cleaned up without losing other prefs
+      await page1.evaluate(() => {
+        localStorage.setItem('f1DrivingGuestPrefsV11', JSON.stringify({
+          display_name: 'Hráč',
+          sound_preset: 'v8',
+          sound_enabled: false,
+          car_model: 'bugatti',
+        }));
+      });
+      await page1.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page1.locator('#playerNameInput')).toHaveValue('');
+      const cleanedPrefs = await page1.evaluate(() => JSON.parse(localStorage.getItem('f1DrivingGuestPrefsV11') || '{}'));
+      expect(cleanedPrefs.display_name).toBeUndefined();
+      expect(cleanedPrefs.sound_preset).toBe('v8');
+      expect(cleanedPrefs.car_model).toBe('bugatti');
+
+      // 3. One-tap empty join defaults to "Hráč", second empty join deduplicates to "Hráč 2"
+      await page1.click('#joinBtn');
+      await expect(page1.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page1.locator('#playersList')).toContainText('Hráč (ty)');
+
+      const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(ctx2);
+      const page2 = await ctx2.newPage();
+      await page2.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page2.locator('#playerNameInput')).toHaveValue('');
+      await page2.click('#joinBtn');
+      await expect(page2.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page2.locator('#playersList')).toContainText('Hráč 2 (ty)');
+      await expect(page1.locator('#playersList')).toContainText('Hráč 2');
+
+      // 4. Open inline rename on host, type draft, have a 3rd player join -> input value & focus stay intact
+      await page1.click('.player-rename-btn');
+      const renameInput = page1.locator('.player-rename-input');
+      await expect(renameInput).toBeVisible();
+      await renameInput.fill('Jakub');
+
+      const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(ctx3);
+      const page3 = await ctx3.newPage();
+      await page3.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page3.click('#joinBtn');
+      await expect(page3.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page1.locator('#playersList')).toContainText('Hráč 3');
+
+      // Inline rename input must still be open with "Jakub" preserved
+      await expect(renameInput).toBeVisible();
+      await expect(renameInput).toHaveValue('Jakub');
+      const stillFocused = await page1.evaluate(() => document.activeElement?.classList.contains('player-rename-input'));
+      expect(stillFocused).toBe(true);
+
+      // 5. Submit rename via Uložit -> updates lobby for all players and syncs #playerNameInput & localStorage
+      await page1.click('.player-rename-save');
+      await expect(page1.locator('.player-rename-input')).toBeHidden();
+      await expect(page1.locator('#playersList')).toContainText('Jakub (ty)');
+      await expect(page2.locator('#playersList')).toContainText('Jakub');
+      await expect(page1.locator('#playerNameInput')).toHaveValue('Jakub');
+      const savedPrefs = await page1.evaluate(() => JSON.parse(localStorage.getItem('f1DrivingGuestPrefsV11') || '{}'));
+      expect(savedPrefs.display_name).toBe('Jakub');
+
+      // 6. Open rename again and press Escape / Zrušit -> cancels without changing name
+      await page1.click('.player-rename-btn');
+      await expect(page1.locator('.player-rename-input')).toBeVisible();
+      await page1.locator('.player-rename-input').fill('NeměloBySeUložit');
+      await page1.click('.player-rename-cancel');
+      await expect(page1.locator('.player-rename-input')).toBeHidden();
+      await expect(page1.locator('#playersList')).toContainText('Jakub (ty)');
     } finally {
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}

@@ -21817,3 +21817,152 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-38 [player-name-dedup-and-rename]: Empty joins, case-insensitive deduplication, 20-char truncation, spectator promotion, and lobby rename', () => {
+  // 1. Empty joins, whitespace joins, and case-insensitive colliding names deduplicate cleanly
+  {
+    const eng = srv.createGameEngine();
+    try {
+      const ws1 = makeMockSocket(eng);
+      ws1.clientSend({ type: 'join', name: '' });
+      const w1 = ws1.inbox.find(m => m.type === 'welcome');
+      assert.equal(w1.name, 'Hráč');
+
+      const ws2 = makeMockSocket(eng);
+      ws2.clientSend({ type: 'join', name: '   ' });
+      const w2 = ws2.inbox.find(m => m.type === 'welcome');
+      assert.equal(w2.name, 'Hráč 2');
+
+      const ws3 = makeMockSocket(eng);
+      ws3.clientSend({ type: 'join', name: 'hráč' });
+      const w3 = ws3.inbox.find(m => m.type === 'welcome');
+      assert.equal(w3.name, 'hráč 3');
+
+      const ws4 = makeMockSocket(eng);
+      ws4.clientSend({ type: 'join', name: '  HRÁČ 2  ' });
+      const w4 = ws4.inbox.find(m => m.type === 'welcome');
+      assert.equal(w4.name, 'HRÁČ 2 2');
+
+      const humanNames = eng.getState().players.filter(p => !p.isBot).map(p => p.name.toLowerCase());
+      assert.equal(new Set(humanNames).size, 4, 'All human names must be case-insensitively unique');
+    } finally {
+      eng.clearAllReconnectTimers();
+    }
+  }
+
+  // 2. 20-character colliding names (ASCII + emoji) truncate base cleanly before appending suffix
+  {
+    const eng = srv.createGameEngine();
+    try {
+      const longAscii = 'ABCDEFGHIJKLMNOPQRST'; // 20 chars
+      const ws1 = makeMockSocket(eng);
+      ws1.clientSend({ type: 'join', name: longAscii + 'EXTRA' });
+      const w1 = ws1.inbox.find(m => m.type === 'welcome');
+      assert.equal(w1.name, longAscii);
+      assert.equal(Array.from(w1.name).length, 20);
+
+      const ws2 = makeMockSocket(eng);
+      ws2.clientSend({ type: 'join', name: longAscii });
+      const w2 = ws2.inbox.find(m => m.type === 'welcome');
+      assert.equal(w2.name, 'ABCDEFGHIJKLMNOPQR 2');
+      assert.ok(Array.from(w2.name).length <= 20);
+
+      const longEmoji = '🏎🔥ČeskýJezdec1234567'; // 20 code points
+      const ws3 = makeMockSocket(eng);
+      ws3.clientSend({ type: 'join', name: longEmoji });
+      const w3 = ws3.inbox.find(m => m.type === 'welcome');
+      assert.equal(Array.from(w3.name).length, 20);
+
+      const ws4 = makeMockSocket(eng);
+      ws4.clientSend({ type: 'join', name: longEmoji });
+      const w4 = ws4.inbox.find(m => m.type === 'welcome');
+      assert.notEqual(w4.name.toLowerCase(), w3.name.toLowerCase());
+      assert.ok(w4.name.endsWith(' 2'));
+      assert.ok(Array.from(w4.name).length <= 20);
+    } finally {
+      eng.clearAllReconnectTimers();
+    }
+  }
+
+  // 3. Spectator join deduplication and promoteQueuedSpectators() deduplication
+  {
+    const eng = srv.createGameEngine();
+    try {
+      const host = makeMockSocket(eng);
+      host.clientSend({ type: 'join', name: 'Hráč' });
+      host.clientSend({ type: 'bots', count: 1 });
+      host.clientSend({ type: 'presetTrack', presetId: 'monza' });
+      host.clientSend({ type: 'start' });
+      assert.notEqual(eng.getPhase(), 'lobby');
+
+      const spec1 = makeMockSocket(eng);
+      spec1.clientSend({ type: 'join', name: 'Hráč' });
+      const sw1 = spec1.inbox.find(m => m.type === 'spectatorWelcome');
+      assert.ok(sw1);
+      assert.equal(sw1.name, 'Hráč 2');
+
+      const spec2 = makeMockSocket(eng);
+      spec2.clientSend({ type: 'join', name: 'hráč' });
+      const sw2 = spec2.inbox.find(m => m.type === 'spectatorWelcome');
+      assert.ok(sw2);
+      assert.equal(sw2.name, 'hráč 3');
+
+      // Return to lobby -> promotes queued spectators without name collisions
+      host.clientSend({ type: 'toLobby' });
+      assert.equal(eng.getPhase(), 'lobby');
+      const pw1 = spec1.inbox.find(m => m.type === 'welcome' && m.promoted);
+      const pw2 = spec2.inbox.find(m => m.type === 'welcome' && m.promoted);
+      assert.ok(pw1 && pw2, 'Queued spectators must be promoted on return to lobby');
+      assert.equal(pw1.name, 'Hráč 2');
+      assert.equal(pw2.name, 'hráč 3');
+      const humanNames = eng.getState().players.filter(p => !p.isBot).map(p => p.name.toLowerCase());
+      assert.equal(new Set(humanNames).size, 3);
+    } finally {
+      eng.clearAllReconnectTimers();
+    }
+  }
+
+  // 4. WebSocket rename in lobby: unique rename, self-case rename, colliding rename, bot resync, ignored outside lobby
+  {
+    const eng = srv.createGameEngine();
+    try {
+      const p1 = makeMockSocket(eng);
+      p1.clientSend({ type: 'join', name: 'Hráč' });
+      const p2 = makeMockSocket(eng);
+      p2.clientSend({ type: 'join', name: 'Karel' });
+      p1.clientSend({ type: 'bots', count: 2 });
+
+      // Self-case rename does not collide with self
+      p1.clientSend({ type: 'rename', name: 'hráč' });
+      assert.equal(eng.getState().players.find(p => p.isHost).name, 'hráč');
+
+      // Colliding rename deduplicates against other human
+      p1.clientSend({ type: 'rename', name: 'karel' });
+      assert.equal(eng.getState().players.find(p => p.isHost).name, 'karel 2');
+
+      // Renaming to an existing bot's name re-syncs bots so no bot collides with human
+      const firstBotName = eng.getState().players.find(p => p.isBot).name;
+      p1.clientSend({ type: 'rename', name: firstBotName });
+      const stAfterBotRename = eng.getState();
+      const hostAfter = stAfterBotRename.players.find(p => p.isHost);
+      assert.equal(hostAfter.name, firstBotName);
+      for (const b of stAfterBotRename.players.filter(p => p.isBot)) {
+        assert.notEqual(b.name.toLowerCase(), hostAfter.name.toLowerCase(), 'Bot must not collide with renamed human');
+      }
+
+      // Rename broadcast reaches all clients
+      const lastLobbyP2 = [...p2.inbox].reverse().find(m => m.type === 'lobby');
+      assert.ok(lastLobbyP2.players.some(p => p.isHost && p.name === firstBotName));
+
+      // Rename outside lobby phase is ignored
+      p1.clientSend({ type: 'presetTrack', presetId: 'monza' });
+      p1.clientSend({ type: 'start' });
+      assert.notEqual(eng.getPhase(), 'lobby');
+      p1.clientSend({ type: 'rename', name: 'ShouldBeIgnored' });
+      assert.equal(eng.getState().players.find(p => p.isHost).name, firstBotName);
+    } finally {
+      eng.clearAllReconnectTimers();
+    }
+  }
+});
+

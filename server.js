@@ -1033,9 +1033,10 @@ function createGameEngine(options) {
         hostEditingTrack = false;
         for (const p of players) p.isHost = false;
       }
+      const promotedName = makeUniqueHumanName(spec.name, spec.id);
       const newPlayer = {
         id: nextPlayerId++,
-        name: spec.name,
+        name: promotedName,
         color,
         carModel,
         isHost: shouldBeHost,
@@ -1280,6 +1281,31 @@ function createGameEngine(options) {
     return { ...BOT_DIFFICULTY_PROFILES[tier], tier };
   }
 
+  function makeUniqueHumanName(rawName, excludeId = null) {
+    const trimmed = typeof rawName === 'string' ? rawName.trim() : '';
+    const base = Array.from(trimmed || 'Hráč').slice(0, 20).join('').trim() || 'Hráč';
+    const usedLower = new Set();
+    for (const p of players) {
+      if (!p.isBot && p.id !== excludeId) {
+        usedLower.add(String(p.name || '').trim().toLowerCase());
+      }
+    }
+    for (const s of spectators) {
+      if (s.id !== excludeId) {
+        usedLower.add(String(s.name || '').trim().toLowerCase());
+      }
+    }
+    if (!usedLower.has(base.toLowerCase())) return base;
+    const baseChars = Array.from(base);
+    for (let n = 2; ; n++) {
+      const suffix = ` ${n}`;
+      const maxBaseLen = Math.max(1, 20 - Array.from(suffix).length);
+      const truncatedBase = baseChars.slice(0, maxBaseLen).join('').trimEnd();
+      const candidate = `${truncatedBase || Array.from('Hráč').slice(0, maxBaseLen).join('')}${suffix}`;
+      if (!usedLower.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+
   function syncBots() {
     const humans = players.filter(p => !p.isBot);
     if (humans.length === 0) { clearAllReconnectTimers(); lastHostHandoff = null; players = []; refreshOpenWs(); return; }
@@ -1287,14 +1313,14 @@ function createGameEngine(options) {
     const existingBots = players.filter(p => p.isBot);
     const usedModels = new Set(humans.map(h => h.carModel || 'f1'));
     const usedColors = new Set(humans.map(h => h.color));
-    const usedNames = new Set(humans.map(h => h.name));
+    const usedNames = new Set(humans.map(h => String(h.name || '').trim().toLowerCase()));
     const newBots = [];
     for (let i = 0; i < actualBotCount; i++) {
       let bot = existingBots[i];
       if (!bot) {
         const modelObj = CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[(humans.length + i) % CAR_MODELS.length];
         const color = !usedColors.has(modelObj.color) ? modelObj.color : (PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8]);
-        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
+        const name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n.toLowerCase())) || `Pilot ${i + 1}`;
         bot = {
           id: nextPlayerId++, name, color, carModel: modelObj.id, isHost: false, isBot: true,
           botSlotIdx: i, botProfile: getBotProfileForIndex(i),
@@ -1310,11 +1336,11 @@ function createGameEngine(options) {
           if (!usedColors.has(modelObj.color)) bot.color = modelObj.color;
         }
         if (usedColors.has(bot.color)) bot.color = PLAYER_COLORS.find(c => !usedColors.has(c)) || PLAYER_COLORS[(humans.length + i) % 8];
-        if (usedNames.has(bot.name)) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n)) || `Pilot ${i + 1}`;
+        if (usedNames.has(String(bot.name || '').trim().toLowerCase())) bot.name = BOT_DRIVER_NAMES.find(n => !usedNames.has(n.toLowerCase())) || `Pilot ${i + 1}`;
       }
       usedModels.add(bot.carModel);
       usedColors.add(bot.color);
-      usedNames.add(bot.name);
+      usedNames.add(String(bot.name || '').trim().toLowerCase());
       newBots.push(bot);
     }
     players = humans.concat(newBots);
@@ -2370,8 +2396,7 @@ function createGameEngine(options) {
 
       if (msg.type === 'join') {
         if (joinedPlayer || joinedSpectator) return;
-        const rawName = typeof msg.name === 'string' ? msg.name.trim() : '';
-        const cleanName = Array.from(rawName || 'Hráč').slice(0, 20).join('');
+        const cleanName = makeUniqueHumanName(msg.name);
         const requestedModel = typeof msg.carModel === 'string' && VALID_CAR_MODELS.includes(msg.carModel) ? msg.carModel : null;
         if (gamePhase !== 'lobby') {
           pruneClosedSpectators();
@@ -2490,6 +2515,13 @@ function createGameEngine(options) {
         const usedHumanColors = new Set(players.filter(p => !p.isBot && p.id !== joinedPlayer.id).map(p => p.color));
         joinedPlayer.carModel = msg.carModel;
         joinedPlayer.color = pickCarModelColor(msg.carModel, joinedPlayer.id, usedHumanColors);
+        syncBots();
+        broadcastLobby();
+        return;
+      }
+      if (msg.type === 'rename') {
+        if (gamePhase !== 'lobby') return;
+        joinedPlayer.name = makeUniqueHumanName(msg.name, joinedPlayer.id);
         syncBots();
         broadcastLobby();
         return;
