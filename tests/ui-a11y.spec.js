@@ -5484,16 +5484,20 @@ test.describe('Track editor open-stroke continuation and pinch-pause state machi
       expect(openStats.cyanHandleStrokes).toBeGreaterThanOrEqual(1);
       expect(openStats.continuationLabels).toBeGreaterThanOrEqual(1);
 
-      // 2. Switch to Posun mode, pan canvas left, switch back to Kreslit, and append 5+ points
+      // 2. Zoom in, switch to Posun mode, pan canvas left, switch back to Kreslit, and append 5+ points
+      await page.click('#zoomInBtn');
+      await expect(page.locator('#drawPanModeBtn')).toBeEnabled();
       await page.click('#drawPanModeBtn');
       await expect(page.locator('#drawPanModeBtn')).toHaveText('Posun');
+      await expect(page.locator('#drawPanModeBtn')).toHaveAttribute('aria-pressed', 'true');
       await dispatchPointer('pointerdown', 2, box.x + box.width * 0.75, box.y + box.height * 0.5);
       await dispatchPointer('pointermove', 2, box.x + box.width * 0.35, box.y + box.height * 0.5);
       await dispatchPointer('pointerup', 2, box.x + box.width * 0.35, box.y + box.height * 0.5);
       await expect(page.locator('#drawCanvas')).toHaveAttribute('data-stroke-state', 'open');
 
-      await page.click('#drawPanModeBtn');
-      await expect(page.locator('#drawPanModeBtn')).toHaveText('Kreslit');
+      await page.click('#drawFreehandModeBtn');
+      await expect(page.locator('#drawFreehandModeBtn')).toHaveText('Kreslit');
+      await expect(page.locator('#drawFreehandModeBtn')).toHaveAttribute('aria-pressed', 'true');
 
       const seg2StartX = box.x + box.width * 0.50;
       const seg2StartY = box.y + box.height * 0.38;
@@ -7268,6 +7272,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // (#tabGuestSetup fits within 390x844 after guest lobby tabs split; use 390x568 so #lobbyScrollBody overflows vertically)
+      await guestPage.setViewportSize({ width: 390, height: 568 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,22 +7284,22 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      // Dispatch click directly so Playwright does not auto-scroll #lobbyScrollBody before testing scroll preservation
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').evaluate((el) => el.click());
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #tabGuestSetup (with expanded #guestPersonalPrefsPanel) to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(40);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
@@ -7348,6 +7354,138 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
       }
+      await server.close();
+    }
+  });
+
+  test('Three-way Kreslit/Body/Posun mode selector preserves zoom, restores prior tool on 1.0x reset, and fits >=44px targets across portrait and landscape viewports', async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop', 'Runs dedicated viewport checks explicitly');
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('#joinBtn')).toBeEnabled({ timeout: 10000 });
+      await page.fill('#playerNameInput', 'EditorTest');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 10000 });
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 10000 });
+
+      const freehandBtn = page.locator('#drawFreehandModeBtn');
+      const pointsBtn = page.locator('#drawPointsModeBtn');
+      const panBtn = page.locator('#drawPanModeBtn');
+      const canvas = page.locator('#drawCanvas');
+
+      // AC 1: Opening at 1,0× displays Kreslit (true), Body (false), Posun (disabled, false)
+      await expect(freehandBtn).toHaveText('Kreslit');
+      await expect(freehandBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(pointsBtn).toHaveText('Body');
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(panBtn).toHaveText('Posun');
+      await expect(panBtn).toBeDisabled();
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(canvas).toHaveAttribute('data-zoom', '1.00');
+
+      // AC 2: Tapping Body then Kreslit returns to draw mode with drawZoom=1.00 and never activates is-pan-mode
+      await pointsBtn.click();
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(freehandBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(canvas).toHaveClass(/is-points-mode/);
+      await expect(canvas).not.toHaveClass(/is-pan-mode/);
+      await expect(canvas).toHaveAttribute('data-zoom', '1.00');
+
+      await freehandBtn.click();
+      await expect(freehandBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(canvas).not.toHaveClass(/is-points-mode/);
+      await expect(canvas).not.toHaveClass(/is-pan-mode/);
+      await expect(canvas).toHaveAttribute('data-zoom', '1.00');
+
+      // AC 3: Zooming to 1,5× enables Posun; tapping Posun activates is-pan-mode without changing zoom
+      await pointsBtn.click();
+      await expect(canvas).toHaveClass(/is-points-mode/);
+      await page.click('#zoomInBtn');
+      await expect(canvas).toHaveAttribute('data-zoom', '1.50');
+      await expect(panBtn).toBeEnabled();
+      await panBtn.click();
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(freehandBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(canvas).toHaveClass(/is-pan-mode/);
+      await expect(canvas).toHaveAttribute('data-zoom', '1.50');
+
+      // AC 4: Resetting zoom to 1,0× from Posun after working in Body mode restores points mode and disables Posun with safe focus fallback
+      await panBtn.focus();
+      await page.evaluate(() => { document.getElementById('resetZoomBtn').click(); });
+      await expect(canvas).toHaveAttribute('data-zoom', '1.00');
+      await expect(canvas).toHaveClass(/is-points-mode/);
+      await expect(canvas).not.toHaveClass(/is-pan-mode/);
+      await expect(pointsBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(panBtn).toBeDisabled();
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'false');
+      const activeIdAfterReset = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      expect(activeIdAfterReset).toBeTruthy();
+      expect(['drawPointsModeBtn', 'zoomInBtn', 'drawFreehandModeBtn', 'drawCanvas']).toContain(activeIdAfterReset);
+
+      // AC 5: No horizontal overflow or sub-44px touch targets across 320x568, 360x640, 390x844, and 844x390
+      const viewports = [
+        { width: 320, height: 568, mode: 'portrait' },
+        { width: 360, height: 640, mode: 'portrait' },
+        { width: 390, height: 844, mode: 'portrait' },
+        { width: 844, height: 390, mode: 'landscape' },
+      ];
+      for (const vp of viewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.waitForTimeout(80);
+        const metrics = await page.evaluate(() => {
+          const bar = document.querySelector('.draw-zoom-bar');
+          const barRect = bar.getBoundingClientRect();
+          const btns = Array.from(bar.querySelectorAll('button')).map((b) => {
+            const r = b.getBoundingClientRect();
+            return { id: b.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height };
+          });
+          return {
+            viewportW: window.innerWidth,
+            barRight: barRect.right,
+            overflow: bar.scrollWidth > bar.clientWidth + 1,
+            btns,
+          };
+        });
+        expect(metrics.overflow, `No horizontal overflow at ${vp.width}x${vp.height}`).toBe(false);
+        expect(metrics.barRight, `Bar stays within viewport at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(metrics.viewportW + 1);
+        const byId = Object.fromEntries(metrics.btns.map((b) => [b.id, b]));
+        for (const b of metrics.btns) {
+          expect(b.w, `${b.id} width >= 44px at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(43.5);
+          expect(b.h, `${b.id} height >= 44px at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(43.5);
+          expect(b.right, `${b.id} inside viewport at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(metrics.viewportW + 1);
+        }
+        // Three mode buttons share row 1 evenly
+        expect(Math.abs(byId.drawFreehandModeBtn.top - byId.drawPointsModeBtn.top)).toBeLessThanOrEqual(2);
+        expect(Math.abs(byId.drawFreehandModeBtn.top - byId.drawPanModeBtn.top)).toBeLessThanOrEqual(2);
+        expect(Math.abs(byId.drawFreehandModeBtn.w - byId.drawPointsModeBtn.w)).toBeLessThanOrEqual(2);
+        expect(Math.abs(byId.drawPointsModeBtn.w - byId.drawPanModeBtn.w)).toBeLessThanOrEqual(2);
+        if (vp.mode === 'portrait') {
+          // Zoom controls and Otočit směr share row 2 directly below mode row
+          expect(byId.zoomOutBtn.top).toBeGreaterThanOrEqual(byId.drawFreehandModeBtn.bottom - 1);
+          expect(Math.abs(byId.zoomOutBtn.top - byId.resetZoomBtn.top)).toBeLessThanOrEqual(2);
+          expect(Math.abs(byId.zoomOutBtn.top - byId.zoomInBtn.top)).toBeLessThanOrEqual(2);
+          expect(Math.abs(byId.zoomOutBtn.top - byId.reverseTrackBtn.top)).toBeLessThanOrEqual(2);
+        } else {
+          // Landscape: row 1 mode group, row 2 zoom controls, row 3 reverseTrackBtn
+          expect(byId.zoomOutBtn.top).toBeGreaterThanOrEqual(byId.drawFreehandModeBtn.bottom - 1);
+          expect(Math.abs(byId.zoomOutBtn.top - byId.resetZoomBtn.top)).toBeLessThanOrEqual(2);
+          expect(Math.abs(byId.zoomOutBtn.top - byId.zoomInBtn.top)).toBeLessThanOrEqual(2);
+          expect(byId.reverseTrackBtn.top).toBeGreaterThanOrEqual(byId.zoomOutBtn.bottom - 1);
+        }
+      }
+
+      // Axe accessibility check on #drawScreen with the new three-way selector
+      await page.setViewportSize({ width: 390, height: 844 });
+      const drawAxe = await new AxeBuilder({ page }).include('#drawScreen').withTags(WCAG_TAGS).analyze();
+      expect(drawAxe.violations, JSON.stringify(drawAxe.violations, null, 2)).toEqual([]);
+    } finally {
       await server.close();
     }
   });

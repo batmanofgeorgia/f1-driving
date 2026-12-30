@@ -1142,7 +1142,7 @@ def verify_layout(screenshot_dir: str | None = None):
                         const r = b.getBoundingClientRect();
                         return { id: b.id, w: r.width, h: r.height, cy: (r.top + r.bottom) / 2 };
                     });
-                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
+                    const ids = ['drawFreehandModeBtn', 'drawPointsModeBtn', 'drawPanModeBtn', 'zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'reverseTrackBtn'];
                     const buttons = {};
                     for (const id of ids) {
                         const el = document.getElementById(id);
@@ -1216,7 +1216,12 @@ def verify_layout(screenshot_dir: str | None = None):
                 assert draw_layout["buttons"]["resetZoomBtn"]["disabled"] is True
                 assert draw_layout["buttons"]["resetZoomBtn"]["text"] == "1,0×"
                 assert draw_layout["buttons"]["zoomInBtn"]["disabled"] is False
-                assert draw_layout["buttons"]["drawPanModeBtn"]["text"] == "Kreslit"
+                assert draw_layout["buttons"]["drawFreehandModeBtn"]["text"] == "Kreslit"
+                assert draw_layout["buttons"]["drawFreehandModeBtn"]["ariaPressed"] == "true"
+                assert draw_layout["buttons"]["drawPointsModeBtn"]["text"] == "Body"
+                assert draw_layout["buttons"]["drawPointsModeBtn"]["ariaPressed"] == "false"
+                assert draw_layout["buttons"]["drawPanModeBtn"]["text"] == "Posun"
+                assert draw_layout["buttons"]["drawPanModeBtn"]["disabled"] is True
                 assert draw_layout["buttons"]["drawPanModeBtn"]["ariaPressed"] == "false"
                 print(
                     "PASS drawScreen zoom bar layout 390x844: "
@@ -1270,7 +1275,7 @@ def verify_layout(screenshot_dir: str | None = None):
                 landscape_844 = draw_page.evaluate("""() => {
                     const bar = document.querySelector('.draw-side-rail .draw-zoom-bar');
                     const barRect = bar.getBoundingClientRect();
-                    const ids = ['zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'drawPanModeBtn', 'reverseTrackBtn'];
+                    const ids = ['drawFreehandModeBtn', 'drawPointsModeBtn', 'drawPanModeBtn', 'zoomOutBtn', 'resetZoomBtn', 'zoomInBtn', 'reverseTrackBtn'];
                     const buttons = {};
                     for (const id of ids) {
                         const el = document.getElementById(id);
@@ -1301,17 +1306,23 @@ def verify_layout(screenshot_dir: str | None = None):
                     assert m["right"] <= landscape_844["viewportW"] + 1, (
                         f"Landscape #{btn_id} clips outside 844x390 viewport: {m}"
                     )
+                assert abs(lb["drawFreehandModeBtn"]["top"] - lb["drawPointsModeBtn"]["top"]) <= 2, (
+                    f"Expected #drawFreehandModeBtn and #drawPointsModeBtn on row 1 at 844x390: {lb}"
+                )
+                assert abs(lb["drawFreehandModeBtn"]["top"] - lb["drawPanModeBtn"]["top"]) <= 2, (
+                    f"Expected #drawFreehandModeBtn, #drawPointsModeBtn, and #drawPanModeBtn on row 1 at 844x390: {lb}"
+                )
+                assert lb["zoomOutBtn"]["top"] >= lb["drawFreehandModeBtn"]["bottom"] - 1, (
+                    f"Expected #zoomOutBtn on row 2 below mode controls at 844x390: {lb}"
+                )
                 assert abs(lb["zoomOutBtn"]["top"] - lb["resetZoomBtn"]["top"]) <= 2, (
-                    f"Expected #zoomOutBtn and #resetZoomBtn on row 1 at 844x390: {lb}"
+                    f"Expected #zoomOutBtn and #resetZoomBtn on row 2 at 844x390: {lb}"
                 )
                 assert abs(lb["zoomOutBtn"]["top"] - lb["zoomInBtn"]["top"]) <= 2, (
-                    f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 1 at 844x390: {lb}"
+                    f"Expected #zoomOutBtn, #resetZoomBtn, and #zoomInBtn on row 2 at 844x390: {lb}"
                 )
-                assert lb["drawPanModeBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
-                    f"Expected #drawPanModeBtn on row 2 below zoom controls at 844x390: {lb}"
-                )
-                assert abs(lb["drawPanModeBtn"]["top"] - lb["reverseTrackBtn"]["top"]) <= 2, (
-                    f"Expected #drawPanModeBtn and #reverseTrackBtn to share row 2 at 844x390: {lb}"
+                assert lb["reverseTrackBtn"]["top"] >= lb["zoomOutBtn"]["bottom"] - 1, (
+                    f"Expected #reverseTrackBtn on row 3 below zoom controls at 844x390: {lb}"
                 )
                 if screenshot_dir:
                     draw_page.screenshot(path=os.path.join(screenshot_dir, "draw-editor-844x390.png"))
@@ -1350,8 +1361,9 @@ def verify_layout(screenshot_dir: str | None = None):
                     assert state["inDisabled"] is False
                 print("PASS drawScreen discrete zoom stepping 1,0× <-> 3,0×")
 
-                # Load preset circuit, activate Posun from 1.0x -> steps to 1.5x
+                # Load preset circuit, zoom to 1.5x, then activate Posun without changing zoom
                 draw_page.click('[data-preset="monza"]')
+                draw_page.click("#zoomInBtn")
                 draw_page.click("#drawPanModeBtn")
                 pan_state = draw_page.evaluate("""() => ({
                     label: document.getElementById('resetZoomBtn').textContent.trim(),
@@ -1360,7 +1372,7 @@ def verify_layout(screenshot_dir: str | None = None):
                     draft: sessionStorage.getItem('f1_draw_draft'),
                     canvasData: document.getElementById('drawCanvas').toDataURL(),
                 })""")
-                assert pan_state["label"] == "1,5×", f"Activating Posun at 1.0x should step to 1,5×, got {pan_state['label']}"
+                assert pan_state["label"] == "1,5×", f"Expected zoom to remain 1,5× when activating Posun, got {pan_state['label']}"
                 assert pan_state["modeText"] == "Posun"
                 assert pan_state["ariaPressed"] == "true"
                 assert pan_state["draft"], "Expected preset track draft in sessionStorage"
@@ -1427,15 +1439,18 @@ def verify_layout(screenshot_dir: str | None = None):
                 reset_state = draw_page.evaluate("""() => ({
                     label: document.getElementById('resetZoomBtn').textContent.trim(),
                     resetDisabled: document.getElementById('resetZoomBtn').disabled,
-                    modeText: document.getElementById('drawPanModeBtn').textContent.trim(),
+                    freehandPressed: document.getElementById('drawFreehandModeBtn').getAttribute('aria-pressed'),
+                    panDisabled: document.getElementById('drawPanModeBtn').disabled,
                     ariaPressed: document.getElementById('drawPanModeBtn').getAttribute('aria-pressed'),
                 })""")
                 assert reset_state["label"] == "1,0×"
                 assert reset_state["resetDisabled"] is True
-                assert reset_state["modeText"] == "Kreslit"
+                assert reset_state["freehandPressed"] == "true"
+                assert reset_state["panDisabled"] is True
                 assert reset_state["ariaPressed"] == "false"
 
                 # Re-opening #drawScreen resets interaction mode to Kreslit
+                draw_page.click("#zoomInBtn")
                 draw_page.click("#drawPanModeBtn")
                 assert draw_page.get_attribute("#drawPanModeBtn", "aria-pressed") == "true"
                 draw_page.click("#cancelDrawBtn")
@@ -1443,7 +1458,8 @@ def verify_layout(screenshot_dir: str | None = None):
                 draw_page.click("#openDrawBtn")
                 draw_page.wait_for_selector("#drawScreen.active", timeout=5000)
                 assert draw_page.get_attribute("#drawPanModeBtn", "aria-pressed") == "false"
-                assert draw_page.text_content("#drawPanModeBtn").strip() == "Kreslit"
+                assert draw_page.get_attribute("#drawFreehandModeBtn", "aria-pressed") == "true"
+                assert draw_page.is_disabled("#drawPanModeBtn") is True
                 print("PASS drawScreen Posun pan, two-finger pinch, 1.0x auto-reset, and reopen reset")
 
                 # Verify #drawScreen portrait reflow and #orientationHint keyboard focus restoration

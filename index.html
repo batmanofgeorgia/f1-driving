@@ -222,7 +222,8 @@
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
-    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-row-public > .btn-sm,
+    .track-row-public .track-row-actions { width: auto; flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
     .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
@@ -309,7 +310,8 @@
     .draw-status-pill.is-invalid .status-dot { background: #f87171; }
     .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
     .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
-    .draw-zoom-bar { display: grid; grid-template-columns: minmax(44px, 0.75fr) minmax(44px, 0.85fr) minmax(44px, 0.75fr) minmax(64px, 1.1fr) minmax(56px, 0.95fr) minmax(92px, 1.4fr); gap: 6px; }
+    .draw-zoom-bar { display: grid; grid-template-columns: minmax(200px, 2.8fr) minmax(44px, 0.7fr) minmax(52px, 0.85fr) minmax(44px, 0.7fr) minmax(96px, 1.4fr); gap: 6px; }
+    .draw-mode-group { display: grid; grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 6px; min-width: 0; }
     .draw-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 10px; border-radius: 10px; background: linear-gradient(180deg, #333f54 0%, #263040 100%); border: 1.5px solid var(--hud-control-border); color: #f1f5f9; font-size: 13.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); transition: background-color 0.15s, border-color 0.15s, opacity 0.15s, transform 0.08s; touch-action: manipulation; white-space: nowrap; }
     .draw-zoom-btn.draw-zoom-step { font-size: 18px; line-height: 1; }
     .draw-zoom-btn:hover:not(:disabled) { background: linear-gradient(180deg, #3d4c66 0%, #2d394c 100%); border-color: #cbd5e1; }
@@ -737,7 +739,8 @@
       .car-grid-scroll-thumb { height: 100%; width: 46%; border-radius: 999px; background: rgba(245, 197, 24, 0.78); transform: translateX(0); transition: transform 0.08s linear; will-change: transform; }
       #lobbyTrackCanvas { max-width: 300px; }
       .draw-bottom-toolbar { min-width: 0; }
-      .draw-zoom-bar { grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 5px; }
+      .draw-zoom-bar { grid-template-columns: minmax(44px, auto) minmax(48px, auto) minmax(44px, auto) minmax(0, 1fr); gap: 5px; }
+      .draw-mode-group { grid-column: 1 / -1; gap: 5px; }
       .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
       .preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; min-width: 0; }
       .preset-row .preset-track-btn { min-width: 0; min-height: var(--touch-min); padding: 6px 5px; border-radius: 999px; font-size: 11.5px; line-height: 1.15; }
@@ -758,9 +761,14 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row,
+      .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: stretch; gap: 6px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-head { flex-wrap: wrap; }
+      .track-row-name { white-space: normal; text-overflow: clip; overflow: visible; overflow-wrap: anywhere; }
+      .track-row-actions,
+      .track-row.track-row-public .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -797,6 +805,9 @@
       .tap-steering-pad { left: calc(8px + env(safe-area-inset-left, 0px)); gap: 4px; }
       #raceScreen.controls-swapped .tap-steering-pad { left: auto; right: calc(8px + env(safe-area-inset-right, 0px)); }
       .tap-steer-btn { min-width: 60px; min-height: 68px; padding: 6px 5px; font-size: 11.5px; letter-spacing: 0; }
+      .draw-zoom-bar { grid-template-columns: minmax(44px, auto) minmax(48px, auto) minmax(44px, auto) minmax(0, 1fr); gap: 5px; }
+      .draw-mode-group { grid-column: 1 / -1; gap: 5px; }
+      .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
     }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
@@ -920,18 +931,18 @@
       .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
       body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+      .draw-side-rail .draw-mode-group { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail #zoomOutBtn,
       .draw-side-rail #resetZoomBtn,
       .draw-side-rail #zoomInBtn { grid-column: span 2; }
-      .draw-side-rail #drawPanModeBtn,
-      .draw-side-rail #reverseTrackBtn { grid-column: span 3; }
+      .draw-side-rail #reverseTrackBtn { grid-column: 1 / -1; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
       .preset-track-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
       .draw-canvas-wrap { min-height: 0; padding: 3px; border-radius: 10px; }
       .draw-canvas-hud { top: 6px; left: 6px; right: 6px; gap: 4px; }
       .draw-status-pill { min-height: 28px; padding: 3px 9px; font-size: 11px; }
-      .draw-zoom-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px 8px; font-size: 12px; }
+      .draw-zoom-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px 4px; font-size: 12px; }
       .draw-zoom-btn.draw-zoom-step { font-size: 17px; }
       .draw-controls .btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
       .draw-kbd-bar { padding: 4px 8px; font-size: 11px; gap: 2px 8px; }
@@ -1548,12 +1559,15 @@
           </div>
         </div>
         <div class="draw-side-rail">
-          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
+          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání režimu, přiblížení a směru">
+            <div class="draw-mode-group" role="group" aria-label="Režim editoru">
+              <button id="drawFreehandModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="true" aria-label="Kreslit — aktivní, volné kreslení tahem">Kreslit</button>
+              <button id="drawPointsModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Body — přepnout na klepání bodů">Body</button>
+              <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Posun — dostupný po přiblížení" disabled>Posun</button>
+            </div>
             <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
             <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="1,0×: výchozí přiblížení" disabled>1,0×</button>
             <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
-            <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Kreslit — klepnutím přepnout na Posun">Kreslit</button>
-            <button id="drawPointsModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Body — přepnout na klepání bodů">Body</button>
             <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>Otočit směr</button>
           </div>
           <div class="draw-bottom-toolbar">
@@ -2250,6 +2264,7 @@
       const drawActivePointers = new Map();
       let isPinchingDraw = false, drawPinchStart = null, drawStrokePausedByPinch = false;
       let drawInteractionMode = 'draw';
+      let lastDrawToolMode = 'draw';
       let isSinglePanningDraw = false, drawPanPointerId = null, drawPanStart = null;
       let drawZoom = 1, drawPanX = 0, drawPanY = 0;
       const DRAW_MIN_ZOOM = 1, DRAW_MAX_ZOOM = 3, DRAW_ZOOM_STEP = 0.5;
@@ -5504,7 +5519,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -8392,6 +8409,7 @@
       const drawZoomResetChip = $('drawZoomResetChip');
       const drawZoomResetLabel = $('drawZoomResetLabel');
       const zoomInBtn = $('zoomInBtn');
+      const drawFreehandModeBtn = $('drawFreehandModeBtn');
       const drawPanModeBtn = $('drawPanModeBtn');
       const drawPointsModeBtn = $('drawPointsModeBtn');
       const reverseTrackBtn = $('reverseTrackBtn');
@@ -8525,7 +8543,14 @@
       }
 
       function setDrawInteractionMode(mode, shouldRender = false) {
-        drawInteractionMode = mode === 'pan' ? 'pan' : (mode === 'points' ? 'points' : 'draw');
+        let nextMode = mode === 'pan' ? 'pan' : (mode === 'points' ? 'points' : 'draw');
+        if (nextMode === 'pan' && drawZoom <= 1.01) {
+          nextMode = lastDrawToolMode === 'points' ? 'points' : 'draw';
+        }
+        drawInteractionMode = nextMode;
+        if (drawInteractionMode === 'draw' || drawInteractionMode === 'points') {
+          lastDrawToolMode = drawInteractionMode;
+        }
         if (drawInteractionMode === 'pan') {
           isDrawingTrack = false;
           drawStrokePausedByPinch = false;
@@ -8553,6 +8578,7 @@
         const cache = updateZoomPillUI._cache || (updateZoomPillUI._cache = {});
         const zoomed = drawZoom > 1.01 || Math.abs(drawPanX) > 1 || Math.abs(drawPanY) > 1;
         const canPan = drawZoom > 1.01;
+        const disablePanMode = !canPan;
         const label = drawZoom.toFixed(1).replace('.', ',') + '×';
         const disableResetZoom = !zoomed;
         const disableZoomOut = drawZoom <= DRAW_MIN_ZOOM + 0.001;
@@ -8585,17 +8611,25 @@
           zoomInBtn.disabled = false;
           cache.disableZoomIn = false;
         }
+        if (drawPanModeBtn && !disablePanMode && cache.disablePanMode !== false) {
+          drawPanModeBtn.disabled = false;
+          cache.disablePanMode = false;
+        }
 
         const needResetDisable = Boolean(resetZoomBtn) && disableResetZoom && cache.disableResetZoom !== true;
         const needChipHide = Boolean(drawZoomResetChip) && chipHidden && cache.chipHidden !== true;
         const needZoomOutDisable = Boolean(zoomOutBtn) && disableZoomOut && cache.disableZoomOut !== true;
         const needZoomInDisable = Boolean(zoomInBtn) && disableZoomIn && cache.disableZoomIn !== true;
         const needPanPadHide = Boolean(drawPanPad) && panPadHidden && cache.panPadHidden !== true;
+        const needPanModeDisable = Boolean(drawPanModeBtn) && disablePanMode && cache.disablePanMode !== true;
         const zoomToolbarFallbacks = (needResetDisable || needChipHide || needZoomOutDisable || needZoomInDisable || needPanPadHide)
           ? [
               disableZoomIn ? null : zoomInBtn,
               disableZoomOut ? null : zoomOutBtn,
-              drawPanModeBtn,
+              (drawInteractionMode === 'points' && typeof drawPointsModeBtn !== 'undefined') ? drawPointsModeBtn : null,
+              (typeof drawFreehandModeBtn !== 'undefined') ? drawFreehandModeBtn : null,
+              (typeof drawPointsModeBtn !== 'undefined') ? drawPointsModeBtn : null,
+              disablePanMode ? null : drawPanModeBtn,
               drawCanvas
             ].filter(Boolean)
           : null;
@@ -8638,21 +8672,45 @@
           applyFocusSafeState(zoomInBtn, () => { zoomInBtn.disabled = true; }, zoomToolbarFallbacks);
           cache.disableZoomIn = true;
         }
-        if (drawPanModeBtn) {
-          const isPan = drawInteractionMode === 'pan';
-          if (cache.isPan !== isPan) {
-            drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
-            drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
-            drawPanModeBtn.setAttribute('aria-label', isPan ? 'Posun — aktivní, klepnutím přepnout na Kreslit' : 'Kreslit — klepnutím přepnout na Posun');
-            cache.isPan = isPan;
+        if (typeof drawFreehandModeBtn !== 'undefined' && drawFreehandModeBtn) {
+          const isDraw = drawInteractionMode === 'draw';
+          if (cache.isDraw !== isDraw) {
+            drawFreehandModeBtn.setAttribute('aria-pressed', isDraw ? 'true' : 'false');
+            drawFreehandModeBtn.setAttribute('aria-label', isDraw ? 'Kreslit — aktivní, volné kreslení tahem' : 'Kreslit — přepnout na volné kreslení');
+            cache.isDraw = isDraw;
           }
         }
         if (typeof drawPointsModeBtn !== 'undefined' && drawPointsModeBtn) {
           const isPoints = drawInteractionMode === 'points';
           if (cache.isPoints !== isPoints) {
             drawPointsModeBtn.setAttribute('aria-pressed', isPoints ? 'true' : 'false');
-            drawPointsModeBtn.setAttribute('aria-label', isPoints ? 'Body — aktivní, klepnutím přepnout na Kreslit' : 'Body — přepnout na klepání bodů');
+            drawPointsModeBtn.setAttribute('aria-label', isPoints ? 'Body — aktivní, klepni na plátno pro přidání bodu' : 'Body — přepnout na klepání bodů');
             cache.isPoints = isPoints;
+          }
+        }
+        if (drawPanModeBtn) {
+          const isPan = drawInteractionMode === 'pan' && !disablePanMode;
+          const panAriaLabel = disablePanMode
+            ? 'Posun — dostupný po přiblížení'
+            : (isPan ? 'Posun — aktivní, táhni pro posun plátna' : 'Posun — přepnout na posun plátna');
+          if (cache.isPan !== isPan) {
+            drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
+            cache.isPan = isPan;
+          }
+          if (cache.panAriaLabel !== panAriaLabel) {
+            drawPanModeBtn.setAttribute('aria-label', panAriaLabel);
+            cache.panAriaLabel = panAriaLabel;
+          }
+          if (needPanModeDisable) {
+            const panModeFallbacks = [
+              (drawInteractionMode === 'points' && typeof drawPointsModeBtn !== 'undefined') ? drawPointsModeBtn : null,
+              (typeof drawFreehandModeBtn !== 'undefined') ? drawFreehandModeBtn : null,
+              (typeof drawPointsModeBtn !== 'undefined') ? drawPointsModeBtn : null,
+              disableZoomIn ? null : zoomInBtn,
+              drawCanvas
+            ].filter(Boolean);
+            applyFocusSafeState(drawPanModeBtn, () => { drawPanModeBtn.disabled = true; }, panModeFallbacks);
+            cache.disablePanMode = true;
           }
         }
         if (cache.panPadHidden !== panPadHidden) {
@@ -8721,10 +8779,15 @@
           drawZoom = nextZoom;
         }
         clampDrawPan();
-        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
-          drawInteractionMode = 'draw';
+        if (drawZoom <= 1.01 && drawInteractionMode === 'pan') {
+          drawInteractionMode = (typeof lastDrawToolMode !== 'undefined' && lastDrawToolMode === 'points') ? 'points' : 'draw';
           clearSinglePanState();
-          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+          if (drawCanvas && drawCanvas.classList) {
+            drawCanvas.classList.remove('is-pan-mode');
+            if (typeof drawCanvas.classList.toggle === 'function') {
+              drawCanvas.classList.toggle('is-points-mode', drawInteractionMode === 'points');
+            }
+          }
         }
         updateZoomPillUI();
         if (shouldRender && screens.draw && screens.draw.classList.contains('active')) renderDrawCanvas();
@@ -8743,9 +8806,14 @@
       function resetDrawZoom(shouldRender = true) {
         drawZoom = 1; drawPanX = 0; drawPanY = 0;
         if (drawInteractionMode === 'pan') {
-          drawInteractionMode = 'draw';
+          drawInteractionMode = (typeof lastDrawToolMode !== 'undefined' && lastDrawToolMode === 'points') ? 'points' : 'draw';
           clearSinglePanState();
-          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+          if (drawCanvas && drawCanvas.classList) {
+            drawCanvas.classList.remove('is-pan-mode');
+            if (typeof drawCanvas.classList.toggle === 'function') {
+              drawCanvas.classList.toggle('is-points-mode', drawInteractionMode === 'points');
+            }
+          }
         }
         updateZoomPillUI();
         if (shouldRender && screens.draw.classList.contains('active')) renderDrawCanvas();
@@ -9587,29 +9655,29 @@
       if (zoomInBtn) {
         zoomInBtn.addEventListener('click', () => stepDrawZoom(DRAW_ZOOM_STEP, true));
       }
-      if (drawPanModeBtn) {
-        drawPanModeBtn.addEventListener('click', () => {
-          if (drawInteractionMode === 'pan') {
-            setDrawInteractionMode('draw');
-            return;
-          }
+      if (drawFreehandModeBtn) {
+        drawFreehandModeBtn.addEventListener('click', () => {
           cancelClearConfirm();
-          if (drawZoom <= 1.01) {
-            stepDrawZoom(1.5 - drawZoom, false);
-          }
-          setDrawInteractionMode('pan', true);
+          if (drawInteractionMode === 'draw') return;
+          setDrawInteractionMode('draw', true);
+          announceStatus('Režim Kreslit: táhni po plátně', 'polite', { repeat: true });
         });
       }
       if (drawPointsModeBtn) {
         drawPointsModeBtn.addEventListener('click', () => {
           cancelClearConfirm();
-          const nextMode = drawInteractionMode === 'points' ? 'draw' : 'points';
-          setDrawInteractionMode(nextMode, true);
-          announceStatus(
-            nextMode === 'points' ? 'Režim Body: klepni na plátno pro přidání bodu' : 'Režim Kreslit: táhni po plátně',
-            'polite',
-            { repeat: true }
-          );
+          if (drawInteractionMode === 'points') return;
+          setDrawInteractionMode('points', true);
+          announceStatus('Režim Body: klepni na plátno pro přidání bodu', 'polite', { repeat: true });
+        });
+      }
+      if (drawPanModeBtn) {
+        drawPanModeBtn.addEventListener('click', () => {
+          if (drawZoom <= 1.01) return;
+          cancelClearConfirm();
+          if (drawInteractionMode === 'pan') return;
+          setDrawInteractionMode('pan', true);
+          announceStatus('Režim Posun: táhni pro posun plátna', 'polite', { repeat: true });
         });
       }
       if (panUpBtn) {
@@ -9775,6 +9843,16 @@
           drawPanX = midX - viewW * 0.5 - (drawPinchStart.worldMidX - WORLD_W * 0.5) * newScale;
           drawPanY = midY - viewH * 0.5 - (drawPinchStart.worldMidY - WORLD_H * 0.5) * newScale;
           clampDrawPan();
+          if (drawZoom <= 1.01 && drawInteractionMode === 'pan') {
+            drawInteractionMode = (typeof lastDrawToolMode !== 'undefined' && lastDrawToolMode === 'points') ? 'points' : 'draw';
+            clearSinglePanState();
+            if (drawCanvas && drawCanvas.classList) {
+              drawCanvas.classList.remove('is-pan-mode');
+              if (typeof drawCanvas.classList.toggle === 'function') {
+                drawCanvas.classList.toggle('is-points-mode', drawInteractionMode === 'points');
+              }
+            }
+          }
           scheduleDrawFrame({ zoomUi: true, render: true });
           return;
         }
@@ -9932,10 +10010,15 @@
         drawPanX = cx - viewW * 0.5 - (wx - WORLD_W * 0.5) * newScale;
         drawPanY = cy - viewH * 0.5 - (wy - WORLD_H * 0.5) * newScale;
         clampDrawPan();
-        if (drawZoom <= DRAW_MIN_ZOOM + 0.001 && drawInteractionMode === 'pan') {
-          drawInteractionMode = 'draw';
+        if (drawZoom <= 1.01 && drawInteractionMode === 'pan') {
+          drawInteractionMode = (typeof lastDrawToolMode !== 'undefined' && lastDrawToolMode === 'points') ? 'points' : 'draw';
           clearSinglePanState();
-          if (drawCanvas) drawCanvas.classList.remove('is-pan-mode');
+          if (drawCanvas && drawCanvas.classList) {
+            drawCanvas.classList.remove('is-pan-mode');
+            if (typeof drawCanvas.classList.toggle === 'function') {
+              drawCanvas.classList.toggle('is-points-mode', drawInteractionMode === 'points');
+            }
+          }
         }
         scheduleDrawFrame({ zoomUi: true, render: true });
       }, { passive: false });
