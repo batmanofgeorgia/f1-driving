@@ -21196,6 +21196,279 @@ test('PROP-34 [late-spectator]: Mid-race join admits read-only spectator with FI
   assert.equal(specSb.getLocalSpectatorReason({ phase: 'race', cars: [{ id: 1 }] }, null), 'late_join');
 });
 
+// PROP-34b: Server-side spectator reconnect grace, token lookup, queue preservation, grace expiry, intentional leave & promotion during disconnect
+test('PROP-34b [late-spectator-reconnect]: Spectator disconnect uses 60s grace, preserves queue order, replays state/finish/qualFinish, promotes in-grace spectators on lobby transition, and frees slots immediately on leave', () => {
+  const rng = makeRng(3402);
+  const origSetTimeout = global.setTimeout;
+  const captured = [];
+  global.setTimeout = (fn, delay, ...args) => {
+    const handle = origSetTimeout(fn, delay, ...args);
+    if (delay === srv.LOBBY_RECONNECT_GRACE_MS || delay === srv.RECONNECT_GRACE_MS) {
+      captured.push({ delay, fn: () => fn(...args), handle });
+    }
+    return handle;
+  };
+
+  try {
+    // 1. Mid-race disconnect preserves queuePosition: 1 ahead of later joiner, reconnects with reconnected: true, and rebinds onPromoted
+    const eng1 = srv.createGameEngine();
+    const track1 = eng1.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const host1 = makeMockSocket(eng1);
+    host1.clientSend({ type: 'join', name: 'Host1' });
+    eng1.setConfig({ trackData: track1, gameMode: 'time', botCountTarget: 1 });
+    eng1.syncBots();
+    host1.clientSend({ type: 'start' });
+    eng1.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const specA = makeMockSocket(eng1);
+    specA.clientSend({ type: 'join', name: 'MobileSpec1', carModel: 'ferrari' });
+    const swA = specA.inbox.find(m => m.type === 'spectatorWelcome');
+    assert.ok(swA && swA.queued === true && swA.queuePosition === 1 && swA.sessionToken);
+
+    captured.length = 0;
+    specA.disconnect();
+    assert.equal(captured.length, 1, 'Unexpected spectator disconnect must schedule 1 grace timer');
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS, 'Spectator disconnect must use 60000 ms grace');
+    assert.equal(eng1.getState().spectators.length, 1, 'In-grace spectator must remain in spectators[]');
+
+    // Another spectator joins during MobileSpec1's outage -> must get queuePosition: 2
+    const specB = makeMockSocket(eng1);
+    specB.clientSend({ type: 'join', name: 'MobileSpec2' });
+    const swB = specB.inbox.find(m => m.type === 'spectatorWelcome');
+    assert.ok(swB && swB.queued === true && swB.queuePosition === 2, 'New spectator joining during outage must queue behind in-grace spectator');
+
+    // MobileSpec1 reconnects within grace window
+    const specARe = makeMockSocket(eng1);
+    specARe.clientSend({ type: 'reconnect', sessionToken: swA.sessionToken });
+    const swARe = specARe.inbox.find(m => m.type === 'spectatorWelcome');
+    assert.ok(swARe && swARe.reconnected === true, 'Reconnected spectator must receive spectatorWelcome with reconnected: true');
+    assert.equal(swARe.id, swA.id);
+    assert.equal(swARe.queued, true);
+    assert.equal(swARe.queuePosition, 1, 'Reconnected spectator must retain queuePosition 1');
+    assert.equal(swARe.phase, 'race');
+    assert.equal(swARe.sessionToken, swA.sessionToken);
+    assert.ok(specARe.inbox.some(m => m.type === 'track' && m.reconnected === true), 'Reconnected spectator must receive track with reconnected: true');
+    assert.ok(specARe.inbox.some(m => m.type === 'raceMeta'), 'Reconnected spectator must receive raceMeta');
+    assert.ok(specARe.inbox.some(m => m.type === 'state' && m.phase === 'race' && !m.delta), 'Reconnected spectator must receive full state snapshot');
+
+    // Firing stale timer after reconnect must be a no-op
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    assert.equal(eng1.getState().spectators.length, 2, 'Stale spectator grace timer must not remove reconnected spectator');
+
+    // Rebound onPromoted must promote specARe cleanly on toLobby and let it act as a player
+    specARe.inbox.length = 0;
+    host1.clientSend({ type: 'toLobby' });
+    assert.equal(eng1.getPhase(), 'lobby');
+    const promoWelcome = specARe.inbox.find(m => m.type === 'welcome' && m.promoted === true);
+    assert.ok(promoWelcome && promoWelcome.name === 'MobileSpec1' && promoWelcome.isHost === false, 'Reconnected spectator must be promoted via rebound onPromoted');
+    specARe.clientSend({ type: 'carModel', carModel: 'bmw' });
+    assert.equal(eng1.getState().players.find(p => p.name === 'MobileSpec1').carModel, 'bmw', 'Promoted reconnected spectator socket must bind joinedPlayer');
+    eng1.clearAllReconnectTimers();
+
+    // 2. Spectator reconnect during finish and qualPause replays finish / qualFinish with spectating + reconnected flags
+    const engFinish = srv.createGameEngine();
+    const trackF = engFinish.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const hostF = makeMockSocket(engFinish);
+    hostF.clientSend({ type: 'join', name: 'HostF' });
+    engFinish.setConfig({ trackData: trackF, gameMode: 'race', botCountTarget: 1 });
+    engFinish.syncBots();
+    hostF.clientSend({ type: 'start' });
+    engFinish.setConfig({ gamePhase: 'finish', lastResults: [{ position: 1, id: 1, name: 'HostF', status: 'finished' }] });
+
+    const specF = makeMockSocket(engFinish);
+    specF.clientSend({ type: 'join', name: 'FinishSpec' });
+    const swF = specF.inbox.find(m => m.type === 'spectatorWelcome');
+    captured.length = 0;
+    specF.disconnect();
+    const specFRe = makeMockSocket(engFinish);
+    specFRe.clientSend({ type: 'reconnect', sessionToken: swF.sessionToken });
+    assert.ok(specFRe.inbox.some(m => m.type === 'finish' && m.spectating === true && m.reconnected === true), 'Finish-phase spectator reconnect must replay finish payload');
+
+    engFinish.setConfig({ gamePhase: 'qualPause', lastQualResults: [{ position: 1, id: 1, name: 'HostF', bestLap: 18.2 }] });
+    specFRe.disconnect();
+    const specQRe = makeMockSocket(engFinish);
+    specQRe.clientSend({ type: 'reconnect', sessionToken: swF.sessionToken });
+    assert.ok(specQRe.inbox.some(m => m.type === 'qualFinish' && m.spectating === true && m.reconnected === true), 'qualPause spectator reconnect must replay qualFinish payload');
+    engFinish.clearAllReconnectTimers();
+
+    // 3. Grace expiration removes spectator, rebalances remaining queue, and returns session_expired
+    const eng2 = srv.createGameEngine();
+    const track2 = eng2.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const host2 = makeMockSocket(eng2);
+    host2.clientSend({ type: 'join', name: 'Host2' });
+    eng2.setConfig({ trackData: track2, gameMode: 'time', botCountTarget: 1 });
+    eng2.syncBots();
+    host2.clientSend({ type: 'start' });
+    eng2.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const sExp1 = makeMockSocket(eng2);
+    sExp1.clientSend({ type: 'join', name: 'ExpiringSpec' });
+    const swExp1 = sExp1.inbox.find(m => m.type === 'spectatorWelcome');
+    const sExp2 = makeMockSocket(eng2);
+    sExp2.clientSend({ type: 'join', name: 'WaitingSpec' });
+    assert.equal(sExp2.inbox.find(m => m.type === 'spectatorWelcome').queuePosition, 2);
+
+    captured.length = 0;
+    sExp2.inbox.length = 0;
+    sExp1.disconnect();
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS);
+
+    // Expire grace timer
+    clearTimeout(captured[0].handle);
+    captured[0].fn();
+    assert.equal(eng2.getState().spectators.length, 1, 'Expired spectator must be removed');
+    assert.equal(eng2.getState().spectators[0].name, 'WaitingSpec');
+    const statusUpdate = sExp2.inbox.find(m => m.type === 'spectatorStatus');
+    assert.ok(statusUpdate && statusUpdate.queuePosition === 1 && statusUpdate.queuedCount === 1, 'Remaining spectator must move up to queuePosition 1 after grace expiry');
+
+    // Old token must now return session_expired
+    const lateRe = makeMockSocket(eng2);
+    lateRe.clientSend({ type: 'reconnect', sessionToken: swExp1.sessionToken });
+    const expiredErr = lateRe.inbox.find(m => m.type === 'error');
+    assert.ok(expiredErr && expiredErr.code === 'session_expired', 'Expired spectator token must return session_expired');
+    eng2.clearAllReconnectTimers();
+
+    // 4. Intentional leave frees queue slot immediately without scheduling grace timer
+    const eng3 = srv.createGameEngine();
+    const track3 = eng3.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const host3 = makeMockSocket(eng3);
+    host3.clientSend({ type: 'join', name: 'Host3' });
+    eng3.setConfig({ trackData: track3, gameMode: 'time', botCountTarget: 1 });
+    eng3.syncBots();
+    host3.clientSend({ type: 'start' });
+    eng3.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const sLeave1 = makeMockSocket(eng3);
+    sLeave1.clientSend({ type: 'join', name: 'LeavingSpec' });
+    const swLeave1 = sLeave1.inbox.find(m => m.type === 'spectatorWelcome');
+    const sLeave2 = makeMockSocket(eng3);
+    sLeave2.clientSend({ type: 'join', name: 'NextSpec' });
+    assert.equal(sLeave2.inbox.find(m => m.type === 'spectatorWelcome').queuePosition, 2);
+
+    captured.length = 0;
+    sLeave2.inbox.length = 0;
+    sLeave1.clientSend({ type: 'leave' });
+    assert.equal(captured.length, 0, 'Intentional spectator leave must not schedule grace timer');
+    assert.equal(eng3.getState().spectators.length, 1);
+    assert.ok(sLeave2.inbox.some(m => m.type === 'spectatorStatus' && m.queuePosition === 1), 'Intentional leave must rebalance queue immediately');
+
+    const leaveRe = makeMockSocket(eng3);
+    leaveRe.clientSend({ type: 'reconnect', sessionToken: swLeave1.sessionToken });
+    assert.ok(leaveRe.inbox.some(m => m.type === 'error' && m.code === 'session_expired'), 'Left spectator token must return session_expired immediately');
+    eng3.clearAllReconnectTimers();
+
+    // 5. Race-to-lobby transition while queued spectator is in grace promotes them to players with ws: null + 60s lobby grace timer
+    const eng4 = srv.createGameEngine();
+    const track4 = eng4.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const host4 = makeMockSocket(eng4);
+    host4.clientSend({ type: 'join', name: 'Host4' });
+    eng4.setConfig({ trackData: track4, gameMode: 'time', botCountTarget: 1 });
+    eng4.syncBots();
+    host4.clientSend({ type: 'start' });
+    eng4.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const sPromo1 = makeMockSocket(eng4);
+    sPromo1.clientSend({ type: 'join', name: 'InGraceSpec' });
+    const swPromo1 = sPromo1.inbox.find(m => m.type === 'spectatorWelcome');
+    const sPromo2 = makeMockSocket(eng4);
+    sPromo2.clientSend({ type: 'join', name: 'ConnectedSpec' });
+
+    captured.length = 0;
+    sPromo1.disconnect();
+    assert.equal(captured.length, 1);
+
+    // Host returns to lobby while sPromo1 is disconnected in grace
+    captured.length = 0;
+    host4.clientSend({ type: 'toLobby' });
+    assert.equal(eng4.getPhase(), 'lobby');
+    assert.equal(eng4.getState().spectators.length, 0);
+    const humans4 = eng4.getState().players.filter(p => !p.isBot);
+    assert.deepEqual(humans4.map(p => p.name), ['Host4', 'InGraceSpec', 'ConnectedSpec'], 'In-grace spectator must be promoted in FIFO queue order');
+    const promotedOffline = humans4.find(p => p.name === 'InGraceSpec');
+    assert.equal(promotedOffline.ws, null, 'Promoted in-grace spectator must have ws: null');
+    assert.equal(promotedOffline.isHost, false, 'Promoted in-grace spectator must not take host over connected host');
+    assert.ok(promotedOffline.reconnectTimer !== null, 'Promoted in-grace spectator must have lobby reconnect timer');
+    assert.equal(captured.length, 1, 'Promoted in-grace spectator must start lobby reconnect grace timer');
+    assert.equal(captured[0].delay, srv.LOBBY_RECONNECT_GRACE_MS);
+
+    // InGraceSpec reconnects directly into lobby
+    const sPromo1Re = makeMockSocket(eng4);
+    sPromo1Re.clientSend({ type: 'reconnect', sessionToken: swPromo1.sessionToken });
+    const wPromoRe = sPromo1Re.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(wPromoRe && wPromoRe.name === 'InGraceSpec' && wPromoRe.isHost === false, 'Promoted in-grace spectator must reconnect directly into lobby');
+    assert.ok(sPromo1Re.inbox.some(m => m.type === 'lobby' && m.phase === 'lobby'));
+    eng4.clearAllReconnectTimers();
+
+    // 6. Empty-room transition (last human leaves) preserves in-grace spectators, gives host to connected spectator over disconnected one, and gives host to sole disconnected spectator on reconnect
+    const eng5 = srv.createGameEngine();
+    const track5 = eng5.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const soloHost5 = makeMockSocket(eng5);
+    soloHost5.clientSend({ type: 'join', name: 'SoloLeavingHost' });
+    eng5.setConfig({ trackData: track5, gameMode: 'time', botCountTarget: 1 });
+    eng5.syncBots();
+    soloHost5.clientSend({ type: 'start' });
+    eng5.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const sEmpty1 = makeMockSocket(eng5);
+    sEmpty1.clientSend({ type: 'join', name: 'OfflineFirst' });
+    const swEmpty1 = sEmpty1.inbox.find(m => m.type === 'spectatorWelcome');
+    const sEmpty2 = makeMockSocket(eng5);
+    sEmpty2.clientSend({ type: 'join', name: 'OnlineSecond' });
+
+    sEmpty1.disconnect();
+    // Solo host leaves -> room becomes empty -> promoteQueuedSpectators runs
+    soloHost5.clientSend({ type: 'leave' });
+    assert.equal(eng5.getPhase(), 'lobby');
+    const humans5 = eng5.getState().players.filter(p => !p.isBot);
+    assert.deepEqual(humans5.map(p => p.name), ['OfflineFirst', 'OnlineSecond'], 'Empty-room promotion must preserve in-grace spectator ahead of second spectator');
+    assert.equal(humans5[0].isHost, false, 'Disconnected promoted spectator must NOT take host over connected human');
+    assert.equal(humans5[1].isHost, true, 'Connected promoted spectator must become host');
+    eng5.clearAllReconnectTimers();
+
+    // Sole disconnected spectator in empty-room transition becomes host upon reconnecting
+    const eng6 = srv.createGameEngine();
+    const track6 = eng6.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const soloHost6 = makeMockSocket(eng6);
+    soloHost6.clientSend({ type: 'join', name: 'SoloHost6' });
+    eng6.setConfig({ trackData: track6, gameMode: 'time', botCountTarget: 0 });
+    soloHost6.clientSend({ type: 'start' });
+    eng6.setConfig({ gamePhase: 'race', countdownT: 0 });
+
+    const sSole = makeMockSocket(eng6);
+    sSole.clientSend({ type: 'join', name: 'SoleOfflineSpec' });
+    const swSole = sSole.inbox.find(m => m.type === 'spectatorWelcome');
+    sSole.disconnect();
+    soloHost6.clientSend({ type: 'leave' });
+    assert.equal(eng6.getPhase(), 'lobby');
+    assert.equal(eng6.getState().players.filter(p => !p.isBot).length, 1);
+    const sSoleRe = makeMockSocket(eng6);
+    sSoleRe.clientSend({ type: 'reconnect', sessionToken: swSole.sessionToken });
+    const wSoleRe = sSoleRe.inbox.find(m => m.type === 'welcome' && m.reconnected === true);
+    assert.ok(wSoleRe && wSoleRe.isHost === true && wSoleRe.name === 'SoleOfflineSpec', 'Sole promoted disconnected spectator must claim host upon reconnecting');
+    eng6.clearAllReconnectTimers();
+
+    // 7. clearAllReconnectTimers clears spectator timers on shutdown
+    const eng7 = srv.createGameEngine();
+    const track7 = eng7.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    const host7 = makeMockSocket(eng7);
+    host7.clientSend({ type: 'join', name: 'Host7' });
+    eng7.setConfig({ trackData: track7, gameMode: 'time', botCountTarget: 0 });
+    host7.clientSend({ type: 'start' });
+    eng7.setConfig({ gamePhase: 'race', countdownT: 0 });
+    const sShut = makeMockSocket(eng7);
+    sShut.clientSend({ type: 'join', name: 'ShutdownSpec' });
+    sShut.disconnect();
+    assert.ok(eng7.getState().spectators[0].reconnectTimer !== null);
+    eng7.clearAllReconnectTimers();
+    assert.equal(eng7.getState().spectators[0].reconnectTimer, null, 'clearAllReconnectTimers must clear spectator reconnect timers');
+  } finally {
+    global.setTimeout = origSetTimeout;
+    for (const c of captured) clearTimeout(c.handle);
+  }
+});
+
 // PROP-37: Pinned #finishSelfSummary strip, .is-self (ty) highlight, and compact expandable race result rows
 test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, collapsible race rows, and high-contrast/reduced-motion styles', () => {
   const vm = require('node:vm');
