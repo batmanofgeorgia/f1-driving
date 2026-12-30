@@ -5907,9 +5907,9 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   for (const preset of ['monza', 'monaco', 'silverstone', 'redbull']) {
     assert.ok(INDEX_HTML.includes(`data-preset="${preset}"`), `Missing F1 preset button: ${preset}`);
   }
-  assert.ok(INDEX_HTML.includes('>Zpět</button>'), 'Undo button must keep Czech label Zpět');
-  assert.ok(INDEX_HTML.includes('>Vymazat</button>'), 'Clear button must keep Czech label Vymazat');
-  assert.ok(INDEX_HTML.includes('>Uložit trať</button>'), 'Save button must keep Czech label Uložit trať');
+  assert.match(INDEX_HTML, /id="undoTrackBtn"[\s\S]*?<span class="btn-label">Zpět<\/span>\s*<\/button>/, 'Undo button must keep Czech label Zpět');
+  assert.match(INDEX_HTML, /id="clearTrackBtn"[\s\S]*?<span class="btn-label">Vymazat<\/span>\s*<\/button>/, 'Clear button must keep Czech label Vymazat');
+  assert.match(INDEX_HTML, /id="saveTrackBtn"[\s\S]*?<span class="btn-label">Uložit trať<\/span>\s*<\/button>/, 'Save button must keep Czech label Uložit trať');
   assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');

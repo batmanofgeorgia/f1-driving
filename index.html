@@ -279,20 +279,23 @@
     .draw-container { width: 100%; max-width: 820px; height: 100%; display: flex; flex-direction: column; gap: 8px; }
     .draw-workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
     .draw-main { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 8px; }
-    .draw-side-rail { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+    .draw-side-rail { display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+    .draw-control-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .draw-group-label { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; padding-left: 2px; line-height: 1.2; }
     .draw-header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
     .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .draw-bottom-toolbar { display: flex; align-items: stretch; gap: 6px; }
     .preset-row { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    .preset-track-btn { min-height: 44px; }
-    .preset-track-btn[aria-pressed="true"] { background: linear-gradient(180deg, #1d4ed8 0%, #1e40af 100%); border: 2px solid #93c5fd; color: #ffffff; box-shadow: 0 0 0 1px rgba(147, 197, 253, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25); }
-    .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(30, 41, 59, 0.92); border: 1px solid rgba(71, 85, 105, 0.85); border-radius: 10px; padding: 4px 4px 4px 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
+    .preset-track-btn { min-height: 44px; background: transparent; border: 1.5px solid #64748b; border-radius: 999px; color: #cbd5e1; font-weight: 600; box-shadow: none; }
+    .preset-track-btn:hover:not(:disabled) { border-color: #94a3b8; color: #f8fafc; background: rgba(30, 41, 59, 0.45); }
+    .preset-track-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(52, 211, 153, 0.78); color: #6ee7b7; box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25); }
+    .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(22, 31, 48, 0.92); border: 1px solid #243147; border-radius: 12px; padding: 4px 4px 4px 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
     .orientation-hint-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .orientation-hint-main svg { width: 18px; height: 18px; color: #cbd5e1; flex-shrink: 0; }
     .orientation-hint-main span { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; }
     .orientation-hint-close { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; background: transparent; border: none; border-radius: 8px; color: #94a3b8; font-size: 18px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
     .orientation-hint-close:hover { color: #ffffff; }
-    .draw-canvas-wrap { position: relative; flex: 1; min-height: clamp(140px, 32dvh, 220px); display: flex; align-items: center; justify-content: center; background: #0d121d; border: 1.5px solid #334155; border-radius: 14px; padding: 6px; overflow: hidden; }
+    .draw-canvas-wrap { position: relative; flex: 1; min-height: clamp(140px, 32dvh, 220px); display: flex; align-items: center; justify-content: center; background: #0b101b; border: 1.5px solid #243147; border-radius: 14px; padding: 6px; overflow: hidden; }
     #drawError { margin-bottom: 0; padding: 6px 10px; font-size: 12.5px; line-height: 1.3; }
     .draw-canvas-hud { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 10; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; pointer-events: none; }
     .draw-zoom-reset-chip { pointer-events: auto; margin-left: auto; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: var(--touch-min); min-height: var(--touch-min); padding: 6px 12px; border-radius: 999px; background: rgba(26, 34, 48, 0.92); border: 1.5px solid var(--hud-control-border); color: #f8fafc; font-size: 12px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); backdrop-filter: blur(4px); touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, border-color 0.15s, transform 0.08s; }
@@ -309,14 +312,22 @@
     .draw-status-pill.is-invalid .status-dot { background: #f87171; }
     .draw-status-pill.is-neutral { background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(100, 116, 139, 0.65); color: #e2e8f0; }
     .draw-status-pill.is-neutral .status-dot { background: #f5c518; }
-    .draw-zoom-bar { display: grid; grid-template-columns: minmax(44px, 0.75fr) minmax(44px, 0.85fr) minmax(44px, 0.75fr) minmax(64px, 1.1fr) minmax(56px, 0.95fr) minmax(92px, 1.4fr); gap: 6px; }
-    .draw-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; width: 100%; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 10px; border-radius: 10px; background: linear-gradient(180deg, #333f54 0%, #263040 100%); border: 1.5px solid var(--hud-control-border); color: #f1f5f9; font-size: 13.5px; font-weight: 700; line-height: 1.2; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12); transition: background-color 0.15s, border-color 0.15s, opacity 0.15s, transform 0.08s; touch-action: manipulation; white-space: nowrap; }
-    .draw-zoom-btn.draw-zoom-step { font-size: 18px; line-height: 1; }
-    .draw-zoom-btn:hover:not(:disabled) { background: linear-gradient(180deg, #3d4c66 0%, #2d394c 100%); border-color: #cbd5e1; }
+    .draw-zoom-bar { display: grid; grid-template-columns: minmax(44px, 0.75fr) minmax(44px, 0.85fr) minmax(44px, 0.75fr) minmax(68px, 1.15fr) minmax(60px, 1fr) minmax(98px, 1.45fr); column-gap: 0; row-gap: 6px; }
+    .draw-zoom-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-width: var(--touch-min); min-height: var(--touch-min); padding: 8px 10px; border-radius: 10px; background: #161f30; border: 1.5px solid var(--hud-control-border); color: #e2e8f0; font-size: 13px; font-weight: 600; line-height: 1.2; cursor: pointer; box-shadow: none; transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s, transform 0.08s; touch-action: manipulation; white-space: nowrap; }
+    .draw-zoom-btn .btn-icon, .draw-controls .btn .btn-icon { width: 16px; height: 16px; flex-shrink: 0; }
+    .draw-zoom-btn.draw-zoom-step { font-size: 18px; line-height: 1; font-weight: 500; }
+    #zoomOutBtn { border-radius: 10px 0 0 10px; }
+    #resetZoomBtn { border-radius: 0; border-left-width: 0; border-right-width: 0; background: #0e1524; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    #zoomInBtn { border-radius: 0 10px 10px 0; }
+    #drawPanModeBtn, #drawPointsModeBtn, #reverseTrackBtn { margin-left: 6px; width: calc(100% - 6px); }
+    .draw-zoom-btn:hover:not(:disabled) { background: #1e293b; border-color: #cbd5e1; color: #f8fafc; }
     .draw-zoom-btn:active:not(:disabled) { transform: scale(0.97); }
-    .draw-zoom-btn:disabled { background: #273142; border-color: #354156; color: rgba(148, 163, 184, 0.65); box-shadow: none; cursor: not-allowed; opacity: 0.72; }
-    .draw-mode-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.8); color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.15); }
-    .draw-mode-btn[aria-pressed="true"]:hover:not(:disabled) { background: rgba(16, 185, 129, 0.24); border-color: #34d399; }
+    .draw-zoom-btn:disabled { background: #111827; border-color: #1f2937; color: rgba(148, 163, 184, 0.55); box-shadow: none; cursor: not-allowed; opacity: 0.78; }
+    #resetZoomBtn:disabled { background: #0e1524; border-color: #243147; color: #cbd5e1; opacity: 0.92; }
+    .draw-mode-btn[aria-pressed="true"],
+    .draw-mode-btn.is-draw-active { background: rgba(16, 185, 129, 0.15); border-color: rgba(16, 185, 129, 0.72); color: #6ee7b7; box-shadow: 0 0 12px rgba(16, 185, 129, 0.14); }
+    .draw-mode-btn[aria-pressed="true"]:hover:not(:disabled),
+    .draw-mode-btn.is-draw-active:hover:not(:disabled) { background: rgba(16, 185, 129, 0.24); border-color: #34d399; color: #a7f3d0; }
     .draw-pan-pad { position: absolute; right: 10px; bottom: 10px; z-index: 10; display: grid; grid-template-columns: repeat(3, var(--touch-min)); grid-template-rows: repeat(3, var(--touch-min)); gap: 4px; pointer-events: none; }
     body[data-hand="right"] .draw-pan-pad { right: auto; left: 10px; }
     .draw-pan-pad[hidden] { display: none; }
@@ -333,16 +344,24 @@
     #panLeftBtn { grid-column: 1; grid-row: 2; }
     #panRightBtn { grid-column: 3; grid-row: 2; }
     #panDownBtn { grid-column: 2; grid-row: 3; }
-    #drawCanvas { width: 100%; height: 100%; display: block; background: #163a1e; border-radius: 10px; touch-action: none; cursor: crosshair; }
+    #drawCanvas { width: 100%; height: 100%; display: block; background: #0b101b; border-radius: 10px; touch-action: none; cursor: crosshair; }
     #drawCanvas:focus-visible { outline: 2.5px solid #fbbf24; outline-offset: 2px; box-shadow: 0 0 0 1px #f59e0b, 0 0 18px rgba(245, 158, 11, 0.35); }
     #drawCanvas.is-pan-mode { cursor: grab; }
     #drawCanvas.is-pan-mode.is-panning { cursor: grabbing; }
     #drawCanvas.is-points-mode { cursor: cell; }
-    .draw-kbd-bar { width: 100%; border-radius: 10px; border: 1px solid rgba(51, 65, 85, 0.85); background: rgba(15, 23, 42, 0.92); padding: 7px 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 12px; line-height: 1.35; }
-    .draw-kbd-status { font-weight: 600; color: #f1f5f9; font-variant-numeric: tabular-nums; }
-    .draw-kbd-hint { color: #cbd5e1; }
+    .draw-kbd-bar { width: 100%; border-radius: 12px; border: 1px solid #243147; background: #161f30; padding: 8px 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 12px; line-height: 1.35; }
+    .draw-kbd-status { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-weight: 600; color: #f1f5f9; font-variant-numeric: tabular-nums; }
+    .draw-kbd-hint { color: #94a3b8; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
-    .draw-controls .btn { min-height: 44px; padding: 8px 6px; font-size: 12.5px; line-height: 1.2; text-align: center; }
+    .draw-controls .btn { flex-direction: column; gap: 3px; min-height: 48px; padding: 6px 6px; font-size: 12px; font-weight: 600; line-height: 1.15; text-align: center; box-shadow: none; }
+    .draw-controls .draw-action-utility { background: rgba(22, 31, 48, 0.78); border-color: #64748b; color: #cbd5e1; }
+    .draw-controls .draw-action-utility:hover:not(:disabled) { background: #1e293b; border-color: #94a3b8; color: #f8fafc; }
+    .draw-controls #clearTrackBtn:hover:not(:disabled) { border-color: #fb7185; color: #fda4af; }
+    .draw-controls .draw-action-ghost { background: transparent; border-color: #64748b; color: #cbd5e1; }
+    .draw-controls .draw-action-ghost:hover:not(:disabled) { background: rgba(30, 41, 59, 0.55); border-color: #94a3b8; color: #f8fafc; }
+    .draw-controls #saveTrackBtn:not(:disabled):not([aria-busy="true"]) { background: #10b981; border-color: #34d399; color: #020617; font-weight: 700; box-shadow: 0 0 16px rgba(16, 185, 129, 0.28); }
+    .draw-controls #saveTrackBtn:not(:disabled):not([aria-busy="true"]):hover { background: #34d399; border-color: #6ee7b7; }
+    .draw-controls #saveTrackBtn[aria-busy="true"] .btn-icon { display: none; }
     .btn-confirm-danger { background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%) !important; border-color: #f87171 !important; color: #ffffff !important; }
     @media (max-width: 600px) and (orientation: portrait) {
       .orientation-hint:not(.dismissed) { display: flex; }
@@ -737,8 +756,11 @@
       .car-grid-scroll-thumb { height: 100%; width: 46%; border-radius: 999px; background: rgba(245, 197, 24, 0.78); transform: translateX(0); transition: transform 0.08s linear; will-change: transform; }
       #lobbyTrackCanvas { max-width: 300px; }
       .draw-bottom-toolbar { min-width: 0; }
-      .draw-zoom-bar { grid-template-columns: repeat(3, minmax(44px, 1fr)); gap: 5px; }
+      .draw-zoom-bar { grid-template-columns: repeat(3, minmax(44px, 1fr)); column-gap: 0; row-gap: 6px; }
       .draw-zoom-btn { padding: 8px 6px; font-size: 12.5px; }
+      #drawPanModeBtn { margin-left: 0; margin-right: 4px; width: calc(100% - 4px); }
+      #drawPointsModeBtn { margin-left: 2px; margin-right: 2px; width: calc(100% - 4px); }
+      #reverseTrackBtn { margin-left: 4px; width: calc(100% - 4px); }
       .preset-row { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.92fr) minmax(0, 1.08fr) minmax(0, 1.15fr); gap: 6px; min-width: 0; }
       .preset-row .preset-track-btn { min-width: 0; min-height: var(--touch-min); padding: 6px 5px; border-radius: 999px; font-size: 11.5px; line-height: 1.15; }
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
@@ -917,7 +939,9 @@
       #drawError { margin-bottom: 0; padding: 5px 10px; font-size: 12px; }
       .draw-workspace { display: grid; grid-template-columns: minmax(0, 1fr) clamp(216px, 32%, 272px); gap: 8px; flex: 1; min-height: 0; align-items: stretch; }
       .draw-main { min-width: 0; min-height: 0; gap: 4px; }
-      .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 6px; overflow-y: auto; padding: 2px; margin: -2px; }
+      .draw-side-rail { min-width: 0; min-height: 0; justify-content: space-between; gap: 4px; overflow-y: auto; padding: 2px; margin: -2px; }
+      .draw-side-rail .draw-control-group { gap: 2px; }
+      .draw-side-rail .draw-group-label { font-size: 9px; line-height: 1.05; }
       body[data-hand="right"] .draw-workspace { grid-template-columns: clamp(216px, 32%, 272px) minmax(0, 1fr); }
       .draw-side-rail .draw-zoom-bar { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail #zoomOutBtn,
@@ -925,6 +949,13 @@
       .draw-side-rail #zoomInBtn { grid-column: span 2; }
       .draw-side-rail #drawPanModeBtn,
       .draw-side-rail #reverseTrackBtn { grid-column: span 3; }
+      .draw-side-rail #drawPointsModeBtn { grid-column: span 3; }
+      .draw-side-rail #zoomOutBtn,
+      .draw-side-rail #resetZoomBtn,
+      .draw-side-rail #zoomInBtn,
+      .draw-side-rail #drawPanModeBtn,
+      .draw-side-rail #drawPointsModeBtn,
+      .draw-side-rail #reverseTrackBtn { margin: 0; width: 100%; border-radius: 10px; border-width: 1.5px; }
       .draw-side-rail .preset-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
       .draw-side-rail .draw-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding-bottom: 0; }
       .preset-track-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
@@ -933,7 +964,7 @@
       .draw-status-pill { min-height: 28px; padding: 3px 9px; font-size: 11px; }
       .draw-zoom-btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px 8px; font-size: 12px; }
       .draw-zoom-btn.draw-zoom-step { font-size: 17px; }
-      .draw-controls .btn { min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
+      .draw-controls .btn { flex-direction: row; gap: 4px; min-height: var(--touch-min); min-width: var(--touch-min); padding: 6px; font-size: 11.5px; line-height: 1.15; }
       .draw-kbd-bar { padding: 4px 8px; font-size: 11px; gap: 2px 8px; }
     }
     @media (orientation: landscape) and (max-height: 500px) and (max-width: 580px) {
@@ -1548,27 +1579,54 @@
           </div>
         </div>
         <div class="draw-side-rail">
-          <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
-            <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
-            <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="1,0×: výchozí přiblížení" disabled>1,0×</button>
-            <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
-            <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Kreslit — klepnutím přepnout na Posun">Kreslit</button>
-            <button id="drawPointsModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Body — přepnout na klepání bodů">Body</button>
-            <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>Otočit směr</button>
-          </div>
-          <div class="draw-bottom-toolbar">
-            <div class="preset-row">
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false">Monza</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false">Monako</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false">Silverstone</button>
-              <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false">Red Bull Ring</button>
+          <div class="draw-control-group">
+            <span class="draw-group-label">NÁSTROJE</span>
+            <div class="draw-zoom-bar" role="toolbar" aria-label="Ovládání přiblížení, posunu a směru">
+              <button id="zoomOutBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Oddálit" disabled>−</button>
+              <button id="resetZoomBtn" type="button" class="draw-zoom-btn" aria-label="1,0×: výchozí přiblížení" disabled>1,0×</button>
+              <button id="zoomInBtn" type="button" class="draw-zoom-btn draw-zoom-step" aria-label="Přiblížit">+</button>
+              <button id="drawPanModeBtn" type="button" class="draw-zoom-btn draw-mode-btn is-draw-active" aria-pressed="false" aria-label="Kreslit — klepnutím přepnout na Posun">
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+                <span class="btn-label">Kreslit</span>
+              </button>
+              <button id="drawPointsModeBtn" type="button" class="draw-zoom-btn draw-mode-btn" aria-pressed="false" aria-label="Body — přepnout na klepání bodů">
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.5"></circle><circle cx="12" cy="6" r="2.5"></circle><circle cx="19" cy="12" r="2.5"></circle><path d="M7.2 10.5L10 7.8M14 7.8l2.8 2.7"></path></svg>
+                <span class="btn-label">Body</span>
+              </button>
+              <button id="reverseTrackBtn" type="button" class="draw-zoom-btn" aria-label="Otočit směr jízdy" disabled>
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"></path><path d="M3 11v-1a4 4 0 0 1 4-4h14"></path><path d="M7 22l-4-4 4-4"></path><path d="M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+                <span class="btn-label">Otočit směr</span>
+              </button>
             </div>
           </div>
-          <div class="draw-controls">
-            <button id="undoTrackBtn" type="button" class="btn btn-secondary" disabled>Zpět</button>
-            <button id="clearTrackBtn" type="button" class="btn btn-secondary" disabled>Vymazat</button>
-            <button id="cancelDrawBtn" type="button" class="btn btn-secondary">Zpět do lobby</button>
-            <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>Uložit trať</button>
+          <div class="draw-control-group">
+            <span class="draw-group-label">OKRUHY F1</span>
+            <div class="draw-bottom-toolbar">
+              <div class="preset-row">
+                <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monza" aria-pressed="false"><span class="btn-label">Monza</span></button>
+                <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="monaco" aria-pressed="false"><span class="btn-label">Monako</span></button>
+                <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="silverstone" aria-pressed="false"><span class="btn-label">Silverstone</span></button>
+                <button type="button" class="btn btn-secondary btn-sm preset-track-btn" data-preset="redbull" aria-pressed="false"><span class="btn-label">Red Bull Ring</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="draw-control-group">
+            <span class="draw-group-label">AKCE</span>
+            <div class="draw-controls">
+              <button id="undoTrackBtn" type="button" class="btn btn-secondary draw-action-utility" disabled>
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"></path></svg>
+                <span class="btn-label">Zpět</span>
+              </button>
+              <button id="clearTrackBtn" type="button" class="btn btn-secondary draw-action-utility" disabled>
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                <span class="btn-label">Vymazat</span>
+              </button>
+              <button id="cancelDrawBtn" type="button" class="btn btn-secondary draw-action-ghost"><span class="btn-label">Zpět do lobby</span></button>
+              <button id="saveTrackBtn" type="button" class="btn btn-green" disabled>
+                <svg class="btn-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                <span class="btn-label">Uložit trať</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -2585,7 +2643,8 @@
       async function runAsyncButtonAction(button, pendingLabel, actionFn, options = {}) {
         const isAriaDisabled = typeof button?.getAttribute === 'function' && button.getAttribute('aria-disabled') === 'true';
         if (!button || busyButtons.has(button) || button.disabled || isAriaDisabled) return undefined;
-        const origText = button.textContent;
+        const labelTarget = (typeof button.querySelector === 'function' && button.querySelector('.btn-label')) || button;
+        const origText = labelTarget.textContent;
         const useAriaDisabled = Boolean(options.ariaDisabledOnly);
         busyButtons.add(button);
         if (useAriaDisabled && typeof button.setAttribute === 'function') {
@@ -2594,7 +2653,7 @@
           button.disabled = true;
         }
         button.setAttribute('aria-busy', 'true');
-        if (pendingLabel) button.textContent = pendingLabel;
+        if (pendingLabel) labelTarget.textContent = pendingLabel;
         try {
           return await actionFn();
         } finally {
@@ -2603,7 +2662,7 @@
             button.removeAttribute('aria-busy');
             if (useAriaDisabled) button.removeAttribute('aria-disabled');
           }
-          if (!options.preserveLabel) button.textContent = origText;
+          if (!options.preserveLabel) labelTarget.textContent = origText;
           if (!useAriaDisabled) {
             button.disabled = typeof options.shouldDisableAfter === 'function'
               ? Boolean(options.shouldDisableAfter())
@@ -2618,8 +2677,14 @@
         let armed = false;
         let destroyed = false;
 
+        function setButtonLabel(text) {
+          const labelEl = typeof button.querySelector === 'function' ? button.querySelector('.btn-label') : null;
+          if (labelEl) labelEl.textContent = text;
+          else button.textContent = text;
+        }
+
         function applyDefaultState() {
-          button.textContent = typeof config.getDefaultText === 'function' ? config.getDefaultText() : '';
+          setButtonLabel(typeof config.getDefaultText === 'function' ? config.getDefaultText() : '');
           if (config.armedClass) button.classList.remove(config.armedClass);
           const defaultAria = typeof config.getDefaultAriaLabel === 'function' ? config.getDefaultAriaLabel() : null;
           if (defaultAria) button.setAttribute('aria-label', defaultAria);
@@ -2638,7 +2703,7 @@
 
         function arm() {
           armed = true;
-          button.textContent = typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?');
+          setButtonLabel(typeof config.getArmedText === 'function' ? config.getArmedText() : (config.armedText || 'Potvrdit?'));
           if (config.armedClass) button.classList.add(config.armedClass);
           const armedAria = typeof config.getArmedAriaLabel === 'function' ? config.getArmedAriaLabel() : null;
           if (armedAria) button.setAttribute('aria-label', armedAria);
@@ -8640,11 +8705,20 @@
         }
         if (drawPanModeBtn) {
           const isPan = drawInteractionMode === 'pan';
+          const isDraw = drawInteractionMode === 'draw';
           if (cache.isPan !== isPan) {
-            drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
+            const panLabelEl = typeof drawPanModeBtn.querySelector === 'function' ? drawPanModeBtn.querySelector('.btn-label') : null;
+            if (panLabelEl) panLabelEl.textContent = isPan ? 'Posun' : 'Kreslit';
+            else drawPanModeBtn.textContent = isPan ? 'Posun' : 'Kreslit';
             drawPanModeBtn.setAttribute('aria-pressed', isPan ? 'true' : 'false');
             drawPanModeBtn.setAttribute('aria-label', isPan ? 'Posun — aktivní, klepnutím přepnout na Kreslit' : 'Kreslit — klepnutím přepnout na Posun');
             cache.isPan = isPan;
+          }
+          if (cache.isDraw !== isDraw) {
+            if (drawPanModeBtn.classList && typeof drawPanModeBtn.classList.toggle === 'function') {
+              drawPanModeBtn.classList.toggle('is-draw-active', isDraw);
+            }
+            cache.isDraw = isDraw;
           }
         }
         if (typeof drawPointsModeBtn !== 'undefined' && drawPointsModeBtn) {
@@ -10069,8 +10143,8 @@
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-        // Background turf
-        ctx.fillStyle = '#163a1e';
+        // Deep dark-slate blueprint mat for outer margins
+        ctx.fillStyle = '#0b101b';
         ctx.fillRect(0, 0, viewW, viewH);
 
         // Apply world-to-viewport zoom & pan transform
@@ -10078,12 +10152,64 @@
         ctx.scale(scale, scale);
         ctx.translate(-WORLD_W * 0.5, -WORLD_H * 0.5);
 
-        // World playable bounds
-        ctx.fillStyle = '#183f22';
+        // World playable blueprint field (16:9)
+        ctx.fillStyle = '#131b2b';
         ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-        ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-        ctx.lineWidth = Math.max(2, 2 / scale);
+
+        // Subtle coordinate grid lines clamped against zoom scale
+        const minorStep = scale >= 1.8 ? 40 : 80;
+        const majorStep = minorStep * 5;
+        const gridLineW = Math.max(0.8, 1 / Math.max(0.25, scale));
+        ctx.save();
+        ctx.beginPath();
+        for (let gx = minorStep; gx < WORLD_W; gx += minorStep) {
+          if (gx % majorStep === 0) continue;
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, WORLD_H);
+        }
+        for (let gy = minorStep; gy < WORLD_H; gy += minorStep) {
+          if (gy % majorStep === 0) continue;
+          ctx.moveTo(0, gy);
+          ctx.lineTo(WORLD_W, gy);
+        }
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+        ctx.lineWidth = gridLineW;
+        ctx.stroke();
+
+        ctx.beginPath();
+        for (let gx = majorStep; gx < WORLD_W; gx += majorStep) {
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, WORLD_H);
+        }
+        for (let gy = majorStep; gy < WORLD_H; gy += majorStep) {
+          ctx.moveTo(0, gy);
+          ctx.lineTo(WORLD_W, gy);
+        }
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.13)';
+        ctx.lineWidth = gridLineW;
+        ctx.stroke();
+
+        // Playable 16:9 frame border
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.5)';
+        ctx.lineWidth = Math.max(1.2, 1.4 / Math.max(0.25, scale));
+        ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+
+        // Corner reticle brackets
+        const reticleLen = Math.max(22, Math.min(46, 36 / Math.max(0.5, Math.min(2, scale))));
+        ctx.beginPath();
+        ctx.moveTo(0, reticleLen); ctx.lineTo(0, 0); ctx.lineTo(reticleLen, 0);
+        ctx.moveTo(WORLD_W - reticleLen, 0); ctx.lineTo(WORLD_W, 0); ctx.lineTo(WORLD_W, reticleLen);
+        ctx.moveTo(0, WORLD_H - reticleLen); ctx.lineTo(0, WORLD_H); ctx.lineTo(reticleLen, WORLD_H);
+        ctx.moveTo(WORLD_W - reticleLen, WORLD_H); ctx.lineTo(WORLD_W, WORLD_H); ctx.lineTo(WORLD_W, WORLD_H - reticleLen);
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.68)';
+        ctx.lineWidth = Math.max(2, 2.4 / Math.max(0.25, scale));
+        ctx.stroke();
+
+        // Crisp ROAD_HALF safety boundary
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = Math.max(1.2, 1.4 / Math.max(0.25, scale));
         ctx.strokeRect(ROAD_HALF, ROAD_HALF, WORLD_W - ROAD_HALF * 2, WORLD_H - ROAD_HALF * 2);
+        ctx.restore();
 
         if (rawDrawPoints.length === 0 && !drawBackdropSuppressed) {
           if (bakedWorldCanvas) {
@@ -10100,19 +10226,66 @@
             ctx.save();
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            ctx.strokeStyle = '#262d38';
-            ctx.lineWidth = ROAD_HALF * 2;
+            const safeScale = Math.max(0.25, scale);
+            const curbPts = (isClosedLoop && drawValidation && Array.isArray(drawValidation.smoothCenter) && drawValidation.smoothCenter.length >= 6)
+              ? drawValidation.smoothCenter
+              : rawDrawPoints;
+
+            // Subtle alternating red-and-white corner curb ticks on closed loops
+            if (isClosedLoop && curbPts.length >= 4) {
+              const N = curbPts.length;
+              const curbDash = Math.max(12, Math.min(26, 20 / Math.max(0.75, Math.min(2, scale))));
+              const curbLw = ROAD_HALF * 2 + Math.max(16, 13 / Math.max(0.75, Math.min(2, scale)));
+              const turnThresh = curbPts === rawDrawPoints ? 0.14 : 0.04;
+              ctx.beginPath();
+              let hasCornerCurb = false;
+              for (let i = 0; i < N; i++) {
+                const prev = curbPts[(i - 1 + N) % N];
+                const curr = curbPts[i];
+                const next = curbPts[(i + 1) % N];
+                const v1x = curr.x - prev.x, v1y = curr.y - prev.y;
+                const v2x = next.x - curr.x, v2y = next.y - curr.y;
+                const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+                if (l1 < 1e-4 || l2 < 1e-4) continue;
+                const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / (l1 * l2)));
+                if (Math.acos(dot) >= turnThresh) {
+                  ctx.moveTo(prev.x, prev.y);
+                  ctx.lineTo(curr.x, curr.y);
+                  ctx.lineTo(next.x, next.y);
+                  hasCornerCurb = true;
+                }
+              }
+              if (hasCornerCurb) {
+                ctx.lineWidth = curbLw;
+                ctx.strokeStyle = 'rgba(248, 250, 252, 0.78)';
+                ctx.stroke();
+                ctx.lineCap = 'butt';
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.88)';
+                ctx.setLineDash([curbDash, curbDash]);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.lineCap = 'round';
+              }
+            }
+
+            // Track outer shoulder & main dark asphalt
             ctx.beginPath();
             ctx.moveTo(rawDrawPoints[0].x, rawDrawPoints[0].y);
             for (let i = 1; i < rawDrawPoints.length; i++) ctx.lineTo(rawDrawPoints[i].x, rawDrawPoints[i].y);
             if (isClosedLoop) ctx.closePath();
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = ROAD_HALF * 2 + Math.max(5, 4.5 / Math.max(0.75, Math.min(2, scale)));
+            ctx.stroke();
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = ROAD_HALF * 2;
             ctx.stroke();
 
-            // Centerline (amber-red if short completed track, golden yellow otherwise)
+            // Centerline (vivid red if short completed track, thin low-glare slate otherwise)
             const shortOnly = isClosedLoop && drawValidation.tooShort && !drawValidation.crossesSelf && !drawValidation.tooClose;
-            ctx.strokeStyle = shortOnly ? '#f87171' : '#eab308';
-            ctx.lineWidth = Math.max(4, 3.2 / scale);
-            ctx.setLineDash([16, 12]);
+            const centerDash = Math.max(10, Math.min(20, 14 / Math.max(0.8, Math.min(1.8, scale))));
+            ctx.strokeStyle = shortOnly ? '#f87171' : 'rgba(148, 163, 184, 0.58)';
+            ctx.lineWidth = shortOnly ? Math.max(4, 3.2 / safeScale) : Math.max(1.8, 1.8 / safeScale);
+            ctx.setLineDash([centerDash, centerDash]);
             ctx.stroke();
             ctx.setLineDash([]);
 
@@ -10178,24 +10351,15 @@
             return null;
           };
 
-          const drawFlowChevron = (px, py, tx, ty, size, strokeColor, backingColor, lw) => {
+          const drawFlowChevron = (px, py, tx, ty, size, strokeColor, lw) => {
             const nx = -ty, ny = tx;
             const tipX = px + tx * size;
             const tipY = py + ty * size;
             const backX = px - tx * size * 0.62;
             const backY = py - ty * size * 0.62;
-            const wing = size * 0.82;
+            const wing = size * 0.78;
             const lx = backX + nx * wing, ly = backY + ny * wing;
             const rx = backX - nx * wing, ry = backY - ny * wing;
-            if (backingColor) {
-              ctx.beginPath();
-              ctx.moveTo(lx, ly);
-              ctx.lineTo(tipX, tipY);
-              ctx.lineTo(rx, ry);
-              ctx.strokeStyle = backingColor;
-              ctx.lineWidth = lw + Math.max(3, 2.4 / scale);
-              ctx.stroke();
-            }
             ctx.beginPath();
             ctx.moveTo(lx, ly);
             ctx.lineTo(tipX, tipY);
@@ -10206,14 +10370,14 @@
           };
 
           if (flowPts.length >= 2) {
-            const CHEVRON_STEP = 240;
+            const CHEVRON_STEP = 340;
             const startClearanceSq = 95 * 95;
             const tipClearanceSq = 36 * 36;
             const startRef = flowPts[0];
             const tipRef = flowPts[flowPts.length - 1];
             const segCount = isClosedLoop ? flowPts.length : flowPts.length - 1;
-            const chevSize = Math.max(13, Math.min(20, 15 / Math.max(0.75, Math.min(1.4, scale))));
-            const chevLw = Math.max(3.5, 3 / scale);
+            const chevSize = Math.max(8.5, Math.min(13, 10 / Math.max(0.75, Math.min(1.4, scale))));
+            const chevLw = Math.max(2, 1.8 / Math.max(0.25, scale));
             ctx.save();
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
@@ -10236,9 +10400,9 @@
                 const dTipSq = isClosedLoop ? Infinity : ((px - tipRef.x) ** 2 + (py - tipRef.y) ** 2);
                 if (dStartSq >= startClearanceSq && dTipSq >= tipClearanceSq) {
                   if (isClosedLoop) {
-                    drawFlowChevron(px, py, tx, ty, chevSize, '#f8fafc', 'rgba(15, 23, 42, 0.78)', chevLw);
+                    drawFlowChevron(px, py, tx, ty, chevSize, '#f8fafc', chevLw);
                   } else {
-                    drawFlowChevron(px, py, tx, ty, chevSize * 0.85, 'rgba(248, 250, 252, 0.75)', 'rgba(15, 23, 42, 0.45)', Math.max(2.6, 2.2 / scale));
+                    drawFlowChevron(px, py, tx, ty, chevSize * 0.85, 'rgba(248, 250, 252, 0.68)', Math.max(1.6, 1.5 / Math.max(0.25, scale)));
                   }
                 }
                 nextDist += CHEVRON_STEP;
