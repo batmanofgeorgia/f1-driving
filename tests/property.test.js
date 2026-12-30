@@ -17042,10 +17042,12 @@ test('PROP-33 [robustness]: Unified async guard, createInlineConfirm destroy cle
     const clsSet = new Set(cls ? cls.split(/\s+/).filter(Boolean) : []);
     const attrs = new Map();
     const listeners = {};
+    let ownText = txt == null ? '' : String(txt);
     const el = {
       tag,
       className: cls,
-      textContent: txt == null ? '' : String(txt),
+      get textContent() { return ownText || this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { ownText = v == null ? '' : String(v); },
       type: '',
       disabled: false,
       dataset: {},
