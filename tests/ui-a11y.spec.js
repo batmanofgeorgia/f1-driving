@@ -7351,4 +7351,122 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       await server.close();
     }
   });
+
+  test('F1 desert night rain illumination renders on raceCanvas and 8-car grid nameplates resolve without overlap', async ({ browser }) => {
+    const server = await startFreshServer();
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    try {
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'JezdecF1');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Ensure F1 car model is selected
+      await page.click('#carModelGrid .car-card[data-car-model="f1"]');
+      await expect(page.locator('#carModelGrid .car-card[data-car-model="f1"]')).toHaveAttribute('aria-pressed', 'true');
+
+      // Add 7 AI bots for a full 8-car start grid, select desert night biome and rain weather
+      await page.click('#tabBtnSettings');
+      await page.click('.bot-count-btn[data-bots="7"]');
+      await page.click('.biome-btn[data-biome="desert"]');
+      await page.click('.weather-btn[data-weather="rain"]');
+
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('#tabBtnRace');
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(8);
+
+      // Instrument raceCanvas 2D context for one rendered frame to verify F1 nose beam gradient + non-overlapping nameplate pills
+      const frameAudit = await page.evaluate(async () => {
+        const canvas = document.getElementById('raceCanvas');
+        const ctx = canvas.getContext('2d');
+        const origFillText = ctx.fillText.bind(ctx);
+        const origRoundRect = ctx.roundRect.bind(ctx);
+        const origCreateLinearGradient = ctx.createLinearGradient.bind(ctx);
+
+        let f1BeamLinearGradCreated = false;
+        let f1BeamFillUsed = false;
+        const drawnTexts = [];
+        const drawnPillRects = [];
+
+        // Trigger fresh gradient check on a secondary offscreen context isn't needed if we inspect fillStyle + text calls
+        const origFill = ctx.fill.bind(ctx);
+        let lastRoundRect = null;
+        let sawCanvasGradientFill = false;
+
+        ctx.createLinearGradient = (...args) => {
+          if (args[0] === 18 && args[2] === 58) f1BeamLinearGradCreated = true;
+          return origCreateLinearGradient(...args);
+        };
+        ctx.roundRect = (x, y, w, h, r) => {
+          if (w > 10 && h >= 12 && h <= 22) {
+            lastRoundRect = { x, y, w, h, r };
+          }
+          return origRoundRect(x, y, w, h, r);
+        };
+        ctx.fill = (...args) => {
+          if (ctx.fillStyle && typeof ctx.fillStyle === 'object' && ctx.fillStyle.constructor && ctx.fillStyle.constructor.name === 'CanvasGradient') {
+            sawCanvasGradientFill = true;
+            f1BeamFillUsed = true;
+          }
+          return origFill(...args);
+        };
+        ctx.fillText = (text, x, y, ...rest) => {
+          if (lastRoundRect && lastRoundRect.w > 10 && lastRoundRect.h >= 12 && lastRoundRect.h <= 22) {
+            drawnTexts.push({ text: String(text), x, y });
+            drawnPillRects.push({
+              text: String(text),
+              left: lastRoundRect.x,
+              top: lastRoundRect.y,
+              right: lastRoundRect.x + lastRoundRect.w,
+              bottom: lastRoundRect.y + lastRoundRect.h,
+            });
+          }
+          return origFillText(text, x, y, ...rest);
+        };
+
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+        ctx.createLinearGradient = origCreateLinearGradient;
+        ctx.roundRect = origRoundRect;
+        ctx.fill = origFill;
+        ctx.fillText = origFillText;
+
+        // Deduplicate per-frame rects by keeping the last frame's batch (last N unique texts)
+        const byText = new Map();
+        for (const r of drawnPillRects) byText.set(r.text, r);
+        const pills = Array.from(byText.values());
+        let overlapCount = 0;
+        for (let i = 0; i < pills.length; i++) {
+          for (let j = i + 1; j < pills.length; j++) {
+            const a = pills[i], b = pills[j];
+            if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
+              overlapCount++;
+            }
+          }
+        }
+        return {
+          sawCanvasGradientFill,
+          f1BeamFillUsed,
+          f1BeamLinearGradCreated,
+          pillCount: pills.length,
+          hasPlayerLabel: pills.some((p) => p.text.includes('JezdecF1')),
+          overlapCount,
+        };
+      });
+
+      expect(frameAudit.sawCanvasGradientFill, 'F1 desert night rain must render forward illumination gradients').toBe(true);
+      expect(frameAudit.hasPlayerLabel, 'Player nameplate must render on the start grid').toBe(true);
+      expect(frameAudit.pillCount, 'Multiple grid cars should render visible nameplates').toBeGreaterThanOrEqual(4);
+      expect(frameAudit.overlapCount, 'Visible grid nameplates must not overlap each other').toBe(0);
+    } finally {
+      await ctx.close();
+      await server.close();
+    }
+  });
 });

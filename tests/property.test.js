@@ -21817,3 +21817,203 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [car-lighting-halo-nameplates]: F1 night/rain lighting, deceleration brake glow thresholds, subtle player halo, and nameplate overlap resolution
+test('PROP-38 [car-lighting-halo-nameplates]: Deceleration brake glow thresholds, F1 lighting caches, subtle halo, and nameplate overlap resolution', () => {
+  const vm = require('node:vm');
+  const startMarker = 'const CAR_SPRITE_W =';
+  const endMarker = 'function spawnParticle(';
+  const startIdx = INDEX_HTML.indexOf(startMarker);
+  const endIdx = INDEX_HTML.indexOf(endMarker);
+  assert.ok(startIdx !== -1 && endIdx > startIdx, 'Could not locate car renderer block in index.html');
+  const carRenderCode = INDEX_HTML.slice(startIdx, endIdx);
+
+  const makeMockCtx = () => {
+    let linearCalls = 0;
+    let radialCalls = 0;
+    let frameLinearCalls = 0;
+    let frameRadialCalls = 0;
+    const linearGrads = [];
+    const radialGrads = [];
+    const fillStylesUsed = [];
+    const ops = [];
+    return {
+      get linearCalls() { return linearCalls; },
+      get radialCalls() { return radialCalls; },
+      get frameLinearCalls() { return frameLinearCalls; },
+      get frameRadialCalls() { return frameRadialCalls; },
+      linearGrads,
+      radialGrads,
+      fillStylesUsed,
+      ops,
+      resetFrame() {
+        frameLinearCalls = 0;
+        frameRadialCalls = 0;
+        fillStylesUsed.length = 0;
+        ops.length = 0;
+      },
+      createLinearGradient(...args) {
+        linearCalls++;
+        frameLinearCalls++;
+        const stops = [];
+        const grad = { kind: 'linear', args, stops, addColorStop(o, c) { stops.push([o, c]); } };
+        linearGrads.push(grad);
+        return grad;
+      },
+      createRadialGradient(...args) {
+        radialCalls++;
+        frameRadialCalls++;
+        const stops = [];
+        const grad = { kind: 'radial', args, stops, addColorStop(o, c) { stops.push([o, c]); } };
+        radialGrads.push(grad);
+        return grad;
+      },
+      save() {},
+      restore() {},
+      translate() {},
+      rotate() {},
+      beginPath() {},
+      closePath() {},
+      moveTo(x, y) { ops.push({ op: 'moveTo', x, y }); },
+      lineTo(x, y) { ops.push({ op: 'lineTo', x, y }); },
+      ellipse(x, y, rx, ry) { ops.push({ op: 'ellipse', x, y, rx, ry, alpha: this.globalAlpha }); },
+      arc(x, y, r) { ops.push({ op: 'arc', x, y, r }); },
+      roundRect(x, y, w, h) { ops.push({ op: 'roundRect', x, y, w, h }); },
+      fill() { fillStylesUsed.push(this.fillStyle); ops.push({ op: 'fill', fillStyle: this.fillStyle, alpha: this.globalAlpha }); },
+      stroke() { ops.push({ op: 'stroke', strokeStyle: this.strokeStyle, lineWidth: this.lineWidth, alpha: this.globalAlpha }); },
+      drawImage() {},
+      measureText(txt) { return { width: String(txt).length * 6.5 }; },
+      fillText(txt, x, y) { ops.push({ op: 'fillText', txt, x, y }); },
+      fillStyle: null,
+      strokeStyle: null,
+      lineWidth: 1,
+      globalAlpha: 1,
+      font: '',
+      textAlign: '',
+      textBaseline: ''
+    };
+  };
+
+  const allModels = ['f1', 'apollo', 'bugatti', 'koenigsegg', 'mercedes', 'bmw', 'ferrari', 'porsche'];
+  const carImgs = Object.fromEntries(allModels.map((m) => [m, { complete: true, naturalWidth: 256 }]));
+  const raceMeta = { biome: 'europe' };
+  let fakeNow = 0;
+  const sandbox = {
+    Math, Map, WeakMap,
+    TAU: Math.PI * 2,
+    IMG_ASSETS: { cars: carImgs },
+    prefersReducedMotion: true,
+    raceMeta,
+    performance: { now: () => fakeNow }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    carRenderCode + '\n;globalThis.__api = { computeCarBrakeGlow, getCarLightGradients, drawRealistic3DFormula1Car, queueCarNameplate, resolveNameplateLayout, renderCarNameplates, nameplatePool, labelWidthCache, BRAKE_DECEL_THRESHOLD, BRAKE_DECEL_FULL, BRAKE_MAX_SNAP_DT_MS, BRAKE_MAX_SPEED_JUMP, BRAKE_MIN_SPEED_KMH };',
+    sandbox
+  );
+  const api = sandbox.__api;
+
+  // 1. Brake glow threshold, saturation, smoothing, and edge-case clamping
+  assert.equal(api.computeCarBrakeGlow(200, 199, 33, 0, true, false), 0, 'Small speed jitter below threshold must not trigger brake glow');
+  assert.equal(api.computeCarBrakeGlow(180, 195, 33, 0, true, false), 0, 'Acceleration must not trigger brake glow');
+  const midGlow = api.computeCarBrakeGlow(220, 215, 33, 0, true, false); // ~151 km/h/s drop
+  assert.ok(midGlow > 0.2 && midGlow <= 1, `Expected active brake glow on sharp decel, got ${midGlow}`);
+  const fullGlow = api.computeCarBrakeGlow(260, 248, 33, midGlow, true, false); // ~363 km/h/s drop
+  assert.ok(fullGlow > midGlow && fullGlow <= 1, `Expected stronger brake glow on heavier decel, got ${fullGlow}`);
+  const decayed = api.computeCarBrakeGlow(200, 200, 33, fullGlow, true, false);
+  assert.ok(decayed < fullGlow, 'Brake glow should decay smoothly when coasting stops');
+
+  // Edge cases: clamped to 0 during countdown/non-race, disabled states, large snapshot jumps, speed teleports, near-stop
+  assert.equal(api.computeCarBrakeGlow(220, 210, 33, 0.8, false, false), 0, 'Brake glow must clamp to 0 during countdown / non-race');
+  assert.equal(api.computeCarBrakeGlow(220, 210, 33, 0.8, true, true), 0, 'Brake glow must clamp to 0 when exploded/eliminated/finished');
+  assert.equal(api.computeCarBrakeGlow(220, 210, api.BRAKE_MAX_SNAP_DT_MS + 50, 0.8, true, false), 0, 'Brake glow must clamp to 0 on large snapshot dt jump');
+  assert.equal(api.computeCarBrakeGlow(260, 100, 33, 0.8, true, false), 0, 'Brake glow must clamp to 0 on discontinuous speed jump');
+  assert.equal(api.computeCarBrakeGlow(20, 10, 33, 0.8, true, false), 0, 'Brake glow must clamp to 0 when nearly stopped');
+
+  // 2. F1 nose beam & brake glow lazy gradient caching across contexts
+  const f1Car = { id: 1, x: 200, y: 200, heading: 0, carModel: 'f1', color: '#ef4444', name: 'Verstappen', exploded: false, eliminated: false, slip: false, brakeGlow: 0 };
+  const ctxSunny = makeMockCtx();
+  raceMeta.biome = 'europe';
+  api.drawRealistic3DFormula1Car(ctxSunny, f1Car, 'sunny', true);
+  assert.equal(ctxSunny.linearCalls, 0, 'F1 in sunny europe must not allocate nose beam gradient');
+  assert.equal(ctxSunny.radialCalls, 0, 'Non-braking F1 in sunny europe must not allocate brake/rain radial gradients');
+  // Verify triple-ellipse stroked rings are gone (no stroked ellipse; telemetry ticks + chevron use moveTo/lineTo)
+  const strokedAfterEllipse = ctxSunny.ops.filter((o, idx) => o.op === 'stroke' && idx > 0 && ctxSunny.ops[idx - 1].op === 'ellipse');
+  assert.equal(strokedAfterEllipse.length, 0, 'Player halo must not draw stroked concentric ellipses');
+  assert.ok(ctxSunny.ops.some((o) => o.op === 'lineTo' && o.x === 32.5 && o.y === 0), 'Player halo must draw forward nose chevron');
+
+  // Desert night + F1 allocates f1NoseBeam once and reuses it
+  const ctxDesert = makeMockCtx();
+  raceMeta.biome = 'desert';
+  for (let f = 0; f < 5; f++) {
+    ctxDesert.resetFrame();
+    api.drawRealistic3DFormula1Car(ctxDesert, f1Car, 'sunny', true);
+    assert.equal(ctxDesert.frameLinearCalls, f === 0 ? 1 : 0, `Desert night F1 frame ${f} must cache f1NoseBeam`);
+    assert.ok(ctxDesert.fillStylesUsed.includes(ctxDesert.linearGrads[0]), 'F1 desert night must draw cached f1NoseBeam');
+  }
+  assert.equal(ctxDesert.linearCalls, 1);
+
+  // Rain + braking F1 allocates f1NoseBeam, rearRainGlow, and brakeGlow once each across multiple frames
+  const ctxBrake = makeMockCtx();
+  raceMeta.biome = 'monaco';
+  f1Car.brakeGlow = 0.85;
+  for (let f = 0; f < 5; f++) {
+    ctxBrake.resetFrame();
+    api.drawRealistic3DFormula1Car(ctxBrake, f1Car, 'rain', true);
+    assert.equal(ctxBrake.frameLinearCalls, f === 0 ? 1 : 0, `Rain F1 frame ${f} must cache f1NoseBeam`);
+    assert.equal(ctxBrake.frameRadialCalls, f === 0 ? 2 : 0, `Rain braking F1 frame ${f} must cache rearRainGlow + brakeGlow once`);
+  }
+  assert.equal(ctxBrake.linearCalls, 1);
+  assert.equal(ctxBrake.radialCalls, 2);
+
+  // prefersReducedMotion keeps halo and rain light static across time
+  sandbox.prefersReducedMotion = true;
+  fakeNow = 0;
+  ctxBrake.resetFrame();
+  api.drawRealistic3DFormula1Car(ctxBrake, f1Car, 'rain', true);
+  const alphaT0 = ctxBrake.ops.find((o) => o.op === 'ellipse')?.alpha;
+  fakeNow = 160 * 3 + 77;
+  ctxBrake.resetFrame();
+  api.drawRealistic3DFormula1Car(ctxBrake, f1Car, 'rain', true);
+  const alphaT1 = ctxBrake.ops.find((o) => o.op === 'ellipse')?.alpha;
+  assert.equal(alphaT0, alphaT1, 'prefersReducedMotion must keep player halo alpha static over time');
+
+  // 3. Nameplate overlap resolution: player label anchored first, tight 8-car grid has zero pairwise overlaps
+  const gridCtx = makeMockCtx();
+  const gridCars = Array.from({ length: 8 }, (_, idx) => ({
+    id: idx + 1,
+    x: 400 + (idx % 2) * 28,
+    y: 300 + Math.floor(idx / 2) * 18,
+    name: idx === 3 ? 'PlayerOne' : `Rival_${idx + 1}`,
+    color: '#38bdf8',
+    exploded: false,
+    eliminated: false
+  }));
+  const entries = gridCars.map((c, idx) => {
+    const isOwn = idx === 3;
+    const w = 66;
+    const h = isOwn ? 16 : 13.5;
+    const top = c.y - (isOwn ? 31 : 27);
+    const left = c.x - w / 2;
+    return {
+      isOwnCar: isOwn, isRetired: false, label: c.name, fontSpec: isOwn ? '800 11.5px system-ui, sans-serif' : '600 10px system-ui, sans-serif',
+      accentColor: c.color, carX: c.x, carY: c.y, w, h, padLeft: isOwn ? 9 : 7.5, left, right: left + w, top, bottom: top + h
+    };
+  });
+  const ownOrigTop = entries[3].top;
+  const ownOrigLeft = entries[3].left;
+
+  api.renderCarNameplates(gridCtx, entries, entries.length);
+  assert.equal(entries[0].isOwnCar, true, 'Player nameplate must be anchored first at index 0');
+  assert.equal(entries[0].top, ownOrigTop, 'Player nameplate vertical position must remain anchored');
+  assert.equal(entries[0].left, ownOrigLeft, 'Player nameplate horizontal position must remain anchored');
+
+  for (let i = 0; i < entries.length; i++) {
+    for (let j = i + 1; j < entries.length; j++) {
+      const a = entries[i], b = entries[j];
+      const overlaps = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      assert.equal(overlaps, false, `Nameplates ${a.label} and ${b.label} must not overlap after layout resolution`);
+    }
+  }
+  assert.equal(gridCtx.ops.filter((o) => o.op === 'fillText').length, 8, 'All 8 nameplates must be rendered');
+});
