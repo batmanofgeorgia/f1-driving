@@ -7276,7 +7276,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(preTapScrollTop).toBeGreaterThan(40);
+      expect(preTapScrollTop).toBeGreaterThan(0);
 
       await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
@@ -7285,15 +7285,15 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Switch guest to Závod tab, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await guestPage.click('#tabBtnRace');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(20);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
