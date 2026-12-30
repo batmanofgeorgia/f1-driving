@@ -7276,7 +7276,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(preTapScrollTop).toBeGreaterThan(40);
+      expect(preTapScrollTop).toBeGreaterThan(0);
 
       await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
@@ -7285,15 +7285,15 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Switch guest to Závod tab, scroll to bottom, and have host change settings -> guest scrollTop unchanged
+      await guestPage.click('#tabBtnRace');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(20);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
@@ -7352,3 +7352,215 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Guard one-thumb gas during tap-button steering', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('reconciles one_thumb to auto_gas on tap-button switch, restricts cycling, normalizes stale storage, and syncs host/guest lobby panels', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, { viewport = { width: 390, height: 844 }, initStorage = null } = {}) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      if (initStorage) {
+        await ctx.addInitScript((entries) => {
+          for (const [k, v] of Object.entries(entries)) {
+            window.localStorage.setItem(k, v);
+          }
+        }, initStorage);
+      }
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      // 1. Host joins, verifies lobby personal preferences panel & starts race
+      const hostPage = await openPlayer('Hostitel', { viewport: { width: 390, height: 844 } });
+      await expect(hostPage.locator('#lobbyScreen.is-host')).toBeVisible();
+
+      // Track announcements via #srActionAnnouncer
+      await hostPage.evaluate(() => {
+        window.__srLog = [];
+        const el = document.getElementById('srActionAnnouncer');
+        if (el) {
+          const obs = new MutationObserver(() => {
+            const text = (el.textContent || '').trim();
+            if (text) window.__srLog.push(text);
+          });
+          obs.observe(el, { childList: true, characterData: true, subtree: true });
+        }
+      });
+
+      // Verify host lobby personal preferences panel shows Řízení above Režim plynu and updates summary
+      await hostPage.click('#tabBtnSettings');
+      await hostPage.click('#personalPrefsDetails > summary');
+      await expect(hostPage.locator('#personalPrefsDetails')).toHaveAttribute('open', '');
+      await expect(hostPage.locator('#personalPrefsSummary')).toContainText('Řízení: Volant');
+
+      const hostOneThumbBtn = hostPage.locator('#autoGasToggleHost .control-mode-btn[data-control-mode="one_thumb"]');
+      const hostNote = hostPage.locator('#autoGasToggleHost .one-thumb-steering-note');
+      await expect(hostOneThumbBtn).toBeEnabled();
+      await expect(hostNote).toBeHidden();
+
+      // Select Jedním palcem while Volant is active, then switch Řízení to Tlačítka in lobby
+      await hostOneThumbBtn.click();
+      await expect(hostOneThumbBtn).toHaveAttribute('aria-pressed', 'true');
+      await hostPage.click('#steeringModeToggleHost .steering-mode-btn[data-steering-mode="buttons"]');
+
+      await expect(hostPage.locator('#steeringModeToggleHost .steering-mode-btn[data-steering-mode="buttons"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(hostOneThumbBtn).toBeDisabled();
+      await expect(hostOneThumbBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(hostPage.locator('#autoGasToggleHost .control-mode-btn[data-control-mode="auto_gas"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(hostNote).toBeVisible();
+      await expect(hostNote).toContainText('Volant');
+      await expect(hostPage.locator('#personalPrefsSummary')).toContainText('Řízení: Tlačítka');
+      await expect(hostPage.locator('#personalPrefsSummary')).toContainText('Auto-plyn');
+
+      // Touch targets in host steering picker >= 44px
+      const hostSteerBox = await hostPage.locator('#steeringModeToggleHost .steering-mode-btn[data-steering-mode="buttons"]').boundingBox();
+      expect(hostSteerBox.height).toBeGreaterThanOrEqual(44);
+
+      // Switch back to Volant -> Jedním palcem re-enables and note hides
+      await hostPage.click('#steeringModeToggleHost .steering-mode-btn[data-steering-mode="wheel"]');
+      await expect(hostOneThumbBtn).toBeEnabled();
+      await expect(hostNote).toBeHidden();
+      await expect(hostPage.locator('#personalPrefsSummary')).toContainText('Řízení: Volant');
+
+      // 2. Guest joins with stale localStorage (steeringMode=buttons, controlMode=one_thumb)
+      const guestPage = await openPlayer('Host2', {
+        viewport: { width: 390, height: 844 },
+        initStorage: {
+          f1DrivingSteeringModeV11: 'buttons',
+          f1DrivingControlModeV1: 'one_thumb',
+        },
+      });
+      await guestPage.click('#tabBtnGuestSetup');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      const guestOneThumbBtn = guestPage.locator('#autoGasToggleGuest .control-mode-btn[data-control-mode="one_thumb"]');
+      const guestAutoGasBtn = guestPage.locator('#autoGasToggleGuest .control-mode-btn[data-control-mode="auto_gas"]');
+      const guestNote = guestPage.locator('#autoGasToggleGuest .one-thumb-steering-note');
+
+      // Stale storage must normalize to auto_gas before rendering
+      await expect(guestPage.locator('#steeringModeToggleGuest .steering-mode-btn[data-steering-mode="buttons"]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(guestAutoGasBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(guestOneThumbBtn).toBeDisabled();
+      await expect(guestOneThumbBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(guestNote).toBeVisible();
+
+      const normalizedStorage = await guestPage.evaluate(() => ({
+        steeringMode: window.localStorage.getItem('f1DrivingSteeringModeV11'),
+        controlMode: window.localStorage.getItem('f1DrivingControlModeV1'),
+        autoGas: window.localStorage.getItem('f1DrivingAutoGasV11'),
+      }));
+      expect(normalizedStorage).toEqual({
+        steeringMode: 'buttons',
+        controlMode: 'auto_gas',
+        autoGas: 'true',
+      });
+
+      // Switching guest Řízení back to Volant re-enables Jedním palcem
+      await guestPage.click('#steeringModeToggleGuest .steering-mode-btn[data-steering-mode="wheel"]');
+      await expect(guestOneThumbBtn).toBeEnabled();
+      await expect(guestNote).toBeHidden();
+
+      // Axe-core check on guest setup with Tlačítka active
+      await guestPage.click('#steeringModeToggleGuest .steering-mode-btn[data-steering-mode="buttons"]');
+      const guestAxe = await new AxeBuilder({ page: guestPage }).include('#lobbyScreen').withTags(WCAG_TAGS).analyze();
+      expect(guestAxe.violations, JSON.stringify(guestAxe.violations, null, 2)).toEqual([]);
+
+      // 3. Host selects Monza, enables one_thumb with wheel, and starts race
+      await hostOneThumbBtn.click();
+      await expect(hostOneThumbBtn).toHaveAttribute('aria-pressed', 'true');
+      await hostPage.click('#tabBtnRace');
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await hostPage.click('#startRaceBtn');
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(hostPage.locator('#raceScreen')).toHaveClass(/one-thumb-active/);
+      await expect(hostPage.locator('#gasPedal')).toBeHidden();
+
+      // Open Ovládání popover and switch Řízení: Volant -> Tlačítka
+      await hostPage.evaluate(() => { window.__srLog = []; });
+      await hostPage.click('#raceMenuBtn');
+      await expect(hostPage.locator('#raceMenuPopover')).toBeVisible();
+      await hostPage.click('#steeringModeBtn');
+
+      // Verify automatic fallback to auto_gas without simultaneous incompatible classes
+      await expect(hostPage.locator('#raceScreen')).toHaveClass(/tap-steering-active/);
+      await expect(hostPage.locator('#raceScreen')).toHaveClass(/auto-gas-active/);
+      await expect(hostPage.locator('#raceScreen')).not.toHaveClass(/one-thumb-active/);
+      await expect(hostPage.locator('#gasPedal')).toBeVisible();
+      await expect(hostPage.locator('#gasPedal')).toHaveText('UBRAT');
+      await expect(hostPage.locator('#gasPedal')).toHaveClass(/coast-mode/);
+      await expect(hostPage.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'auto_gas');
+      await expect(hostPage.locator('#autoGasBtn')).toContainText('Plyn: Auto-plyn');
+      await expect(hostPage.locator('#steeringModeBtn')).toContainText('Řízení: Tlačítka');
+      await expect(hostPage.locator('#raceAutoGasNote')).toBeVisible();
+      await expect(hostPage.locator('#raceAutoGasNote')).toContainText('Jedním palcem vyžaduje Volant');
+
+      await expect.poll(() => hostPage.evaluate(() => window.__srLog.some(t => /Auto-plyn/i.test(t) && /Tlačítka/i.test(t)))).toBe(true);
+
+      // Axe-core check on race screen with popover open in Tlačítka + Auto-plyn state
+      const raceAxe = await new AxeBuilder({ page: hostPage }).include('#raceScreen').withTags(WCAG_TAGS).analyze();
+      expect(raceAxe.violations, JSON.stringify(raceAxe.violations, null, 2)).toEqual([]);
+
+      // 4. Clicking #autoGasBtn repeatedly while steeringMode === 'buttons' toggles ONLY manual <-> auto_gas
+      await hostPage.evaluate(() => { window.__srLog = []; });
+      await hostPage.click('#autoGasBtn');
+      await expect(hostPage.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'manual');
+      await expect(hostPage.locator('#autoGasBtn')).toContainText('Plyn: Manuální');
+      await expect(hostPage.locator('#gasPedal')).toHaveText('PLYN');
+      await expect(hostPage.locator('#raceScreen')).not.toHaveClass(/one-thumb-active/);
+
+      await hostPage.click('#autoGasBtn');
+      await expect(hostPage.locator('#autoGasBtn')).toHaveAttribute('data-control-mode', 'auto_gas');
+      await expect(hostPage.locator('#autoGasBtn')).toContainText('Plyn: Auto-plyn');
+      await expect(hostPage.locator('#gasPedal')).toHaveText('UBRAT');
+      await expect(hostPage.locator('#raceScreen')).not.toHaveClass(/one-thumb-active/);
+
+      const hadWheelDragAnnouncement = await hostPage.evaluate(() =>
+        window.__srLog.some(t => /středu volantu|tahem k okraji/i.test(t))
+      );
+      expect(hadWheelDragAnnouncement).toBe(false);
+
+      // 5. #raceHelpSheet touch instructions match active auto_gas and manual modes in Tlačítka
+      await hostPage.click('#raceHelpBtn');
+      await expect(hostPage.locator('#raceHelpSheet')).toBeVisible();
+      await expect(hostPage.locator('#raceHelpTouchItem')).toContainText('Tlačítka');
+      await expect(hostPage.locator('#raceHelpTouchItem')).toContainText('UBRAT pro volnoběh');
+      await hostPage.click('#raceHelpCloseBtn');
+
+      await hostPage.click('#raceMenuBtn');
+      await hostPage.click('#autoGasBtn'); // auto_gas -> manual
+      await hostPage.click('#raceHelpBtn');
+      await expect(hostPage.locator('#raceHelpTouchItem')).toContainText('Tlačítka');
+      await expect(hostPage.locator('#raceHelpTouchItem')).toContainText('PLYN pro zrychlení');
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
+

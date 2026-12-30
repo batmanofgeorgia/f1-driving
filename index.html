@@ -216,13 +216,13 @@
     .track-row-preview svg { width: 100%; height: 100%; display: block; }
     .track-row-info { flex: 1; min-width: 0; }
     .track-row-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-    .track-row-name { font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+    .track-row-name { font-weight: 700; color: #f8fafc; overflow-wrap: anywhere; white-space: normal; line-height: 1.3; font-size: 13.5px; }
     .track-active-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 6px; background: rgba(245, 197, 24, 0.16); border: 1px solid rgba(245, 197, 24, 0.5); color: #f5c518; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.4px; }
     .track-row-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.35; }
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
-    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-row-public > .track-row-actions { width: auto; flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
     .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
@@ -233,6 +233,8 @@
     .checkbox-row { display: flex; align-items: center; gap: 12px; min-height: var(--touch-min); padding: 8px 6px; border-radius: 10px; font-size: 13.5px; color: #e2e8f0; margin-bottom: 4px; cursor: pointer; touch-action: manipulation; }
     .checkbox-row input { width: 22px; height: 22px; flex-shrink: 0; accent-color: #f5c518; cursor: pointer; }
     .control-mode-hint { font-size: 12px; color: #cbd5e1; line-height: 1.35; margin-top: 6px; }
+    .control-mode-note { font-size: 11.5px; color: #94a3b8; line-height: 1.3; margin-top: 6px; }
+    .control-mode-note[hidden] { display: none; }
     .settings-panel { background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 11px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04); }
     .guest-prefs-panel { gap: 10px; }
     .guest-prefs-panel .checkbox-row { margin-bottom: 0; }
@@ -388,6 +390,8 @@
     .race-menu-popover[hidden] { display: none; }
     .race-menu-popover .hud-sound-btn,
     .race-menu-popover .hud-exit-btn { width: 100%; }
+    .race-menu-note { font-size: 11px; color: #94a3b8; line-height: 1.25; text-align: center; margin: -2px 2px 0; }
+    .race-menu-note[hidden] { display: none; }
     input[type="text"]:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
@@ -557,7 +561,6 @@
     #raceScreen.controls-swapped #steeringWheel { left: auto; right: var(--wheel-right); }
     #raceScreen.controls-swapped #gasPedal { right: auto; left: var(--gas-left); }
     #raceScreen.one-thumb-active #gasPedal { display: none; }
-    #raceScreen.one-thumb-active.tap-steering-active #gasPedal { display: flex; }
     #raceScreen.one-thumb-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
     #raceScreen.one-thumb-active.controls-swapped #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
     #raceScreen.tap-steering-active #steeringWheel,
@@ -594,6 +597,7 @@
     #raceScreen.spectator-mode #hapticsToggleBtn,
     #raceScreen.spectator-mode #handLayoutBtn { display: none; }
     #raceScreen.spectator-mode #steeringModeBtn { display: none; }
+    #raceScreen.spectator-mode #raceAutoGasNote { display: none; }
     .race-bottom-dock { display: contents; }
     #raceScreen.spectator-mode .race-menu-popover { bottom: calc(100% + 72px); }
     #raceScreen.late-spectator-mode .race-hud-grid { grid-template-rows: auto auto auto minmax(0, 1fr); }
@@ -758,9 +762,12 @@
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row,
+      .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: stretch; gap: 6px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-actions,
+      .track-row.track-row-public > .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -840,13 +847,19 @@
       #tabGuestSetup .car-card span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       #tabGuestSetup .car-card.selected { padding: 1.5px 1.5px; }
       #tabGuestSetup .car-card img { width: 52px; height: 24px; }
-      #tabGuestSetup .guest-prefs-panel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 4px 6px; padding: 6px 7px; }
-      #tabGuestSetup #autoGasToggleGuest { grid-column: 1 / -1; }
+      #tabGuestSetup .guest-prefs-panel { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; gap: 4px 6px; padding: 6px 7px; }
+      #tabGuestSetup #steeringModeToggleGuest { grid-column: 1; grid-row: 1; }
+      #tabGuestSetup #autoGasToggleGuest { grid-column: 2; grid-row: 1 / span 2; }
+      #tabGuestSetup .guest-prefs-panel > div:nth-child(3) { grid-column: 1; grid-row: 2; }
+      #tabGuestSetup .guest-prefs-panel > .checkbox-row { grid-column: 1; grid-row: 3; }
+      #tabGuestSetup .guest-prefs-panel > div:nth-child(5) { grid-column: 1; grid-row: 4; }
+      #tabGuestSetup #hapticsToggleGuest { grid-column: 2; grid-row: 3 / span 2; }
       #tabGuestSetup .guest-prefs-panel .segmented-group { gap: 4px; }
       #tabGuestSetup .guest-prefs-panel .seg-btn { padding: 6px 2px; font-size: 11px; }
       #tabGuestSetup .guest-prefs-panel .seg-btn.selected { padding: 4.5px 0.5px; }
-      #tabGuestSetup .guest-prefs-panel .checkbox-row { align-self: end; padding: 2px 4px; font-size: 11.5px; gap: 7px; }
-      #tabGuestSetup .control-mode-hint { font-size: 10px; line-height: 1.15; margin-top: 2px; }
+      #tabGuestSetup .guest-prefs-panel .checkbox-row { align-self: center; padding: 2px 4px; font-size: 11.5px; gap: 7px; }
+      #tabGuestSetup .control-mode-hint,
+      #tabGuestSetup .control-mode-note { font-size: 10px; line-height: 1.15; margin-top: 2px; }
       .lobby-bottom-dock > .sticky-footer { flex: 0 0 auto; flex-direction: column; min-width: 0; margin: 0; padding: 0; gap: 6px; align-items: stretch; }
       .lobby-bottom-dock > .sticky-footer .btn { width: 100%; min-height: var(--touch-min); padding: 8px 10px; font-size: 13px; white-space: nowrap; }
       #joinScreen { padding: calc(6px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px)) calc(12px + env(safe-area-inset-left, 0px)); }
@@ -876,6 +889,7 @@
       .race-menu-popover .hud-sound-btn,
       .race-menu-popover .hud-exit-btn { width: 100%; min-height: var(--touch-min); padding: 0 10px; font-size: 11.5px; white-space: nowrap; }
       .race-menu-popover .hud-exit-btn { grid-column: span 2; }
+      .race-menu-popover .race-menu-note { grid-column: 1 / -1; margin: -2px 0 0; font-size: 10.5px; }
       #minimapCanvas { width: 112px; height: 63px; }
       #leaderboard { padding: 4px 5px; font-size: 10px; line-height: 1.2; }
       #leaderboard .lb-row { gap: 3px; padding: 1.5px 2px; }
@@ -1003,7 +1017,9 @@
       .race-help-title,
       .race-help-list,
       .race-help-close,
-      .race-countdown-hint-btn { color: CanvasText; }
+      .race-countdown-hint-btn,
+      .race-menu-note,
+      .control-mode-note { color: CanvasText; }
       #autoGasBtn[data-control-mode="one_thumb"],
       #hapticsToggleBtn[data-haptics-mode="light"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px dashed HighlightText; box-shadow: none; }
       #raceScreen.one-thumb-active #steeringWheel #wheelThrottleHalo { opacity: 0; }
@@ -1202,6 +1218,13 @@
       <div id="tabGuestSetup" class="tab-pane guest-only" role="tabpanel" aria-labelledby="tabBtnGuestSetup" hidden>
         <div id="guestCarModelSlot"></div>
         <section id="guestPersonalPrefsPanel" class="settings-panel guest-prefs-panel" aria-label="Osobní nastavení ovládání">
+          <div id="steeringModeToggleGuest">
+            <h2 class="section-title" id="guestSteeringModeTitle">Řízení (jen pro tebe)</h2>
+            <div class="segmented-group" role="group" aria-labelledby="guestSteeringModeTitle" style="grid-template-columns: repeat(2, 1fr);">
+              <button type="button" class="seg-btn steering-mode-btn" aria-pressed="true" data-steering-mode="wheel">Volant</button>
+              <button type="button" class="seg-btn steering-mode-btn" aria-pressed="false" data-steering-mode="buttons">Tlačítka</button>
+            </div>
+          </div>
           <div id="autoGasToggleGuest">
             <h2 class="section-title" id="guestControlModeTitle">Režim plynu (jen pro tebe)</h2>
             <div class="segmented-group" role="group" aria-labelledby="guestControlModeTitle">
@@ -1209,6 +1232,7 @@
               <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
               <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
             </div>
+            <p class="control-mode-note one-thumb-steering-note" hidden>Jedním palcem vyžaduje Volant.</p>
             <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
           </div>
           <div>
@@ -1377,7 +1401,7 @@
           <summary class="settings-details-summary">
             <span class="settings-details-heading">
               <span class="settings-details-title">Osobní a pokročilé předvolby</span>
-              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Manuální</span>
+              <span id="personalPrefsSummary" class="settings-details-sub">Zvuk: ZAP (F1) · Volant vlevo · Vibrace: Plné · Řízení: Volant · Manuální</span>
             </span>
             <svg class="settings-details-chevron" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
               <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -1396,6 +1420,13 @@
                 <button type="button" class="seg-btn sound-preset-btn" aria-pressed="false" data-sound-preset="electro">Elektro</button>
               </div>
             </div>
+            <div id="steeringModeToggleHost">
+              <h2 class="section-title" id="hostSteeringModeTitle">Řízení (jen pro tebe)</h2>
+              <div class="segmented-group" role="group" aria-labelledby="hostSteeringModeTitle" style="grid-template-columns: repeat(2, 1fr);">
+                <button type="button" class="seg-btn steering-mode-btn" aria-pressed="true" data-steering-mode="wheel">Volant</button>
+                <button type="button" class="seg-btn steering-mode-btn" aria-pressed="false" data-steering-mode="buttons">Tlačítka</button>
+              </div>
+            </div>
             <div id="autoGasToggleHost">
               <h2 class="section-title" id="hostControlModeTitle">Režim plynu (jen pro tebe)</h2>
               <div class="segmented-group" role="group" aria-labelledby="hostControlModeTitle">
@@ -1403,6 +1434,7 @@
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="auto_gas">Auto-plyn</button>
                 <button type="button" class="seg-btn control-mode-btn" aria-pressed="false" data-control-mode="one_thumb">Jedním palcem</button>
               </div>
+              <p class="control-mode-note one-thumb-steering-note" hidden>Jedním palcem vyžaduje Volant.</p>
               <p class="control-mode-hint">Řízení: táhni prstem ve směru jízdy (360° kolem volantu). Auto-plyn: pedál se přepne na UBRAT a strana volantu zůstane zachovaná. Jedním palcem: blízko středu volantu řídíš na volnoběh, tahem k okraji přidáváš plyn.</p>
             </div>
             <div id="hapticsToggleHost">
@@ -1697,6 +1729,7 @@
         <div id="raceMenuPopover" class="race-menu-popover" role="group" aria-label="Ovládání závodu" hidden>
           <button id="soundToggleBtn" type="button" class="hud-sound-btn" aria-pressed="true" style="pointer-events:auto;">Zvuk<span class="hud-toggle-state" aria-hidden="true">: ZAP</span></button>
           <button id="autoGasBtn" type="button" class="hud-sound-btn" data-state="manual" data-control-mode="manual" aria-label="Plyn: Manuální — přepnout režim plynu" style="pointer-events:auto;">Plyn<span class="hud-toggle-state" aria-hidden="true">: Manuální</span></button>
+          <p id="raceAutoGasNote" class="race-menu-note" hidden>Jedním palcem vyžaduje Volant</p>
           <button id="steeringModeBtn" type="button" class="hud-sound-btn" data-state="wheel" data-steering-mode="wheel" aria-label="Řízení: Volant — přepnout na tlačítka" style="pointer-events:auto;">Řízení<span class="hud-toggle-state" aria-hidden="true">: Volant</span></button>
           <button id="hapticsToggleBtn" type="button" class="hud-sound-btn" data-state="full" data-haptics-mode="full" aria-label="Vibrace: Plné — přepnout intenzitu" style="pointer-events:auto;">Vibrace: Plné</button>
           <button id="handLayoutBtn" type="button" class="hud-sound-btn" data-state="left" style="pointer-events:auto;" aria-label="Volant vlevo — přepnout stranu">Volant vlevo</button>
@@ -2415,6 +2448,14 @@
         const storedSteeringMode = localStorage.getItem(STEERING_MODE_KEY);
         if (storedSteeringMode === 'buttons' || storedSteeringMode === 'wheel') steeringMode = storedSteeringMode;
       } catch {}
+      if (steeringMode === 'buttons' && controlMode === 'one_thumb') {
+        controlMode = 'auto_gas';
+        autoGasEnabled = true;
+        try {
+          localStorage.setItem(AUTO_GAS_KEY, 'true');
+          localStorage.setItem(CONTROL_MODE_KEY, 'auto_gas');
+        } catch {}
+      }
       let lastSentHeading = null, lastSentGas = null, lastInputSentAt = 0;
       const gasPointerIds = new Set(), keysDown = { left: false, right: false, up: false };
       const tapSteerPointers = { left: new Set(), right: new Set() };
@@ -2434,7 +2475,7 @@
       const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), hudQual = $('hudQual'), hudSlipBadge = $('hudSlipBadge'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), finishSelfSummary = $('finishSelfSummary'), resultsList = $('resultsList');
       const startLightNodes = startLightsEl ? Array.from(startLightsEl.querySelectorAll('.light')) : [];
-      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), steeringModeBtn = $('steeringModeBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), raceHelpBtn = $('raceHelpBtn'), hudExitBtn = $('hudExitBtn');
+      const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), raceAutoGasNote = $('raceAutoGasNote'), steeringModeBtn = $('steeringModeBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), raceHelpBtn = $('raceHelpBtn'), hudExitBtn = $('hudExitBtn');
       const raceQuickMenu = $('raceQuickMenu'), raceMenuBtn = $('raceMenuBtn'), raceMenuPopover = $('raceMenuPopover');
       const tapSteeringPad = $('tapSteeringPad'), steerLeftBtn = $('steerLeftBtn'), steerRightBtn = $('steerRightBtn');
       const raceHelpSheet = $('raceHelpSheet'), raceHelpCloseBtn = $('raceHelpCloseBtn'), raceHelpTouchItem = $('raceHelpTouchItem'), raceHelpKeysSteerItem = $('raceHelpKeysSteerItem'), raceHelpKeysGasItem = $('raceHelpKeysGasItem');
@@ -3704,7 +3745,10 @@
         try { if (typeof handLayout === 'string') curHand = handLayout; } catch {}
         const parts = [soundPart, curHand === 'right' ? 'Volant vpravo' : 'Volant vlevo'];
         parts.push(getHapticsCopy().fullLabel);
-        const curMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const curSteering = (typeof steeringMode === 'string' && steeringMode === 'buttons') ? 'buttons' : 'wheel';
+        parts.push(`Řízení: ${curSteering === 'buttons' ? 'Tlačítka' : 'Volant'}`);
+        const rawMode = (typeof controlMode === 'string' && CONTROL_MODE_LABELS[controlMode]) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const curMode = typeof normalizeControlMode === 'function' ? normalizeControlMode(rawMode, curSteering) : (curSteering === 'buttons' && rawMode === 'one_thumb' ? 'auto_gas' : rawMode);
         parts.push(CONTROL_MODE_LABELS[curMode] || 'Manuální');
         const text = parts.join(' · ');
         targets.forEach(el => { el.textContent = text; });
@@ -3770,28 +3814,103 @@
       }
       applyWasdShortcutsPref(false);
 
+      function normalizeControlMode(mode, steerMode = steeringMode) {
+        const validMode = (mode === 'auto_gas' || mode === 'one_thumb') ? mode : 'manual';
+        const isButtons = steerMode === 'buttons';
+        if (isButtons && validMode === 'one_thumb') return 'auto_gas';
+        return validMode;
+      }
+      function getAvailableControlModes(steerMode = steeringMode) {
+        return steerMode === 'buttons' ? ['manual', 'auto_gas'] : CONTROL_MODES;
+      }
+      function reconcileControlModeWithSteering(persist = false) {
+        steeringMode = steeringMode === 'buttons' ? 'buttons' : 'wheel';
+        const prevMode = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode))
+          ? controlMode
+          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const nextMode = normalizeControlMode(prevMode, steeringMode);
+        const fellBackFromOneThumb = prevMode === 'one_thumb' && nextMode !== 'one_thumb';
+        controlMode = nextMode;
+        autoGasEnabled = controlMode === 'auto_gas';
+        if (persist || fellBackFromOneThumb) {
+          try {
+            if (persist) localStorage.setItem(STEERING_MODE_KEY, steeringMode);
+            localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled));
+            if (typeof CONTROL_MODE_KEY === 'string') localStorage.setItem(CONTROL_MODE_KEY, controlMode);
+          } catch {}
+        }
+        return { mode: controlMode, steeringMode, fellBackFromOneThumb };
+      }
+      function syncOneThumbAvailabilityUI(isButtons) {
+        document.querySelectorAll('.control-mode-btn[data-control-mode="one_thumb"]').forEach(btn => {
+          btn.disabled = isButtons;
+          if (isButtons) {
+            if (typeof setPressedState === 'function') setPressedState(btn, false);
+            else {
+              if (btn.classList) btn.classList.remove('selected');
+              if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', 'false');
+            }
+          }
+        });
+        document.querySelectorAll('.one-thumb-steering-note').forEach(note => {
+          note.hidden = !isButtons;
+        });
+        if (typeof raceAutoGasNote !== 'undefined' && raceAutoGasNote) {
+          raceAutoGasNote.hidden = !isButtons;
+        }
+        if (autoGasBtn) {
+          if (isButtons && typeof raceAutoGasNote !== 'undefined' && raceAutoGasNote) {
+            autoGasBtn.setAttribute('aria-describedby', 'raceAutoGasNote');
+          } else {
+            autoGasBtn.removeAttribute('aria-describedby');
+          }
+        }
+      }
       function cycleControlMode() {
-        const cur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
-        const nextIdx = (CONTROL_MODES.indexOf(cur) + 1) % CONTROL_MODES.length;
-        controlMode = CONTROL_MODES[nextIdx];
+        const isButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
+        const modes = typeof getAvailableControlModes === 'function'
+          ? getAvailableControlModes()
+          : (isButtons ? ['manual', 'auto_gas'] : CONTROL_MODES);
+        const rawCur = (typeof controlMode === 'string' && CONTROL_MODES.includes(controlMode)) ? controlMode : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const cur = typeof normalizeControlMode === 'function'
+          ? normalizeControlMode(rawCur)
+          : ((isButtons && rawCur === 'one_thumb') ? 'auto_gas' : rawCur);
+        const curIdx = modes.indexOf(cur);
+        const nextIdx = (curIdx === -1 ? 0 : curIdx + 1) % modes.length;
+        controlMode = modes[nextIdx];
         autoGasEnabled = controlMode === 'auto_gas';
         return controlMode;
       }
       function applyAutoGasPref(persist = false) {
-        const mode = typeof controlMode === 'string'
-          ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
-          : (autoGasEnabled ? 'auto_gas' : 'manual');
+        const isButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
+        let mode;
+        let fellBackFromOneThumb = false;
+        if (typeof reconcileControlModeWithSteering === 'function') {
+          const reconciled = reconcileControlModeWithSteering(false);
+          mode = reconciled.mode;
+          fellBackFromOneThumb = reconciled.fellBackFromOneThumb;
+        } else {
+          const rawMode = typeof controlMode === 'string'
+            ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
+            : (autoGasEnabled ? 'auto_gas' : 'manual');
+          fellBackFromOneThumb = isButtons && rawMode === 'one_thumb';
+          mode = fellBackFromOneThumb ? 'auto_gas' : rawMode;
+          if (typeof controlMode === 'string') controlMode = mode;
+        }
         autoGasEnabled = mode === 'auto_gas';
         const isOneThumb = mode === 'one_thumb';
         const modeLabel = mode === 'one_thumb' ? 'Jedním palcem' : (mode === 'auto_gas' ? 'Auto-plyn' : 'Manuální');
         document.querySelectorAll('.control-mode-btn').forEach(btn => {
-          const active = btn.dataset && btn.dataset.controlMode === mode;
+          const isOneThumbBtn = btn.dataset && btn.dataset.controlMode === 'one_thumb';
+          if (isOneThumbBtn) btn.disabled = isButtons;
+          const active = !btn.disabled && btn.dataset && btn.dataset.controlMode === mode;
           if (typeof setPressedState === 'function') setPressedState(btn, active);
           else {
             if (btn.classList) btn.classList.toggle('selected', active);
             if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
           }
         });
+        if (typeof syncOneThumbAvailabilityUI === 'function') syncOneThumbAvailabilityUI(isButtons);
         if (screens.race) {
           screens.race.classList.toggle('auto-gas-active', autoGasEnabled);
           screens.race.classList.toggle('one-thumb-active', isOneThumb);
@@ -3803,8 +3922,7 @@
         }
         if (typeof gasPedal !== 'undefined' && gasPedal) {
           const isSpectating = typeof spectatorState !== 'undefined' && Boolean(spectatorState && spectatorState.active);
-          const usingTapButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
-          gasPedal.hidden = (isOneThumb && !usingTapButtons) || isSpectating;
+          gasPedal.hidden = isOneThumb || isSpectating;
         }
         if (autoGasBtn) {
           syncCycleButtonState(autoGasBtn, {
@@ -3819,7 +3937,7 @@
         if (typeof syncRaceHelpContent === 'function') syncRaceHelpContent();
         if (typeof refreshSteeringLayoutCache === 'function') refreshSteeringLayoutCache();
         if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
-        if (persist) {
+        if (persist || fellBackFromOneThumb) {
           try {
             localStorage.setItem(AUTO_GAS_KEY, String(autoGasEnabled));
             if (typeof CONTROL_MODE_KEY === 'string') localStorage.setItem(CONTROL_MODE_KEY, mode);
@@ -3827,9 +3945,11 @@
         }
       }
       document.querySelectorAll('.control-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         const nextMode = btn.dataset.controlMode;
+        if (nextMode === 'one_thumb' && steeringMode === 'buttons') return;
         if (nextMode === 'manual' || nextMode === 'auto_gas' || nextMode === 'one_thumb') {
-          controlMode = nextMode;
+          controlMode = normalizeControlMode(nextMode, steeringMode);
           autoGasEnabled = controlMode === 'auto_gas';
           applyAutoGasPref(true);
         }
@@ -3959,11 +4079,11 @@
 
       function syncRaceHelpContent() {
         const isTapButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
-        const mode = typeof controlMode === 'string' ? controlMode : 'manual';
+        const mode = normalizeControlMode(typeof controlMode === 'string' ? controlMode : 'manual', steeringMode);
         const wasdOn = typeof wasdShortcutsEnabled === 'boolean' ? wasdShortcutsEnabled : true;
         const gasTouchDesc = mode === 'auto_gas'
           ? 'UBRAT pro volnoběh (auto-plyn)'
-          : (mode === 'one_thumb' && !isTapButtons ? 'táhni dál od středu pro PLYN' : 'PLYN pro zrychlení');
+          : (mode === 'one_thumb' ? 'táhni dál od středu pro PLYN' : 'PLYN pro zrychlení');
         if (typeof raceHelpTouchItem !== 'undefined' && raceHelpTouchItem) {
           raceHelpTouchItem.textContent = isTapButtons
             ? `Dotyk (Tlačítka): ← Vlevo / Vpravo → řízení, ${gasTouchDesc}`
@@ -4024,12 +4144,24 @@
       }
 
       function applySteeringModePref(persist = false, announce = false) {
-        steeringMode = steeringMode === 'buttons' ? 'buttons' : 'wheel';
+        const { fellBackFromOneThumb } = reconcileControlModeWithSteering(persist);
         const isButtons = steeringMode === 'buttons';
         const isSpectating = typeof spectatorState !== 'undefined' && Boolean(spectatorState && spectatorState.active);
         if (screens.race) {
           screens.race.classList.toggle('tap-steering-active', isButtons);
           if (screens.race.dataset) screens.race.dataset.steeringMode = steeringMode;
+        }
+        document.querySelectorAll('.steering-mode-btn').forEach(btn => {
+          const active = btn.dataset && btn.dataset.steeringMode === steeringMode;
+          if (typeof setPressedState === 'function') setPressedState(btn, active);
+          else {
+            if (btn.classList) btn.classList.toggle('selected', active);
+            if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(active));
+          }
+        });
+        syncOneThumbAvailabilityUI(isButtons);
+        if (fellBackFromOneThumb) {
+          applyAutoGasPref(true);
         }
         if (typeof tapSteeringPad !== 'undefined' && tapSteeringPad) {
           const hadPadFocus = Boolean(!isButtons && document.activeElement && tapSteeringPad.contains(document.activeElement));
@@ -4040,7 +4172,7 @@
         }
         if (typeof gasPedal !== 'undefined' && gasPedal) {
           const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
-          gasPedal.hidden = (isOneThumb && !isButtons) || isSpectating;
+          gasPedal.hidden = isOneThumb || isSpectating;
         }
         if (typeof steeringModeBtn !== 'undefined' && steeringModeBtn) {
           const modeLabel = isButtons ? 'Tlačítka' : 'Volant';
@@ -4055,17 +4187,24 @@
         if (typeof clearTapSteeringInputs === 'function') clearTapSteeringInputs();
         if (typeof updateGasVisual === 'function') updateGasVisual();
         syncRaceHelpContent();
+        if (typeof updatePersonalPrefsSummary === 'function') updatePersonalPrefsSummary();
         if (persist) {
           try { localStorage.setItem(STEERING_MODE_KEY, steeringMode); } catch {}
         }
         if (announce && typeof announceStatus === 'function') {
-          announceStatus(
-            isButtons ? 'Řízení: Tlačítka — klepni nebo podrž Vlevo a Vpravo' : 'Řízení: Volant',
-            'polite',
-            { repeat: true }
-          );
+          const announcement = fellBackFromOneThumb
+            ? 'Řízení: Tlačítka — Plyn přepnut na Auto-plyn (Jedním palcem vyžaduje Volant)'
+            : (isButtons ? 'Řízení: Tlačítka — klepni nebo podrž Vlevo a Vpravo' : 'Řízení: Volant');
+          announceStatus(announcement, 'polite', { repeat: true });
         }
       }
+      document.querySelectorAll('.steering-mode-btn').forEach(btn => btn.addEventListener('click', () => {
+        const nextSteering = btn.dataset && btn.dataset.steeringMode;
+        if (nextSteering === 'wheel' || nextSteering === 'buttons') {
+          steeringMode = nextSteering;
+          applySteeringModePref(true, true);
+        }
+      }));
       applySteeringModePref(false, false);
 
       // Supabase Google OAuth (PKCE S256 + state validation, zero external SDK)
@@ -5504,7 +5643,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -11532,11 +11673,11 @@
       function updateGasVisual() {
         const raceActive = isRaceInputActive();
         const pedalHeld = gasPointerIds.size > 0 || gasButtonKeyHeld;
-        const mode = typeof controlMode === 'string'
+        const rawMode = typeof controlMode === 'string'
           ? ((controlMode === 'auto_gas' || controlMode === 'one_thumb') ? controlMode : 'manual')
           : (autoGasEnabled ? 'auto_gas' : 'manual');
-        const usingTapButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
-        if (mode === 'one_thumb' && !usingTapButtons) {
+        const mode = typeof normalizeControlMode === 'function' ? normalizeControlMode(rawMode, steeringMode) : rawMode;
+        if (mode === 'one_thumb') {
           const steeringHeld = typeof steeringPointerId !== 'undefined' && steeringPointerId !== null;
           const radialThrottle = steeringHeld && typeof oneThumbThrottleActive !== 'undefined' && Boolean(oneThumbThrottleActive);
           const radialCoastSteering = steeringHeld && !radialThrottle && typeof oneThumbCoastSteering !== 'undefined' && Boolean(oneThumbCoastSteering);
@@ -12218,9 +12359,12 @@
         }
         if (typeof resetHudCache === 'function') resetHudCache();
         if (wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
-          const isOneThumb = typeof controlMode === 'string' && controlMode === 'one_thumb';
-          const usingTapButtons = typeof steeringMode === 'string' && steeringMode === 'buttons';
-          gasPedal.hidden = isOneThumb && !usingTapButtons;
+          const rawMode = typeof controlMode === 'string' ? controlMode : 'manual';
+          const curSteer = typeof steeringMode === 'string' ? steeringMode : 'wheel';
+          const mode = typeof normalizeControlMode === 'function'
+            ? normalizeControlMode(rawMode, curSteer)
+            : ((curSteer === 'buttons' && rawMode === 'one_thumb') ? 'auto_gas' : rawMode);
+          gasPedal.hidden = mode === 'one_thumb';
         }
         if (typeof syncSteeringOnboardingCue === 'function') syncSteeringOnboardingCue();
         if (hadPillFocus && screens.race && screens.race.classList.contains('active') && typeof focusFirstFocusable === 'function') {
