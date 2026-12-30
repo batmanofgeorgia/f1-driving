@@ -2431,7 +2431,12 @@ function createGameEngine(options) {
           return;
         }
         const humanPlayers = players.filter(p => !p.isBot);
-        if (humanPlayers.length >= 8) { sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' }); return; }
+        if (humanPlayers.length >= 8) {
+          sendTo(ws, { type: 'error', message: 'Lobby je plná (maximálně 8 hráčů).' });
+          clearUnjoinedTimer();
+          if (typeof ws.close === 'function') ws.close(1008, 'Lobby full');
+          return;
+        }
         const usedModels = new Set(humanPlayers.map(p => p.carModel));
         const usedHumanColors = new Set(humanPlayers.map(p => p.color));
         const carModel = requestedModel || (CAR_MODELS.find(m => !usedModels.has(m.id)) || CAR_MODELS[humanPlayers.length % CAR_MODELS.length]).id;
