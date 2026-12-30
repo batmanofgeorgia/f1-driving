@@ -21817,3 +21817,144 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [solo-reconcile]: Server-authoritative solo lobby reconciliation, empty-room reset, solo mode/qualifying guards, and client #soloNote + syncSeg invariants
+test('PROP-38 [solo-reconcile]: Server auto-reconciles solo lobby state to Time Trial, resets emptied rooms, guards solo mode/qualifying, and keeps Settings controls non-contradictory', () => {
+  const rng = makeRng(38038);
+
+  // 1. Bots lowered to 0 from Elimination/Explosion + Qualifying immediately reconciles to time & qualifying=false and allows start
+  for (const multiMode of ['elimination', 'explosion']) {
+    const eng = srv.createGameEngine();
+    const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    eng.setConfig({ trackData: track });
+    const host = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'SoloHost' });
+    host.clientSend({ type: 'bots', count: 2 });
+    host.clientSend({ type: 'mode', mode: multiMode });
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    assert.equal(eng.getState().gameMode, multiMode);
+    assert.equal(eng.getState().qualifyingEnabled, true);
+
+    const beforeZero = host.inbox.length;
+    host.clientSend({ type: 'bots', count: 0 });
+    const lobbyAfterZero = host.inbox.slice(beforeZero).filter(m => m.type === 'lobby').pop();
+    assert.ok(lobbyAfterZero, 'Lowering bots to 0 must broadcast lobby');
+    assert.equal(lobbyAfterZero.mode, 'time', `Bots->0 from ${multiMode} must reconcile mode to time`);
+    assert.equal(lobbyAfterZero.qualifying, false, `Bots->0 from ${multiMode} must disable qualifying`);
+    assert.equal(eng.getState().gameMode, 'time');
+    assert.equal(eng.getState().qualifyingEnabled, false);
+
+    // Server must ignore non-time mode and qualifying activation while solo
+    host.clientSend({ type: 'mode', mode: multiMode });
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    assert.equal(eng.getState().gameMode, 'time', 'Server must ignore non-time mode while players.length <= 1');
+    assert.equal(eng.getState().qualifyingEnabled, false, 'Server must ignore qualifying activation while players.length <= 1');
+
+    // Host can immediately start a Time Trial without error
+    const beforeStart = host.inbox.length;
+    host.clientSend({ type: 'start' });
+    const errorsAfterStart = host.inbox.slice(beforeStart).filter(m => m.type === 'error');
+    assert.equal(errorsAfterStart.length, 0, 'Solo host must be able to start Time Trial immediately after bots->0');
+    assert.equal(eng.getPhase(), 'countdown');
+    assert.equal(eng.getState().isQualifyingRace, false);
+  }
+
+  // 2. Last guest leaving a 2-human Elimination + Qualifying lobby reconciles remaining host to time & qualifying=false
+  {
+    const eng = srv.createGameEngine();
+    const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    eng.setConfig({ trackData: track });
+    const host = makeMockSocket(eng);
+    const guest = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'HostOne' });
+    host.clientSend({ type: 'bots', count: 0 });
+    guest.clientSend({ type: 'join', name: 'GuestTwo' });
+    host.clientSend({ type: 'mode', mode: 'elimination' });
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    assert.equal(eng.getState().players.length, 2);
+    assert.equal(eng.getState().gameMode, 'elimination');
+    assert.equal(eng.getState().qualifyingEnabled, true);
+
+    const beforeLeave = host.inbox.length;
+    guest.clientSend({ type: 'leave' });
+    const lobbyAfterLeave = host.inbox.slice(beforeLeave).filter(m => m.type === 'lobby').pop();
+    assert.ok(lobbyAfterLeave, 'Guest leave must broadcast reconciled lobby');
+    assert.equal(lobbyAfterLeave.players.length, 1);
+    assert.equal(lobbyAfterLeave.mode, 'time', 'Remaining solo host must reconcile to time');
+    assert.equal(lobbyAfterLeave.qualifying, false, 'Remaining solo host must have qualifying disabled');
+    assert.equal(eng.getState().gameMode, 'time');
+    assert.equal(eng.getState().qualifyingEnabled, false);
+  }
+
+  // 3. Emptying a room completely resets gameMode='time', botCountTarget=0, qualifyingEnabled=false for the next solo joiner
+  {
+    const eng = srv.createGameEngine();
+    const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    eng.setConfig({ trackData: track });
+    const host = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'LeavingHost' });
+    host.clientSend({ type: 'bots', count: 3 });
+    host.clientSend({ type: 'mode', mode: 'explosion' });
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    assert.equal(eng.getState().gameMode, 'explosion');
+    assert.equal(eng.getState().botCountTarget, 3);
+    assert.equal(eng.getState().qualifyingEnabled, true);
+
+    host.clientSend({ type: 'leave' });
+    assert.equal(eng.getState().players.length, 0);
+    assert.equal(eng.getState().gameMode, 'time', 'Emptied room must reset gameMode to time');
+    assert.equal(eng.getState().botCountTarget, 0, 'Emptied room must reset botCountTarget to 0');
+    assert.equal(eng.getState().qualifyingEnabled, false, 'Emptied room must reset qualifyingEnabled to false');
+
+    const freshHost = makeMockSocket(eng);
+    freshHost.clientSend({ type: 'join', name: 'FreshSolo' });
+    const freshLobby = freshHost.inbox.filter(m => m.type === 'lobby').pop();
+    assert.ok(freshLobby, 'Fresh solo host must receive lobby payload');
+    assert.equal(freshLobby.mode, 'time');
+    assert.equal(freshLobby.botCount, 0);
+    assert.equal(freshLobby.qualifying, false);
+    assert.equal(freshLobby.players.length, 1);
+  }
+
+  // 4. Returning to lobby via toLobby while solo reconciles retained multi-car mode & qualifying
+  {
+    const eng = srv.createGameEngine();
+    const track = eng.buildAndValidateTrack(makeParametricTrack(rng)).track;
+    eng.setConfig({ trackData: track });
+    const host = makeMockSocket(eng);
+    const guest = makeMockSocket(eng);
+    host.clientSend({ type: 'join', name: 'HostA' });
+    host.clientSend({ type: 'bots', count: 0 });
+    guest.clientSend({ type: 'join', name: 'GuestB' });
+    host.clientSend({ type: 'mode', mode: 'elimination' });
+    host.clientSend({ type: 'qualifying', qualifying: true });
+    host.clientSend({ type: 'start' });
+    eng.setConfig({ gamePhase: 'race', countdownT: 0 });
+    guest.clientSend({ type: 'leave' });
+    eng.finishRace();
+    assert.equal(eng.getPhase(), 'finish');
+
+    const beforeToLobby = host.inbox.length;
+    host.clientSend({ type: 'toLobby' });
+    const lobbyAfterReturn = host.inbox.slice(beforeToLobby).filter(m => m.type === 'lobby').pop();
+    assert.ok(lobbyAfterReturn);
+    assert.equal(lobbyAfterReturn.phase, 'lobby');
+    assert.equal(lobbyAfterReturn.mode, 'time', 'toLobby with 1 car must reconcile mode to time');
+    assert.equal(lobbyAfterReturn.qualifying, false, 'toLobby with 1 car must disable qualifying');
+  }
+
+  // 5. Client static checks: #soloNote confirms Časovka + #soloAddBotBtn, and syncSeg keeps Rovnou závod enabled while solo and avoids pressed+disabled bot difficulty
+  assert.ok(
+    INDEX_HTML.includes('Přepnuto na Časovku pro 1 auto. Pro Vyřazování nebo Výbuch přidej bota.'),
+    '#soloNote must confirm Časovka is active for 1 car with natural Czech copy'
+  );
+  assert.ok(
+    INDEX_HTML.includes("syncSeg('.qual-btn', b => (b.dataset.qualifying === 'true') === Boolean(lobbyState.qualifying), b => !isHost || (isSingleCar && b.dataset.qualifying === 'true'));"),
+    'syncSeg for .qual-btn must keep Rovnou závod enabled when solo and disable only Kvalifikace (1 kolo)'
+  );
+  assert.ok(
+    INDEX_HTML.includes("syncSeg('.bot-diff-btn', b => currentBotCount > 0 && b.dataset.botDiff === (lobbyState.botDifficulty || 'medium'), () => !isHost || currentBotCount === 0);"),
+    'syncSeg for .bot-diff-btn must not mark disabled difficulty buttons as aria-pressed=true when botCount is 0'
+  );
+});
+
