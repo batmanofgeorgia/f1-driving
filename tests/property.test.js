@@ -21246,6 +21246,8 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
       },
       setAttribute(k, v) { attrs[k] = String(v); },
       getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
+      removeAttribute(k) { delete attrs[k]; },
+      focus(opts) { el.focusedCount = (el.focusedCount || 0) + 1; el.focusOpts = opts || null; },
       addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
       removeEventListener(type, fn) {
         if (!listeners[type]) return;
@@ -21272,6 +21274,7 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
   const resultsListEl = makeInteractiveMockEl('ol', 'results-list');
   const selfSummaryEl = makeInteractiveMockEl('button', 'finish-self-summary');
   selfSummaryEl.hidden = true;
+  const announcements = [];
   const sb = {
     myId: 6,
     prefersReducedMotion: false,
@@ -21281,6 +21284,10 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
     mkColorDot: (cls, color) => { const d = makeInteractiveMockEl('span', cls); d.style.background = color; return d; },
     CAR_MODELS: [{ id: 'f1', name: 'Formula 1' }, { id: 'gt', name: 'GT' }],
     CAR_MODEL_BY_ID: { f1: { id: 'f1', name: 'Formula 1' }, gt: { id: 'gt', name: 'GT' } },
+    announceStatus: (msg, politeness, opts) => {
+      announcements.push({ msg, politeness, opts: opts ? { ...opts } : null });
+      return true;
+    },
     formatRaceTime: (sec) => {
       const s = Math.max(0, Number(sec) || 0);
       const mins = Math.floor(s / 60);
@@ -21323,30 +21330,59 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
   assert.equal(botToggle.getAttribute('aria-expanded'), 'false');
   assert.equal(botDetails.hidden, true);
 
-  // Clicking #finishSelfSummary scrolls self row into view and expands it
+  // Clicking #finishSelfSummary scrolls self row into view, expands it, transfers focus to selfToggle, and announces expansion
   const selfToggle = selfRow.queryAll('result-toggle')[0];
   const selfDetails = selfRow.queryAll('result-details')[0];
+  assert.equal(selfSummaryEl.getAttribute('aria-controls'), selfDetails.id, '#finishSelfSummary must control self details in race mode');
+  assert.equal(
+    selfSummaryEl.getAttribute('aria-label'),
+    'Zobrazit a rozbalit tvůj výsledek v tabulce: 6. Alex (ty), Mezera +0:09.3 · Nej. kolo 0:23.7, 1:11.7',
+    '#finishSelfSummary must expose Czech action aria-label with race stats'
+  );
   assert.equal(selfDetails.hidden, true);
   selfSummaryEl.click();
   assert.deepEqual({ ...selfRow.scrolledIntoView }, { behavior: 'smooth', block: 'nearest' });
   assert.equal(selfToggle.getAttribute('aria-expanded'), 'true');
   assert.equal(selfDetails.hidden, false);
+  assert.equal(selfToggle.focusedCount, 1, 'Clicking #finishSelfSummary must move focus to self .result-toggle');
+  assert.deepEqual({ ...selfToggle.focusOpts }, { preventScroll: true });
+  assert.equal(announcements.length, 1);
+  assert.equal(announcements[0].msg, 'Detail tvého výsledku (6. místo) rozbalen');
+  assert.equal(announcements[0].politeness, 'polite');
+  assert.deepEqual(announcements[0].opts, { channel: 'action', repeat: true });
 
-  // Qualifying mode resets expanded state, shows self summary without race metrics, keeps (ty)
+  // Qualifying mode resets expanded state, shows self summary without race metrics, removes aria-controls, keeps (ty), and moves focus to self row
   sb.renderResultsList([
     { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', totalTime: 21.1 },
     { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', totalTime: null }
   ], true);
   assert.equal(selfSummaryEl.hidden, false);
   assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, 'nedojel');
-  assert.equal(resultsListEl.children[1].classList.contains('is-self'), true);
-  assert.equal(resultsListEl.children[1].queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
-  assert.equal(resultsListEl.children[1].queryAll('result-details').length, 0);
+  assert.equal(selfSummaryEl.getAttribute('aria-controls'), null, 'Qualifying mode must remove aria-controls');
+  assert.equal(
+    selfSummaryEl.getAttribute('aria-label'),
+    'Přejít na tvůj výsledek v tabulce: 6. Alex (ty), GT, nedojel',
+    'Qualifying mode must expose Czech jump aria-label'
+  );
+  const qualSelfRow = resultsListEl.children[1];
+  assert.equal(qualSelfRow.classList.contains('is-self'), true);
+  assert.equal(qualSelfRow.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.equal(qualSelfRow.queryAll('result-details').length, 0);
+  selfSummaryEl.click();
+  assert.equal(qualSelfRow.getAttribute('tabindex'), '-1', 'Qualifying jump must set tabindex="-1" on self row');
+  assert.equal(qualSelfRow.focusedCount, 1, 'Qualifying jump must focus self row');
+  assert.deepEqual({ ...qualSelfRow.focusOpts }, { preventScroll: true });
+  assert.equal(announcements.length, 2);
+  assert.equal(announcements[1].msg, 'Přejito na tvůj výsledek (6. místo)');
+  assert.equal(announcements[1].politeness, 'polite');
+  assert.deepEqual(announcements[1].opts, { channel: 'action', repeat: true });
 
-  // Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+  // Spectator mode (myId absent from results) hides #finishSelfSummary cleanly and clears ARIA attributes
   sb.myId = 999;
   sb.renderResultsList(raceResults, false);
   assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide when myId is absent');
+  assert.equal(selfSummaryEl.getAttribute('aria-label'), null, 'Hidden #finishSelfSummary must clear aria-label');
+  assert.equal(selfSummaryEl.getAttribute('aria-controls'), null, 'Hidden #finishSelfSummary must clear aria-controls');
 });
 
 // PROP-37 [lobby ux]: Preserve guest #lobbyScrollBody scrollTop on redundant activateLobbyTab('race') and render narrow car strip scroll cues
