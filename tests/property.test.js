@@ -3848,10 +3848,11 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   assert.ok(/\.seg-btn\.selected::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.seg-btn.selected::before must use decorative checkmark with empty alt text');
   assert.ok(/\.seg-btn\.bot-count-btn\.selected::before\s*\{[^}]*content:\s*"✓"\s*\/\s*""/.test(styleBlock), '.bot-count-btn.selected::before must use compact decorative checkmark with empty alt text');
 
-  // 3. Pressed gas pedal: double border, active state cue with empty alt text, high-contrast colors
+  // 3. Pressed gas pedal: beveled motorsport active state (no 6px double border or ▲ AKTIVNÍ pseudo-element), high-contrast colors & inset depth
   const gasPressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];
-  assert.ok(gasPressedRule.includes('double'), '#gasPedal.pressed must use a double border');
-  assert.ok(/#gasPedal\.pressed::before\s*\{[^}]*content:\s*"▲ AKTIVNÍ"\s*\/\s*""/.test(styleBlock), '#gasPedal.pressed::before must render decorative active state cue with empty alt text');
+  assert.ok(!gasPressedRule.includes('double'), '#gasPedal.pressed must not use a 6px double border');
+  assert.ok(/transform:\s*translateY\(/i.test(gasPressedRule) && /inset\s+0\s+3px/.test(gasPressedRule), '#gasPedal.pressed must provide inset press depth');
+  assert.ok(!/#gasPedal\.pressed::before/.test(styleBlock), '#gasPedal.pressed::before (▲ AKTIVNÍ) must be removed');
 
   // 4. HUD speed bar: 1px solid track border and block-level high-contrast fill fallback
   const speedTrackRule = styleBlock.match(/\.hud-speed-track\s*\{[^}]*\}/)[0];
@@ -5273,7 +5274,7 @@ test('PROP-26: Adaptive portrait zoom, locked camera center, constant off-track 
   assert.ok(renderLoopMatch, 'renderLoop must exist');
   assert.ok(!renderLoopMatch[0].includes('getBoundingClientRect'), 'renderLoop must not call getBoundingClientRect per frame');
   const arrowCalls = renderLoopMatch[0].match(/computeClampedOffTrackArrow\([^\n;]+/g) || [];
-  assert.equal(arrowCalls.length, 2, 'renderLoop must have 2 computeClampedOffTrackArrow calls (off-track + wrong-way)');
+  assert.equal(arrowCalls.length, 1, 'renderLoop must have 1 computeClampedOffTrackArrow call (wrong-way only; off-track compass lives in #hudOffWarn)');
   for (const call of arrowCalls) {
     assert.ok(call.includes('arrowObstacleRects'), `renderLoop arrow call must pass arrowObstacleRects: ${call}`);
   }
@@ -7599,7 +7600,8 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.ok(INDEX_HTML.includes('wasMyCarWrongWay') && INDEX_HTML.includes('lastWrongWayCueAt'), 'Wrong-way state flags must be tracked alongside wasMyCarOff');
   assert.match(INDEX_HTML, /function resetRaceFeelState\(\)\s*\{[\s\S]*?wasMyCarWrongWay = false;[\s\S]*?lastWrongWayCueAt = 0;/, 'resetRaceFeelState must reset wrong-way cue state');
   assert.match(INDEX_HTML, /if \(showWrongWay\)\s*\{[\s\S]*?!wasMyCarWrongWay \|\| \(hudNow - lastWrongWayCueAt\) >= WRONG_WAY_CUE_INTERVAL_MS[\s\S]*?playTone\([\s\S]*?triggerTactileFeedback\('wrongWay'/, 'updateHUD must trigger throttled playTone and wrongWay tactile feedback');
-  assert.match(INDEX_HTML, /if \(!isSpectating && offTrackNearest && offTrackNearest\.dist > 80 && focusCar\)[\s\S]*?\} else if \(!isSpectating && focusCar && focusCar\.wrongWay[\s\S]*?computeTrackForwardAngle\(trackData\.center, focusCar\.x, focusCar\.y\)[\s\S]*?computeClampedOffTrackArrow\(/, 'renderLoop must draw clamped wrong-way turnaround arrow while giving off-track arrow priority when dist > 80');
+  assert.match(INDEX_HTML, /if \(!isSpectating && focusCar && focusCar\.wrongWay[\s\S]*?computeTrackForwardAngle\(trackData\.center, focusCar\.x, focusCar\.y\)[\s\S]*?computeClampedOffTrackArrow\(/, 'renderLoop must draw clamped wrong-way turnaround arrow without floating yellow off-track arrow');
+  assert.ok(!/const distTxt = `Trať \$\{Math\.round\(offTrackNearest\.dist\)\} m`/.test(INDEX_HTML), 'renderLoop must not draw floating yellow Trať <N> m canvas arrow');
 
   const fwdFnMatch = INDEX_HTML.match(/function computeTrackForwardAngle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(fwdFnMatch, 'computeTrackForwardAngle must exist in index.html');
@@ -9892,7 +9894,8 @@ test('PROP-28 [auto-gas]: #gasPedal acts as coast hold, #steeringZone expands to
   assert.ok(coastMinW && Number(coastMinW[1]) >= 44, '#gasPedal.coast-mode must preserve min-width >= 44px');
   assert.ok(coastMinH && Number(coastMinH[1]) >= 44, '#gasPedal.coast-mode must preserve min-height >= 44px');
   assert.ok(/#gasPedal\.coast-mode::before\s*\{[^}]*content:\s*"VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode::before must render VOLNOBĚH caption');
-  assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must use a double border non-color cue');
+  assert.ok(!/#gasPedal\.coast-mode\.coasting\s*\{[^}]*double/.test(styleBlock), '#gasPedal.coast-mode.coasting must not use a 6px double border');
+  assert.ok(/#gasPedal\.coast-mode\.coasting\s*\{[^}]*transform:\s*translateY\(/i.test(styleBlock), '#gasPedal.coast-mode.coasting must render inset press depth');
   assert.ok(/#gasPedal\.coast-mode\.coasting::before\s*\{[^}]*content:\s*"▼ VOLNOBĚH"\s*\/\s*""/.test(styleBlock), '#gasPedal.coast-mode.coasting::before must render ▼ VOLNOBĚH cue');
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
@@ -21817,3 +21820,82 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 (controls & HUD compass): Sculpted steering wheel, beveled gas pedal, unified #hudOffWarn compass with 2-deg rotation throttle, and restrained vignette
+test('PROP-38 [controls-hud-compass]: Sculpted wheel SVG, beveled pedal without double borders, unified #hudOffWarn compass & <=0.22 vignette', () => {
+  const vm = require('node:vm');
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[0];
+  const wheelSvg = INDEX_HTML.match(/<svg\s+id="steeringWheel"[\s\S]*?<\/svg>/)[0];
+
+  // 1. Sculpted #steeringWheel SVG: contoured Y-spoke paths, recessed hub gradient, sleek chevron rotor, no flat line spokes
+  assert.ok(!/<line\b/.test(wheelSvg), '#steeringWheel must replace flat wireframe <line> spokes with contoured <path> spokes');
+  assert.ok(/id="hubGrad"/.test(wheelSvg) && /id="chevronGrad"/.test(wheelSvg), '#steeringWheel must define sculpted hubGrad and chevronGrad');
+  for (const id of ['wheelThrottleHalo', 'wheelThrottleRing', 'wheelFeedbackRing', 'wheelCoastHalo', 'wheelCoastRing', 'wheelDeadzoneRing', 'wheelRotor', 'wheelThumbNub']) {
+    assert.ok(wheelSvg.includes(`id="${id}"`), `#steeringWheel must preserve #${id}`);
+  }
+
+  // 2. Beveled #gasPedal with grip ribs & illuminated top bar, zero 6px double borders, zero backdrop-filter blur
+  const gasBase = styleBlock.match(/\n\s*#gasPedal\s*\{[^}]*\}/)[0];
+  const gasPressed = styleBlock.match(/\n\s*#gasPedal\.pressed\s*\{[^}]*\}/)[0];
+  assert.ok(/repeating-linear-gradient/.test(gasBase) && /repeating-linear-gradient/.test(gasPressed), '#gasPedal must render subtle horizontal grip ribs');
+  assert.ok(!/6px\s+double/.test(styleBlock), 'Stylesheet must not contain 6px double borders on #gasPedal');
+  assert.ok(!/backdrop-filter/.test(styleBlock.match(/#hudOffWarn\.hud-off-compass\s*\{[^}]*\}/)[0]), '#hudOffWarn must avoid expensive per-frame backdrop-filter blur');
+
+  // 3. Softened getOffTrackVignetteCanvas: all radial gradient stops capped at <= 0.22 alpha
+  const vigFn = INDEX_HTML.match(/function getOffTrackVignetteCanvas\([^)]*\)\s*\{[\s\S]*?\n      \}/)[0];
+  const stopAlphas = [];
+  const vigSandbox = {
+    offTrackVignetteCache: null,
+    document: {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          save() {}, translate() {}, scale() {}, restore() {}, fillRect() {},
+          createRadialGradient: () => ({
+            addColorStop: (_pos, color) => {
+              const m = String(color).match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)/);
+              if (m) stopAlphas.push(Number(m[1]));
+            }
+          })
+        })
+      })
+    }
+  };
+  vm.runInNewContext(`${vigFn}\nthis.getOffTrackVignetteCanvas = getOffTrackVignetteCanvas;`, vigSandbox);
+  vigSandbox.getOffTrackVignetteCanvas(390, 844);
+  assert.ok(stopAlphas.length >= 2, 'getOffTrackVignetteCanvas must add rgba gradient stops');
+  for (const a of stopAlphas) {
+    assert.ok(a <= 0.22, `Off-track vignette alpha ${a} must be <= 0.22`);
+  }
+
+  // 4. #hudOffWarn markup & 2-degree compass rotation throttle
+  assert.ok(/<div id="hudOffWarn"[^>]*>[\s\S]*?<svg id="hudOffWarnArrow"[\s\S]*?<span id="hudOffWarnText">MIMO TRAŤ<\/span><\/div>/.test(INDEX_HTML), '#hudOffWarn must embed #hudOffWarnArrow SVG and #hudOffWarnText');
+  assert.match(INDEX_HTML, /MIMO TRAŤ · \$\{Math\.round\(offTrackNearest\.dist\)\} m/, '#hudOffWarn must format canonical distance as MIMO TRAŤ · <N> m');
+  assert.match(INDEX_HTML, /if \(diffDeg >= 2\)\s*\{[\s\S]*?hudOffWarnArrow\.style\.transform = `rotate\(\$\{Math\.round\(normDeg\)\}deg\)`/, '#hudOffWarnArrow must throttle transform updates to >= 2 degree changes');
+
+  // 5. Behavioral check: initial off-track frame writes transform immediately (not swallowed by 360-360=0), skips <2deg jitter, updates >=2deg including 359->1 wraparound
+  const rotBlockMatch = INDEX_HTML.match(/const rawDeg = \(Math\.atan2\(offTrackNearest\.y - refCar\.y, offTrackNearest\.x - refCar\.x\) \* 180\) \/ Math\.PI \+ 90;[\s\S]*?hudOffWarnArrow\.style\.transform = `rotate\(\$\{Math\.round\(normDeg\)\}deg\)`;\s*\}/);
+  assert.ok(rotBlockMatch, 'Compass rotation throttle block must exist in updateHUD');
+  const stepRot = new Function('offTrackNearest', 'refCar', 'hc', 'hudOffWarnArrow', rotBlockMatch[0]);
+  const hc = {};
+  let transformWrites = 0;
+  let lastTransform = '';
+  const fakeArrow = { style: { set transform(v) { transformWrites++; lastTransform = v; }, get transform() { return lastTransform; } } };
+  // First write (track directly north: dy=-100, dx=0 -> 0deg)
+  stepRot({ x: 0, y: -100 }, { x: 0, y: 0 }, hc, fakeArrow);
+  assert.equal(transformWrites, 1, 'First off-track frame must write transform immediately');
+  assert.equal(lastTransform, 'rotate(0deg)');
+  // Tiny 1-degree jitter -> skipped
+  stepRot({ x: 1.7, y: -100 }, { x: 0, y: 0 }, hc, fakeArrow);
+  assert.equal(transformWrites, 1, 'Angle delta < 2deg must be throttled');
+  // 90-degree shift (track directly east: dy=0, dx=100 -> 90deg) -> written
+  stepRot({ x: 100, y: 0 }, { x: 0, y: 0 }, hc, fakeArrow);
+  assert.equal(transformWrites, 2, 'Angle delta >= 2deg must update transform');
+  assert.equal(lastTransform, 'rotate(90deg)');
+  // Wraparound across 0/360 boundary: 359deg -> 1deg (delta = 2deg)
+  hc.offWarnArrowDeg = 359;
+  stepRot({ x: 1.8, y: -100 }, { x: 0, y: 0 }, hc, fakeArrow);
+  assert.equal(transformWrites, 3, 'Wraparound delta >= 2deg across 359->1 must update transform');
+});
+

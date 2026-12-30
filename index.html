@@ -444,6 +444,9 @@
     .hud-chip.lap-toast.elimination { background: linear-gradient(90deg, rgba(153, 27, 27, 0.96), rgba(30, 15, 22, 0.96)); border-color: #f87171; color: #fef2f2; box-shadow: 0 6px 20px rgba(239, 68, 68, 0.35); }
     .hud-chip.lap-toast.explosion { background: linear-gradient(90deg, rgba(220, 38, 38, 0.97), rgba(147, 0, 10, 0.97)); border-color: #ffb2b9; color: #fff6f5; box-shadow: 0 6px 22px rgba(220, 38, 38, 0.48); }
     .hud-chip.warn { background: #b91c1c; border-color: #fca5a5; color: #ffffff; }
+    #hudOffWarn.hud-off-compass { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px 4px 6px; border-radius: 999px; background: linear-gradient(180deg, rgba(127, 29, 29, 0.94) 0%, rgba(69, 10, 10, 0.96) 100%); border: 1.5px solid rgba(251, 146, 60, 0.68); color: #fff7ed; font-size: 12.5px; font-weight: 800; letter-spacing: 0.35px; font-variant-numeric: tabular-nums; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 4px 14px rgba(0, 0, 0, 0.55); }
+    .hud-off-arrow-wrap { width: 20px; height: 20px; border-radius: 50%; background: rgba(24, 9, 9, 0.78); border: 1px solid rgba(251, 191, 36, 0.52); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .hud-off-arrow { width: 14px; height: 14px; display: block; transform-origin: 50% 50%; will-change: transform; transition: transform 0.08s linear; }
     .hud-chip.elim-danger { background: rgba(185, 28, 28, 0.95); border: 1.5px solid #fca5a5; color: #ffffff; letter-spacing: 0.3px; box-shadow: 0 0 12px rgba(239, 68, 68, 0.42); animation: dangerChipPulse 1.4s ease-in-out infinite; }
     .hud-chip.elim-safe { background: rgba(20, 83, 45, 0.92); border-color: #4ade80; color: #f0fdf4; letter-spacing: 0.2px; }
     .hud-chip.off-tier-warn { background: rgba(146, 64, 14, 0.95); border: 1.5px solid #fbbf24; color: #fef3c7; }
@@ -545,12 +548,11 @@
     #steeringWheel.tactile-lap-record #wheelFeedbackRing { stroke: #f5c518; opacity: 0.96; }
     #wheelThumbNub { opacity: 0; transition: opacity 0.08s ease; }
     #steeringWheel.held #wheelThumbNub { opacity: 1; }
-    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.42); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.46) 0%, rgba(15, 23, 42, 0.56) 100%); border: 2.5px solid rgba(226, 232, 240, 0.72); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 16px rgba(0, 0, 0, 0.45); letter-spacing: 1px; }
-    #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.90); background-image: linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(20, 83, 45, 0.94) 100%); color: #ffffff; border: 6px double #f8fafc; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 18px rgba(74, 222, 128, 0.45), 0 8px 18px rgba(0, 0, 0, 0.75); }
-    #gasPedal.pressed::before { content: "▲ AKTIVNÍ"; content: "▲ AKTIVNÍ" / ""; font-size: clamp(10px, 2.4vmin, 12px); font-weight: 800; color: #ffffff; letter-spacing: 0.8px; }
-    #gasPedal.coast-mode { width: auto; min-width: 84px; height: auto; min-height: 48px; padding: 6px 12px; gap: 2px; border-radius: var(--radius-hud-md); font-size: clamp(13px, 3.6vmin, 16px); line-height: 1.1; background-color: rgba(15, 23, 42, 0.56); background-image: linear-gradient(180deg, rgba(30, 41, 59, 0.62) 0%, rgba(15, 23, 42, 0.72) 100%); border: 3px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 0 0 2px rgba(245, 180, 65, 0.25), 0 0 14px rgba(245, 158, 11, 0.35), 0 6px 16px rgba(0, 0, 0, 0.5); }
-    #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: 9.5px; line-height: 1.1; font-weight: 800; color: #cbd5e1; letter-spacing: 0.7px; }
-    #gasPedal.coast-mode.coasting { padding: 3px 9px; background-color: rgba(180, 83, 9, 0.92); background-image: linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.96) 100%); color: #ffffff; border: 6px double #fef3c7; box-shadow: inset 0 2px 6px rgba(255, 255, 255, 0.3), 0 0 20px rgba(245, 158, 11, 0.55), 0 8px 18px rgba(0, 0, 0, 0.75); }
+    #gasPedal { position: fixed; right: var(--gas-right); bottom: var(--gas-bottom); width: var(--gas-w); height: var(--gas-h); font-family: inherit; font-size: clamp(16px, 5.2vmin, 24px); font-weight: 900; color: #ffffff; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9); background-color: rgba(15, 23, 42, 0.54); background-image: linear-gradient(90deg, rgba(148, 163, 184, 0.52) 0%, rgba(226, 232, 240, 0.82) 50%, rgba(148, 163, 184, 0.52) 100%), repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0 2px, rgba(2, 6, 23, 0.34) 2px 4px, transparent 4px 10px), repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0 2px, rgba(2, 6, 23, 0.32) 2px 4px, transparent 4px 10px), linear-gradient(180deg, rgba(51, 65, 85, 0.62) 0%, rgba(30, 41, 59, 0.58) 52%, rgba(15, 23, 42, 0.74) 100%); background-size: 56% 5px, 72% 24%, 72% 24%, 100% 100%; background-position: center 10px, center 24px, center calc(100% - 14px), center center; background-repeat: no-repeat; border: 2px solid rgba(148, 163, 184, 0.68); border-radius: var(--radius-hud-lg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; opacity: 1; z-index: 32; touch-action: none; cursor: pointer; transition: background-color 0.08s ease, border-color 0.08s ease, box-shadow 0.08s ease, transform 0.06s ease; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.22), inset 0 -5px 10px rgba(2, 6, 23, 0.52), 0 6px 16px rgba(0, 0, 0, 0.5); letter-spacing: 1px; }
+    #gasPedal.pressed { background-color: rgba(20, 83, 45, 0.92); background-image: linear-gradient(90deg, #22c55e 0%, #86efac 50%, #22c55e 100%), repeating-linear-gradient(180deg, rgba(220, 252, 231, 0.14) 0 2px, rgba(5, 46, 22, 0.42) 2px 4px, transparent 4px 10px), repeating-linear-gradient(180deg, rgba(220, 252, 231, 0.12) 0 2px, rgba(5, 46, 22, 0.4) 2px 4px, transparent 4px 10px), linear-gradient(180deg, rgba(22, 163, 74, 0.92) 0%, rgba(21, 128, 61, 0.94) 50%, rgba(20, 83, 45, 0.97) 100%); background-size: 62% 6px, 72% 24%, 72% 24%, 100% 100%; background-position: center 10px, center 24px, center calc(100% - 14px), center center; background-repeat: no-repeat; color: #ffffff; border: 2.5px solid #4ade80; transform: translateY(1.5px); box-shadow: inset 0 3px 8px rgba(2, 24, 12, 0.52), inset 0 1px 0 rgba(187, 247, 208, 0.45), 0 0 18px rgba(74, 222, 128, 0.42), 0 3px 10px rgba(0, 0, 0, 0.72); }
+    #gasPedal.coast-mode { width: auto; min-width: 84px; height: auto; min-height: 48px; padding: 10px 14px 7px; gap: 2px; border-radius: var(--radius-hud-md); font-size: clamp(13px, 3.6vmin, 16px); line-height: 1.1; background-color: rgba(15, 23, 42, 0.62); background-image: linear-gradient(90deg, rgba(245, 158, 11, 0.75) 0%, rgba(253, 224, 71, 0.95) 50%, rgba(245, 158, 11, 0.75) 100%), repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0 2px, rgba(2, 6, 23, 0.28) 2px 4px, transparent 4px 9px), linear-gradient(180deg, rgba(30, 41, 59, 0.74) 0%, rgba(15, 23, 42, 0.84) 100%); background-size: 62% 4px, 80% 100%, 100% 100%; background-position: center 4px, center center, center center; background-repeat: no-repeat; border: 2px solid rgba(245, 180, 65, 0.88); box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.2), inset 0 -3px 6px rgba(2, 6, 23, 0.45), 0 0 14px rgba(245, 158, 11, 0.28), 0 6px 16px rgba(0, 0, 0, 0.5); }
+    #gasPedal.coast-mode::before { content: "VOLNOBĚH"; content: "VOLNOBĚH" / ""; font-size: 9.5px; line-height: 1.1; font-weight: 800; color: #fde68a; letter-spacing: 0.7px; }
+    #gasPedal.coast-mode.coasting { padding: 10px 14px 7px; background-color: rgba(180, 83, 9, 0.94); background-image: linear-gradient(90deg, #f59e0b 0%, #fef08a 50%, #f59e0b 100%), repeating-linear-gradient(180deg, rgba(254, 243, 199, 0.12) 0 2px, rgba(69, 26, 3, 0.36) 2px 4px, transparent 4px 9px), linear-gradient(180deg, rgba(217, 119, 6, 0.94) 0%, rgba(146, 64, 14, 0.98) 100%); background-size: 68% 5px, 80% 100%, 100% 100%; background-position: center 4px, center center, center center; background-repeat: no-repeat; color: #ffffff; border: 2.5px solid #fcd34d; transform: translateY(1.5px); box-shadow: inset 0 3px 7px rgba(69, 26, 3, 0.48), inset 0 1px 0 rgba(254, 243, 199, 0.45), 0 0 18px rgba(245, 158, 11, 0.52), 0 3px 10px rgba(0, 0, 0, 0.72); }
     #gasPedal.coast-mode.coasting::before { content: "▼ VOLNOBĚH"; content: "▼ VOLNOBĚH" / ""; color: #fef3c7; }
     #raceScreen.controls-swapped #steeringZone { left: auto; right: 0; }
     #raceScreen.controls-swapped.auto-gas-active #steeringZone { left: 0; right: auto; width: 100vw; max-width: 100vw; }
@@ -982,7 +984,7 @@
       .btn:disabled,
       .btn[aria-disabled="true"] { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       #gasPedal { background: ButtonFace; background-image: none; color: ButtonText; border: 3px solid ButtonText; box-shadow: none; }
-      #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
+      #gasPedal.pressed { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       .hud-sound-btn,
       #soundToggleBtn[aria-pressed="false"],
       #autoGasBtn[data-control-mode="manual"],
@@ -1018,10 +1020,12 @@
       .wheel-mode-cue.cue-highlight { animation: none; border-color: Highlight; box-shadow: none; }
       .wheel-compass-arrow { color: CanvasText; filter: none; }
       .wheel-compass-hint { background: Canvas; color: CanvasText; border: 1.5px solid CanvasText; box-shadow: none; }
-      #gasPedal.pressed::before { color: HighlightText; }
+      #hudOffWarn.hud-off-compass { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
+      #hudOffWarn .hud-off-arrow-wrap { background: Canvas; border-color: HighlightText; }
+      #hudOffWarnArrow path { fill: CanvasText; stroke: CanvasText; }
       #gasPedal.coast-mode { background: ButtonFace; background-image: none; color: ButtonText; border: 3px dashed ButtonText; box-shadow: none; }
       #gasPedal.coast-mode::before { color: ButtonText; }
-      #gasPedal.coast-mode.coasting { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 6px double HighlightText; box-shadow: none; }
+      #gasPedal.coast-mode.coasting { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 3px solid HighlightText; box-shadow: none; }
       #gasPedal.coast-mode.coasting::before { color: HighlightText; }
       .hud-speed-track { background: Canvas; border: 1px solid CanvasText; }
       .hud-speed-fill { forced-color-adjust: none; background-color: Highlight; background-image: none; }
@@ -1605,7 +1609,7 @@
           <div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR</div>
           <div id="hudSlipBadge" class="hud-chip slip" style="display:none;">ZÁVĚTŘÍ +7%</div>
           <div id="hudOffLap" class="hud-chip" aria-live="off" data-threat-tier="safe" style="display:none;">Mimo trať (výbuch): 0.0 s</div>
-          <div id="hudOffWarn" class="hud-chip warn" style="display:none;">MIMO TRAŤ</div>
+          <div id="hudOffWarn" class="hud-chip warn hud-off-compass" style="display:none;"><span class="hud-off-arrow-wrap" aria-hidden="true"><svg id="hudOffWarnArrow" class="hud-off-arrow" viewBox="0 0 20 20" width="14" height="14" fill="none"><path d="M10 3L15.6 9.8H12V16.8H8V9.8H4.4L10 3Z" fill="#fde68a" stroke="#fffbeb" stroke-width="0.9" stroke-linejoin="round"/></svg></span><span id="hudOffWarnText">MIMO TRAŤ</span></div>
           <div id="hudExplodedWarn" class="hud-chip exploded-banner" style="display:none;">VYBOUCHL JSI</div>
           <div id="hudQual" class="hud-chip" style="display:none; background:rgba(126,34,206,0.92);">KVALIFIKACE – 1 kolo</div>
           <div id="hudReconnect" class="hud-chip warn" style="display:none;">Připojování zpět do závodu…</div>
@@ -1628,13 +1632,22 @@
     <svg id="steeringWheel" viewBox="0 0 160 160" aria-hidden="true">
       <defs>
         <radialGradient id="wheelShadowGrad" cx="50%" cy="52%" r="50%">
-          <stop offset="0%" stop-color="rgba(0,0,0,0.22)"/><stop offset="76%" stop-color="rgba(0,0,0,0.44)"/><stop offset="92%" stop-color="rgba(0,0,0,0.24)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/>
+          <stop offset="0%" stop-color="rgba(0,0,0,0.18)"/><stop offset="74%" stop-color="rgba(0,0,0,0.46)"/><stop offset="92%" stop-color="rgba(0,0,0,0.22)"/><stop offset="100%" stop-color="rgba(0,0,0,0)"/>
         </radialGradient>
-        <radialGradient id="rimGrad" cx="35%" cy="30%" r="70%">
-          <stop offset="0%" stop-color="#475569"/><stop offset="55%" stop-color="#1e293b"/><stop offset="100%" stop-color="#090d16"/>
-        </radialGradient>
+        <linearGradient id="rimGrad" x1="18%" y1="12%" x2="84%" y2="88%">
+          <stop offset="0%" stop-color="#64748b"/><stop offset="28%" stop-color="#334155"/><stop offset="68%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0b1120"/>
+        </linearGradient>
+        <linearGradient id="rimSheenGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+          <stop offset="0%" stop-color="rgba(226,232,240,0.34)"/><stop offset="45%" stop-color="rgba(148,163,184,0.08)"/><stop offset="100%" stop-color="rgba(9,13,22,0.52)"/>
+        </linearGradient>
         <linearGradient id="spokeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stop-color="#cbd5e1"/><stop offset="50%" stop-color="#64748b"/><stop offset="100%" stop-color="#1e293b"/>
+          <stop offset="0%" stop-color="#64748b"/><stop offset="42%" stop-color="#334155"/><stop offset="100%" stop-color="#0f172a"/>
+        </linearGradient>
+        <radialGradient id="hubGrad" cx="38%" cy="32%" r="68%">
+          <stop offset="0%" stop-color="#334155"/><stop offset="55%" stop-color="#1e293b"/><stop offset="100%" stop-color="#090d16"/>
+        </radialGradient>
+        <linearGradient id="chevronGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#fef08a"/><stop offset="50%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#d97706"/>
         </linearGradient>
         <radialGradient id="nubGrad" cx="35%" cy="30%" r="70%">
           <stop offset="0%" stop-color="rgba(255,255,255,0.88)"/><stop offset="55%" stop-color="rgba(226,232,240,0.48)"/><stop offset="100%" stop-color="rgba(148,163,184,0.28)"/>
@@ -1644,22 +1657,29 @@
         </radialGradient>
       </defs>
       <circle cx="80" cy="80" r="80" fill="url(#wheelShadowGrad)"/>
-      <circle cx="80" cy="80" r="70" fill="none" stroke="#090d16" stroke-width="18"/>
-      <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="14"/>
-      <circle cx="80" cy="80" r="70" fill="none" stroke="#e2e8f0" stroke-width="2.5"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="#090d16" stroke-width="19"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimGrad)" stroke-width="15"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="url(#rimSheenGrad)" stroke-width="11"/>
+      <circle cx="80" cy="80" r="70" fill="none" stroke="#e2e8f0" stroke-width="1.2" stroke-opacity="0.26"/>
+      <circle cx="80" cy="80" r="62.5" fill="none" stroke="rgba(2,6,23,0.72)" stroke-width="1.6"/>
       <circle id="wheelThrottleHalo" cx="80" cy="80" r="76" fill="none" stroke="transparent" stroke-width="8" opacity="0"/>
       <circle id="wheelThrottleRing" cx="80" cy="80" r="76" fill="none" stroke="transparent" stroke-width="4" opacity="0"/>
       <circle id="wheelFeedbackRing" cx="80" cy="80" r="70" fill="none" stroke="transparent" stroke-width="5" opacity="0"/>
-      <line x1="16" y1="80" x2="144" y2="80" stroke="url(#spokeGrad)" stroke-width="11"/>
-      <line x1="80" y1="80" x2="80" y2="144" stroke="url(#spokeGrad)" stroke-width="11"/>
+      <path d="M18 73 L57 68 C61 68 63 72 63 80 C63 88 60 92 56 91 L19 88 Z" fill="url(#spokeGrad)" stroke="#090d16" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M23 76 L53 73 L52 86 L24 84 Z" fill="rgba(9,13,22,0.45)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+      <path d="M142 73 L103 68 C99 68 97 72 97 80 C97 88 100 92 104 91 L141 88 Z" fill="url(#spokeGrad)" stroke="#090d16" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M137 76 L107 73 L108 86 L136 84 Z" fill="rgba(9,13,22,0.45)" stroke="rgba(148,163,184,0.22)" stroke-width="1"/>
+      <path d="M62 96 L98 96 L91 142 C87 145 73 145 69 142 Z" fill="url(#spokeGrad)" stroke="#090d16" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M72 104 L88 104 L84 134 C82 135 78 135 76 134 Z" fill="#090d16" stroke="rgba(148,163,184,0.25)" stroke-width="1"/>
       <circle id="wheelCoastHalo" cx="80" cy="80" r="44" fill="none" stroke="transparent" stroke-width="7" opacity="0"/>
       <circle id="wheelCoastRing" cx="80" cy="80" r="44" fill="rgba(255,185,95,0.08)" stroke="#ffb95f" stroke-width="2.5" stroke-dasharray="6 4" opacity="0"/>
-      <circle cx="80" cy="80" r="22" fill="#0f172a" stroke="#94a3b8" stroke-width="3.5"/>
-      <circle id="wheelDeadzoneRing" cx="80" cy="80" r="14" fill="none" stroke="rgba(248,250,252,0.55)" stroke-width="1.6" stroke-dasharray="4 3"/>
-      <circle cx="80" cy="80" r="6" fill="#334155"/>
+      <circle cx="80" cy="80" r="24" fill="#0b1120" stroke="#475569" stroke-width="2"/>
+      <circle cx="80" cy="80" r="20" fill="url(#hubGrad)" stroke="rgba(226,232,240,0.16)" stroke-width="1.2"/>
+      <circle id="wheelDeadzoneRing" cx="80" cy="80" r="13" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <circle cx="80" cy="80" r="5" fill="#1e293b" stroke="rgba(148,163,184,0.25)" stroke-width="1"/>
       <g id="wheelRotor" transform="rotate(0 80 80)">
-        <polygon points="155,80 126,67 126,93" fill="#f5c518" stroke="#090d16" stroke-width="2.5"/>
-        <rect x="131" y="73.5" width="19" height="13" rx="3" fill="#f5c518" stroke="#090d16" stroke-width="1.5"/>
+        <path d="M139 66 L154 80 L139 94" fill="none" stroke="rgba(245,158,11,0.38)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M138 68.5 L151.5 80 L138 91.5 L143.5 80 Z" fill="url(#chevronGrad)" stroke="#090d16" stroke-width="1.6" stroke-linejoin="round"/>
       </g>
       <g id="wheelThumbNub" transform="translate(0 0)">
         <circle cx="80" cy="80" r="25" fill="url(#nubHaloGrad)"/>
@@ -2431,7 +2451,7 @@
       const raceCanvas = $('raceCanvas'), minimapCanvas = $('minimapCanvas'), countdownBanner = $('countdownBanner');
       const steeringZone = $('steeringZone'), steeringWheel = $('steeringWheel'), wheelRotor = $('wheelRotor'), wheelThumbNub = $('wheelThumbNub'), wheelModeCue = $('wheelModeCue'), wheelCompassCue = $('wheelCompassCue'), gasPedal = $('gasPedal');
       const hudBar = $('hudBar'), hudSpectatorTag = $('hudSpectatorTag'), hudPos = $('hudPos'), hudLap = $('hudLap'), hudLapTime = $('hudLapTime');
-      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), hudQual = $('hudQual'), hudSlipBadge = $('hudSlipBadge'), audioUnlockPill = $('audioUnlockPill');
+      const hudSpeed = $('hudSpeed'), hudSpeedFill = $('hudSpeedFill'), hudOffLap = $('hudOffLap'), hudOffWarn = $('hudOffWarn'), hudOffWarnArrow = $('hudOffWarnArrow'), hudOffWarnText = $('hudOffWarnText'), hudExplodedWarn = $('hudExplodedWarn'), hudWrongWay = $('hudWrongWay'), hudLapToast = $('hudLapToast'), hudElimStatus = $('hudElimStatus'), hudQual = $('hudQual'), hudSlipBadge = $('hudSlipBadge'), audioUnlockPill = $('audioUnlockPill');
       const leaderboardEl = $('leaderboard'), startLightsEl = $('startLights'), startLightsLabel = $('startLightsLabel'), finishSelfSummary = $('finishSelfSummary'), resultsList = $('resultsList');
       const startLightNodes = startLightsEl ? Array.from(startLightsEl.querySelectorAll('.light')) : [];
       const backToLobbyBtn = $('backToLobbyBtn'), finishGuestWait = $('finishGuestWait'), finishCancelHint = $('finishCancelHint'), finishBottomAction = $('finishBottomAction'), soundToggleBtn = $('soundToggleBtn'), autoGasBtn = $('autoGasBtn'), steeringModeBtn = $('steeringModeBtn'), hapticsToggleBtn = $('hapticsToggleBtn'), handLayoutBtn = $('handLayoutBtn'), raceHelpBtn = $('raceHelpBtn'), hudExitBtn = $('hudExitBtn');
@@ -12880,6 +12900,7 @@
           wasMyCarOff = false;
           if (hc.isOffNow !== false) {
             hc.isOffNow = false;
+            hc.offWarnArrowDeg = undefined;
             hudOffWarn.style.display = 'none';
             announceStatus('', 'assertive', { key: 'hudOffWarn' });
           }
@@ -13080,13 +13101,29 @@
 
           if (hc.isOffNow !== isOffNow) {
             hc.isOffNow = isOffNow;
-            hudOffWarn.style.display = isOffNow ? 'block' : 'none';
+            if (!isOffNow) hc.offWarnArrowDeg = undefined;
+            hudOffWarn.style.display = isOffNow ? 'inline-flex' : 'none';
             announceStatus(isOffNow ? 'MIMO TRAŤ' : '', 'assertive', { key: 'hudOffWarn' });
           }
-          const nextOffWarnText = (isOffNow && offTrackNearest && offTrackNearest.dist > 80) ? `MIMO TRAŤ – ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
+          const nextOffWarnText = (isOffNow && offTrackNearest && Number.isFinite(offTrackNearest.dist)) ? `MIMO TRAŤ · ${Math.round(offTrackNearest.dist)} m` : 'MIMO TRAŤ';
           if (hc.offWarnText !== nextOffWarnText) {
             hc.offWarnText = nextOffWarnText;
-            if (hudOffWarn.textContent !== nextOffWarnText) hudOffWarn.textContent = nextOffWarnText;
+            const offWarnTarget = (typeof hudOffWarnText !== 'undefined' && hudOffWarnText) ? hudOffWarnText : hudOffWarn;
+            if (offWarnTarget.textContent !== nextOffWarnText) offWarnTarget.textContent = nextOffWarnText;
+          }
+          if (isOffNow && offTrackNearest && typeof hudOffWarnArrow !== 'undefined' && hudOffWarnArrow && hudOffWarnArrow.style) {
+            const refCar = (typeof renderCars !== 'undefined' && renderCars && typeof renderCars.get === 'function' && renderCars.get(myId)) || myCar;
+            if (refCar && Number.isFinite(refCar.x) && Number.isFinite(refCar.y)) {
+              const rawDeg = (Math.atan2(offTrackNearest.y - refCar.y, offTrackNearest.x - refCar.x) * 180) / Math.PI + 90;
+              const normDeg = ((rawDeg % 360) + 360) % 360;
+              const prevDeg = hc.offWarnArrowDeg;
+              let diffDeg = prevDeg === undefined ? 180 : Math.abs(normDeg - prevDeg);
+              if (diffDeg > 180) diffDeg = 360 - diffDeg;
+              if (diffDeg >= 2) {
+                hc.offWarnArrowDeg = normDeg;
+                hudOffWarnArrow.style.transform = `rotate(${Math.round(normDeg)}deg)`;
+              }
+            }
           }
 
           if (hc.explodedFinished !== false) {
@@ -13615,10 +13652,10 @@
         c.save();
         c.translate(cw / 2, ch / 2);
         c.scale(cw / 2, ch / 2);
-        const g = c.createRadialGradient(0, 0, 0.58, 0, 0, 1.12);
+        const g = c.createRadialGradient(0, 0, 0.78, 0, 0, 1.06);
         g.addColorStop(0, 'rgba(220,38,38,0)');
-        g.addColorStop(0.55, 'rgba(220,38,38,0.16)');
-        g.addColorStop(1, 'rgba(220,38,38,0.68)');
+        g.addColorStop(0.62, 'rgba(234,88,12,0.06)');
+        g.addColorStop(1, 'rgba(220,38,38,0.20)');
         c.fillStyle = g;
         c.fillRect(-1.2, -1.2, 2.4, 2.4);
         c.restore();
@@ -14540,14 +14577,14 @@
 
           const isMyCarOffActive = Boolean(!isSpectating && myFocusCar && myFocusCar.off && !myFocusCar.finished && !myFocusCar.exploded && !myFocusCar.eliminated && serverState && serverState.phase === 'race');
           if (isMyCarOffActive) {
-            offTrackVignetteAlpha = prefersReducedMotion ? 0.85 : Math.min(1, offTrackVignetteAlpha + dt * 5.5);
+            offTrackVignetteAlpha = prefersReducedMotion ? 0.9 : Math.min(1, offTrackVignetteAlpha + dt * 4.5);
           } else if (isSpectating || !myFocusCar || myFocusCar.finished || myFocusCar.exploded || myFocusCar.eliminated || !serverState || serverState.phase !== 'race') {
             offTrackVignetteAlpha = 0;
           } else {
-            offTrackVignetteAlpha = Math.max(0, offTrackVignetteAlpha - dt * 8.5);
+            offTrackVignetteAlpha = Math.max(0, offTrackVignetteAlpha - dt * 7.5);
           }
           if (offTrackVignetteAlpha > 0.005 && cw > 0 && ch > 0) {
-            const vigPulse = prefersReducedMotion ? 1 : (0.82 + 0.18 * Math.sin(now * 0.008));
+            const vigPulse = prefersReducedMotion ? 1 : (0.86 + 0.14 * Math.sin(now * 0.0045));
             ctx.save();
             ctx.globalAlpha = Math.min(1, offTrackVignetteAlpha * vigPulse);
             ctx.drawImage(getOffTrackVignetteCanvas(cw, ch), 0, 0);
@@ -14556,18 +14593,7 @@
 
           renderTactileRimOverlay(ctx, cw, ch, now);
 
-          if (!isSpectating && offTrackNearest && offTrackNearest.dist > 80 && focusCar) {
-            const ang = Math.atan2(offTrackNearest.y - focusCar.y, offTrackNearest.x - focusCar.x);
-            const distTxt = `Trať ${Math.round(offTrackNearest.dist)} m`;
-            ctx.save(); ctx.font = 'bold 16px sans-serif';
-            const arrowPos = computeClampedOffTrackArrow(cw, ch, anchorY, ang, ctx.measureText(distTxt).width, arrowPosOut, arrowObstacleRects);
-            ctx.save(); ctx.translate(arrowPos.ax, arrowPos.ay); ctx.rotate(ang);
-            ctx.fillStyle = '#f5c518'; ctx.strokeStyle = '#090d16'; ctx.lineWidth = 3;
-            poly(ctx, [[26, 0], [-14, -18], [-6, 0], [-14, 18]]); ctx.fill(); ctx.stroke(); ctx.restore();
-            ctx.textAlign = 'center'; ctx.lineWidth = 4;
-            ctx.strokeStyle = '#090d16'; ctx.fillStyle = '#fff';
-            ctx.strokeText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.fillText(distTxt, arrowPos.labelX, arrowPos.labelY); ctx.restore();
-          } else if (!isSpectating && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
+          if (!isSpectating && focusCar && focusCar.wrongWay && serverState && serverState.phase === 'race' && !focusCar.finished && !focusCar.exploded && !focusCar.eliminated && trackData && trackData.center && trackData.center.length >= 2) {
             const fwdAng = computeTrackForwardAngle(trackData.center, focusCar.x, focusCar.y);
             if (fwdAng !== null) {
               const turnTxt = 'OTOČ SE';
