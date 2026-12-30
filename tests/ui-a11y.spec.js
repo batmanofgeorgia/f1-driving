@@ -6184,9 +6184,10 @@ test.describe('Error banner 44px touch targets & responsive layout', () => {
       for (const ws of app.wss.clients) {
         try { ws.terminate(); } catch {}
       }
-      await new Promise((r) => app.wss.close(() => r()));
-      await new Promise((r) => app.server.close(() => r()));
-      await new Promise((r) => mockSb.close(() => r()));
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
     };
     return { app, baseUrl, close };
   }
@@ -7273,21 +7274,25 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         grid.scrollLeft = 0;
         grid.dispatchEvent(new Event('scroll'));
         const sb = document.getElementById('lobbyScrollBody');
-        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+        const card = grid.querySelector('.car-card[data-car-model="bugatti"]');
+        const sbRect = sb.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const maxKeepVisible = Math.max(0, Math.floor(cardRect.top - sbRect.top + sb.scrollTop - 4));
+        const desired = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+        sb.scrollTop = maxKeepVisible > 40 ? Math.min(desired, maxKeepVisible) : Math.min(desired, Math.max(45, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').dispatchEvent('click');
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;

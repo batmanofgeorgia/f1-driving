@@ -3839,14 +3839,13 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   assert.ok(activeTabRule.includes('border-bottom: 3px solid #f5c518'), '.tab-btn.active must render a 3px solid bottom indicator border');
   assert.ok(/font-weight:\s*800/.test(activeTabRule) && /font-weight:\s*500/.test(tabRule), '.tab-btn.active must increase font-weight over inactive .tab-btn');
 
-  // 2. Selected car cards & segmented buttons: 3px border, weight contrast, decorative ::before checkmark with empty alt text
+  // 2. Selected car cards & segmented buttons: top/bottom gold accent bar, elevated surface, weight contrast, zero text checkmark prefixes
   const selCarRule = styleBlock.match(/\.car-card\.selected\s*\{[^}]*\}/)[0];
   const selSegRule = styleBlock.match(/\.seg-btn\.selected\s*\{[^}]*\}/)[0];
-  assert.ok(selCarRule.includes('border: 3px solid #f5c518'), '.car-card.selected must use a 3px solid border');
-  assert.ok(selSegRule.includes('border: 3px solid #f5c518'), '.seg-btn.selected must use a 3px solid border');
-  assert.ok(/\.car-card\.selected\s+span::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.car-card.selected span::before must use decorative checkmark with empty alt text');
-  assert.ok(/\.seg-btn\.selected::before\s*\{[^}]*content:\s*"✓ "\s*\/\s*""/.test(styleBlock), '.seg-btn.selected::before must use decorative checkmark with empty alt text');
-  assert.ok(/\.seg-btn\.bot-count-btn\.selected::before\s*\{[^}]*content:\s*"✓"\s*\/\s*""/.test(styleBlock), '.bot-count-btn.selected::before must use compact decorative checkmark with empty alt text');
+  assert.ok(selCarRule.includes('border-top-color: var(--accent-gold)'), '.car-card.selected must render a gold top accent bar');
+  assert.ok(selSegRule.includes('border-bottom-color: var(--accent-gold)'), '.seg-btn.selected must render a gold bottom accent bar');
+  assert.ok(/font-weight:\s*700/.test(selCarRule) && /font-weight:\s*700/.test(selSegRule), 'Selected car card and segmented pill must increase font-weight');
+  assert.ok(!/content:\s*"✓/.test(styleBlock), 'Selected car cards and segmented buttons must not render text checkmark prefixes');
 
   // 3. Pressed gas pedal: double border, active state cue with empty alt text, high-contrast colors
   const gasPressedRule = styleBlock.match(/#gasPedal\.pressed\s*\{[^}]*\}/)[0];

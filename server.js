@@ -3921,7 +3921,8 @@ function createAppServer(customHtmlPaths, customEnv, customOptions) {
   const staticAssets = {
     '/hero.webp': loadStaticAsset('public/hero.webp', 'image/webp', 'public, max-age=31536000, immutable'),
     '/manifest.json': loadStaticAsset('public/manifest.json', 'application/manifest+json; charset=utf-8', 'public, max-age=3600'),
-    '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable', { 'Content-Security-Policy': SVG_CSP_HEADER_VALUE })
+    '/icon.svg': loadStaticAsset('public/icon.svg', 'image/svg+xml', 'public, max-age=31536000, immutable', { 'Content-Security-Policy': SVG_CSP_HEADER_VALUE }),
+    '/assets/fonts/chakra-petch-700.woff2': loadStaticAsset('public/assets/fonts/chakra-petch-700.woff2', 'font/woff2', 'public, max-age=31536000, immutable')
   };
   const IMMUTABLE_WEBP = 'public, max-age=31536000, immutable';
   for (const id of VALID_CAR_MODELS) {
