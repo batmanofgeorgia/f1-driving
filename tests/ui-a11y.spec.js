@@ -4429,8 +4429,8 @@ test.describe('Track editor start line, flow chevrons, and reverse direction', (
           ctx.__directionHooked = true;
           const origFillRect = ctx.fillRect.bind(ctx);
           ctx.fillRect = function (x, y, w, h) {
-            // Reset per-frame counters on background turf clear
-            if (x === 0 && y === 0 && String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+            // Reset per-frame counters on background blueprint mat clear
+            if (x === 0 && y === 0 && String(ctx.fillStyle).toLowerCase() === '#0b101b') {
               window.__drawCanvasStats = { checkerWhiteFills: 0, checkerDarkFills: 0, launchArrowFills: 0, whiteChevronStrokes: 0 };
             }
             return origFillRect(x, y, w, h);
@@ -5389,7 +5389,7 @@ test.describe('Track editor open-stroke continuation and pinch-pause state machi
           const origStroke = ctx.stroke.bind(ctx);
           const origFillText = ctx.fillText.bind(ctx);
           ctx.fillRect = function (...fArgs) {
-            if (String(this.fillStyle || '').toLowerCase() === '#163a1e') {
+            if (String(this.fillStyle || '').toLowerCase() === '#0b101b') {
               window.__openStrokeRenderStats = { closePathCount: 0, cyanHandleStrokes: 0, continuationLabels: 0 };
             }
             return origFillRect(...fArgs);
@@ -6816,7 +6816,7 @@ test.describe('Draw editor rAF coalescing, cached bounds & gesture parity', () =
             ctx.__perfHooked = true;
             const origFillRect = ctx.fillRect.bind(ctx);
             ctx.fillRect = function (...fArgs) {
-              if (String(ctx.fillStyle).toLowerCase() === '#163a1e') {
+              if (String(ctx.fillStyle).toLowerCase() === '#0b101b') {
                 window.__drawPerf.renderCalls += 1;
               }
               return origFillRect(...fArgs);
@@ -7348,6 +7348,75 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
       }
+      await server.close();
+    }
+  });
+
+  test('Draw editor blueprint toolbar groups, 44px touch targets, SVG icon preservation, and axe-core audit', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.baseUrl);
+      await page.fill('#playerNameInput', 'BlueprintEditor');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible({ timeout: 5000 });
+      await expect(page.locator('#drawCanvas')).toBeVisible();
+
+      // 1. Grouped toolbar headers are visible in order
+      const groupLabels = await page.locator('#drawScreen .draw-group-label').allTextContents();
+      expect(groupLabels.map((t) => t.trim())).toEqual(['NÁSTROJE', 'OKRUHY F1', 'AKCE']);
+
+      // 2. All visible buttons inside .draw-side-rail meet 44px minimum touch target height & width
+      const railButtons = page.locator('#drawScreen .draw-side-rail button');
+      const btnCount = await railButtons.count();
+      expect(btnCount).toBe(14);
+      for (let i = 0; i < btnCount; i++) {
+        const btn = railButtons.nth(i);
+        const box = await btn.boundingBox();
+        expect(box, `button #${i} should be visible`).toBeTruthy();
+        expect(box.height, `button #${i} height >= 44px`).toBeGreaterThanOrEqual(44);
+        expect(box.width, `button #${i} width >= 44px`).toBeGreaterThanOrEqual(44);
+      }
+
+      // 3. Inline SVG icons survive clicking Kreslit (#drawPanModeBtn) toggle
+      const panBtn = page.locator('#drawPanModeBtn');
+      await expect(panBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await expect(panBtn).toHaveText('Kreslit');
+      await panBtn.click();
+      await expect(panBtn).toHaveText('Posun');
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'true');
+      await expect(panBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await panBtn.click();
+      await expect(panBtn).toHaveText('Kreslit');
+      await expect(panBtn).toHaveAttribute('aria-pressed', 'false');
+      await expect(panBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+
+      // 4. Inline SVG icon survives clicking Vymazat (#clearTrackBtn) to arm Potvrdit?
+      await page.click('.preset-track-btn[data-preset="monza"]');
+      await expect(page.locator('#clearTrackBtn')).toBeEnabled();
+      const clearBtn = page.locator('#clearTrackBtn');
+      await expect(clearBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await clearBtn.click();
+      await expect(clearBtn).toHaveText('Potvrdit?');
+      await expect(clearBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+      await clearBtn.click();
+      await expect(clearBtn).toHaveText('Vymazat');
+      await expect(clearBtn.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+
+      // Load a preset so saveTrackBtn is enabled and verify zero axe violations on #drawScreen
+      await page.click('.preset-track-btn[data-preset="silverstone"]');
+      await expect(page.locator('#saveTrackBtn')).toBeEnabled();
+      await expect(page.locator('#saveTrackBtn svg[aria-hidden="true"]')).toHaveCount(1);
+
+      const axeResults = await new AxeBuilder({ page })
+        .include('#drawScreen')
+        .withTags(WCAG_TAGS)
+        .analyze();
+      expect(axeResults.violations, JSON.stringify(axeResults.violations, null, 2)).toEqual([]);
+    } finally {
       await server.close();
     }
   });
