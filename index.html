@@ -10602,16 +10602,8 @@
           const pat = ctx.createPattern(baseTex, 'repeat');
           if (pat) { ctx.fillStyle = pat; ctx.fillRect(0, 0, WORLD_W, WORLD_H); }
           // Weather & biome color grading
-          if (b === 'europe') {
-            ctx.fillStyle = w === 'rain' ? 'rgba(8, 22, 16, 0.42)' : (w === 'foggy' ? 'rgba(22, 36, 30, 0.30)' : 'rgba(10, 24, 10, 0.14)');
-            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-          } else if (b === 'desert') {
-            ctx.fillStyle = w === 'rain' ? 'rgba(30, 22, 14, 0.48)' : 'rgba(26, 20, 14, 0.22)';
-            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-          } else if (b === 'monaco') {
-            ctx.fillStyle = w === 'rain' ? 'rgba(15, 23, 36, 0.46)' : 'rgba(18, 26, 38, 0.22)';
-            ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-          }
+          ctx.fillStyle = getBiomeGradingOverlay(b, w, 'base');
+          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
         } else {
           let bgStops;
           if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
@@ -10636,7 +10628,7 @@
           if (ready(tex.water)) {
             const wPat = ctx.createPattern(tex.water, 'repeat');
             if (wPat) { ctx.fillStyle = wPat; ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40); }
-            ctx.fillStyle = w === 'rain' ? 'rgba(8, 28, 48, 0.38)' : 'rgba(6, 36, 60, 0.14)';
+            ctx.fillStyle = getBiomeGradingOverlay(b, w, 'water');
             ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40);
           } else {
             const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
@@ -10644,7 +10636,10 @@
             ctx.fillStyle = seaGrad; ctx.fill();
           }
           ctx.restore();
-          // Concrete quay seawall border
+          // Concrete quay seawall border (curved shoreline only — do not stroke y = WORLD_H)
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
           ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
           ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
           ctx.restore();
@@ -10995,6 +10990,9 @@
           seaGrad.addColorStop(1, '#082f49');
           ctx.fillStyle = seaGrad;
           ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(0, WORLD_H * 0.78);
+          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
           ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
           ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
           ctx.restore();
@@ -13603,6 +13601,261 @@
 
       let weatherOverlayCache = null;
       let fogLayersCache = null;
+      let hudEdgeScrimCache = null;
+      let rainStreakGradCache = null;
+      const biomeApronPatternCache = new Map();
+      const softBoundaryStripCache = new Map();
+      const visibleWorldBoundsOut = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+
+      function getBiomeGradingOverlay(biome, weather, surface) {
+        const b = biome || 'europe';
+        const w = weather || 'sunny';
+        if (surface === 'water') {
+          return w === 'rain' ? 'rgba(8, 28, 48, 0.38)' : 'rgba(6, 36, 60, 0.14)';
+        }
+        if (b === 'desert') {
+          return w === 'rain' ? 'rgba(30, 22, 14, 0.48)' : 'rgba(26, 20, 14, 0.22)';
+        }
+        if (b === 'monaco') {
+          return w === 'rain' ? 'rgba(15, 23, 36, 0.46)' : 'rgba(18, 26, 38, 0.22)';
+        }
+        return w === 'rain' ? 'rgba(8, 22, 16, 0.42)' : (w === 'foggy' ? 'rgba(22, 36, 30, 0.30)' : 'rgba(10, 24, 10, 0.14)');
+      }
+
+      function getBiomeProceduralBaseColor(biome, weather, surface) {
+        const b = biome || 'europe';
+        const w = weather || 'sunny';
+        if (surface === 'water') {
+          return w === 'rain' ? '#082f49' : '#093a57';
+        }
+        if (b === 'desert') {
+          return w === 'rain' ? '#3b2b1a' : '#735736';
+        }
+        if (b === 'monaco') {
+          return w === 'rain' ? '#1e2733' : '#2e3845';
+        }
+        return w === 'rain' ? '#0f2317' : (w === 'foggy' ? '#1d3124' : '#1b4020');
+      }
+
+      function getBiomeApronPattern(ctx, biome, weather, surface) {
+        if (!ctx || typeof ctx.createPattern !== 'function') return null;
+        const b = biome || 'europe';
+        const w = weather || 'sunny';
+        const surf = surface === 'water' ? 'water' : 'base';
+        const tex = IMG_ASSETS && IMG_ASSETS.textures ? IMG_ASSETS.textures : null;
+        const texImg = tex
+          ? (surf === 'water' ? tex.water : (b === 'desert' ? tex.sand : (b === 'monaco' ? tex.plaza : tex.grass)))
+          : null;
+        const texReady = Boolean(texImg && texImg.complete && texImg.naturalWidth > 0);
+        const key = `${b}|${w}|${surf}|${texReady ? 'tex' : 'proc'}`;
+        const cached = biomeApronPatternCache.get(key);
+        if (cached && cached.ctx === ctx) return cached.pattern;
+        if (biomeApronPatternCache.size > 24) biomeApronPatternCache.clear();
+        const tile = document.createElement('canvas');
+        if (texReady) {
+          tile.width = texImg.naturalWidth;
+          tile.height = texImg.naturalHeight;
+          const tc = tile.getContext('2d');
+          tc.drawImage(texImg, 0, 0);
+          tc.fillStyle = getBiomeGradingOverlay(b, w, surf);
+          tc.fillRect(0, 0, tile.width, tile.height);
+          if (b === 'desert' && surf === 'base') {
+            tc.fillStyle = 'rgba(15, 23, 42, 0.26)';
+            tc.fillRect(0, 0, tile.width, tile.height);
+          }
+        } else {
+          tile.width = 256;
+          tile.height = 256;
+          const tc = tile.getContext('2d');
+          tc.fillStyle = getBiomeProceduralBaseColor(b, w, surf);
+          tc.fillRect(0, 0, 256, 256);
+          const turfTile = typeof getTurfPatternTile === 'function' ? getTurfPatternTile() : null;
+          if (turfTile) tc.drawImage(turfTile, 0, 0);
+          if (b === 'desert' && surf === 'base') {
+            tc.fillStyle = 'rgba(15, 23, 42, 0.26)';
+            tc.fillRect(0, 0, 256, 256);
+          }
+        }
+        const pattern = ctx.createPattern(tile, 'repeat');
+        biomeApronPatternCache.set(key, { ctx, pattern });
+        return pattern;
+      }
+
+      function computeVisibleWorldBounds(hasCam, cullX, cullY, cw, ch, camZ, shake, worldW, worldH, out) {
+        const res = out || visibleWorldBoundsOut;
+        const pad = 4;
+        if (hasCam && Number.isFinite(camZ) && camZ > 0) {
+          const sx = (shake && Number.isFinite(shake.x)) ? Math.abs(shake.x) / camZ : 0;
+          const sy = (shake && Number.isFinite(shake.y)) ? Math.abs(shake.y) / camZ : 0;
+          const halfW = cw / (2 * camZ) + sx + pad;
+          const halfH = ch / (2 * camZ) + sy + pad;
+          res.minX = cullX - halfW;
+          res.maxX = cullX + halfW;
+          res.minY = cullY - halfH;
+          res.maxY = cullY + halfH;
+          return res;
+        }
+        const fs = (worldW > 0 && worldH > 0) ? Math.min(cw / worldW, ch / worldH) : 1;
+        const inv = fs > 0 ? 1 / fs : 1;
+        const sx = (shake && Number.isFinite(shake.x)) ? Math.abs(shake.x) * inv : 0;
+        const sy = (shake && Number.isFinite(shake.y)) ? Math.abs(shake.y) * inv : 0;
+        res.minX = -sx - pad;
+        res.minY = -sy - pad;
+        res.maxX = cw * inv + sx + pad;
+        res.maxY = ch * inv + sy + pad;
+        return res;
+      }
+
+      function renderBiomeTerrainApron(ctx, biome, weather, bounds, worldW, worldH) {
+        if (!ctx || !bounds) return;
+        const minX = bounds.minX, minY = bounds.minY, maxX = bounds.maxX, maxY = bounds.maxY;
+        const spanW = maxX - minX, spanH = maxY - minY;
+        if (!(spanW > 0) || !(spanH > 0)) return;
+        const b = biome || 'europe';
+        const w = weather || 'sunny';
+        if (b === 'monaco') {
+          if (minY < worldH) {
+            const plazaPat = getBiomeApronPattern(ctx, b, w, 'base');
+            if (plazaPat) {
+              ctx.fillStyle = plazaPat;
+              ctx.fillRect(minX, minY, spanW, Math.min(maxY, worldH) - minY);
+            }
+          }
+          const needWaterBelow = maxY > worldH;
+          const needWaterLeft = minX < 0 && maxY > worldH * 0.78;
+          const needWaterRight = maxX > worldW && maxY > worldH * 0.72;
+          if (needWaterBelow || needWaterLeft || needWaterRight) {
+            const waterPat = getBiomeApronPattern(ctx, b, w, 'water');
+            if (waterPat) {
+              ctx.fillStyle = waterPat;
+              if (needWaterBelow) {
+                const wy = Math.max(minY, worldH);
+                ctx.fillRect(minX, wy, spanW, maxY - wy);
+              }
+              if (needWaterLeft) {
+                const ly = Math.max(minY, worldH * 0.78);
+                const lh = Math.min(maxY, worldH) - ly;
+                if (lh > 0) ctx.fillRect(minX, ly, -minX, lh);
+              }
+              if (needWaterRight) {
+                const ry = Math.max(minY, worldH * 0.72);
+                const rh = Math.min(maxY, worldH) - ry;
+                if (rh > 0) ctx.fillRect(worldW, ry, maxX - worldW, rh);
+              }
+            }
+          }
+          return;
+        }
+        const basePat = getBiomeApronPattern(ctx, b, w, 'base');
+        if (basePat) {
+          ctx.fillStyle = basePat;
+          ctx.fillRect(minX, minY, spanW, spanH);
+        }
+      }
+
+      function getSoftBoundaryStrips(biome, weather) {
+        const b = biome || 'europe';
+        const w = weather || 'sunny';
+        const key = `${b}|${w}`;
+        const cached = softBoundaryStripCache.get(key);
+        if (cached) return cached;
+        if (softBoundaryStripCache.size > 16) softBoundaryStripCache.clear();
+        const rgb = b === 'desert' ? '28,18,10' : (b === 'monaco' ? '12,22,36' : '8,20,12');
+        const peak = w === 'rain' ? 0.16 : 0.13;
+        const size = 64;
+        const makeStrip = (vertical, colorRgb, peakAlpha) => {
+          const cv = document.createElement('canvas');
+          cv.width = vertical ? 1 : size;
+          cv.height = vertical ? size : 1;
+          const c = cv.getContext('2d');
+          const g = vertical ? c.createLinearGradient(0, 0, 0, size) : c.createLinearGradient(0, 0, size, 0);
+          g.addColorStop(0, `rgba(${colorRgb},0)`);
+          g.addColorStop(0.5, `rgba(${colorRgb},${peakAlpha})`);
+          g.addColorStop(1, `rgba(${colorRgb},0)`);
+          c.fillStyle = g;
+          c.fillRect(0, 0, cv.width, cv.height);
+          return cv;
+        };
+        const strips = {
+          horiz: makeStrip(true, rgb, peak),
+          horizWater: b === 'monaco' ? makeStrip(true, '6,24,42', 0.08) : null,
+          vert: makeStrip(false, rgb, peak)
+        };
+        softBoundaryStripCache.set(key, strips);
+        return strips;
+      }
+
+      function renderSoftWorldBoundary(ctx, biome, weather, bounds, worldW, worldH) {
+        if (!ctx || !bounds) return;
+        const strips = getSoftBoundaryStrips(biome, weather);
+        const halfBand = 32;
+        const band = halfBand * 2;
+        const drawMinX = Math.max(-halfBand, bounds.minX);
+        const drawMaxX = Math.min(worldW + halfBand, bounds.maxX);
+        const drawW = drawMaxX - drawMinX;
+        if (drawW > 0) {
+          if (bounds.minY < halfBand && bounds.maxY > -halfBand) {
+            ctx.drawImage(strips.horiz, drawMinX, -halfBand, drawW, band);
+          }
+          if (bounds.minY < worldH + halfBand && bounds.maxY > worldH - halfBand) {
+            ctx.drawImage(strips.horizWater || strips.horiz, drawMinX, worldH - halfBand, drawW, band);
+          }
+        }
+        const drawMinY = Math.max(-halfBand, bounds.minY);
+        const drawMaxY = Math.min(worldH + halfBand, bounds.maxY);
+        const drawH = drawMaxY - drawMinY;
+        if (drawH > 0) {
+          if (bounds.minX < halfBand && bounds.maxX > -halfBand) {
+            ctx.drawImage(strips.vert, -halfBand, drawMinY, band, drawH);
+          }
+          if (bounds.minX < worldW + halfBand && bounds.maxX > worldW - halfBand) {
+            ctx.drawImage(strips.vert, worldW - halfBand, drawMinY, band, drawH);
+          }
+        }
+      }
+
+      function getHudEdgeScrimCanvas(cw, ch) {
+        if (!(cw > 0) || !(ch > 0) || ch <= cw) return null;
+        if (hudEdgeScrimCache && hudEdgeScrimCache.cw === cw && hudEdgeScrimCache.ch === ch) {
+          return hudEdgeScrimCache.canvas;
+        }
+        const cv = document.createElement('canvas');
+        cv.width = cw;
+        cv.height = ch;
+        const c = cv.getContext('2d');
+        const topH = Math.min(156, Math.round(ch * 0.19));
+        const topGrad = c.createLinearGradient(0, 0, 0, topH);
+        topGrad.addColorStop(0, 'rgba(6, 10, 18, 0.48)');
+        topGrad.addColorStop(0.55, 'rgba(6, 10, 18, 0.20)');
+        topGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
+        c.fillStyle = topGrad;
+        c.fillRect(0, 0, cw, topH);
+
+        const botH = Math.min(244, Math.round(ch * 0.29));
+        const botY = ch - botH;
+        const botGrad = c.createLinearGradient(0, ch, 0, botY);
+        botGrad.addColorStop(0, 'rgba(6, 10, 18, 0.56)');
+        botGrad.addColorStop(0.55, 'rgba(6, 10, 18, 0.26)');
+        botGrad.addColorStop(1, 'rgba(6, 10, 18, 0)');
+        c.fillStyle = botGrad;
+        c.fillRect(0, botY, cw, botH);
+
+        hudEdgeScrimCache = { cw, ch, canvas: cv };
+        return cv;
+      }
+
+      function getPortraitRainStrokeGradient(ctx, ch) {
+        if (rainStreakGradCache && rainStreakGradCache.ctx === ctx && rainStreakGradCache.ch === ch) {
+          return rainStreakGradCache.grad;
+        }
+        const grad = ctx.createLinearGradient(0, 0, 0, ch);
+        grad.addColorStop(0, 'rgba(186,230,253,0.16)');
+        grad.addColorStop(0.16, 'rgba(186,230,253,0.42)');
+        grad.addColorStop(0.74, 'rgba(186,230,253,0.42)');
+        grad.addColorStop(1, 'rgba(186,230,253,0.14)');
+        rainStreakGradCache = { ctx, ch, grad };
+        return grad;
+      }
       const fogLayerScroll = [
         { u: 0, v: 0, vx: 10, vy: -1.8 },
         { u: 0, v: 0, vx: 16.5, vy: 2.2 }
@@ -13740,7 +13993,7 @@
         } else if (weather === 'rain') {
           ctx.fillStyle = 'rgba(15,23,42,0.22)'; ctx.fillRect(0, 0, cw, ch);
           if (reducedMotion) return;
-          ctx.save(); ctx.strokeStyle = 'rgba(186,230,253,0.42)'; ctx.lineWidth = 1.4; ctx.beginPath();
+          ctx.save(); ctx.strokeStyle = ch > cw ? getPortraitRainStrokeGradient(ctx, ch) : 'rgba(186,230,253,0.42)'; ctx.lineWidth = 1.4; ctx.beginPath();
           for (const d of rainDrops) {
             d.y += d.speed * dt; d.x -= d.speed * 0.22 * dt;
             if (d.y > ch + 30) { d.y = -20; d.x = Math.random() * (cw + 200); }
@@ -14499,6 +14752,8 @@
           if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
             for (const car of renderCars.values()) paintSkidMark(car);
           }
+          const visBounds = computeVisibleWorldBounds(hasCam, cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, visibleWorldBoundsOut);
+          renderBiomeTerrainApron(ctx, activeBiome, activeWeather, visBounds, WORLD_W, WORLD_H);
           if (bakedWorldCanvas) {
             if (bakedWorldKey === expectedBakeKey) {
               if (camC) {
@@ -14516,7 +14771,7 @@
             drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
           }
           renderSkidMarks(ctx, camC, hw, hh);
-          ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
+          renderSoftWorldBoundary(ctx, activeBiome, activeWeather, visBounds, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
           let ownCarToDraw = null;
@@ -14537,6 +14792,8 @@
           ctx.restore();
 
           renderWeatherOverlay(ctx, cw, ch, dt, activeWeather);
+          const hudEdgeScrim = getHudEdgeScrimCanvas(cw, ch);
+          if (hudEdgeScrim) ctx.drawImage(hudEdgeScrim, 0, 0);
 
           const isMyCarOffActive = Boolean(!isSpectating && myFocusCar && myFocusCar.off && !myFocusCar.finished && !myFocusCar.exploded && !myFocusCar.eliminated && serverState && serverState.phase === 'race');
           if (isMyCarOffActive) {

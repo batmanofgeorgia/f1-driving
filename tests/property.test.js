@@ -21817,3 +21817,163 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [portrait-terrain-apron]: Cached world-space biome terrain apron, Monaco quay split, soft world boundary, HUD edge scrim, and attenuated portrait rain
+test('PROP-38 [portrait-terrain-apron]: Cached biome apron, Monaco split, soft boundary, portrait HUD scrim, and rain attenuation preserve camera zoom', () => {
+  const vm = require('vm');
+  const renderLoopMatch = INDEX_HTML.match(/function renderLoop\(now\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(renderLoopMatch, 'renderLoop must exist');
+  const rl = renderLoopMatch[0];
+
+  // 1. Wiring & regression guards
+  assert.ok(rl.includes('computeVisibleWorldBounds('), 'renderLoop must compute visible world bounds');
+  assert.ok(rl.includes('renderBiomeTerrainApron(ctx, activeBiome, activeWeather, visBounds, WORLD_W, WORLD_H);'), 'renderLoop must draw biome terrain apron before bakedWorldCanvas');
+  assert.ok(rl.indexOf('renderBiomeTerrainApron(') < rl.indexOf('if (bakedWorldCanvas)'), 'renderBiomeTerrainApron must run before blitting bakedWorldCanvas');
+  assert.ok(!rl.includes("ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);"), 'Harsh 8px light-grey world border must be removed from renderLoop');
+  assert.ok(rl.includes('renderSoftWorldBoundary(ctx, activeBiome, activeWeather, visBounds, WORLD_W, WORLD_H);'), 'renderLoop must draw soft feathered world boundary');
+  assert.ok(rl.includes('const hudEdgeScrim = getHudEdgeScrimCanvas(cw, ch);'), 'renderLoop must draw cached portrait HUD edge scrim');
+  assert.ok(rl.indexOf('renderWeatherOverlay(') < rl.indexOf('getHudEdgeScrimCanvas('), 'HUD edge scrim must draw after renderWeatherOverlay');
+
+  function extractFn(name) {
+    const idx = INDEX_HTML.indexOf(`function ${name}(`);
+    assert.ok(idx !== -1, `Function ${name} not found in index.html`);
+    const bodyStart = INDEX_HTML.indexOf('{', idx);
+    let depth = 0, i = bodyStart;
+    for (; i < INDEX_HTML.length; i++) {
+      if (INDEX_HTML[i] === '{') depth++;
+      else if (INDEX_HTML[i] === '}') { depth--; if (depth === 0) break; }
+    }
+    return INDEX_HTML.slice(idx, i + 1);
+  }
+
+  let createdCanvases = 0;
+  let createdPatterns = 0;
+  const makeFakeCanvas = () => {
+    createdCanvases++;
+    const ops = [];
+    const c = {
+      width: 0,
+      height: 0,
+      _ops: ops,
+      getContext() {
+        return {
+          fillStyle: '',
+          drawImage(...args) { ops.push({ op: 'drawImage', args }); },
+          fillRect(x, y, w, h) { ops.push({ op: 'fillRect', fillStyle: this.fillStyle, x, y, w, h }); },
+          createLinearGradient(x0, y0, x1, y1) {
+            const stops = [];
+            return { stops, addColorStop(t, col) { stops.push([t, col]); } };
+          }
+        };
+      }
+    };
+    return c;
+  };
+
+  const turfTileStub = { stub: 'turfTile' };
+  const sb = vm.createContext({
+    document: { createElement: () => makeFakeCanvas() },
+    IMG_ASSETS: { textures: {} },
+    getTurfPatternTile: () => turfTileStub,
+    biomeApronPatternCache: new Map(),
+    softBoundaryStripCache: new Map(),
+    visibleWorldBoundsOut: { minX: 0, minY: 0, maxX: 0, maxY: 0 },
+    hudEdgeScrimCache: null,
+    rainStreakGradCache: null,
+    Math, Number, Map, Boolean
+  });
+
+  vm.runInContext(
+    [
+      extractFn('getBiomeGradingOverlay'),
+      extractFn('getBiomeProceduralBaseColor'),
+      extractFn('getBiomeApronPattern'),
+      extractFn('computeVisibleWorldBounds'),
+      extractFn('renderBiomeTerrainApron'),
+      extractFn('getHudEdgeScrimCanvas'),
+      extractFn('getPortraitRainStrokeGradient'),
+      extractFn('computeCameraViewSpan'),
+      extractFn('computeCameraZoom'),
+      extractFn('clampCameraCenter'),
+      'this.getBiomeApronPattern = getBiomeApronPattern;',
+      'this.computeVisibleWorldBounds = computeVisibleWorldBounds;',
+      'this.renderBiomeTerrainApron = renderBiomeTerrainApron;',
+      'this.getHudEdgeScrimCanvas = getHudEdgeScrimCanvas;',
+      'this.getPortraitRainStrokeGradient = getPortraitRainStrokeGradient;',
+      'this.computeCameraViewSpan = computeCameraViewSpan;',
+      'this.computeCameraZoom = computeCameraZoom;',
+      'this.clampCameraCenter = clampCameraCenter;'
+    ].join('\n'),
+    sb
+  );
+
+  const fillCalls = [];
+  const fakeCtx = {
+    fillStyle: null,
+    createPattern(tile, rep) {
+      createdPatterns++;
+      return { tile, rep, id: createdPatterns };
+    },
+    fillRect(x, y, w, h) {
+      fillCalls.push({ fillStyle: this.fillStyle, x, y, w, h });
+    },
+    createLinearGradient(x0, y0, x1, y1) {
+      const stops = [];
+      return { x0, y0, x1, y1, stops, addColorStop(t, col) { stops.push([t, col]); } };
+    }
+  };
+
+  // 2. Procedural turf fallback when textures are not yet loaded, cached across frames
+  const procPat1 = sb.getBiomeApronPattern(fakeCtx, 'europe', 'sunny', 'base');
+  const procPat2 = sb.getBiomeApronPattern(fakeCtx, 'europe', 'sunny', 'base');
+  assert.equal(procPat1, procPat2, 'Procedural apron pattern must be cached across frames');
+  assert.equal(createdPatterns, 1);
+  assert.ok(procPat1.tile._ops.some(o => o.op === 'drawImage' && o.args[0] === turfTileStub), 'Procedural fallback must overlay turf tile');
+
+  // 3. Switches to photographic texture once loaded & applies Desert night ambient wash
+  sb.IMG_ASSETS.textures.sand = { complete: true, naturalWidth: 384, naturalHeight: 384 };
+  const desertPat = sb.getBiomeApronPattern(fakeCtx, 'desert', 'rain', 'base');
+  assert.equal(desertPat.tile.width, 384);
+  assert.ok(
+    desertPat.tile._ops.some(o => o.op === 'fillRect' && o.fillStyle === 'rgba(15, 23, 42, 0.26)'),
+    'Desert apron pattern must include the desert night ambient wash'
+  );
+
+  // 4. Europe/Desert execute a single fillRect per frame; Monaco splits plaza above WORLD_H and water below WORLD_H
+  fillCalls.length = 0;
+  sb.renderBiomeTerrainApron(fakeCtx, 'desert', 'rain', { minX: 0, minY: -400, maxX: 1600, maxY: 1300 }, 1600, 900);
+  assert.equal(fillCalls.length, 1, 'Non-Monaco biome apron must execute a single fillRect per frame');
+
+  sb.IMG_ASSETS.textures.plaza = { complete: true, naturalWidth: 512, naturalHeight: 512 };
+  sb.IMG_ASSETS.textures.water = { complete: true, naturalWidth: 384, naturalHeight: 384 };
+  fillCalls.length = 0;
+  sb.renderBiomeTerrainApron(fakeCtx, 'monaco', 'rain', { minX: 0, minY: -400, maxX: 1600, maxY: 1300 }, 1600, 900);
+  assert.equal(fillCalls.length, 2, 'Monaco portrait apron must split into plaza above WORLD_H and water below WORLD_H');
+  assert.equal(fillCalls[0].y, -400);
+  assert.equal(fillCalls[0].h, 1300); // -400 to 900
+  assert.equal(fillCalls[1].y, 900);
+  assert.equal(fillCalls[1].h, 400); // 900 to 1300
+  assert.notEqual(fillCalls[0].fillStyle, fillCalls[1].fillStyle, 'Monaco top and bottom apron must use distinct plaza and water patterns');
+
+  // 5. Portrait HUD edge scrim is cached in portrait and null in landscape/desktop
+  const scrim1 = sb.getHudEdgeScrimCanvas(390, 844);
+  const scrim2 = sb.getHudEdgeScrimCanvas(390, 844);
+  assert.ok(scrim1 && scrim1 === scrim2, 'Portrait HUD edge scrim must be created and cached');
+  assert.equal(sb.getHudEdgeScrimCanvas(844, 390), null, 'Landscape phone must not apply portrait HUD edge scrim');
+  assert.equal(sb.getHudEdgeScrimCanvas(1280, 720), null, 'Desktop must not apply portrait HUD edge scrim');
+
+  // 6. Portrait rain stroke gradient is cached and attenuates top & bottom HUD edges
+  const rg1 = sb.getPortraitRainStrokeGradient(fakeCtx, 844);
+  const rg2 = sb.getPortraitRainStrokeGradient(fakeCtx, 844);
+  assert.equal(rg1, rg2, 'Portrait rain gradient must be cached per viewport height');
+  assert.equal(rg1.stops.length, 4);
+  assert.equal(rg1.stops[0][1], 'rgba(186,230,253,0.16)');
+  assert.equal(rg1.stops[3][1], 'rgba(186,230,253,0.14)');
+
+  // 7. Portrait zoom invariants remain unchanged (0.4011 normal, 0.3488 fast)
+  const normZoom = sb.computeCameraZoom(390, 844, sb.computeCameraViewSpan(390, 844, 'sunny', false, 'normal'));
+  const fastZoom = sb.computeCameraZoom(390, 844, sb.computeCameraViewSpan(390, 844, 'sunny', false, 'fast'));
+  assert.ok(Math.abs(normZoom - 0.40114) < 0.0002, `Expected portrait normal zoom ~0.4011, got ${normZoom}`);
+  assert.ok(Math.abs(fastZoom - 0.34882) < 0.0002, `Expected portrait fast zoom ~0.3488, got ${fastZoom}`);
+});
+
