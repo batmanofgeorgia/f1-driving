@@ -3630,7 +3630,10 @@
         const tabsBar = $('hostTabsBar');
         if (!tabsBar) return;
         const isVertical = !hostMode && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
-        tabsBar.setAttribute('aria-orientation', isVertical ? 'vertical' : 'horizontal');
+        const nextOrientation = isVertical ? 'vertical' : 'horizontal';
+        if (tabsBar.getAttribute('aria-orientation') !== nextOrientation) {
+          tabsBar.setAttribute('aria-orientation', nextOrientation);
+        }
       }
 
       function syncLobbyTabSemantics(hostMode = isHost) {
@@ -3692,6 +3695,7 @@
           const visibleTabs = lobbyTabButtons.filter(b => !b.hidden);
           const idx = visibleTabs.indexOf(btn);
           if (idx === -1 || !visibleTabs.length) return;
+          if (typeof syncLobbyTabOrientation === 'function') syncLobbyTabOrientation();
           const tabsBar = $('hostTabsBar');
           const isVertical = Boolean(tabsBar && tabsBar.getAttribute('aria-orientation') === 'vertical');
           let nextIdx = null;
@@ -3939,6 +3943,7 @@
         } else if (typeof drawLandscapeQuery.addListener === 'function') {
           drawLandscapeQuery.addListener(onDrawLandscapeChange);
         }
+        window.addEventListener('resize', () => syncLobbyTabOrientation(), { passive: true });
       }
 
       function applyHandLayoutPref(persist = false, resetSteering = false) {
