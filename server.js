@@ -1321,6 +1321,20 @@ function createGameEngine(options) {
     refreshOpenWs();
   }
 
+  function reconcileSoloLobbyState() {
+    if (gamePhase !== 'lobby' || players.length > 1) return false;
+    let changed = false;
+    if (gameMode !== 'time') {
+      gameMode = 'time';
+      changed = true;
+    }
+    if (qualifyingEnabled) {
+      qualifyingEnabled = false;
+      changed = true;
+    }
+    return changed;
+  }
+
   function broadcastRaw(jsonStr) {
     for (let i = 0; i < openWsList.length; i++) {
       if (openWsList[i].readyState === WebSocket.OPEN) openWsList[i].send(jsonStr);
@@ -1570,6 +1584,7 @@ function createGameEngine(options) {
         lastQualResults = [];
         promoteQueuedSpectators();
         syncBots();
+        reconcileSoloLobbyState();
         broadcastLobby();
         return;
       }
@@ -2144,9 +2159,11 @@ function createGameEngine(options) {
     if (remainingHumans.length === 0) {
       clearQualTimer(); clearFinishBeatTimer(); clearAllReconnectTimers(); lastHostHandoff = null; players = [];
       setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastResults = []; lastQualResults = [];
+      gameMode = 'time'; botCountTarget = 0; qualifyingEnabled = false;
       const promotedCount = promoteQueuedSpectators();
       if (promotedCount > 0) {
         syncBots();
+        reconcileSoloLobbyState();
         broadcastLobby();
       } else {
         refreshOpenWs();
@@ -2165,6 +2182,10 @@ function createGameEngine(options) {
       forceFullStateBroadcast = true;
       updateCarRankings();
       checkRaceEndConditions();
+    }
+    if (gamePhase === 'lobby') {
+      syncBots();
+      reconcileSoloLobbyState();
     }
     broadcastLobby();
   }
@@ -2457,6 +2478,7 @@ function createGameEngine(options) {
         players.push(joinedPlayer);
         if (humanPlayers.length + 1 + botCountTarget > 8) botCountTarget = Math.max(0, 8 - (humanPlayers.length + 1));
         syncBots();
+        reconcileSoloLobbyState();
         sendTo(ws, {
           type: 'welcome', id: joinedPlayer.id, isHost: joinedPlayer.isHost, color: joinedPlayer.color,
           carModel: joinedPlayer.carModel, name: joinedPlayer.name, sessionToken
@@ -2519,20 +2541,25 @@ function createGameEngine(options) {
         return;
       }
       if (msg.type === 'toLobby') {
-        clearQualTimer(); clearFinishBeatTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; promoteQueuedSpectators(); syncBots(); broadcastLobby();
+        clearQualTimer(); clearFinishBeatTimer(); setGamePhase('lobby'); hostEditingTrack = false; isQualifyingRace = false; qualifyingOrder = null; lastQualResults = []; promoteQueuedSpectators(); syncBots(); reconcileSoloLobbyState(); broadcastLobby();
         return;
       }
       if (gamePhase !== 'lobby') return;
 
       if (msg.type === 'bots' && Number.isFinite(Number(msg.count))) {
         botCountTarget = Math.max(0, Math.min(8 - players.filter(p => !p.isBot).length, Math.floor(Number(msg.count))));
-        syncBots(); broadcastLobby();
+        syncBots(); reconcileSoloLobbyState(); broadcastLobby();
       } else if (msg.type === 'botDifficulty' && VALID_BOT_DIFFICULTIES.includes(msg.difficulty)) {
         botDifficulty = msg.difficulty; syncBots(); broadcastLobby();
       } else if (msg.type === 'editingTrack') {
         hostEditingTrack = Boolean(msg.editing); broadcastLobby();
       } else if (msg.type === 'mode' && VALID_MODES.includes(msg.mode)) {
-        gameMode = msg.mode; broadcastLobby();
+        if (players.length <= 1 && msg.mode !== 'time') {
+          reconcileSoloLobbyState();
+          broadcastLobby();
+        } else {
+          gameMode = msg.mode; broadcastLobby();
+        }
       } else if (msg.type === 'speed' && VALID_SPEEDS.includes(msg.speed)) {
         gameSpeed = msg.speed; broadcastLobby();
       } else if (msg.type === 'weather' && VALID_WEATHERS.includes(msg.weather)) {
@@ -2540,7 +2567,13 @@ function createGameEngine(options) {
       } else if (msg.type === 'biome' && VALID_BIOMES.includes(msg.biome)) {
         gameBiome = msg.biome; broadcastLobby();
       } else if (msg.type === 'qualifying') {
-        qualifyingEnabled = Boolean(msg.qualifying); broadcastLobby();
+        const nextQualifying = Boolean(msg.qualifying);
+        if (players.length <= 1 && nextQualifying) {
+          reconcileSoloLobbyState();
+          broadcastLobby();
+        } else {
+          qualifyingEnabled = nextQualifying; broadcastLobby();
+        }
       } else if (msg.type === 'mapSize' && isValidMapSize(msg.mapSize)) {
         if (msg.mapSize === mapSize) return;
         if (!getPlayerDrawLimiter(joinedPlayer, drawLimiter).take()) {
@@ -2743,7 +2776,7 @@ function createGameEngine(options) {
 
   return {
     buildAndValidateTrack, nearestTrackIdx, findNearestTrackPoint, setupRaceStart, stepPhysics, broadcastState, broadcastLobby,
-    syncBots, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
+    syncBots, reconcileSoloLobbyState, updateCarRankings, checkRaceEndConditions, finishRace, finishQualifying, handleConnection, clearQualTimer,
     clearFinishBeatTimer, clearAllReconnectTimers, clearAllUnjoinedTimers, canLoadCloudTrack, loadCloudTrack,
     getPhase: () => gamePhase,
     getState: () => ({
