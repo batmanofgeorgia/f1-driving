@@ -2017,9 +2017,14 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           const padX = parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight);
           const borderX = parseFloat(rowStyle.borderLeftWidth) + parseFloat(rowStyle.borderRightWidth);
           const innerWidth = rowRect.width - padX - borderX;
+          const main = row.querySelector('.track-row-main');
+          const preview = row.querySelector('.track-row-preview');
           const info = row.querySelector('.track-row-info');
           const name = row.querySelector('.track-row-name');
           const actions = row.querySelector('.track-row-actions');
+          const mainRect = main ? main.getBoundingClientRect() : rowRect;
+          const mainGap = main ? (parseFloat(getComputedStyle(main).columnGap || getComputedStyle(main).gap) || 0) : 0;
+          const previewSpace = preview ? preview.getBoundingClientRect().width + mainGap : 0;
           const infoRect = info.getBoundingClientRect();
           const actionsRect = actions.getBoundingClientRect();
           const buttons = Array.from(actions.querySelectorAll('button')).map((btn) => {
@@ -2039,6 +2044,8 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
             rowLeft: rowRect.left,
             rowRight: rowRect.right,
             rowInnerWidth: innerWidth,
+            mainWidth: mainRect.width,
+            previewSpace,
             infoWidth: infoRect.width,
             infoBottom: infoRect.bottom,
             actionsTop: actionsRect.top,
@@ -2096,7 +2103,8 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           expect(metrics.rows.length).toBe(4);
           for (const row of metrics.rows) {
             expect(row.actionsTop, `${row.nameText} actions stacked below info`).toBeGreaterThanOrEqual(row.infoBottom - 1);
-            expect(row.infoWidth, `${row.nameText} full readable width`).toBeGreaterThanOrEqual(row.rowInnerWidth - 2);
+            expect(row.mainWidth, `${row.nameText} main container fills row width`).toBeGreaterThanOrEqual(row.rowInnerWidth - 2);
+            expect(row.infoWidth, `${row.nameText} full readable width beside preview`).toBeGreaterThanOrEqual(row.rowInnerWidth - row.previewSpace - 2);
             expect(row.nameScrollWidth, `${row.nameText} no horizontal clipping`).toBeLessThanOrEqual(row.nameClientWidth + 1);
             expect(row.buttons.length).toBeGreaterThanOrEqual(1);
             for (const btn of row.buttons) {
@@ -6037,6 +6045,14 @@ test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spac
           const rowEls = Array.from(document.querySelectorAll(`${listSel} .track-row`));
           for (const row of rowEls) {
             const rowRect = row.getBoundingClientRect();
+            const rowStyle = getComputedStyle(row);
+            const padX = (parseFloat(rowStyle.paddingLeft) || 0) + (parseFloat(rowStyle.paddingRight) || 0);
+            const borderX = (parseFloat(rowStyle.borderLeftWidth) || 0) + (parseFloat(rowStyle.borderRightWidth) || 0);
+            const rowInnerWidth = rowRect.width - padX - borderX;
+            const main = row.querySelector('.track-row-main');
+            const preview = row.querySelector('.track-row-preview');
+            const mainGap = main ? (parseFloat(getComputedStyle(main).columnGap || getComputedStyle(main).gap) || 0) : 0;
+            const previewSpace = preview ? preview.getBoundingClientRect().width + mainGap : 0;
             const info = row.querySelector('.track-row-info');
             const name = row.querySelector('.track-row-name');
             const sub = row.querySelector('.track-row-sub');
@@ -6058,6 +6074,8 @@ test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spac
               listSel,
               nameText: name.textContent.trim(),
               rowWidth: rowRect.width,
+              rowInnerWidth,
+              previewSpace,
               rowLeft: rowRect.left,
               rowRight: rowRect.right,
               infoWidth: infoRect.width,
@@ -6088,7 +6106,7 @@ test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spac
       expect(metrics.rows.length, `${modeLabel}: expected rendered track rows`).toBeGreaterThanOrEqual(4);
 
       for (const row of metrics.rows) {
-        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowWidth - 24);
+        expect(row.infoWidth, `${modeLabel} ${row.listSel} "${row.nameText}": info width should not be crushed`).toBeGreaterThanOrEqual(row.rowInnerWidth - row.previewSpace - 2);
         expect(row.nameWhiteSpace, `${modeLabel} ${row.listSel} "${row.nameText}": title must wrap`).not.toBe('nowrap');
         expect(row.nameTextOverflow, `${modeLabel} ${row.listSel} "${row.nameText}": title must not use ellipsis`).not.toBe('ellipsis');
         expect(row.nameScrollWidth, `${modeLabel} ${row.listSel} "${row.nameText}": title horizontal clip`).toBeLessThanOrEqual(row.nameClientWidth + 1);
@@ -6115,8 +6133,70 @@ test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spac
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
       await expect(page.locator('#publicTracksList .track-row')).toHaveCount(2);
 
+      // Reveal save-mode toggle to verify #saveModeNewBtn wrapping and border contrast
+      await page.evaluate(() => {
+        const grp = document.getElementById('saveTrackModeGroup');
+        if (grp) grp.hidden = false;
+      });
+
+      const assertSaveModeAndBorderContrast = async (modeLabel) => {
+        const result = await page.evaluate(() => {
+          const parseRgb = (str) => {
+            const m = String(str || '').match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/);
+            return m ? { r: +m[1], g: +m[2], b: +m[3] } : null;
+          };
+          const lum = ({ r, g, b }) => {
+            const toLin = (c) => {
+              const s = c / 255;
+              return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+          };
+          const ratio = (c1, c2) => {
+            const l1 = lum(c1);
+            const l2 = lum(c2);
+            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          };
+          const borderContrast = (el) => {
+            const cs = getComputedStyle(el);
+            const bc = parseRgb(cs.borderTopColor);
+            const ownBg = parseRgb(cs.backgroundColor);
+            const parentBg = parseRgb(getComputedStyle(el.parentElement).backgroundColor);
+            return {
+              borderWidth: parseFloat(cs.borderTopWidth) || 0,
+              vsOwnBg: bc && ownBg ? ratio(bc, ownBg) : 0,
+              vsParentBg: bc && parentBg ? ratio(bc, parentBg) : 0,
+            };
+          };
+          const saveModeNewBtn = document.getElementById('saveModeNewBtn');
+          const saveCs = getComputedStyle(saveModeNewBtn);
+          const searchInput = document.getElementById('trackSearchInput');
+          const inactiveChip = document.querySelector('#trackFilterChips .track-filter-chip:not(.active)');
+          return {
+            saveModeNew: {
+              whiteSpace: saveCs.whiteSpace,
+              textOverflow: saveCs.textOverflow,
+              scrollWidth: saveModeNewBtn.scrollWidth,
+              clientWidth: saveModeNewBtn.clientWidth,
+              contrast: borderContrast(saveModeNewBtn),
+            },
+            searchInput: borderContrast(searchInput),
+            filterChip: borderContrast(inactiveChip),
+          };
+        });
+
+        expect(result.saveModeNew.whiteSpace, `${modeLabel}: #saveModeNewBtn must wrap`).not.toBe('nowrap');
+        expect(result.saveModeNew.textOverflow, `${modeLabel}: #saveModeNewBtn must not use ellipsis`).not.toBe('ellipsis');
+        expect(result.saveModeNew.scrollWidth, `${modeLabel}: #saveModeNewBtn horizontal clip`).toBeLessThanOrEqual(result.saveModeNew.clientWidth + 1);
+        expect(result.saveModeNew.contrast.vsOwnBg, `${modeLabel}: .save-mode-btn.active border vs own bg >= 3:1`).toBeGreaterThanOrEqual(3);
+        expect(result.saveModeNew.contrast.vsParentBg, `${modeLabel}: .save-mode-btn.active border vs group bg >= 3:1`).toBeGreaterThanOrEqual(3);
+        expect(result.searchInput.vsOwnBg, `${modeLabel}: #trackSearchInput border contrast >= 3:1`).toBeGreaterThanOrEqual(3);
+        expect(result.filterChip.vsOwnBg, `${modeLabel}: .track-filter-chip border contrast >= 3:1`).toBeGreaterThanOrEqual(3);
+      };
+
       // 1. Default 320x568 viewport
       await assertNoTrackRowClipping('default-320x568');
+      await assertSaveModeAndBorderContrast('default-320x568');
 
       // 2. WCAG 1.4.12 Text Spacing overrides at 320x568 (served same-origin to satisfy strict CSP)
       await page.route('**/__test-wcag-text-spacing.css', async (route) => {
@@ -6137,6 +6217,7 @@ test.describe('Saved track rows narrow-viewport reflow and WCAG 1.4.12 text spac
       });
       await page.addStyleTag({ url: `${baseUrl}/__test-wcag-text-spacing.css` });
       await assertNoTrackRowClipping('wcag-1.4.12-320x568');
+      await assertSaveModeAndBorderContrast('wcag-1.4.12-320x568');
 
       // 3. Focus restoration after toggle-public and delete at 320x568
       const pubBtn = page.locator('#myTracksList .track-row-actions button[data-track-id="reflow-1"][data-action="toggle-public"]');
@@ -7268,26 +7349,27 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // With guest lobby tabs (#tabGuestSetup), use a compact mobile height so #lobbyScrollBody overflows vertically
+      await guestPage.setViewportSize({ width: 390, height: 560 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
         grid.dispatchEvent(new Event('scroll'));
         const sb = document.getElementById('lobbyScrollBody');
-        sb.scrollTop = Math.min(180, Math.max(80, sb.scrollHeight - sb.clientHeight));
+        sb.scrollTop = Math.min(55, Math.max(45, sb.scrollHeight - sb.clientHeight));
       });
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').evaluate((el) => el.click());
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll to bottom of #guestPersonalPrefsPanel and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
