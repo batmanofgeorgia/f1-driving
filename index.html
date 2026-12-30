@@ -286,8 +286,8 @@
     .draw-title { font-size: 17px; font-weight: 800; line-height: 1.25; }
     .draw-bottom-toolbar { display: flex; align-items: stretch; gap: 6px; }
     .preset-row { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-    .preset-track-btn { min-height: 44px; background: transparent; border: 1.5px solid #334155; border-radius: 999px; color: #cbd5e1; font-weight: 600; box-shadow: none; }
-    .preset-track-btn:hover:not(:disabled) { border-color: #64748b; color: #f8fafc; background: rgba(30, 41, 59, 0.45); }
+    .preset-track-btn { min-height: 44px; background: transparent; border: 1.5px solid #64748b; border-radius: 999px; color: #cbd5e1; font-weight: 600; box-shadow: none; }
+    .preset-track-btn:hover:not(:disabled) { border-color: #94a3b8; color: #f8fafc; background: rgba(30, 41, 59, 0.45); }
     .preset-track-btn[aria-pressed="true"] { background: rgba(16, 185, 129, 0.14); border: 1.5px solid rgba(52, 211, 153, 0.78); color: #6ee7b7; box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25); }
     .orientation-hint { display: none; align-items: center; justify-content: space-between; gap: 8px; background: rgba(22, 31, 48, 0.92); border: 1px solid #243147; border-radius: 12px; padding: 4px 4px 4px 10px; min-height: 44px; font-size: 12px; font-weight: 600; color: #e2e8f0; }
     .orientation-hint-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -320,7 +320,7 @@
     #resetZoomBtn { border-radius: 0; border-left-width: 0; border-right-width: 0; background: #0e1524; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
     #zoomInBtn { border-radius: 0 10px 10px 0; }
     #drawPanModeBtn, #drawPointsModeBtn, #reverseTrackBtn { margin-left: 6px; width: calc(100% - 6px); }
-    .draw-zoom-btn:hover:not(:disabled) { background: #1e293b; border-color: #475569; color: #f8fafc; }
+    .draw-zoom-btn:hover:not(:disabled) { background: #1e293b; border-color: #cbd5e1; color: #f8fafc; }
     .draw-zoom-btn:active:not(:disabled) { transform: scale(0.97); }
     .draw-zoom-btn:disabled { background: #111827; border-color: #1f2937; color: rgba(148, 163, 184, 0.55); box-shadow: none; cursor: not-allowed; opacity: 0.78; }
     #resetZoomBtn:disabled { background: #0e1524; border-color: #243147; color: #cbd5e1; opacity: 0.92; }
@@ -354,11 +354,11 @@
     .draw-kbd-hint { color: #94a3b8; }
     .draw-controls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding-bottom: env(safe-area-inset-bottom, 0px); }
     .draw-controls .btn { flex-direction: column; gap: 3px; min-height: 48px; padding: 6px 6px; font-size: 12px; font-weight: 600; line-height: 1.15; text-align: center; box-shadow: none; }
-    .draw-controls .draw-action-utility { background: rgba(22, 31, 48, 0.78); border-color: #243147; color: #cbd5e1; }
-    .draw-controls .draw-action-utility:hover:not(:disabled) { background: #1e293b; border-color: #475569; color: #f8fafc; }
-    .draw-controls #clearTrackBtn:hover:not(:disabled) { border-color: rgba(244, 63, 94, 0.5); color: #fda4af; }
-    .draw-controls .draw-action-ghost { background: transparent; border-color: #334155; color: #cbd5e1; }
-    .draw-controls .draw-action-ghost:hover:not(:disabled) { background: rgba(30, 41, 59, 0.55); border-color: #64748b; color: #f8fafc; }
+    .draw-controls .draw-action-utility { background: rgba(22, 31, 48, 0.78); border-color: #64748b; color: #cbd5e1; }
+    .draw-controls .draw-action-utility:hover:not(:disabled) { background: #1e293b; border-color: #94a3b8; color: #f8fafc; }
+    .draw-controls #clearTrackBtn:hover:not(:disabled) { border-color: #fb7185; color: #fda4af; }
+    .draw-controls .draw-action-ghost { background: transparent; border-color: #64748b; color: #cbd5e1; }
+    .draw-controls .draw-action-ghost:hover:not(:disabled) { background: rgba(30, 41, 59, 0.55); border-color: #94a3b8; color: #f8fafc; }
     .draw-controls #saveTrackBtn:not(:disabled):not([aria-busy="true"]) { background: #10b981; border-color: #34d399; color: #020617; font-weight: 700; box-shadow: 0 0 16px rgba(16, 185, 129, 0.28); }
     .draw-controls #saveTrackBtn:not(:disabled):not([aria-busy="true"]):hover { background: #34d399; border-color: #6ee7b7; }
     .draw-controls #saveTrackBtn[aria-busy="true"] .btn-icon { display: none; }
