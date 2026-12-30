@@ -6184,9 +6184,10 @@ test.describe('Error banner 44px touch targets & responsive layout', () => {
       for (const ws of app.wss.clients) {
         try { ws.terminate(); } catch {}
       }
-      await new Promise((r) => app.wss.close(() => r()));
-      await new Promise((r) => app.server.close(() => r()));
-      await new Promise((r) => mockSb.close(() => r()));
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
     };
     return { app, baseUrl, close };
   }
@@ -7215,9 +7216,11 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
       await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
 
-      // 2. Guest joins at 390x844
-      const guestPage = await openPlayer('Karel', { width: 390, height: 844 });
+      // 2. Guest joins on a 390px-wide mobile viewport tall enough to test both horizontal car strip cues and vertical scroll preservation
+      const guestPage = await openPlayer('Karel', { width: 390, height: 640 });
       await expect(guestPage.locator('#guestLobbyNotice')).toBeVisible();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await expect(guestPage.locator('#carModelGrid .car-card')).toHaveCount(8);
 
       // Verify initial right edge fade visible at scrollLeft=0, both fades mid-scroll, right fade clears at far right
@@ -7278,16 +7281,17 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      await guestPage.evaluate(() => {
+        document.querySelector('#carModelGrid .car-card[data-car-model="bugatti"]').click();
+      });
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #guestPersonalPrefsPanel to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
@@ -7344,6 +7348,207 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(slot5State.canLeft).toBe(true);
       expect(slot5State.lobbyScrollTop).toBe(0);
       expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
+
+test.describe('Dedicated hostPromoted event in-place role handoff', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('finish-screen handoff keeps promoted host on #finishScreen and returns all players to lobby on #backToLobbyBtn', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, captureWs = false) => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      contexts.push(ctx);
+      if (captureWs) {
+        await ctx.addInitScript(() => {
+          const OrigWS = window.WebSocket;
+          window.__capturedSockets = [];
+          window.WebSocket = function (...args) {
+            const sock = new OrigWS(...args);
+            window.__capturedSockets.push(sock);
+            return sock;
+          };
+          window.WebSocket.prototype = OrigWS.prototype;
+          Object.assign(window.WebSocket, OrigWS);
+        });
+      }
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      const hostPage = await openPlayer('FinishHost', true);
+      const guest1Page = await openPlayer('FinishGuest1');
+      const guest2Page = await openPlayer('FinishGuest2');
+
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
+      await hostPage.click('#startRaceBtn');
+
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible();
+      await expect(guest1Page.locator('#raceScreen.active')).toBeVisible();
+      await expect(guest2Page.locator('#raceScreen.active')).toBeVisible();
+
+      // Transition to finish phase
+      server.app.engine.finishRace();
+      await expect(hostPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guest1Page.locator('#finishScreen.active')).toBeVisible();
+      await expect(guest2Page.locator('#finishScreen.active')).toBeVisible();
+      await expect(guest1Page.locator('#finishGuestWait')).toBeVisible();
+      await expect(guest1Page.locator('#backToLobbyBtn')).toBeHidden();
+
+      // Track any unintended #lobbyScreen.active transitions on Guest 1
+      await guest1Page.evaluate(() => {
+        window.__lobbyFlashes = 0;
+        const lobbyEl = document.getElementById('lobbyScreen');
+        const obs = new MutationObserver(() => {
+          if (lobbyEl.classList.contains('active')) window.__lobbyFlashes++;
+        });
+        obs.observe(lobbyEl, { attributes: true, attributeFilter: ['class'] });
+        window.__lobbyObs = obs;
+      });
+
+      // Host leaves explicitly from finishScreen
+      await hostPage.evaluate(() => {
+        const sock = window.__capturedSockets.find((s) => s.readyState === 1);
+        if (sock) sock.send(JSON.stringify({ type: 'leave' }));
+      });
+
+      // Promoted Guest 1 stays on #finishScreen with #backToLobbyBtn and #finishHostHandoffBanner visible
+      await expect(guest1Page.locator('#finishScreen.active')).toBeVisible();
+      await expect(guest1Page.locator('#backToLobbyBtn')).toBeVisible();
+      await expect(guest1Page.locator('#finishHostHandoffBanner')).toBeVisible();
+      await expect(guest1Page.locator('#finishHostHandoffMsg')).toContainText('Jsi nový hostitel');
+      await expect(guest1Page.locator('#finishGuestWait')).toBeHidden();
+
+      const lobbyFlashesBeforeReturn = await guest1Page.evaluate(() => {
+        if (window.__lobbyObs) window.__lobbyObs.disconnect();
+        return window.__lobbyFlashes;
+      });
+      expect(lobbyFlashesBeforeReturn).toBe(0);
+
+      // Promoted host clicks #backToLobbyBtn -> all remaining players return to #lobbyScreen together
+      await guest1Page.click('#backToLobbyBtn');
+      await expect(guest1Page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guest2Page.locator('#lobbyScreen.active')).toBeVisible();
+      await expect(guest1Page.locator('#lobbyScreen.is-host')).toBeVisible();
+      await expect(guest2Page.locator('#guestLobbyNotice')).toBeVisible();
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+
+  test('mid-race handoff keeps promoted host on #raceScreen with zero lobby flashes and transfers host control', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, captureWs = false) => {
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      contexts.push(ctx);
+      if (captureWs) {
+        await ctx.addInitScript(() => {
+          const OrigWS = window.WebSocket;
+          window.__capturedSockets = [];
+          window.WebSocket = function (...args) {
+            const sock = new OrigWS(...args);
+            window.__capturedSockets.push(sock);
+            return sock;
+          };
+          window.WebSocket.prototype = OrigWS.prototype;
+          Object.assign(window.WebSocket, OrigWS);
+        });
+      }
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      const hostPage = await openPlayer('RaceHost', true);
+      const guestPage = await openPlayer('RaceGuest');
+
+      await hostPage.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await expect(hostPage.locator('#trackStatusLabel')).toContainText('Monza');
+      await hostPage.click('#startRaceBtn');
+
+      await expect(hostPage.locator('#raceScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#raceScreen.active')).toBeVisible();
+
+      // Observe #lobbyScreen and #raceScreen class mutations on Guest
+      await guestPage.evaluate(() => {
+        window.__lobbyFlashes = 0;
+        window.__raceDeactivations = 0;
+        const lobbyEl = document.getElementById('lobbyScreen');
+        const raceEl = document.getElementById('raceScreen');
+        const obs1 = new MutationObserver(() => {
+          if (lobbyEl.classList.contains('active')) window.__lobbyFlashes++;
+        });
+        const obs2 = new MutationObserver(() => {
+          if (!raceEl.classList.contains('active')) window.__raceDeactivations++;
+        });
+        obs1.observe(lobbyEl, { attributes: true, attributeFilter: ['class'] });
+        obs2.observe(raceEl, { attributes: true, attributeFilter: ['class'] });
+        window.__raceObs = [obs1, obs2];
+      });
+
+      // Host leaves explicitly during countdown/race
+      await hostPage.evaluate(() => {
+        const sock = window.__capturedSockets.find((s) => s.readyState === 1);
+        if (sock) sock.send(JSON.stringify({ type: 'leave' }));
+      });
+
+      // Allow several server ticks after promotion
+      await guestPage.waitForTimeout(450);
+
+      const midRaceStats = await guestPage.evaluate(() => {
+        for (const o of (window.__raceObs || [])) o.disconnect();
+        return {
+          lobbyFlashes: window.__lobbyFlashes,
+          raceDeactivations: window.__raceDeactivations,
+          raceActive: document.getElementById('raceScreen').classList.contains('active'),
+        };
+      });
+      expect(midRaceStats.lobbyFlashes).toBe(0);
+      expect(midRaceStats.raceDeactivations).toBe(0);
+      expect(midRaceStats.raceActive).toBe(true);
+
+      // Finish race and confirm promoted guest has host controls on #finishScreen
+      server.app.engine.finishRace();
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#backToLobbyBtn')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestWait')).toBeHidden();
     } finally {
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
