@@ -7352,3 +7352,280 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
     }
   });
 });
+
+test.describe('Finish screen guest leave button in bottom action bar', () => {
+  test('Regular guest can leave finish/qualPause in two taps across portrait & landscape without affecting host or late spectators', async ({ browser }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const port = app.server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const contexts = [];
+    const consoleErrors = [];
+
+    const openClient = async (name, viewport) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      let playerId = null;
+      page.on('websocket', (ws) => {
+        ws.on('framereceived', (frame) => {
+          if (typeof frame.payload !== 'string') return;
+          try {
+            const msg = JSON.parse(frame.payload);
+            if (msg && msg.type === 'welcome' && msg.id != null) playerId = msg.id;
+          } catch {}
+        });
+      });
+      page.on('console', (msg) => {
+        if (msg.type() === 'error') consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', (err) => consoleErrors.push(String(err)));
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      return { page, getId: () => playerId };
+    };
+
+    const broadcastPayload = (payload) => {
+      const raw = JSON.stringify(payload);
+      for (const ws of app.wss.clients) {
+        if (ws.readyState === 1) ws.send(raw);
+      }
+    };
+
+    try {
+      const hostClient = await openClient('Host', { width: 390, height: 844 });
+      const guestClient = await openClient('Hráč', { width: 390, height: 844 });
+      const hostPage = hostClient.page;
+      const guestPage = guestClient.page;
+      const hostId = hostClient.getId();
+      const guestId = guestClient.getId();
+      expect(hostId).toBeTruthy();
+      expect(guestId).toBeTruthy();
+      await expect(hostPage.locator('#playersList')).toContainText('Hráč');
+
+      const guestTokenBefore = await guestPage.evaluate(() => sessionStorage.getItem('f1_session_token'));
+      expect(guestTokenBefore).toBeTruthy();
+
+      const results = [
+        { position: 1, id: hostId, name: 'Host', color: '#e11d2e', carModel: 'f1', status: 'finished', totalTime: 39.84, bestLap: 13.1, maxSpeedKmh: 294, offSecondsTotal: 0, gapToWinner: 0, lapTimes: [13.5, 13.24, 13.1] },
+        { position: 2, id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', status: 'finished', totalTime: 42.18, bestLap: 13.8, maxSpeedKmh: 282, offSecondsTotal: 0.4, gapToWinner: 2.34, lapTimes: [14.3, 14.08, 13.8] },
+        { position: 3, id: 101, name: 'AI Bot 1', color: '#10b981', carModel: 'f1', status: 'finished', totalTime: 45.02, bestLap: 14.7, maxSpeedKmh: 274, offSecondsTotal: 0.9, gapToWinner: 5.18, lapTimes: [15.3, 15.02, 14.7] },
+      ];
+
+      // 1. Portrait 390x844: guest on #finishScreen sees #finishGuestWait + #finishGuestLeaveBtn (>= 44px)
+      broadcastPayload({
+        type: 'lobby',
+        phase: 'finish',
+        players: [
+          { id: hostId, name: 'Host', color: '#e11d2e', carModel: 'f1', isHost: true, connected: true },
+          { id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', isHost: false, connected: true },
+        ],
+        mode: 'time',
+        speed: 'normal',
+        weather: 'sunny',
+        biome: 'europe',
+        mapSize: 'standard',
+        hasTrack: true,
+      });
+      broadcastPayload({ type: 'finish', mode: 'race', results });
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#finishBottomAction')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestWait')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Odejít');
+      await expect(guestPage.locator('#backToLobbyBtn')).toBeHidden();
+      await expect(guestPage.locator('#finishSpectatorBar')).toBeHidden();
+
+      const portraitMetrics = await guestPage.evaluate(() => {
+        const dock = document.getElementById('finishBottomAction').getBoundingClientRect();
+        const wait = document.getElementById('finishGuestWait').getBoundingClientRect();
+        const btn = document.getElementById('finishGuestLeaveBtn').getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+          btnWidth: btn.width,
+          btnHeight: btn.height,
+          btnInsideDock: btn.top >= dock.top - 1 && btn.bottom <= dock.bottom + 1 && btn.left >= dock.left - 1 && btn.right <= dock.right + 1,
+          waitAboveBtn: wait.bottom <= btn.top + 1,
+        };
+      });
+      expect(portraitMetrics.overflowX).toBe(false);
+      expect(portraitMetrics.btnHeight).toBeGreaterThanOrEqual(44);
+      expect(portraitMetrics.btnWidth).toBeGreaterThanOrEqual(44);
+      expect(portraitMetrics.btnInsideDock).toBe(true);
+      expect(portraitMetrics.waitAboveBtn).toBe(true);
+
+      // Axe a11y audit on guest #finishScreen (default state)
+      const axeDefault = await runAxeAudit(guestPage, 'finish-guest-default');
+      expect(axeDefault.violations).toEqual([]);
+
+      // 2. Landscape 844x390: #finishGuestWait readable alongside #finishGuestLeaveBtn (>= 44px, no overflow)
+      await guestPage.setViewportSize({ width: 844, height: 390 });
+      const landscapeMetrics = await guestPage.evaluate(() => {
+        const dock = document.getElementById('finishBottomAction').getBoundingClientRect();
+        const wait = document.getElementById('finishGuestWait').getBoundingClientRect();
+        const btn = document.getElementById('finishGuestLeaveBtn').getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+          btnWidth: btn.width,
+          btnHeight: btn.height,
+          btnInsideDock: btn.top >= dock.top - 1 && btn.bottom <= dock.bottom + 1 && btn.left >= dock.left - 1 && btn.right <= dock.right + 1,
+          waitReadable: wait.width > 120 && wait.height >= 14,
+          noOverlap: wait.right <= btn.left + 1 || wait.bottom <= btn.top + 1,
+        };
+      });
+      expect(landscapeMetrics.overflowX).toBe(false);
+      expect(landscapeMetrics.btnHeight).toBeGreaterThanOrEqual(44);
+      expect(landscapeMetrics.btnWidth).toBeGreaterThanOrEqual(44);
+      expect(landscapeMetrics.btnInsideDock).toBe(true);
+      expect(landscapeMetrics.waitReadable).toBe(true);
+      expect(landscapeMetrics.noOverlap).toBe(true);
+
+      // Switch back to portrait 390x844 for interaction tests
+      await guestPage.setViewportSize({ width: 390, height: 844 });
+
+      // 3. Two-tap confirmation: first tap arms Potvrdit?, outside tap & Escape cancel without disconnecting
+      await guestPage.click('#finishGuestLeaveBtn');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Potvrdit?');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveClass(/confirming/);
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+
+      const axeArmed = await runAxeAudit(guestPage, 'finish-guest-armed');
+      expect(axeArmed.violations).toEqual([]);
+
+      // Outside pointer cancels
+      await guestPage.click('#finishTitle');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Odejít');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).not.toHaveClass(/confirming/);
+
+      // Escape cancels
+      await guestPage.click('#finishGuestLeaveBtn');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Potvrdit?');
+      await guestPage.keyboard.press('Escape');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Odejít');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).not.toHaveClass(/confirming/);
+
+      // 4. qualPause phase: #finishBottomAction stays visible for guests with #finishGuestLeaveBtn
+      broadcastPayload({
+        type: 'lobby',
+        phase: 'qualPause',
+        players: [
+          { id: hostId, name: 'Host', color: '#e11d2e', carModel: 'f1', isHost: true, connected: true },
+          { id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', isHost: false, connected: true },
+        ],
+        mode: 'time',
+        speed: 'normal',
+        weather: 'sunny',
+        biome: 'europe',
+        mapSize: 'standard',
+        hasTrack: true,
+      });
+      broadcastPayload({ type: 'qualFinish', pauseMs: 12000, results });
+      await expect(guestPage.locator('#qualNote')).toBeVisible();
+      await expect(guestPage.locator('#finishBottomAction')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestWait')).toBeHidden();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Odejít');
+
+      // 5. #finishHostReconnectBanner active: #finishGuestWait hides, #finishGuestLeaveBtn stays visible & clickable
+      broadcastPayload({ type: 'finish', mode: 'race', results });
+      broadcastPayload({
+        type: 'lobby',
+        phase: 'finish',
+        players: [
+          { id: hostId, name: 'Host', color: '#e11d2e', carModel: 'f1', isHost: true, connected: false },
+          { id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', isHost: false, connected: true },
+        ],
+        hostReconnecting: { hostName: 'Host', remainingMs: 10000, totalMs: 12000 },
+        mode: 'time',
+        speed: 'normal',
+        weather: 'sunny',
+        biome: 'europe',
+        mapSize: 'standard',
+        hasTrack: true,
+      });
+      await expect(guestPage.locator('#finishHostReconnectBanner')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestWait')).toBeHidden();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toBeVisible();
+      await guestPage.click('#finishGuestLeaveBtn');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Potvrdit?');
+
+      // 6. Host promotion on #finishScreen hides & resets #finishGuestLeaveBtn and shows #backToLobbyBtn
+      broadcastPayload({
+        type: 'lobby',
+        phase: 'finish',
+        players: [
+          { id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', isHost: true, connected: true },
+        ],
+        mode: 'time',
+        speed: 'normal',
+        weather: 'sunny',
+        biome: 'europe',
+        mapSize: 'standard',
+        hasTrack: true,
+      });
+      await expect(guestPage.locator('#backToLobbyBtn')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toBeHidden();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Odejít');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).not.toHaveClass(/confirming/);
+
+      // 7. Late-join spectator on #finishScreen sees #finishSpectatorBar without duplicate #finishGuestLeaveBtn
+      const specCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(specCtx);
+      const specPage = await specCtx.newPage();
+      await specPage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await specPage.fill('#playerNameInput', 'Divák');
+      await specPage.click('#joinBtn');
+      await expect(specPage.locator('#lobbyScreen.active')).toBeVisible();
+      // Deliver spectatorWelcome + finish directly to the spectator's client socket
+      const clientsArr = Array.from(app.wss.clients);
+      const specWs = clientsArr[clientsArr.length - 1];
+      specWs.send(JSON.stringify({ type: 'spectatorWelcome', queued: true, queuePosition: 1, roomFull: false, phase: 'finish' }));
+      specWs.send(JSON.stringify({ type: 'finish', mode: 'race', spectating: true, results }));
+      await expect(specPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(specPage.locator('#finishSpectatorBar')).toBeVisible();
+      await expect(specPage.locator('#finishSpectatorLeaveBtn')).toBeVisible();
+      await expect(specPage.locator('#finishGuestLeaveBtn')).toBeHidden();
+
+      // 8. Demote guest back to non-host on #finishScreen, confirm exit -> removes guest, clears token, reload stays on #joinScreen
+      broadcastPayload({
+        type: 'lobby',
+        phase: 'finish',
+        players: [
+          { id: hostId, name: 'Host', color: '#e11d2e', carModel: 'f1', isHost: true, connected: true },
+          { id: guestId, name: 'Hráč', color: '#2563eb', carModel: 'apollo', isHost: false, connected: true },
+        ],
+        mode: 'time',
+        speed: 'normal',
+        weather: 'sunny',
+        biome: 'europe',
+        mapSize: 'standard',
+        hasTrack: true,
+      });
+      broadcastPayload({ type: 'finish', mode: 'race', results });
+      await expect(guestPage.locator('#finishScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toBeVisible();
+      await guestPage.click('#finishGuestLeaveBtn');
+      await expect(guestPage.locator('#finishGuestLeaveBtn')).toHaveText('Potvrdit?');
+      await guestPage.click('#finishGuestLeaveBtn');
+
+      await expect(guestPage.locator('#joinScreen.active')).toBeVisible();
+      const guestTokenAfter = await guestPage.evaluate(() => sessionStorage.getItem('f1_session_token'));
+      expect(guestTokenAfter).toBeNull();
+      await expect(hostPage.locator('#playersList')).not.toContainText('Hráč');
+
+      // Reload stays on #joinScreen (no 60s auto-reconnect back onto #finishScreen)
+      await guestPage.reload({ waitUntil: 'domcontentloaded' });
+      await expect(guestPage.locator('#joinScreen.active')).toBeVisible();
+      await expect(guestPage.locator('#finishScreen.active')).toBeHidden();
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await new Promise((resolve) => app.server.close(resolve));
+    }
+  });
+});
+
