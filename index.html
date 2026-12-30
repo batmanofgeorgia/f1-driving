@@ -1775,7 +1775,7 @@
     (function () {
       'use strict';
 
-      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400, SKID_MAX = 1600;
+      const TAU = Math.PI * 2, ROAD_HALF = 58, RENDER_DELAY_MS = 100, SNAP_BUFFER_MAX = 10, PARTICLE_MAX = 400;
       let WORLD_W = 1600, WORLD_H = 900;
       const $ = (id) => document.getElementById(id);
       const mkEl = (tag, cls, txt) => {
@@ -2323,15 +2323,18 @@
       const particlePool = Array.from({ length: PARTICLE_MAX }, () => ({ x: 0, y: 0, vx: 0, vy: 0, r: 0, alpha: 0, life: 0, maxLife: 1, color: '', colorId: 0, grow: 14 }));
       let particleCount = 0;
 
-      // Zero-GC skid mark ring buffer (SKID_MAX = 1600) with world-space bounding box for direct culled rendering
-      const skidX = new Float32Array(SKID_MAX);
-      const skidY = new Float32Array(SKID_MAX);
-      const skidOff = new Uint8Array(SKID_MAX);
-      let skidHead = 0, skidCount = 0;
+      // Lazily allocated offscreen skid-mark layer with world-space bounding box for cropped blitting
+      let skidCanvas = null, skidCtx = null, hasSkidMarks = false;
       let skidMinX = Infinity, skidMinY = Infinity, skidMaxX = -Infinity, skidMaxY = -Infinity;
-      function clearSkidMarks() {
-        skidHead = 0; skidCount = 0;
+      function clearSkidMarks(release = false) {
+        hasSkidMarks = false;
         skidMinX = Infinity; skidMinY = Infinity; skidMaxX = -Infinity; skidMaxY = -Infinity;
+        if (release) {
+          if (skidCanvas) { skidCanvas.width = 0; skidCanvas.height = 0; }
+          skidCanvas = null; skidCtx = null;
+        } else if (skidCtx && skidCanvas) {
+          skidCtx.clearRect(0, 0, skidCanvas.width, skidCanvas.height);
+        }
       }
 
       const reducedMotionQuery = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -7695,11 +7698,12 @@
               trackData = null; trackDataMapSize = null; bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
               rawDrawPoints = []; drawStrokeState = 'empty'; drawSegmentStartCount = 0; drawUndoStack = []; drawBackdropSuppressed = false; cancelClearConfirm(); setDrawInteractionMode('draw'); resetDrawZoom(false);
               if (typeof setActivePreset === 'function') setActivePreset(null);
-              clearDrawDraft(); clearSkidMarks(); drawTrackPreview(lobbyTrackCanvas, null);
+              clearDrawDraft(); clearSkidMarks(true); drawTrackPreview(lobbyTrackCanvas, null);
             } else if (trackData) {
               if (typeof cancelTrackBakeFallbackTimer === 'function') cancelTrackBakeFallbackTimer();
               trackDataMapSize = lobbyState.mapSize || 'standard';
               bakedWorldCanvas = null; bakedWorldKey = null; bakedWorldDirty = false; bakedTrackCurv = null; bakedKerbIndices = null; bakedTrackCurvSource = null;
+              clearSkidMarks();
               drawTrackPreview(lobbyTrackCanvas, trackData);
               renderMinimap();
             }
@@ -13361,18 +13365,33 @@
         if (!car || car.exploded || car.eliminated || car.finished) return;
         const sliding = (Math.abs(car.steer || 0) > 0.38 && car.speedKmh > 75) || (car.off && car.speedKmh > 40);
         if (!sliding) return;
+        if (!(WORLD_W > 0) || !(WORLD_H > 0)) return;
+        if (!skidCanvas) {
+          skidCanvas = document.createElement('canvas');
+          skidCanvas.width = WORLD_W;
+          skidCanvas.height = WORLD_H;
+          skidCtx = skidCanvas.getContext('2d');
+        } else if (skidCanvas.width !== WORLD_W || skidCanvas.height !== WORLD_H) {
+          skidCanvas.width = WORLD_W;
+          skidCanvas.height = WORLD_H;
+          skidCtx = skidCanvas.getContext('2d');
+          hasSkidMarks = false;
+          skidMinX = Infinity; skidMinY = Infinity; skidMaxX = -Infinity; skidMaxY = -Infinity;
+        }
+        if (!skidCtx) return;
         const cH = Math.cos(car.heading), sH = Math.sin(car.heading);
         const bx = car.x - cH * 12, by = car.y - sH * 12;
-        const off = car.off ? 1 : 0;
         const dx = sH * 8.5, dy = cH * 8.5;
         const x0 = Math.fround(bx + dx), y0 = Math.fround(by - dy);
-        skidX[skidHead] = x0; skidY[skidHead] = y0; skidOff[skidHead] = off;
-        skidHead = (skidHead + 1) % SKID_MAX;
-        if (skidCount < SKID_MAX) skidCount++;
         const x1 = Math.fround(bx - dx), y1 = Math.fround(by + dy);
-        skidX[skidHead] = x1; skidY[skidHead] = y1; skidOff[skidHead] = off;
-        skidHead = (skidHead + 1) % SKID_MAX;
-        if (skidCount < SKID_MAX) skidCount++;
+        skidCtx.fillStyle = car.off ? 'rgba(60, 42, 22, 0.24)' : 'rgba(9, 13, 22, 0.22)';
+        skidCtx.beginPath();
+        skidCtx.moveTo(x0 + 2.3, y0);
+        skidCtx.arc(x0, y0, 2.3, 0, TAU);
+        skidCtx.moveTo(x1 + 2.3, y1);
+        skidCtx.arc(x1, y1, 2.3, 0, TAU);
+        skidCtx.fill();
+        hasSkidMarks = true;
         if (x0 < skidMinX) skidMinX = x0;
         if (x0 > skidMaxX) skidMaxX = x0;
         if (y0 < skidMinY) skidMinY = y0;
@@ -13383,44 +13402,33 @@
         if (y1 > skidMaxY) skidMaxY = y1;
       }
 
-      function renderSkidMarks(ctx, camC, hw, hh) {
-        if (skidCount === 0) return;
-        let minX = -Infinity, maxX = Infinity, minY = -Infinity, maxY = Infinity;
+      function renderSkidMarks(ctx, camC, hw, hh, blitRect) {
+        if (!hasSkidMarks || !skidCanvas) return;
+        if (skidCanvas.width !== WORLD_W || skidCanvas.height !== WORLD_H) return;
         if (camC) {
-          minX = camC.x - hw - 3;
-          maxX = camC.x + hw + 3;
-          minY = camC.y - hh - 3;
-          maxY = camC.y + hh + 3;
+          const minX = camC.x - hw - 3;
+          const maxX = camC.x + hw + 3;
+          const minY = camC.y - hh - 3;
+          const maxY = camC.y + hh + 3;
           if (skidMaxX < minX || skidMinX > maxX || skidMaxY < minY || skidMinY > maxY) return;
+          if (blitRect) {
+            if (blitRect.sw <= 0 || blitRect.sh <= 0) return;
+            if (skidMaxX < blitRect.sx - 3 || skidMinX > blitRect.sx + blitRect.sw + 3 || skidMaxY < blitRect.sy - 3 || skidMinY > blitRect.sy + blitRect.sh + 3) return;
+            ctx.drawImage(skidCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
+            return;
+          }
+          const sx = Math.max(0, Math.floor(minX));
+          const sy = Math.max(0, Math.floor(minY));
+          const ex = Math.min(skidCanvas.width, Math.ceil(maxX));
+          const ey = Math.min(skidCanvas.height, Math.ceil(maxY));
+          const sw = ex - sx;
+          const sh = ey - sy;
+          if (sw > 0 && sh > 0) {
+            ctx.drawImage(skidCanvas, sx, sy, sw, sh, sx, sy, sw, sh);
+          }
+          return;
         }
-
-        let hasOn = false;
-        for (let i = 0; i < skidCount; i++) {
-          if (skidOff[i] !== 0) continue;
-          const x = skidX[i], y = skidY[i];
-          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
-          if (!hasOn) { ctx.beginPath(); hasOn = true; }
-          ctx.moveTo(x + 2.3, y);
-          ctx.arc(x, y, 2.3, 0, TAU);
-        }
-        if (hasOn) {
-          ctx.fillStyle = 'rgba(9, 13, 22, 0.22)';
-          ctx.fill();
-        }
-
-        let hasOff = false;
-        for (let i = 0; i < skidCount; i++) {
-          if (skidOff[i] === 0) continue;
-          const x = skidX[i], y = skidY[i];
-          if (camC && (x < minX || x > maxX || y < minY || y > maxY)) continue;
-          if (!hasOff) { ctx.beginPath(); hasOff = true; }
-          ctx.moveTo(x + 2.3, y);
-          ctx.arc(x, y, 2.3, 0, TAU);
-        }
-        if (hasOff) {
-          ctx.fillStyle = 'rgba(60, 42, 22, 0.24)';
-          ctx.fill();
-        }
+        ctx.drawImage(skidCanvas, 0, 0);
       }
 
       function drawRealistic3DFormula1Car(ctx, car, weather, isOwnCar = false) {
@@ -14499,10 +14507,10 @@
           if ((++skidFrameCounter & 1) === 0 && serverState && serverState.phase === 'race') {
             for (const car of renderCars.values()) paintSkidMark(car);
           }
+          const blitRect = camC ? computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut) : null;
           if (bakedWorldCanvas) {
             if (bakedWorldKey === expectedBakeKey) {
               if (camC) {
-                const blitRect = computeCameraBlitRect(cullX, cullY, cw, ch, camZ, camShakeOut, WORLD_W, WORLD_H, worldBlitRectOut);
                 if (blitRect.sw > 0 && blitRect.sh > 0) {
                   ctx.drawImage(bakedWorldCanvas, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh, blitRect.sx, blitRect.sy, blitRect.sw, blitRect.sh);
                 }
@@ -14515,7 +14523,7 @@
           } else if (typeof drawVectorTrack === 'function') {
             drawVectorTrack(ctx, trackData, activeWeather, activeBiome);
           }
-          renderSkidMarks(ctx, camC, hw, hh);
+          renderSkidMarks(ctx, camC, hw, hh, blitRect);
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
