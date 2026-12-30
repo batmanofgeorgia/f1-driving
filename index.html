@@ -193,20 +193,20 @@
     .track-save-card label[for="favTrackName"] { margin-bottom: 0; font-size: 11.5px; color: #94a3b8; }
     .track-save-card #favTrackName { margin-bottom: 0; }
     .track-save-card .checkbox-row { margin-bottom: 0; padding: 4px 2px; }
-    .save-mode-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #090d16; border: 1px solid #242f45; border-radius: 10px; }
+    .save-mode-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; background: #090d16; border: 1px solid var(--divider-border); border-radius: 10px; }
     .save-mode-group[hidden] { display: none; }
-    .save-mode-btn { min-height: var(--touch-min); padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; touch-action: manipulation; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .save-mode-btn { min-height: var(--touch-min); padding: 6px 8px; border: 1.5px solid transparent; border-radius: 8px; background: transparent; color: #94a3b8; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; touch-action: manipulation; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
     .save-mode-btn:hover { color: #e2e8f0; }
-    .save-mode-btn.active { background: #1e293b; border-color: #475569; color: #ffffff; font-weight: 700; }
+    .save-mode-btn.active { background: #1e293b; border: 1.5px solid var(--btn-border); color: #ffffff; font-weight: 700; }
     .track-discovery-bar { display: flex; flex-direction: column; gap: 8px; }
     .track-search-wrap { position: relative; display: flex; align-items: center; }
     .track-search-icon { position: absolute; left: 11px; width: 16px; height: 16px; color: #94a3b8; pointer-events: none; }
-    .track-search-input { width: 100%; min-height: var(--touch-min); margin-bottom: 0; padding: 8px 12px 8px 34px; border-radius: 10px; border: 1px solid #334155; background: #0c1220; color: #f8fafc; font-size: 13px; }
+    .track-search-input { width: 100%; min-height: var(--touch-min); margin-bottom: 0; padding: 8px 12px 8px 34px; border-radius: 10px; border: 1.5px solid var(--input-border); background: #0c1220; color: #f8fafc; font-size: 13px; }
     .track-search-input::placeholder { color: var(--text-placeholder); opacity: 1; }
-    .track-filter-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; -ms-overflow-style: none; }
+    .track-filter-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; margin: -6px -6px -4px; padding: 6px; scrollbar-width: none; -ms-overflow-style: none; }
     .track-filter-chips::-webkit-scrollbar { display: none; }
-    .track-filter-chip { flex-shrink: 0; min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; border: 1px solid #334155; background: #0c1220; color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
-    .track-filter-chip:hover { color: #ffffff; border-color: #475569; }
+    .track-filter-chip { flex-shrink: 0; min-height: var(--touch-min); padding: 0 13px; border-radius: 999px; border: 1.5px solid var(--control-border); background: #0c1220; color: #cbd5e1; font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation; white-space: nowrap; transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+    .track-filter-chip:hover { color: #ffffff; border-color: var(--btn-border); }
     .track-filter-chip.active { background: #f5c518; border-color: #f5c518; color: #0b0f19; font-weight: 800; }
     .track-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; background: #0c1220; border: 1px solid #242f45; border-radius: 14px; padding: 10px; margin-bottom: 8px; font-size: 12.5px; }
     .track-row.is-active { border-color: rgba(245, 197, 24, 0.72); box-shadow: 0 0 14px rgba(245, 197, 24, 0.12); }
@@ -389,6 +389,9 @@
     .race-menu-popover .hud-sound-btn,
     .race-menu-popover .hud-exit-btn { width: 100%; }
     input[type="text"]:focus-visible,
+    .track-search-input:focus-visible,
+    .track-filter-chip:focus-visible,
+    .save-mode-btn:focus-visible,
     .btn:focus-visible,
     #inviteBtn:focus-visible,
     #qrBtn:focus-visible,
@@ -1037,6 +1040,9 @@
       .draw-mode-btn[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; background-image: none; color: HighlightText; border: 2px solid HighlightText; box-shadow: none; }
       .draw-zoom-btn:disabled { forced-color-adjust: none; background: ButtonFace; background-image: none; color: GrayText; border-color: GrayText; opacity: 1; }
       input[type="text"]:focus-visible,
+      .track-search-input:focus-visible,
+      .track-filter-chip:focus-visible,
+      .save-mode-btn:focus-visible,
       .btn:focus-visible,
       .draw-zoom-btn:focus-visible,
       .draw-pan-btn:focus-visible,
