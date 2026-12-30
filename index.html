@@ -2244,7 +2244,7 @@
       let bakedTrackCurv = null, bakedKerbIndices = null, bakedTrackCurvSource = null;
       let floodlightGlowCanvas = null, trackBakeFallbackTimer = null, trackBakeFallbackKey = null;
       const TRACK_BAKE_FALLBACK_MS = 500;
-      const FLOODLIGHT_GLOW_RADIUS = 82;
+      const FLOODLIGHT_GLOW_RADIUS = 138;
       let rawDrawPoints = [], drawStrokeState = 'empty', isDrawingTrack = false, drawBackdropSuppressed = false;
       let drawPointerId = null, pendingDraw = null, drawSegmentStartCount = 0;
       const drawActivePointers = new Map();
@@ -10483,10 +10483,35 @@
         if (asphaltPatternCanvas) return asphaltPatternCanvas;
         asphaltPatternCanvas = document.createElement('canvas'); asphaltPatternCanvas.width = 128; asphaltPatternCanvas.height = 128;
         const c = asphaltPatternCanvas.getContext('2d');
-        for (let i = 0; i < 260; i++) {
-          const x = (i * 53) % 128, y = (i * 97) % 128;
-          c.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.09)';
-          c.fillRect(x, y, 2, 2);
+        // Low-frequency bitumen tonal mottling
+        for (let i = 0; i < 18; i++) {
+          const h = Math.abs((i * 2654435761) ^ 0x5bd1e995);
+          const gx = h % 128, gy = (h >> 7) % 128, rad = 14 + ((h >> 14) % 20);
+          const g = c.createRadialGradient(gx, gy, 1, gx, gy, rad);
+          g.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.065)');
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          c.fillStyle = g;
+          c.beginPath(); c.arc(gx, gy, rad, 0, TAU); c.fill();
+        }
+        // Medium-scale mineral grain clusters (varied 1-3px aggregate)
+        for (let i = 0; i < 420; i++) {
+          const h = Math.abs(((i + 1) * 1597334677) ^ ((i * 73) << 5));
+          const x = h % 128, y = (h >> 7) % 128;
+          const w = 1 + ((h >> 14) & 1) + (((h >> 15) & 3) === 0 ? 1 : 0);
+          const hh = 1 + ((h >> 17) & 1);
+          const tone = (h >> 19) & 3;
+          c.fillStyle = tone === 0 ? 'rgba(226,232,240,0.055)'
+            : tone === 1 ? 'rgba(148,163,184,0.045)'
+            : tone === 2 ? 'rgba(0,0,0,0.11)'
+            : 'rgba(15,23,42,0.14)';
+          c.fillRect(x, y, w, hh);
+        }
+        // Fine 1px aggregate quartz specks & micro-pits
+        for (let i = 0; i < 520; i++) {
+          const h = Math.abs(((i + 17) * 2246822519) ^ ((i * 31) << 3));
+          const x = h % 128, y = (h >> 7) % 128;
+          c.fillStyle = (h & 3) === 0 ? 'rgba(241,245,249,0.085)' : 'rgba(0,0,0,0.15)';
+          c.fillRect(x, y, 1, 1);
         }
         return asphaltPatternCanvas;
       }
@@ -10500,7 +10525,9 @@
         floodlightGlowCanvas.height = size;
         const c = floodlightGlowCanvas.getContext('2d');
         const lg = c.createRadialGradient(r, r, 4, r, r, r);
-        lg.addColorStop(0, 'rgba(254,243,199,0.34)');
+        lg.addColorStop(0, 'rgba(255,250,224,0.62)');
+        lg.addColorStop(0.28, 'rgba(254,243,199,0.36)');
+        lg.addColorStop(0.62, 'rgba(253,230,138,0.13)');
         lg.addColorStop(1, 'rgba(254,243,199,0)');
         c.fillStyle = lg;
         c.beginPath();
@@ -10606,7 +10633,8 @@
             ctx.fillStyle = w === 'rain' ? 'rgba(8, 22, 16, 0.42)' : (w === 'foggy' ? 'rgba(22, 36, 30, 0.30)' : 'rgba(10, 24, 10, 0.14)');
             ctx.fillRect(0, 0, WORLD_W, WORLD_H);
           } else if (b === 'desert') {
-            ctx.fillStyle = w === 'rain' ? 'rgba(30, 22, 14, 0.48)' : 'rgba(26, 20, 14, 0.22)';
+            // Cool deep-indigo night desert grade applied to terrain before floodlights
+            ctx.fillStyle = w === 'rain' ? 'rgba(6, 11, 30, 0.84)' : 'rgba(8, 14, 36, 0.78)';
             ctx.fillRect(0, 0, WORLD_W, WORLD_H);
           } else if (b === 'monaco') {
             ctx.fillStyle = w === 'rain' ? 'rgba(15, 23, 36, 0.46)' : 'rgba(18, 26, 38, 0.22)';
@@ -10614,7 +10642,7 @@
           }
         } else {
           let bgStops;
-          if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+          if (b === 'desert') bgStops = w === 'rain' ? ['#111827', '#0d1424', '#080d1a'] : ['#1b2338', '#141c2e', '#0d1322'];
           else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
           else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
           const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
@@ -10625,28 +10653,121 @@
         }
 
         if (b === 'monaco') {
-          // Mediterranean harbor strip along bottom with real water texture & stone quay wall
+          // Mediterranean harbor strip along bottom with layered stone quay, shallow depth, shadow, foam & bollards
+          const qx0 = 0, qy0 = WORLD_H * 0.78;
+          const qcx = WORLD_W * 0.55, qcy = WORLD_H * 0.65;
+          const qx1 = WORLD_W, qy1 = WORLD_H * 0.72;
+          const harborPoly = new Path2D();
+          harborPoly.moveTo(qx0, qy0);
+          harborPoly.quadraticCurveTo(qcx, qcy, qx1, qy1);
+          harborPoly.lineTo(WORLD_W, WORLD_H);
+          harborPoly.lineTo(0, WORLD_H);
+          harborPoly.closePath();
+
+          const shoreCurve = new Path2D();
+          shoreCurve.moveTo(qx0, qy0);
+          shoreCurve.quadraticCurveTo(qcx, qcy, qx1, qy1);
+
           ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(0, WORLD_H * 0.78);
-          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
-          ctx.lineTo(WORLD_W, WORLD_H); ctx.lineTo(0, WORLD_H); ctx.closePath();
+          // Clipped water interior: water texture + shallow-water depth shading + quay shadow + shoreline foam
           ctx.save();
-          ctx.clip();
+          ctx.clip(harborPoly);
           if (ready(tex.water)) {
             const wPat = ctx.createPattern(tex.water, 'repeat');
             if (wPat) { ctx.fillStyle = wPat; ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40); }
-            ctx.fillStyle = w === 'rain' ? 'rgba(8, 28, 48, 0.38)' : 'rgba(6, 36, 60, 0.14)';
+            ctx.fillStyle = w === 'rain' ? 'rgba(8, 28, 48, 0.42)' : 'rgba(6, 36, 60, 0.18)';
             ctx.fillRect(0, WORLD_H * 0.62, WORLD_W, WORLD_H * 0.40);
           } else {
             const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
-            seaGrad.addColorStop(0, '#0c4a6e'); seaGrad.addColorStop(1, '#082f49');
-            ctx.fillStyle = seaGrad; ctx.fill();
+            seaGrad.addColorStop(0, w === 'rain' ? '#0a3a56' : '#0c4a6e');
+            seaGrad.addColorStop(1, '#072a42');
+            ctx.fillStyle = seaGrad;
+            ctx.fill(harborPoly);
           }
+          // Shallow-water turquoise depth transition along quay
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = w === 'rain' ? 'rgba(14, 116, 144, 0.18)' : 'rgba(14, 165, 233, 0.18)';
+          ctx.lineWidth = 64; ctx.stroke(shoreCurve);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(56, 189, 248, 0.24)';
+          ctx.lineWidth = 34; ctx.stroke(shoreCurve);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(125, 211, 252, 0.12)' : 'rgba(125, 211, 252, 0.20)';
+          ctx.lineWidth = 18; ctx.stroke(shoreCurve);
+
+          // Quay wall drop shadow onto water
+          ctx.save();
+          ctx.translate(0, 7);
+          ctx.strokeStyle = 'rgba(2, 12, 24, 0.44)';
+          ctx.lineWidth = 16; ctx.stroke(shoreCurve);
           ctx.restore();
-          // Concrete quay seawall border
-          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
-          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          ctx.save();
+          ctx.translate(0, 3);
+          ctx.strokeStyle = 'rgba(2, 12, 24, 0.28)';
+          ctx.lineWidth = 10; ctx.stroke(shoreCurve);
+          ctx.restore();
+
+          // Subtle shoreline foam dashes
+          ctx.save();
+          ctx.translate(0, 10);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(224, 242, 254, 0.30)' : 'rgba(224, 242, 254, 0.46)';
+          ctx.lineWidth = 2.6;
+          ctx.setLineDash([14, 18, 6, 22]);
+          ctx.stroke(shoreCurve);
+          ctx.translate(0, 6);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(224, 242, 254, 0.15)' : 'rgba(224, 242, 254, 0.22)';
+          ctx.lineWidth = 1.6;
+          ctx.setLineDash([9, 26]);
+          ctx.stroke(shoreCurve);
+          ctx.setLineDash([]);
+          ctx.restore();
+          ctx.restore();
+
+          // Multi-tone stone coping wall along shoreline
+          ctx.lineCap = 'butt';
+          ctx.save();
+          ctx.translate(0, -2);
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+          ctx.lineWidth = 17; ctx.stroke(shoreCurve);
+          ctx.restore();
+          ctx.strokeStyle = w === 'rain' ? '#64748b' : '#94a3b8';
+          ctx.lineWidth = 13; ctx.stroke(shoreCurve);
+          ctx.save();
+          ctx.translate(0, -1.5);
+          ctx.strokeStyle = w === 'rain' ? '#94a3b8' : '#d6dce5';
+          ctx.lineWidth = 7.5; ctx.stroke(shoreCurve);
+          ctx.restore();
+          // Subtle coping stone masonry joints
+          ctx.strokeStyle = 'rgba(30, 41, 59, 0.28)';
+          ctx.lineWidth = 12;
+          ctx.setLineDash([1.5, 24.5]);
+          ctx.stroke(shoreCurve);
+          ctx.setLineDash([]);
+
+          // Spaced mooring bollards along the stone quay coping
+          const bollardCount = Math.max(12, Math.round(WORLD_W / 88));
+          const bollardShadowPath = new Path2D();
+          const bollardBasePath = new Path2D();
+          const bollardCapPath = new Path2D();
+          for (let bi = 1; bi < bollardCount; bi++) {
+            const t = bi / bollardCount;
+            const mt = 1 - t;
+            const bx = mt * mt * qx0 + 2 * mt * t * qcx + t * t * qx1;
+            const by = mt * mt * qy0 + 2 * mt * t * qcy + t * t * qy1;
+            const dtx = 2 * mt * (qcx - qx0) + 2 * t * (qx1 - qcx);
+            const dty = 2 * mt * (qcy - qy0) + 2 * t * (qy1 - qcy);
+            const dtl = Math.hypot(dtx, dty) || 1;
+            // Inward normal pointing toward plaza (upward)
+            const inx = dty / dtl, iny = -dtx / dtl;
+            const px = bx + inx * 2.5, py = by + iny * 2.5;
+            bollardShadowPath.moveTo(px + 1.5 + 4.2, py + 2.2);
+            bollardShadowPath.arc(px + 1.5, py + 2.2, 4.2, 0, TAU);
+            bollardBasePath.moveTo(px + 3.6, py);
+            bollardBasePath.arc(px, py, 3.6, 0, TAU);
+            bollardCapPath.moveTo(px - 0.5 + 1.8, py - 0.6);
+            bollardCapPath.arc(px - 0.5, py - 0.6, 1.8, 0, TAU);
+          }
+          ctx.fillStyle = 'rgba(2, 12, 24, 0.42)'; ctx.fill(bollardShadowPath);
+          ctx.fillStyle = '#1e293b'; ctx.fill(bollardBasePath);
+          ctx.fillStyle = w === 'rain' ? '#94a3b8' : '#cbd5e1'; ctx.fill(bollardCapPath);
           ctx.restore();
         } else if (b === 'europe') {
           // Subtle mowed racetrack lawn stripes (batched into a single fill pass)
@@ -10662,33 +10783,154 @@
           ctx.fill();
         }
 
-        // Compute or reuse local curvature per point for smart curbs, kerb haptics & gravel traps
+        // Compute or reuse local curvature per point for smart curbs, kerb haptics, gravel traps & racing line
         const curv = ensureTrackCurvature(td);
 
-        // 2. Photographic gravel traps on outer side of sharp corners (batched into two paths)
-        if (td.left && td.right) {
+        // 2. Contiguous curvature-run gravel traps gated by biome (skip Monaco; raked pebble beds in Europe, wind-swept sand-gravel in Desert)
+        if (b !== 'monaco' && td.left && td.right && curv && curv.length === N) {
+          const GRAVEL_CURV_THRESH = 0.14;
+          const gravelSide = new Int8Array(N);
+          for (let i = 0; i < N; i++) {
+            const cVal = curv[i];
+            if (Math.abs(cVal) >= GRAVEL_CURV_THRESH) gravelSide[i] = cVal > 0 ? 1 : -1;
+          }
+          // Bridge 1-point micro-gaps inside a same-sign corner run
+          for (let i = 0; i < N; i++) {
+            if (gravelSide[i] === 0) {
+              const prevS = gravelSide[(i + N - 1) % N];
+              const nextS = gravelSide[(i + 1) % N];
+              if (prevS !== 0 && prevS === nextS) gravelSide[i] = prevS;
+            }
+          }
+          // Collect contiguous same-sign curvature runs (with circular wrap-around merge)
+          const runs = [];
+          let i = 0;
+          while (i < N) {
+            if (gravelSide[i] === 0) { i++; continue; }
+            const side = gravelSide[i];
+            const start = i;
+            while (i < N && gravelSide[i] === side) i++;
+            runs.push({ start, end: i - 1, side, len: i - start });
+          }
+          if (runs.length > 1 && runs[0].start === 0 && runs[runs.length - 1].end === N - 1 && runs[0].side === runs[runs.length - 1].side) {
+            const lastRun = runs.pop();
+            runs[0] = { start: lastRun.start, end: runs[0].end, side: runs[0].side, len: lastRun.len + runs[0].len };
+          }
+
           const gravPat = ready(tex.gravel) ? ctx.createPattern(tex.gravel, 'repeat') : null;
           const rimPath = new Path2D();
-          const gravelPath = new Path2D();
+          const bedPath = new Path2D();
+          const groovePath = new Path2D();
           let hasGravel = false;
-          for (let i = 0; i < N; i += 2) {
-            if (Math.abs(curv[i]) < 0.16) continue;
-            const edge = curv[i] > 0 ? td.right[i] : td.left[i];
-            const dx = edge.x - center[i].x, dy = edge.y - center[i].y, dl = Math.hypot(dx, dy) || 1;
-            const gx = edge.x + (dx / dl) * 26, gy = edge.y + (dy / dl) * 26;
-            rimPath.moveTo(gx + 29, gy);
-            rimPath.arc(gx, gy, 29, 0, TAU);
-            gravelPath.moveTo(gx + 26, gy);
-            gravelPath.arc(gx, gy, 26, 0, TAU);
+
+          for (let rIdx = 0; rIdx < runs.length; rIdx++) {
+            const run = runs[rIdx];
+            if (run.len < 3) continue;
+            const fullLoop = run.len >= N;
+            const pad = fullLoop ? 0 : Math.min(4, Math.floor((N - run.len) / 2));
+            const totalPts = run.len + pad * 2;
+            const innerPts = new Array(totalPts);
+            const outerPts = new Array(totalPts);
+            const rimOuterPts = new Array(totalPts);
+            const groove1Pts = new Array(totalPts);
+            const groove2Pts = new Array(totalPts);
+            const widths = new Float32Array(totalPts);
+
+            for (let k = 0; k < totalPts; k++) {
+              const idx = (run.start - pad + k + N * 2) % N;
+              const t = totalPts > 1 ? k / (totalPts - 1) : 0.5;
+              const env = fullLoop ? 1 : Math.sin(Math.PI * t);
+              const envSmooth = Math.pow(Math.max(0, env), 0.72);
+              const mag = Math.min(0.45, Math.abs(curv[idx]));
+              const curvFactor = 0.52 + Math.min(1, mag / 0.28) * 0.68;
+              // Deterministic organic edge noise
+              const noise = 1 + 0.14 * Math.sin(idx * 0.85 + rIdx * 2.1) + 0.08 * Math.cos(idx * 1.93 - rIdx * 1.3);
+              const baseReach = b === 'desert' ? 46 : 42;
+              widths[k] = (10 + baseReach * curvFactor * envSmooth) * noise;
+            }
+            // Smooth widths with a 3-tap filter for organic tapered borders
+            const smoothW = new Float32Array(totalPts);
+            for (let k = 0; k < totalPts; k++) {
+              const wm = k > 0 ? widths[k - 1] : widths[k];
+              const wp = k < totalPts - 1 ? widths[k + 1] : widths[k];
+              smoothW[k] = wm * 0.25 + widths[k] * 0.5 + wp * 0.25;
+            }
+
+            for (let k = 0; k < totalPts; k++) {
+              const idx = (run.start - pad + k + N * 2) % N;
+              const edge = run.side > 0 ? td.right[idx] : td.left[idx];
+              const cPt = center[idx];
+              const dx = edge.x - cPt.x, dy = edge.y - cPt.y, dl = Math.hypot(dx, dy) || 1;
+              const ox = dx / dl, oy = dy / dl;
+              const bedW = smoothW[k];
+              const rimW = bedW + (b === 'europe' ? 4.5 : 5.5);
+              innerPts[k] = { x: edge.x, y: edge.y };
+              outerPts[k] = { x: edge.x + ox * bedW, y: edge.y + oy * bedW };
+              rimOuterPts[k] = { x: edge.x + ox * rimW, y: edge.y + oy * rimW };
+              groove1Pts[k] = { x: edge.x + ox * (bedW * 0.44), y: edge.y + oy * (bedW * 0.44) };
+              groove2Pts[k] = { x: edge.x + ox * (bedW * 0.72), y: edge.y + oy * (bedW * 0.72) };
+            }
+
+            const traceStrip = (path, inArr, outArr) => {
+              path.moveTo(inArr[0].x, inArr[0].y);
+              for (let k = 1; k < totalPts; k++) path.lineTo(inArr[k].x, inArr[k].y);
+              for (let k = totalPts - 1; k >= 0; k--) path.lineTo(outArr[k].x, outArr[k].y);
+              path.closePath();
+            };
+            traceStrip(rimPath, innerPts, rimOuterPts);
+            traceStrip(bedPath, innerPts, outerPts);
+
+            groovePath.moveTo(groove1Pts[0].x, groove1Pts[0].y);
+            for (let k = 1; k < totalPts; k++) groovePath.lineTo(groove1Pts[k].x, groove1Pts[k].y);
+            groovePath.moveTo(groove2Pts[0].x, groove2Pts[0].y);
+            for (let k = 1; k < totalPts; k++) groovePath.lineTo(groove2Pts[k].x, groove2Pts[k].y);
             hasGravel = true;
           }
+
           if (hasGravel) {
             ctx.save();
-            // Soft dark recessed rim under gravel bed
-            ctx.fillStyle = 'rgba(0,0,0,0.28)';
+            // Recessed rim under gravel bed
+            ctx.fillStyle = b === 'europe' ? 'rgba(12, 16, 10, 0.34)' : 'rgba(6, 10, 22, 0.42)';
             ctx.fill(rimPath);
-            ctx.fillStyle = gravPat || (b === 'monaco' ? 'rgba(71,85,105,0.65)' : (b === 'desert' ? 'rgba(217,179,130,0.45)' : 'rgba(194,178,128,0.52)'));
-            ctx.fill(gravelPath);
+            // Clipped gravel bed fill + biome-specific texture detail
+            ctx.clip(bedPath);
+            if (b === 'europe') {
+              ctx.fillStyle = gravPat || 'rgba(194, 178, 134, 0.72)';
+              ctx.fill(bedPath);
+              if (w === 'rain') {
+                ctx.fillStyle = 'rgba(20, 24, 28, 0.28)';
+                ctx.fill(bedPath);
+              }
+              // Raked pebble contour lines
+              ctx.strokeStyle = w === 'rain' ? 'rgba(20, 20, 18, 0.22)' : 'rgba(84, 72, 48, 0.24)';
+              ctx.lineWidth = 2.2;
+              ctx.stroke(groovePath);
+              ctx.strokeStyle = 'rgba(255, 248, 225, 0.12)';
+              ctx.lineWidth = 1.1;
+              ctx.setLineDash([12, 8]);
+              ctx.stroke(groovePath);
+              ctx.setLineDash([]);
+            } else {
+              // Desert Night: wind-swept sand-gravel bed graded to match cool night desert before floodlights
+              const desertBedPat = ready(tex.sand) ? ctx.createPattern(tex.sand, 'repeat') : gravPat;
+              ctx.fillStyle = desertBedPat || 'rgba(168, 138, 102, 0.65)';
+              ctx.fill(bedPath);
+              if (gravPat && desertBedPat !== gravPat) {
+                ctx.save();
+                ctx.globalAlpha = 0.28;
+                ctx.fillStyle = gravPat;
+                ctx.fill(bedPath);
+                ctx.restore();
+              }
+              ctx.fillStyle = w === 'rain' ? 'rgba(8, 14, 34, 0.78)' : 'rgba(12, 18, 40, 0.70)';
+              ctx.fill(bedPath);
+              // Wind-swept sand ripples
+              ctx.strokeStyle = 'rgba(217, 179, 130, 0.20)';
+              ctx.lineWidth = 2.6;
+              ctx.setLineDash([22, 14]);
+              ctx.stroke(groovePath);
+              ctx.setLineDash([]);
+            }
             ctx.restore();
           }
         }
@@ -10747,15 +10989,117 @@
         if (hasCurbA) { ctx.strokeStyle = curbA; ctx.stroke(curbPathA); }
         if (hasCurbB) { ctx.strokeStyle = curbB; ctx.stroke(curbPathB); }
 
-        // Main asphalt base + photographic tarmac texture + rubbered racing groove
+        // Main asphalt base + photographic tarmac texture + curvature-shifted apex-hugging racing line & braking zones
         const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
         strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
         const aspPat = ready(tex.asphalt) ? ctx.createPattern(tex.asphalt, 'repeat') : ctx.createPattern(getAsphaltPatternTile(), 'repeat');
         if (aspPat) strokeTrack(0, 0, aspPat, ROAD_HALF * 1.98);
         if (w === 'rain') strokeTrack(0, 0, 'rgba(10,16,28,0.34)', ROAD_HALF * 1.98);
-        strokeTrack(-2, -2, w === 'rain' ? 'rgba(148,163,184,0.16)' : 'rgba(255,255,255,0.045)', ROAD_HALF * 1.32);
-        strokeTrack(0, 0, 'rgba(8,12,20,0.40)', ROAD_HALF * 0.60);
-        if (w === 'rain') strokeTrack(6, -4, 'rgba(186,230,253,0.18)', ROAD_HALF * 0.38, [45, 70]);
+
+        if (curv && curv.length === N) {
+          // Circularly smooth curvature and compute apex-hugging lateral offset (+toward td.left for curv>0, -toward td.right for curv<0)
+          const smoothCurv = new Float32Array(N);
+          for (let i = 0; i < N; i++) {
+            let acc = 0, wSum = 0;
+            for (let d = -6; d <= 6; d++) {
+              const wt = 7 - Math.abs(d);
+              acc += curv[(i + d + N) % N] * wt;
+              wSum += wt;
+            }
+            smoothCurv[i] = acc / wSum;
+          }
+          const rawLat = new Float32Array(N);
+          const maxApexOff = ROAD_HALF * 0.48;
+          for (let i = 0; i < N; i++) {
+            const cHere = smoothCurv[i];
+            const cAhead = smoothCurv[(i + 14) % N];
+            const cBehind = smoothCurv[(i + N - 14) % N];
+            // Hug inside apex in corners; drift slightly toward outside on approach/exit
+            let lat = Math.max(-maxApexOff, Math.min(maxApexOff, cHere * 125));
+            if (Math.abs(cHere) < 0.08) {
+              const swing = (Math.abs(cAhead) > Math.abs(cBehind) ? cAhead : cBehind);
+              lat -= Math.max(-ROAD_HALF * 0.24, Math.min(ROAD_HALF * 0.24, swing * 48));
+            }
+            rawLat[i] = Math.max(-maxApexOff, Math.min(maxApexOff, lat));
+          }
+          const latOff = new Float32Array(N);
+          for (let i = 0; i < N; i++) {
+            let acc = 0, wSum = 0;
+            for (let d = -5; d <= 5; d++) {
+              const wt = 6 - Math.abs(d);
+              acc += rawLat[(i + d + N) % N] * wt;
+              wSum += wt;
+            }
+            latOff[i] = acc / wSum;
+          }
+
+          const rlX = new Float32Array(N);
+          const rlY = new Float32Array(N);
+          const nLeftX = new Float32Array(N);
+          const nLeftY = new Float32Array(N);
+          for (let i = 0; i < N; i++) {
+            let nx, ny;
+            if (td.left && td.left[i]) {
+              const dx = td.left[i].x - center[i].x, dy = td.left[i].y - center[i].y;
+              const dl = Math.hypot(dx, dy) || 1;
+              nx = dx / dl; ny = dy / dl;
+            } else {
+              const pPrev = center[(i + N - 1) % N], pNext = center[(i + 1) % N];
+              const tx = pNext.x - pPrev.x, ty = pNext.y - pPrev.y;
+              const tl = Math.hypot(tx, ty) || 1;
+              nx = -ty / tl; ny = tx / tl;
+            }
+            nLeftX[i] = nx; nLeftY[i] = ny;
+            rlX[i] = center[i].x + nx * latOff[i];
+            rlY[i] = center[i].y + ny * latOff[i];
+          }
+
+          const racingLinePath = new Path2D();
+          racingLinePath.moveTo(rlX[0], rlY[0]);
+          for (let i = 1; i < N; i++) racingLinePath.lineTo(rlX[i], rlY[i]);
+          racingLinePath.closePath();
+
+          // Subtle worn tarmac sheen + primary rubbered racing groove + inner dual-tire core
+          ctx.strokeStyle = w === 'rain' ? 'rgba(148,163,184,0.14)' : 'rgba(255,255,255,0.032)';
+          ctx.lineWidth = ROAD_HALF * 0.78;
+          ctx.stroke(racingLinePath);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(6,10,18,0.46)' : 'rgba(8,12,20,0.44)';
+          ctx.lineWidth = ROAD_HALF * 0.44;
+          ctx.stroke(racingLinePath);
+          ctx.strokeStyle = w === 'rain' ? 'rgba(4,7,14,0.32)' : 'rgba(4,7,14,0.28)';
+          ctx.lineWidth = ROAD_HALF * 0.22;
+          ctx.stroke(racingLinePath);
+          if (w === 'rain') {
+            ctx.strokeStyle = 'rgba(186,230,253,0.16)';
+            ctx.lineWidth = ROAD_HALF * 0.28;
+            ctx.setLineDash([45, 70]);
+            ctx.stroke(racingLinePath);
+            ctx.setLineDash([]);
+          }
+
+          // Darker paired braking marks on entries before sharp corners
+          const brakePath = new Path2D();
+          let hasBrakeMarks = false;
+          for (let i = 0; i < N; i++) {
+            const aheadMag = Math.max(Math.abs(smoothCurv[(i + 7) % N]), Math.abs(smoothCurv[(i + 12) % N]));
+            const hereMag = Math.abs(smoothCurv[i]);
+            if (aheadMag >= 0.155 && aheadMag > hereMag + 0.025) {
+              const next = (i + 1) % N;
+              const nx0 = nLeftX[i], ny0 = nLeftY[i], nx1 = nLeftX[next], ny1 = nLeftY[next];
+              const trackHalf = 6.5;
+              brakePath.moveTo(rlX[i] + nx0 * trackHalf, rlY[i] + ny0 * trackHalf);
+              brakePath.lineTo(rlX[next] + nx1 * trackHalf, rlY[next] + ny1 * trackHalf);
+              brakePath.moveTo(rlX[i] - nx0 * trackHalf, rlY[i] - ny0 * trackHalf);
+              brakePath.lineTo(rlX[next] - nx1 * trackHalf, rlY[next] - ny1 * trackHalf);
+              hasBrakeMarks = true;
+            }
+          }
+          if (hasBrakeMarks) {
+            ctx.strokeStyle = w === 'rain' ? 'rgba(2,5,10,0.42)' : 'rgba(4,6,12,0.36)';
+            ctx.lineWidth = 4.2;
+            ctx.stroke(brakePath);
+          }
+        }
 
         // Crisp white track limits
         if (td.left && td.right && td.left.length > 2) {
@@ -10831,6 +11175,7 @@
         const floodlightGlowSprite = b === 'desert' ? getFloodlightGlowSprite() : null;
         const floodlightPolePath = b === 'desert' ? new Path2D() : null;
         const floodlightBulbPath = b === 'desert' ? new Path2D() : null;
+        const floodlightGlows = b === 'desert' ? [] : null;
         const propShadowPath = (b === 'europe' || b === 'desert') ? new Path2D() : null;
         const deferredProps = (b === 'europe' || b === 'desert') ? [] : null;
         let hasFloodlights = false;
@@ -10886,8 +11231,8 @@
                 hasPropShadows = true;
                 deferredProps.push({ img: props.palm, px, py, rot, sz, scale });
               } else {
-                // Stadium floodlight tower & warm pool of light (cached glow sprite + batched poles/bulbs)
-                ctx.drawImage(floodlightGlowSprite, px - FLOODLIGHT_GLOW_RADIUS, py - FLOODLIGHT_GLOW_RADIUS);
+                // Distant stadium floodlight tower (deferred to screen-blend lighting pass)
+                floodlightGlows.push({ x: px, y: py, scale: 0.78 });
                 floodlightPolePath.moveTo(px + 5.5, py);
                 floodlightPolePath.arc(px, py, 5.5, 0, TAU);
                 floodlightBulbPath.moveTo(px + 3, py);
@@ -10953,17 +11298,108 @@
           }
         }
 
-        if (hasFloodlights) {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fill(floodlightPolePath);
-          ctx.fillStyle = '#fef08a';
-          ctx.fill(floodlightBulbPath);
-        }
-
-        // Desert night vignette
+        // Dedicated Desert Night track-edge floodlight stanchions along barrier corridor + screen-blended light pools
         if (b === 'desert') {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
-          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
+          const stanchionBoomPath = new Path2D();
+          const stanchionHeadPath = new Path2D();
+          let hasStanchions = false;
+          const minClearSq = (ROAD_HALF + 14) * (ROAD_HALF + 14);
+          const stanchionSpacing = 178;
+          let accDist = stanchionSpacing * 0.5;
+          let stanchionToggle = 0;
+          const isStanchionClear = (sx, sy) => {
+            if (sx < 16 || sx > WORLD_W - 16 || sy < 16 || sy > WORLD_H - 16) return false;
+            const pcx = Math.max(0, Math.min(propGridCols - 1, Math.floor(sx / propCellSize)));
+            const pcy = Math.max(0, Math.min(propGridRows - 1, Math.floor(sy / propCellSize)));
+            const minNy = pcy > 0 ? pcy - 1 : 0, maxNy = pcy < propGridRows - 1 ? pcy + 1 : propGridRows - 1;
+            const minNx = pcx > 0 ? pcx - 1 : 0, maxNx = pcx < propGridCols - 1 ? pcx + 1 : propGridCols - 1;
+            for (let ny = minNy; ny <= maxNy; ny++) {
+              const rowBase = ny * propGridCols;
+              for (let nx = minNx; nx <= maxNx; nx++) {
+                const cell = propRoadGrid[rowBase + nx];
+                if (!cell) continue;
+                for (let k = 0; k < cell.length; k++) {
+                  const pt = center[cell[k]];
+                  const dx = pt.x - sx, dy = pt.y - sy;
+                  if (dx * dx + dy * dy < minClearSq) return false;
+                }
+              }
+            }
+            return true;
+          };
+
+          for (let i = 0; i < N; i++) {
+            const p0 = center[i], p1 = center[(i + 1) % N];
+            const segLen = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+            accDist += segLen;
+            if (accDist < stanchionSpacing) continue;
+            accDist -= stanchionSpacing;
+            stanchionToggle++;
+
+            // Prefer outer side in corners, alternate sides on straights
+            const cVal = curv ? curv[i] : 0;
+            const preferredSide = Math.abs(cVal) >= 0.09 ? (cVal > 0 ? 1 : -1) : ((stanchionToggle & 1) === 0 ? 1 : -1);
+            let placed = false;
+            for (let attempt = 0; attempt < 2 && !placed; attempt++) {
+              const side = attempt === 0 ? preferredSide : -preferredSide;
+              const edgePt = side > 0 ? (td.right && td.right[i]) : (td.left && td.left[i]);
+              if (!edgePt) continue;
+              const dx = edgePt.x - p0.x, dy = edgePt.y - p0.y, dl = Math.hypot(dx, dy) || 1;
+              const ox = dx / dl, oy = dy / dl;
+              const baseX = edgePt.x + ox * 20;
+              const baseY = edgePt.y + oy * 20;
+              if (!isStanchionClear(baseX, baseY)) continue;
+
+              // Aim light pool inward across asphalt corridor
+              const poolX = edgePt.x - ox * 34;
+              const poolY = edgePt.y - oy * 34;
+              floodlightGlows.push({ x: poolX, y: poolY, scale: 1.0 });
+
+              // Stanchion base pole, inward boom arm, and glowing lamp bank
+              const headX = edgePt.x + ox * 7;
+              const headY = edgePt.y + oy * 7;
+              floodlightPolePath.moveTo(baseX + 5.2, baseY);
+              floodlightPolePath.arc(baseX, baseY, 5.2, 0, TAU);
+              stanchionBoomPath.moveTo(baseX, baseY);
+              stanchionBoomPath.lineTo(headX, headY);
+              // Lamp head bar perpendicular to boom
+              const tx = -oy, ty = ox;
+              stanchionHeadPath.moveTo(headX - tx * 6.5, headY - ty * 6.5);
+              stanchionHeadPath.lineTo(headX + tx * 6.5, headY + ty * 6.5);
+              floodlightBulbPath.moveTo(headX + 3.2, headY);
+              floodlightBulbPath.arc(headX, headY, 3.2, 0, TAU);
+              hasFloodlights = true;
+              hasStanchions = true;
+              placed = true;
+            }
+          }
+
+          // Additive screen-blended floodlight pools over dark night terrain & asphalt (no post-pass dark tint!)
+          if (floodlightGlows.length > 0 && floodlightGlowSprite) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'screen';
+            for (let fi = 0; fi < floodlightGlows.length; fi++) {
+              const fg = floodlightGlows[fi];
+              const rad = FLOODLIGHT_GLOW_RADIUS * fg.scale;
+              ctx.drawImage(floodlightGlowSprite, fg.x - rad, fg.y - rad, rad * 2, rad * 2);
+            }
+            ctx.restore();
+          }
+
+          if (hasFloodlights) {
+            if (hasStanchions) {
+              ctx.strokeStyle = '#94a3b8';
+              ctx.lineWidth = 3.2;
+              ctx.stroke(stanchionBoomPath);
+              ctx.strokeStyle = '#fffbeb';
+              ctx.lineWidth = 4.2;
+              ctx.stroke(stanchionHeadPath);
+            }
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fill(floodlightPolePath);
+            ctx.fillStyle = '#fef08a';
+            ctx.fill(floodlightBulbPath);
+          }
         }
         ctx.restore();
       }
@@ -10972,7 +11408,7 @@
         if (!ctx) return;
         const w = weather || 'sunny', b = biome || 'europe';
         let bgStops;
-        if (b === 'desert') bgStops = w === 'rain' ? ['#4a3723', '#3b2b1a', '#291d11'] : ['#8c6d46', '#735736', '#543f26'];
+        if (b === 'desert') bgStops = w === 'rain' ? ['#111827', '#0d1424', '#080d1a'] : ['#1b2338', '#141c2e', '#0d1322'];
         else if (b === 'monaco') bgStops = w === 'rain' ? ['#27313d', '#1e2733', '#151c26'] : ['#3a4654', '#2e3845', '#232b36'];
         else bgStops = w === 'rain' ? ['#132a1c', '#0f2317', '#09180f'] : w === 'foggy' ? ['#223829', '#1d3124', '#16271c'] : ['#214d26', '#1b4020', '#122e16'];
         const bgGrad = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
@@ -10983,20 +11419,95 @@
         ctx.fillRect(0, 0, WORLD_W, WORLD_H);
 
         if (b === 'monaco') {
+          const qx0 = 0, qy0 = WORLD_H * 0.78;
+          const qcx = WORLD_W * 0.55, qcy = WORLD_H * 0.65;
+          const qx1 = WORLD_W, qy1 = WORLD_H * 0.72;
+          const traceHarbor = () => {
+            ctx.beginPath();
+            ctx.moveTo(qx0, qy0);
+            ctx.quadraticCurveTo(qcx, qcy, qx1, qy1);
+            ctx.lineTo(WORLD_W, WORLD_H);
+            ctx.lineTo(0, WORLD_H);
+            ctx.closePath();
+          };
+          const traceShore = () => {
+            ctx.beginPath();
+            ctx.moveTo(qx0, qy0);
+            ctx.quadraticCurveTo(qcx, qcy, qx1, qy1);
+          };
           ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(0, WORLD_H * 0.78);
-          ctx.quadraticCurveTo(WORLD_W * 0.55, WORLD_H * 0.65, WORLD_W, WORLD_H * 0.72);
-          ctx.lineTo(WORLD_W, WORLD_H);
-          ctx.lineTo(0, WORLD_H);
-          ctx.closePath();
+          ctx.save();
+          traceHarbor();
           const seaGrad = ctx.createLinearGradient(0, WORLD_H * 0.62, WORLD_W, WORLD_H);
           seaGrad.addColorStop(0, w === 'rain' ? '#0a3a56' : '#0c4a6e');
-          seaGrad.addColorStop(1, '#082f49');
+          seaGrad.addColorStop(1, '#072a42');
           ctx.fillStyle = seaGrad;
           ctx.fill();
-          ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 14; ctx.stroke();
-          ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 7; ctx.stroke();
+          if (typeof ctx.clip === 'function') {
+            ctx.clip();
+            ctx.lineCap = 'round';
+            ctx.strokeStyle = w === 'rain' ? 'rgba(14, 116, 144, 0.18)' : 'rgba(14, 165, 233, 0.18)';
+            ctx.lineWidth = 60; traceShore(); ctx.stroke();
+            ctx.strokeStyle = w === 'rain' ? 'rgba(56, 189, 248, 0.16)' : 'rgba(56, 189, 248, 0.24)';
+            ctx.lineWidth = 32; traceShore(); ctx.stroke();
+            ctx.strokeStyle = w === 'rain' ? 'rgba(125, 211, 252, 0.12)' : 'rgba(125, 211, 252, 0.20)';
+            ctx.lineWidth = 16; traceShore(); ctx.stroke();
+            ctx.save();
+            ctx.translate(0, 7);
+            ctx.strokeStyle = 'rgba(2, 12, 24, 0.44)';
+            ctx.lineWidth = 16; traceShore(); ctx.stroke();
+            ctx.restore();
+            if (typeof ctx.setLineDash === 'function') {
+              ctx.save();
+              ctx.translate(0, 10);
+              ctx.strokeStyle = w === 'rain' ? 'rgba(224, 242, 254, 0.30)' : 'rgba(224, 242, 254, 0.46)';
+              ctx.lineWidth = 2.6;
+              ctx.setLineDash([14, 18, 6, 22]);
+              traceShore(); ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.restore();
+            }
+          }
+          ctx.restore();
+
+          // Multi-tone stone coping wall
+          ctx.save();
+          ctx.translate(0, -2);
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.42)';
+          ctx.lineWidth = 17; traceShore(); ctx.stroke();
+          ctx.restore();
+          ctx.strokeStyle = w === 'rain' ? '#64748b' : '#94a3b8';
+          ctx.lineWidth = 13; traceShore(); ctx.stroke();
+          ctx.save();
+          ctx.translate(0, -1.5);
+          ctx.strokeStyle = w === 'rain' ? '#94a3b8' : '#d6dce5';
+          ctx.lineWidth = 7.5; traceShore(); ctx.stroke();
+          ctx.restore();
+          if (typeof ctx.setLineDash === 'function') {
+            ctx.strokeStyle = 'rgba(30, 41, 59, 0.28)';
+            ctx.lineWidth = 12;
+            ctx.setLineDash([1.5, 24.5]);
+            traceShore(); ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          // Spaced mooring bollards
+          if (typeof ctx.arc === 'function') {
+            const bollardCount = Math.max(12, Math.round(WORLD_W / 88));
+            for (let bi = 1; bi < bollardCount; bi++) {
+              const t = bi / bollardCount;
+              const mt = 1 - t;
+              const bx = mt * mt * qx0 + 2 * mt * t * qcx + t * t * qx1;
+              const by = mt * mt * qy0 + 2 * mt * t * qcy + t * t * qy1;
+              const dtx = 2 * mt * (qcx - qx0) + 2 * t * (qx1 - qcx);
+              const dty = 2 * mt * (qcy - qy0) + 2 * t * (qy1 - qcy);
+              const dtl = Math.hypot(dtx, dty) || 1;
+              const px = bx + (dty / dtl) * 2.5, py = by - (dtx / dtl) * 2.5;
+              ctx.fillStyle = '#1e293b';
+              ctx.beginPath(); ctx.arc(px, py, 3.6, 0, TAU); ctx.fill();
+              ctx.fillStyle = w === 'rain' ? '#94a3b8' : '#cbd5e1';
+              ctx.beginPath(); ctx.arc(px - 0.5, py - 0.6, 1.8, 0, TAU); ctx.fill();
+            }
+          }
           ctx.restore();
         } else if (b === 'europe') {
           ctx.fillStyle = w === 'sunny' ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.02)';
@@ -11012,6 +11523,15 @@
         const center = td && td.center;
         if (!center || center.length < 3) return;
         const N = center.length;
+        const vecCurv = new Float32Array(N);
+        for (let i = 0; i < N; i++) {
+          const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
+          const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+          let da = a2 - a1;
+          while (da > Math.PI) da -= TAU;
+          while (da < -Math.PI) da += TAU;
+          vecCurv[i] = da;
+        }
         const strokeTrack = (ox, oy, style, width) => {
           ctx.beginPath();
           ctx.moveTo(center[0].x + ox, center[0].y + oy);
@@ -11040,12 +11560,7 @@
           let hasCurbA = false, hasCurbB = false;
           ctx.lineWidth = 10;
           for (let i = 0; i < N; i++) {
-            const p0 = center[(i + N - 5) % N], p1 = center[i], p2 = center[(i + 5) % N];
-            const a1 = Math.atan2(p1.y - p0.y, p1.x - p0.x), a2 = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-            let da = a2 - a1;
-            while (da > Math.PI) da -= TAU;
-            while (da < -Math.PI) da += TAU;
-            if (Math.abs(da) < 0.11) continue;
+            if (Math.abs(vecCurv[i]) < 0.11) continue;
             const next = (i + 1) % N;
             const useA = ((i >> 1) & 1) === 0;
             if (hasPath2D) {
@@ -11065,10 +11580,34 @@
           }
         }
 
-        // Main asphalt road & racing groove
+        // Main asphalt road & curvature-shifted apex-hugging racing groove
         const asphaltBase = w === 'rain' ? '#171d27' : (w === 'foggy' ? '#293140' : (b === 'desert' ? '#1e222b' : '#232936'));
         strokeTrack(0, 0, asphaltBase, ROAD_HALF * 2);
-        strokeTrack(0, 0, 'rgba(8,12,20,0.34)', ROAD_HALF * 0.6);
+        const maxApexOff = ROAD_HALF * 0.46;
+        ctx.beginPath();
+        for (let i = 0; i < N; i++) {
+          let cSum = 0;
+          for (let d = -4; d <= 4; d++) cSum += vecCurv[(i + d + N) % N];
+          const lat = Math.max(-maxApexOff, Math.min(maxApexOff, (cSum / 9) * 120));
+          let nx, ny;
+          if (td.left && td.left[i]) {
+            const dx = td.left[i].x - center[i].x, dy = td.left[i].y - center[i].y;
+            const dl = Math.hypot(dx, dy) || 1;
+            nx = dx / dl; ny = dy / dl;
+          } else {
+            const pPrev = center[(i + N - 1) % N], pNext = center[(i + 1) % N];
+            const tx = pNext.x - pPrev.x, ty = pNext.y - pPrev.y;
+            const tl = Math.hypot(tx, ty) || 1;
+            nx = -ty / tl; ny = tx / tl;
+          }
+          const rx = center[i].x + nx * lat, ry = center[i].y + ny * lat;
+          if (i === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(8,12,20,0.40)';
+        ctx.lineWidth = ROAD_HALF * 0.44;
+        ctx.stroke();
 
         // White track limits
         if (td.left && td.right && td.left.length > 2) {
@@ -11099,11 +11638,6 @@
           }
         }
         ctx.restore();
-
-        if (b === 'desert') {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
-          ctx.fillRect(0, 0, WORLD_W, WORLD_H);
-        }
         ctx.restore();
       }
 
