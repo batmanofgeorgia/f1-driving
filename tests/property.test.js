@@ -21817,3 +21817,217 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [visuals/particles-speed-cues]: Soft radial particle sprites, directional spark streaks, dry smoke, kerb sparks, slipstream ribbons, speed zoom, and peripheral speed lines
+test('PROP-38 [visuals/particles-speed-cues]: Soft sprites, spark streaks, dry smoke, kerb sparks, slipstream ribbons, speed zoom bounds, and reduced-motion bypasses', () => {
+  const vm = require('node:vm');
+
+  // 1. Particle sprites, spark streaks, pool capacity invariant, dry smoke & kerb spark thresholds
+  const partMaxMatch = INDEX_HTML.match(/\bPARTICLE_MAX\s*=\s*(\d+)/);
+  assert.ok(partMaxMatch, 'PARTICLE_MAX must be defined in index.html');
+  const PARTICLE_MAX = Number(partMaxMatch[1]);
+  assert.equal(PARTICLE_MAX, 400, 'PARTICLE_MAX must preserve the 400-slot mobile cap');
+
+  const poolDeclMatch = INDEX_HTML.match(/const PARTICLE_ALPHA_BUCKETS = \d+;[\s\S]*?let particleCount = 0;/);
+  const spawnMatch = INDEX_HTML.match(/function spawnParticle\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const sparkMatch = INDEX_HTML.match(/function spawnSparkBurst\(x, y\)\s*\{[\s\S]*?\n      \}/);
+  const kerbSparkMatch = INDEX_HTML.match(/function spawnKerbSparks\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const updateMatch = INDEX_HTML.match(/function updateAndRenderTireParticles\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(poolDeclMatch && spawnMatch && sparkMatch && kerbSparkMatch && updateMatch, 'Particle and kerb spark helpers must exist in index.html');
+
+  let createdCanvases = 0;
+  const mockDocument = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      createdCanvases++;
+      const gradStops = [];
+      const cv = {
+        width: 0,
+        height: 0,
+        gradStops,
+        getContext() {
+          return {
+            fillStyle: null,
+            createRadialGradient(x0, y0, r0, x1, y1, r1) {
+              cv.gradArgs = [x0, y0, r0, x1, y1, r1];
+              return { addColorStop(off, col) { gradStops.push([off, col]); } };
+            },
+            fillRect(x, y, w, h) { cv.filledRect = [x, y, w, h]; }
+          };
+        }
+      };
+      return cv;
+    }
+  };
+
+  const pSandbox = {
+    TAU: Math.PI * 2,
+    PARTICLE_MAX,
+    KERB_MIN_SPEED_KMH: 25,
+    Float32Array,
+    Int16Array,
+    Map,
+    Math,
+    document: mockDocument,
+    prefersReducedMotion: false,
+    renderCars: new Map()
+  };
+  vm.runInNewContext(
+    `${poolDeclMatch[0]}
+     ${spawnMatch[0]}
+     ${sparkMatch[0]}
+     ${kerbSparkMatch[0]}
+     ${updateMatch[0]}
+     this.getParticleColorId = getParticleColorId;
+     this.getParticleSprite = getParticleSprite;
+     this.shouldEmitDryTireSmoke = shouldEmitDryTireSmoke;
+     this.spawnParticle = spawnParticle;
+     this.spawnSparkBurst = spawnSparkBurst;
+     this.spawnKerbSparks = spawnKerbSparks;
+     this.updateAndRenderTireParticles = updateAndRenderTireParticles;
+     this.getParticleCount = () => particleCount;
+     this.setParticleCount = (n) => { particleCount = n; };
+     this.getParticlePool = () => particlePool;`,
+    pSandbox
+  );
+
+  // 1a. Lazy 32x32 soft radial sprite caching per color ID
+  assert.equal(createdCanvases, 0, 'Particle sprites must be lazily created on first draw');
+  const rainColorId = pSandbox.getParticleColorId('200,225,255');
+  const sprite1 = pSandbox.getParticleSprite(rainColorId);
+  const sprite2 = pSandbox.getParticleSprite(rainColorId);
+  assert.ok(sprite1 && sprite1 === sprite2, 'getParticleSprite must cache canvas per color ID');
+  assert.equal(createdCanvases, 1, 'Repeated getParticleSprite calls must reuse cached canvas');
+  assert.equal(sprite1.width, 32);
+  assert.equal(sprite1.height, 32);
+  assert.ok(sprite1.gradStops.length >= 3, 'Sprite must bake a multi-stop soft radial gradient');
+  assert.equal(sprite1.gradStops[sprite1.gradStops.length - 1][1], 'rgba(200,225,255,0)');
+
+  // 1b. Puff particles render via ctx.drawImage and streak particles render via velocity-aligned ctx.moveTo/lineTo/stroke
+  const drawImages = [];
+  const strokes = [];
+  let curMoves = [];
+  let curLines = [];
+  const fullCtx = {
+    globalAlpha: 1,
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    drawImage(img, x, y, w, h) { drawImages.push({ img, x, y, w, h, alpha: this.globalAlpha }); },
+    beginPath() { curMoves = []; curLines = []; },
+    moveTo(x, y) { curMoves.push([x, y]); },
+    lineTo(x, y) { curLines.push([x, y]); },
+    arc() {},
+    fill() {},
+    stroke() { strokes.push({ strokeStyle: this.strokeStyle, alpha: this.globalAlpha, moves: curMoves.slice(), lines: curLines.slice() }); }
+  };
+
+  pSandbox.spawnParticle(100, 100, 0, 0, 6, 0.5, '200,225,255', 1.0, 0, 'puff');
+  pSandbox.spawnSparkBurst(120, 120);
+  assert.equal(pSandbox.getParticleCount(), 11);
+  pSandbox.updateAndRenderTireParticles(fullCtx, 1 / 60, 'sunny', { x: 100, y: 100 }, 200, 200);
+  assert.equal(drawImages.length, 1, 'Puff particle must draw via cached radial sprite drawImage');
+  assert.equal(drawImages[0].img, sprite1);
+  const totalStreaks = strokes.reduce((s, st) => s + st.lines.length, 0);
+  assert.equal(totalStreaks, 10, 'All 10 spark burst particles must draw as velocity-aligned streaks');
+  assert.equal(fullCtx.globalAlpha, 1);
+
+  // 1c. Pool capacity invariant: never exceeds PARTICLE_MAX (400)
+  pSandbox.setParticleCount(0);
+  for (let n = 0; n < PARTICLE_MAX + 120; n++) {
+    pSandbox.spawnParticle(50, 50, 10, 0, 4, 0.6, '203,213,225', 1.0, 0, 'puff');
+  }
+  assert.equal(pSandbox.getParticleCount(), PARTICLE_MAX, 'Particle count must be capped at PARTICLE_MAX');
+  assert.equal(pSandbox.getParticlePool().length, PARTICLE_MAX, 'Particle pool array must never grow beyond PARTICLE_MAX');
+
+  // 1d. Dry-asphalt cornering smoke thresholds & throttling
+  assert.equal(pSandbox.shouldEmitDryTireSmoke({ steer: 0.45, speedKmh: 90, off: false, exploded: false, eliminated: false, finished: false }, 'sunny'), true);
+  assert.equal(pSandbox.shouldEmitDryTireSmoke({ steer: 0.30, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: false }, 'sunny'), false, 'Low steer must not emit dry smoke');
+  assert.equal(pSandbox.shouldEmitDryTireSmoke({ steer: 0.55, speedKmh: 70, off: false, exploded: false, eliminated: false, finished: false }, 'sunny'), false, 'Low speed must not emit dry smoke');
+  assert.equal(pSandbox.shouldEmitDryTireSmoke({ steer: 0.55, speedKmh: 120, off: false, exploded: false, eliminated: false, finished: false }, 'rain'), false, 'Rain must not emit dry tire smoke');
+  assert.equal(pSandbox.shouldEmitDryTireSmoke({ steer: 0.55, speedKmh: 120, off: true, exploded: false, eliminated: false, finished: false }, 'sunny'), false, 'Off-track must emit dirt, not dry asphalt smoke');
+
+  pSandbox.setParticleCount(0);
+  pSandbox.renderCars.set(1, { id: 1, x: 200, y: 200, heading: 0, steer: 0.52, speedKmh: 140, off: false, exploded: false, eliminated: false, finished: false });
+  pSandbox.updateAndRenderTireParticles(fullCtx, 1 / 60, 'sunny', { x: 200, y: 200 }, 300, 300);
+  const afterFrame1 = pSandbox.getParticleCount();
+  pSandbox.updateAndRenderTireParticles(fullCtx, 1 / 60, 'sunny', { x: 200, y: 200 }, 300, 300);
+  const afterFrame2 = pSandbox.getParticleCount();
+  assert.ok(afterFrame1 === 2 || afterFrame2 === 2, 'Dry sliding car must emit 2 throttled smoke puffs across 2 frames');
+  assert.equal(Math.max(afterFrame1, afterFrame2), 2, 'Dry tire smoke must be throttled to every other frame');
+
+  // 1e. Kerb sparks threshold, entry vs sustained counts, and reduced-motion bypass
+  pSandbox.setParticleCount(0);
+  pSandbox.spawnKerbSparks({ x: 300, y: 300, heading: 0, speedKmh: 20, exploded: false, eliminated: false, finished: false }, true);
+  assert.equal(pSandbox.getParticleCount(), 0, 'Below KERB_MIN_SPEED_KMH must emit zero kerb sparks');
+  pSandbox.spawnKerbSparks({ x: 300, y: 300, heading: 0, speedKmh: 160, exploded: false, eliminated: false, finished: false }, true);
+  assert.equal(pSandbox.getParticleCount(), 6, 'Kerb entry must emit 6 streak sparks');
+  assert.equal(pSandbox.getParticlePool()[0].kind, 'streak');
+  pSandbox.spawnKerbSparks({ x: 300, y: 300, heading: 0, speedKmh: 160, exploded: false, eliminated: false, finished: false }, false);
+  assert.equal(pSandbox.getParticleCount(), 9, 'Sustained kerb contact must emit 3 streak sparks');
+  pSandbox.prefersReducedMotion = true;
+  pSandbox.spawnKerbSparks({ x: 300, y: 300, heading: 0, speedKmh: 200, exploded: false, eliminated: false, finished: false }, true);
+  assert.equal(pSandbox.getParticleCount(), 9, 'prefersReducedMotion must bypass kerb sparks');
+
+  // 2. Speed-linked camera zoom bounds & bypasses
+  const zoomBlockMatch = INDEX_HTML.match(/const SPEED_ZOOM_MIN_KMH = [\s\S]*?function stepSmoothedSpeedZoom\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(zoomBlockMatch, 'Speed zoom helpers must exist in index.html');
+  const zSandbox = { Math, Number };
+  vm.runInNewContext(
+    `${zoomBlockMatch[0]}
+     this.computeSpeedZoomFactor = computeSpeedZoomFactor;
+     this.stepSmoothedSpeedZoom = stepSmoothedSpeedZoom;`,
+    zSandbox
+  );
+  assert.equal(zSandbox.computeSpeedZoomFactor(0, {}), 1);
+  assert.equal(zSandbox.computeSpeedZoomFactor(110, {}), 1);
+  const midZoom = zSandbox.computeSpeedZoomFactor(185, { activeWeather: 'sunny' });
+  assert.ok(midZoom < 1 && midZoom > 0.93, `Mid-high speed zoom factor should be in (0.93, 1), got ${midZoom}`);
+  const maxZoom = zSandbox.computeSpeedZoomFactor(300, { activeWeather: 'sunny' });
+  assert.ok(Math.abs(maxZoom - 0.93) < 1e-6, `Top-speed zoom pull-out must cap at 7% (0.93), got ${maxZoom}`);
+  assert.equal(zSandbox.computeSpeedZoomFactor(300, { prefersReducedMotion: true }), 1, 'prefersReducedMotion must disable speed zoom');
+  assert.equal(zSandbox.computeSpeedZoomFactor(300, { isOverviewSpectator: true }), 1, 'isOverviewSpectator must disable speed zoom');
+  assert.equal(zSandbox.computeSpeedZoomFactor(300, { activeWeather: 'foggy', isSpectating: false }), 1, 'Foggy active racer must preserve fog view-span cap');
+  assert.equal(zSandbox.stepSmoothedSpeedZoom(0.95, 0.93, 0.016, true), 1, 'stepSmoothedSpeedZoom must snap to 1 under reduced motion');
+  const stepped = zSandbox.stepSmoothedSpeedZoom(1, 0.93, 0.05, false);
+  assert.ok(stepped < 1 && stepped > 0.93, 'stepSmoothedSpeedZoom must smoothly interpolate toward target');
+
+  // 3. Peripheral speed lines (12-18 streaks, single batched stroke, reduced-motion & overview bypasses)
+  const speedLinesMatch = INDEX_HTML.match(/const SPEED_LINE_COUNT = \d+;[\s\S]*?function renderSpeedLines\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(speedLinesMatch, 'renderSpeedLines must exist in index.html');
+  const slSandbox = { TAU: Math.PI * 2, Math, Number, Array, Boolean, prefersReducedMotion: false };
+  vm.runInNewContext(
+    `${speedLinesMatch[0]}
+     this.renderSpeedLines = renderSpeedLines;`,
+    slSandbox
+  );
+  const runSpeedLines = (car, isOverview = false) => {
+    let strokeCalls = 0, segCount = 0;
+    const ctx = {
+      strokeStyle: '', lineWidth: 1, lineCap: 'butt',
+      save() {}, restore() {},
+      beginPath() { segCount = 0; },
+      moveTo() {},
+      lineTo() { segCount++; },
+      stroke() { strokeCalls++; }
+    };
+    slSandbox.renderSpeedLines(ctx, 1280, 720, car, 1200, false, isOverview);
+    return { strokeCalls, segCount, strokeStyle: ctx.strokeStyle };
+  };
+  assert.equal(runSpeedLines({ speedKmh: 90, slip: false }).strokeCalls, 0, 'Low speed must emit zero speed lines');
+  const fastRes = runSpeedLines({ speedKmh: 240, slip: false });
+  assert.equal(fastRes.strokeCalls, 1, 'High speed must draw all speed lines in 1 batched stroke');
+  assert.ok(fastRes.segCount >= 12 && fastRes.segCount <= 18, `Expected 12-18 speed lines, got ${fastRes.segCount}`);
+  const slipRes = runSpeedLines({ speedKmh: 140, slip: true });
+  assert.equal(slipRes.strokeCalls, 1, 'Slipstream must activate peripheral speed lines');
+  assert.ok(slipRes.strokeStyle.includes('125, 211, 252'), 'Slipstream speed lines must tint cyan');
+  assert.equal(runSpeedLines({ speedKmh: 240, slip: true }, true).strokeCalls, 0, 'Overview spectator must bypass speed lines');
+  slSandbox.prefersReducedMotion = true;
+  assert.equal(runSpeedLines({ speedKmh: 240, slip: true }).strokeCalls, 0, 'prefersReducedMotion must bypass speed lines');
+
+  // 4. Static renderLoop wiring checks for kerb sparks and speed lines
+  assert.ok(/if \(isMyCarOnKerb\)[\s\S]*?spawnKerbSparks\(myFocusCar, true\)[\s\S]*?spawnKerbSparks\(myFocusCar, false\)/.test(INDEX_HTML), 'renderLoop must trigger kerb sparks on entry and throttled interval');
+  assert.ok(/renderWeatherOverlay\(ctx, cw, ch, dt, activeWeather\);\s*if \(serverState && serverState\.phase === 'race'\)\s*\{\s*renderSpeedLines\(ctx, cw, ch, focusCar, now, isSpectating, isOverviewSpectator\);\s*\}/.test(INDEX_HTML), 'renderLoop must call renderSpeedLines right after renderWeatherOverlay');
+});
+
