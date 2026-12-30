@@ -5091,19 +5091,51 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       await expect(page.locator('#myTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
       await expect(page.locator('#publicTracksList .track-row .track-row-preview svg path')).toHaveCount(4);
 
-      // 2. Filter by biome chip ("Poušť (Noc)") and search, plus empty-filter reset
+      // 2. Filter by biome chip ("Poušť (Noc)") and search, plus empty-filter reset and status announcements
       await page.click('#trackFilterChips button[data-filter-biome="desert"]');
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
       await expect(page.locator('#myTracksList .track-row-name')).toHaveText('Noční okruh');
       await expect(page.locator('#publicTracksList .track-empty-filter-row')).toBeVisible();
+      await expect(page.locator('#publicTracksList .track-empty-filter-row .track-error-text')).toHaveAttribute('role', 'status');
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('1 trať');
 
       await page.click('#publicTracksList .track-filter-reset-btn');
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('Filtry zrušeny');
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('4 tratě');
 
+      // Debounced search announcement (300ms)
+      await page.evaluate(() => {
+        const el = document.getElementById('srStatusAnnouncer');
+        window.__trackFilterAnnouncements = [];
+        window.__trackFilterObserver = new MutationObserver(() => {
+          const t = (el && el.textContent || '').trim();
+          if (t) window.__trackFilterAnnouncements.push(t);
+        });
+        if (el) window.__trackFilterObserver.observe(el, { childList: true, characterData: true, subtree: true });
+      });
       await page.fill('#trackSearchInput', 'Monza');
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(1);
+      const immediateCount = await page.evaluate(() => window.__trackFilterAnnouncements.length);
+      expect(immediateCount).toBe(0);
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('2 tratě', { timeout: 2000 });
+
+      // Leaving #tabTracks cancels pending search debounce timer
+      await page.fill('#trackSearchInput', 'neexistuje-nikde');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await page.waitForTimeout(450);
+      const staleAfterTabLeave = await page.evaluate(() => window.__trackFilterAnnouncements.some((m) => m.includes('Žádná trať')));
+      expect(staleAfterTabLeave).toBe(false);
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
       await page.fill('#trackSearchInput', '');
       await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('4 tratě', { timeout: 2000 });
+      await page.evaluate(() => {
+        if (window.__trackFilterObserver) window.__trackFilterObserver.disconnect();
+      });
 
       // 3. Inline rename via PATCH /api/tracks/:id and focus restoration
       const renameBtn = page.locator('#myTracksList button[data-track-id="track-own-1"][data-action="rename"]');
@@ -5154,6 +5186,95 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
       });
       expect(layoutMetrics.overflow).toBe(false);
       expect(layoutMetrics.minHeight).toBeGreaterThanOrEqual(40);
+    } finally {
+      for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    }
+  });
+
+  test('Track library loading and /api/tracks error states expose role=status/alert and deduplicated live announcements', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    let releaseTracksFetch;
+    const tracksFetchGate = new Promise((resolve) => { releaseTracksFetch = resolve; });
+
+    await page.addInitScript(() => {
+      try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-track-status-token'); } catch {}
+    });
+    await page.route('**/api/config', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ authEnabled: true }),
+    }));
+    await page.route('**/api/profile', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ id: 'user-host', display_name: 'Hostik' }),
+    }));
+    await page.route('**/api/tracks**', async (route) => {
+      await tracksFetchGate;
+      return route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Databáze dočasně nedostupná.' }),
+      });
+    });
+
+    try {
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Hostik');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      await page.evaluate(() => {
+        const statusEl = document.getElementById('srStatusAnnouncer');
+        const alertEl = document.getElementById('srAlertAnnouncer');
+        window.__trackStatusLog = [];
+        window.__trackAlertLog = [];
+        if (statusEl) {
+          new MutationObserver(() => {
+            const t = (statusEl.textContent || '').trim();
+            if (t) window.__trackStatusLog.push(t);
+          }).observe(statusEl, { childList: true, characterData: true, subtree: true });
+        }
+        if (alertEl) {
+          new MutationObserver(() => {
+            const t = (alertEl.textContent || '').trim();
+            if (t) window.__trackAlertLog.push(t);
+          }).observe(alertEl, { childList: true, characterData: true, subtree: true });
+        }
+      });
+
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+
+      // Loading state: inline role="status" on text element + aria-busy="true" on row, polite announcement, and zero axe violations
+      await expect(page.locator('#myTracksList .track-loading-row')).toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#myTracksList .track-loading-row .track-loading-text')).toHaveAttribute('role', 'status');
+      await expect(page.locator('#publicTracksList .track-loading-row .track-loading-text')).toHaveAttribute('role', 'status');
+      await expect(page.locator('#srStatusAnnouncer')).toContainText('Načítám tratě');
+      const axeLoadingResult = await runAxeAudit(page);
+      expect(axeLoadingResult.violations, JSON.stringify(axeLoadingResult.violations, null, 2)).toEqual([]);
+
+      // Release failing /api/tracks response
+      releaseTracksFetch();
+
+      // Error state: inline role="alert" in both lists and single deduplicated assertive announcement
+      await expect(page.locator('#myTracksList .track-error-row .track-error-text')).toHaveAttribute('role', 'alert');
+      await expect(page.locator('#publicTracksList .track-error-row .track-error-text')).toHaveAttribute('role', 'alert');
+      await expect(page.locator('#srAlertAnnouncer')).toContainText('Nepodařilo se načíst tratě');
+
+      await page.waitForTimeout(150);
+      const alertLog = await page.evaluate(() => window.__trackAlertLog);
+      const trackErrAnnouncements = alertLog.filter((m) => m.includes('Nepodařilo se načíst tratě'));
+      expect(trackErrAnnouncements).toHaveLength(1);
+
+      // Axe-core audit on #tabTracks error state
+      const axeResult = await runAxeAudit(page);
+      expect(axeResult.violations, JSON.stringify(axeResult.violations, null, 2)).toEqual([]);
     } finally {
       for (const client of app.wss.clients) { try { client.terminate(); } catch {} }
       if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
