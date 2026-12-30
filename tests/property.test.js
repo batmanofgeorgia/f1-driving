@@ -8331,7 +8331,7 @@ test('PROP-29: Inline mode rules, solo settings banner +1 bot, qualifying summar
   assert.ok(tabSettingsBlock[0].includes('+1 bot'), '#addOneBotBtn must display +1 bot');
   assert.ok(tabSettingsBlock[0].includes('id="modeRuleCaption"'), '#modeRuleCaption must live inside #tabSettings below Herní režim');
   assert.ok(tabSettingsBlock[0].includes('id="qualSoloNote"'), '#qualSoloNote must live inside #tabSettings below Kvalifikace před závodem');
-  assert.ok(INDEX_HTML.includes("addOneBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"), '#addOneBotBtn must send bots: 1 when host clicks');
+  assert.match(INDEX_HTML, /addOneBotBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?sendMsg\(\{\s*type:\s*'bots',\s*count:\s*1\s*\}\)/, '#addOneBotBtn must send bots: 1 when host clicks');
 
   // 3. Dynamic mode rule captions for all three modes + solo mode
   assert.ok(INDEX_HTML.includes('MODE_RULE_CAPTIONS'), 'MODE_RULE_CAPTIONS must be defined');
@@ -16363,8 +16363,9 @@ test('PROP-33 [ux]: Inline Google sign-in on #tabTracks with OAuth return draft 
   assert.ok(INDEX_HTML.includes('id="trackDraftRecoveryBanner"'), '#lobbyScreen must include #trackDraftRecoveryBanner');
   assert.ok(INDEX_HTML.includes('id="restoreTrackDraftBtn"'), '#trackDraftRecoveryBanner must include #restoreTrackDraftBtn');
   assert.ok(INDEX_HTML.includes('id="soloAddBotBtn"'), '#soloNote on #tabRace must include #soloAddBotBtn');
-  assert.ok(
-    INDEX_HTML.includes("soloAddBotBtn.addEventListener('click', () => { if (isHost) sendMsg({ type: 'bots', count: 1 }); })"),
+  assert.match(
+    INDEX_HTML,
+    /soloAddBotBtn\.addEventListener\('click',\s*\(\)\s*=>\s*\{[\s\S]*?sendMsg\(\{\s*type:\s*'bots',\s*count:\s*1\s*\}\)/,
     '#soloAddBotBtn must send bots: 1 when host clicks'
   );
   assert.ok(
@@ -21817,3 +21818,157 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-38 [connection-gated-lobby]: sendMsg boolean guards, interactive reconnect banner, disconnect retry/refresh, full-lobby gating, and WS 1008 close', async () => {
+  const vm = require('node:vm');
+
+  // 1. Markup & CSS checks: interactive .reconnect-banner without pointer-events: none, #reconnectRetryBtn, #carModelOfflineHint, #lobbyStatusRefreshBtn, #finishError
+  const reconnectCssMatch = INDEX_HTML.match(/\.reconnect-banner\s*\{[^}]*\}/);
+  assert.ok(reconnectCssMatch, '.reconnect-banner CSS rule must exist');
+  assert.equal(reconnectCssMatch[0].includes('pointer-events: none'), false, '.reconnect-banner must not block clicks with pointer-events: none');
+  assert.ok(INDEX_HTML.includes('id="reconnectBannerText"'), '#reconnectBanner must contain #reconnectBannerText');
+  assert.ok(INDEX_HTML.includes('id="reconnectRetryBtn"'), '#reconnectBanner must contain #reconnectRetryBtn');
+  assert.ok(INDEX_HTML.includes('Zkusit hned'), '#reconnectRetryBtn must use Czech label Zkusit hned');
+  assert.ok(INDEX_HTML.includes('id="carModelOfflineHint"'), '#carModelSection must include #carModelOfflineHint');
+  assert.ok(INDEX_HTML.includes('Dostupné po připojení'), '#carModelOfflineHint must use Czech copy Dostupné po připojení');
+  assert.ok(INDEX_HTML.includes('id="lobbyStatusRefreshBtn"'), '#joinScreen must include #lobbyStatusRefreshBtn');
+  assert.ok(INDEX_HTML.includes('Obnovit stav'), '#lobbyStatusRefreshBtn must use Czech label Obnovit stav');
+  assert.ok(INDEX_HTML.includes('id="finishError"'), '#finishScreen must include #finishError');
+
+  // 2. sendMsg returns boolean and setReconnectStatusVisible formats attempt progress & refreshes lobby UI
+  const reconnectHelperMatch = INDEX_HTML.match(
+    /const OFFLINE_ACTION_MSG = [\s\S]*?function setReconnectStatusVisible\(visible\) \{[\s\S]*?\n      \}/
+  );
+  assert.ok(reconnectHelperMatch, 'sendMsg and setReconnectStatusVisible helpers must exist');
+
+  const sentPayloads = [];
+  const announcements = [];
+  const bannerErrors = [];
+  let recoverCalls = 0;
+  let lobbyUpdates = 0;
+  const bannerTextEl = { textContent: '' };
+  const bannerEl = { style: { display: 'none' }, get textContent() { return bannerTextEl.textContent; } };
+  const hudReconnectEl = { style: { display: 'none' }, textContent: '' };
+  const sb = {
+    WebSocket: { OPEN: 1, CONNECTING: 0, CLOSED: 3 },
+    ws: { readyState: 1, send: (s) => sentPayloads.push(JSON.parse(s)) },
+    myId: 1,
+    isReconnecting: false,
+    reconnectAttempts: 2,
+    MAX_RECONNECT_ATTEMPTS: 16,
+    screens: {
+      lobby: { classList: { contains: (c) => c === 'active' } },
+      draw: { classList: { contains: () => false } },
+      race: { classList: { contains: () => false } },
+      finish: { classList: { contains: () => false } }
+    },
+    $: (id) => ({ hudReconnect: hudReconnectEl, reconnectBanner: bannerEl, reconnectBannerText: bannerTextEl }[id] || null),
+    showBannerError: (el, msg) => bannerErrors.push({ el, msg }),
+    announceStatus: (msg, priority, opts) => announcements.push({ msg, priority, opts }),
+    recoverConnectionIfNeeded: () => { recoverCalls++; },
+    updateLobbyUI: () => { lobbyUpdates++; }
+  };
+  vm.createContext(sb);
+  vm.runInContext(`${reconnectHelperMatch[0]}; this.sendMsg = sendMsg; this.isLobbyConnectionBlocked = isLobbyConnectionBlocked; this.notifyOfflineAction = notifyOfflineAction; this.setReconnectStatusVisible = setReconnectStatusVisible;`, sb);
+
+  assert.equal(sb.sendMsg({ type: 'ping' }), true, 'sendMsg must return true when WebSocket is OPEN');
+  assert.equal(sentPayloads.length, 1);
+  assert.equal(sb.isLobbyConnectionBlocked(), false);
+
+  sb.ws = { readyState: 3, send: () => { throw new Error('should not send'); } };
+  assert.equal(sb.sendMsg({ type: 'carModel', carModel: 'apollo' }), false, 'sendMsg must return false when WebSocket is CLOSED');
+  assert.equal(sb.isLobbyConnectionBlocked(), true);
+
+  sb.setReconnectStatusVisible(true);
+  assert.equal(sb.isReconnecting, true);
+  assert.equal(bannerEl.style.display, 'flex');
+  assert.equal(bannerTextEl.textContent, 'Obnovování spojení (2/16)…');
+  assert.equal(lobbyUpdates, 1, 'setReconnectStatusVisible(true) must refresh lobby UI to disable controls');
+
+  sb.notifyOfflineAction({ id: 'lobbyError' });
+  assert.equal(bannerErrors.length, 1);
+  assert.equal(recoverCalls, 1, 'notifyOfflineAction must call recoverConnectionIfNeeded');
+
+  sb.ws = { readyState: 1, send: () => {} };
+  sb.setReconnectStatusVisible(false);
+  assert.equal(sb.isReconnecting, false);
+  assert.equal(bannerEl.style.display, 'none');
+  assert.equal(sb.isLobbyConnectionBlocked(), false);
+  assert.equal(lobbyUpdates, 2, 'setReconnectStatusVisible(false) must refresh lobby UI to restore controls');
+
+  // 3. resetSessionToJoin passes Zkusit znovu action bound to connectAndJoin and triggers loadLobbyStatus
+  const resetMatch = INDEX_HTML.match(/function resetSessionToJoin\(errorMsg\) \{[\s\S]*?\n      \}/);
+  assert.ok(resetMatch, 'resetSessionToJoin must exist');
+  let connectJoinCalls = 0;
+  let statusRefreshCalls = 0;
+  let lastJoinErr = null;
+  const resetSb = {
+    WebSocket: { OPEN: 1, CONNECTING: 0 },
+    ws: null, myId: 1, isHost: true, prevIsHost: true, lastLobbyRole: 'host',
+    reconnectTimer: null, reconnectAttempts: 16,
+    lastWelcomeReconnected: true, lastHandledHandoffId: 1, hostHandoffBannerState: {},
+    lobbyState: { biome: 'europe' }, raceMeta: { biome: 'europe' },
+    knownCars: new Map(), lastStateQual: null, joinError: { id: 'joinError' },
+    releaseJoinPending: () => {}, releaseStartRacePending: () => {}, releaseTrackSavePending: () => {},
+    clearQualCountdown: () => {}, clearTimeout: () => {},
+    resetLateSpectatorState: () => {}, resetSpectatorState: () => {},
+    clearHostGraceCountdown: () => {}, renderHostGraceBanners: () => {}, renderHostHandoffBanners: () => {},
+    hideTrackDraftRecoveryBanner: () => {}, clearSessionToken: () => {},
+    setReconnectStatusVisible: () => {}, updateEngineSound: () => {}, updateRainSound: () => {},
+    showScreen: () => {},
+    showBannerError: (el, msg, opts) => { lastJoinErr = { el, msg, opts }; },
+    connectAndJoin: () => { connectJoinCalls++; },
+    loadLobbyStatus: () => { statusRefreshCalls++; }
+  };
+  vm.createContext(resetSb);
+  vm.runInContext(`${resetMatch[0]}; this.resetSessionToJoin = resetSessionToJoin;`, resetSb);
+  resetSb.resetSessionToJoin('Spojení se serverem bylo ukončeno.');
+  assert.ok(lastJoinErr && lastJoinErr.opts && lastJoinErr.opts.actionLabel === 'Zkusit znovu', 'resetSessionToJoin must pass Zkusit znovu action button');
+  lastJoinErr.opts.onAction();
+  assert.equal(connectJoinCalls, 1, 'Zkusit znovu action must invoke connectAndJoin');
+  assert.equal(statusRefreshCalls, 1, 'resetSessionToJoin must refresh #lobbyStatusPill via loadLobbyStatus');
+
+  // 4. formatLobbyStatus & loadLobbyStatus disable #joinBtn with Lobby je plná and toggle #lobbyStatusRefreshBtn
+  const statusBlockMatch = INDEX_HTML.match(/const LOBBY_PHASE_LABELS = \{[\s\S]*?async function loadLobbyStatus\(\) \{[\s\S]*?\n      \}/);
+  assert.ok(statusBlockMatch, 'loadLobbyStatus block must exist');
+  const pillMock = { hidden: true, children: [], classList: { add() {}, remove() {} }, replaceChildren(...n) { this.children = n; } };
+  const joinBtnMock = { textContent: 'Připojit se do lobby', disabled: false };
+  const refreshBtnMock = { hidden: true };
+  let fetchPayload = { phase: 'lobby', humanCount: 8, totalPlayers: 8, maxPlayers: 8, canJoin: false, canSpectate: false };
+  const statusSb = {
+    $: (id) => ({ lobbyStatusPill: pillMock, joinBtn: joinBtnMock, lobbyStatusRefreshBtn: refreshBtnMock }[id] || null),
+    mkEl: (tag, cls, txt) => ({ tag, cls, textContent: txt || '', setAttribute() {} }),
+    fetch: async () => ({ ok: true, json: async () => fetchPayload }),
+    announceStatus: () => true
+  };
+  vm.createContext(statusSb);
+  vm.runInContext(`${statusBlockMatch[0]}; this.loadLobbyStatus = loadLobbyStatus;`, statusSb);
+
+  await statusSb.loadLobbyStatus();
+  assert.equal(joinBtnMock.disabled, true, 'Full lobby must disable #joinBtn');
+  assert.equal(joinBtnMock.textContent, 'Lobby je plná', 'Full lobby must label #joinBtn as Lobby je plná');
+  assert.equal(refreshBtnMock.hidden, false, 'Full lobby must show #lobbyStatusRefreshBtn');
+
+  fetchPayload = { phase: 'lobby', humanCount: 7, totalPlayers: 7, maxPlayers: 8, canJoin: true, canSpectate: false };
+  await statusSb.loadLobbyStatus();
+  assert.equal(joinBtnMock.disabled, false, 'Available lobby must re-enable #joinBtn');
+  assert.equal(joinBtnMock.textContent, 'Připojit se do lobby', 'Available lobby must restore #joinBtn label');
+  assert.equal(refreshBtnMock.hidden, true, 'Available lobby must hide #lobbyStatusRefreshBtn');
+
+  // 5. Server rejects 9th human join in full lobby with error payload and immediately closes socket with code 1008
+  const eng = srv.createGameEngine();
+  const sockets = [];
+  for (let i = 0; i < 8; i++) {
+    const s = makeMockSocket(eng);
+    s.clientSend({ type: 'join', name: `Hrac${i + 1}` });
+    sockets.push(s);
+  }
+  const extra = makeMockSocket(eng);
+  let closeInfo = null;
+  extra.close = (code, reason) => { closeInfo = { code, reason }; extra.readyState = 3; };
+  extra.clientSend({ type: 'join', name: 'Hrac9' });
+  const errMsg = extra.inbox.find(m => m.type === 'error');
+  assert.ok(errMsg && errMsg.message.includes('Lobby je plná'), '9th player must receive full-lobby error payload');
+  assert.deepEqual(closeInfo, { code: 1008, reason: 'Lobby full' }, 'Server must immediately close unjoined full-lobby socket with code 1008');
+});
+
