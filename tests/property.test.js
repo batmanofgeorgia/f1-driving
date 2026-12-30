@@ -11179,7 +11179,8 @@ test('PROP-30 [mobile landscape]: Sticky finish dock, two-column 44px editor sid
   assert.ok(/\.draw-workspace\s*\{[^}]*display:\s*grid/.test(landscapeBlock), 'Landscape query must lay out .draw-workspace as a two-column grid');
   assert.ok(/\.draw-side-rail\s+\.draw-zoom-bar\s*\{[^}]*repeat\(6,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-zoom-bar must use a 6-column sub-grid');
   assert.ok(/\.draw-side-rail\s+#zoomOutBtn,\s*\.draw-side-rail\s+#resetZoomBtn,\s*\.draw-side-rail\s+#zoomInBtn\s*\{[^}]*grid-column:\s*span\s+2/.test(landscapeBlock), 'Landscape zoom controls must each span 2 columns');
-  assert.ok(/\.draw-side-rail\s+#drawPanModeBtn,\s*\.draw-side-rail\s+#reverseTrackBtn\s*\{[^}]*grid-column:\s*span\s+3/.test(landscapeBlock), 'Landscape mode and reverse buttons must each span 3 columns');
+  assert.ok(/\.draw-side-rail\s+\.draw-mode-group\s*\{[^}]*grid-column:\s*1\s*\/\s*-1[^}]*repeat\(3,\s*minmax\(0,\s*1fr\)\)/.test(landscapeBlock), 'Landscape .draw-mode-group must span full row with 3 equal columns');
+  assert.ok(/\.draw-side-rail\s+#reverseTrackBtn\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/.test(landscapeBlock), 'Landscape #reverseTrackBtn must span full row');
   assert.ok(/\.draw-side-rail\s+\.preset-row\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .preset-row must use a 2-column sub-grid');
   assert.ok(/\.draw-side-rail\s+\.draw-controls\s*\{[^}]*repeat\(2,/.test(landscapeBlock), 'Landscape .draw-controls must use a 2-column sub-grid');
 
@@ -21817,3 +21818,159 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+test('PROP-38 [draw-mode-selector]: Three-way Kreslit/Body/Posun selector preserves zoom, disables Posun at 1.0x with focus-safe fallback, and restores lastDrawToolMode', () => {
+  const vm = require('node:vm');
+
+  // 1. Markup exposes dedicated buttons inside .draw-mode-group with Czech labels
+  assert.match(INDEX_HTML, /<div class="draw-mode-group"[^>]*>/, '.draw-mode-group wrapper must exist');
+  assert.match(INDEX_HTML, /<button id="drawFreehandModeBtn"[^>]*aria-pressed="true"[^>]*>Kreslit<\/button>/, '#drawFreehandModeBtn must render Kreslit with aria-pressed="true"');
+  assert.match(INDEX_HTML, /<button id="drawPointsModeBtn"[^>]*aria-pressed="false"[^>]*>Body<\/button>/, '#drawPointsModeBtn must render Body with aria-pressed="false"');
+  assert.match(INDEX_HTML, /<button id="drawPanModeBtn"[^>]*aria-pressed="false"[^>]*disabled>Posun<\/button>/, '#drawPanModeBtn must render Posun disabled with aria-pressed="false"');
+
+  // 2. Sandbox behavioral verification for setDrawInteractionMode, updateZoomPillUI, stepDrawZoom, resetDrawZoom
+  function makeBtn(id) {
+    const attrs = {};
+    return {
+      id,
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      focuses: 0,
+      focus() { this.focuses += 1; activeEl = this; },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k]; },
+      contains(el) { return el === this; }
+    };
+  }
+
+  let activeEl = null;
+  const canvasClasses = new Set();
+  const drawCanvas = {
+    id: 'drawCanvas',
+    dataset: {},
+    focuses: 0,
+    focus() { this.focuses += 1; activeEl = this; },
+    matches() { return false; },
+    classList: {
+      toggle(c, force) { if (force) canvasClasses.add(c); else canvasClasses.delete(c); },
+      remove(c) { canvasClasses.delete(c); },
+      contains(c) { return canvasClasses.has(c); }
+    }
+  };
+  const drawFreehandModeBtn = makeBtn('drawFreehandModeBtn');
+  const drawPointsModeBtn = makeBtn('drawPointsModeBtn');
+  const drawPanModeBtn = makeBtn('drawPanModeBtn');
+  const zoomOutBtn = makeBtn('zoomOutBtn');
+  const resetZoomBtn = makeBtn('resetZoomBtn');
+  const zoomInBtn = makeBtn('zoomInBtn');
+
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n      \\}`);
+    const m = INDEX_HTML.match(re);
+    assert.ok(m, `Function ${name} must exist in index.html`);
+    return m[0];
+  };
+
+  const sb = {
+    drawZoom: 1,
+    drawPanX: 0,
+    drawPanY: 0,
+    DRAW_MIN_ZOOM: 1,
+    DRAW_MAX_ZOOM: 3,
+    drawInteractionMode: 'draw',
+    lastDrawToolMode: 'draw',
+    isDrawingTrack: false,
+    drawStrokePausedByPinch: false,
+    pendingDraw: null,
+    drawPointerId: null,
+    isCoarsePointerDevice: true,
+    drawFreehandModeBtn,
+    drawPointsModeBtn,
+    drawPanModeBtn,
+    zoomOutBtn,
+    resetZoomBtn,
+    zoomInBtn,
+    drawZoomResetChip: null,
+    drawZoomResetLabel: null,
+    drawPanPad: null,
+    panUpBtn: null,
+    panDownBtn: null,
+    panLeftBtn: null,
+    panRightBtn: null,
+    drawCanvas,
+    screens: { draw: { classList: { contains: () => true } } },
+    document: { get activeElement() { return activeEl; } },
+    isElementFocusable: (el) => Boolean(el && !el.disabled && !el.hidden),
+    clearSinglePanState() {},
+    clampDrawPan() {},
+    renderDrawCanvas() {}
+  };
+  vm.createContext(sb);
+  vm.runInContext(`
+    ${extractFn('applyFocusSafeState')}
+    ${extractFn('setDrawInteractionMode')}
+    ${extractFn('updateZoomPillUI')}
+    ${extractFn('stepDrawZoom')}
+    ${extractFn('resetDrawZoom')}
+    this.setDrawInteractionMode = setDrawInteractionMode;
+    this.updateZoomPillUI = updateZoomPillUI;
+    this.stepDrawZoom = stepDrawZoom;
+    this.resetDrawZoom = resetDrawZoom;
+  `, sb);
+
+  // Initial state at 1.0x: Kreslit active, Body inactive, Posun disabled
+  sb.updateZoomPillUI();
+  assert.equal(drawFreehandModeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(drawPointsModeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(drawPanModeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(drawPanModeBtn.disabled, true);
+
+  // Switching to Body and back to Kreslit keeps drawZoom at 1.0 and never activates pan
+  sb.setDrawInteractionMode('points', false);
+  assert.equal(sb.drawInteractionMode, 'points');
+  assert.equal(sb.lastDrawToolMode, 'points');
+  assert.equal(sb.drawZoom, 1);
+  assert.equal(drawPointsModeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(drawFreehandModeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(canvasClasses.has('is-points-mode'), true);
+
+  // Attempt to enter pan at 1.0x is rejected and stays in lastDrawToolMode ('points')
+  sb.setDrawInteractionMode('pan', false);
+  assert.equal(sb.drawInteractionMode, 'points');
+  assert.equal(canvasClasses.has('is-pan-mode'), false);
+
+  // Zooming to 1.5x enables Posun; entering pan preserves lastDrawToolMode ('points') without changing zoom
+  sb.stepDrawZoom(0.5, false);
+  assert.equal(sb.drawZoom, 1.5);
+  assert.equal(drawPanModeBtn.disabled, false);
+  sb.setDrawInteractionMode('pan', false);
+  assert.equal(sb.drawInteractionMode, 'pan');
+  assert.equal(sb.lastDrawToolMode, 'points');
+  assert.equal(sb.drawZoom, 1.5);
+  assert.equal(drawPanModeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(drawPointsModeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(canvasClasses.has('is-pan-mode'), true);
+
+  // Focusing Posun then resetting zoom to 1.0x restores points mode and moves focus safely to drawPointsModeBtn
+  activeEl = drawPanModeBtn;
+  sb.resetDrawZoom(false);
+  assert.equal(sb.drawZoom, 1);
+  assert.equal(sb.drawInteractionMode, 'points');
+  assert.equal(drawPanModeBtn.disabled, true);
+  assert.equal(drawPanModeBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(drawPointsModeBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(canvasClasses.has('is-pan-mode'), false);
+  assert.equal(canvasClasses.has('is-points-mode'), true);
+  assert.equal(activeEl, drawPointsModeBtn, 'Focus on disabled Posun must move safely to restored drawPointsModeBtn');
+
+  // Stepping down via stepDrawZoom from 1.5x in pan mode also restores points mode
+  sb.stepDrawZoom(0.5, false);
+  sb.setDrawInteractionMode('pan', false);
+  sb.stepDrawZoom(-0.5, false);
+  assert.equal(sb.drawZoom, 1);
+  assert.equal(sb.drawInteractionMode, 'points');
+  assert.equal(drawPanModeBtn.disabled, true);
+  assert.equal(canvasClasses.has('is-points-mode'), true);
+});
+
