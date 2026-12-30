@@ -2439,7 +2439,7 @@ test('PROP-21 [a11y]: Viewport zoom allowed, touch/select CSS scoped, landmarks 
   assert.ok(mainHtml.includes('<h1 class="sr-only">F1 Driving - Závod</h1>'), '#raceScreen must include sr-only <h1>');
   assert.equal((mainHtml.match(/<h1\b/g) || []).length, 5, 'Each of the 5 screens must have an <h1>');
   assert.equal((INDEX_HTML.match(/<div\s+class="section-title"/g) || []).length, 0, 'No <div class="section-title"> should remain');
-  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 15, '15 non-Settings-panel section titles must be <h2 class="section-title">');
+  assert.equal((INDEX_HTML.match(/<h2\s+class="section-title"/g) || []).length, 17, '17 non-Settings-panel section titles must be <h2 class="section-title">');
   assert.equal((INDEX_HTML.match(/<h3\s+class="section-title"/g) || []).length, 8, '8 Settings panel subsection titles must be <h3 class="section-title">');
   assert.ok(INDEX_HTML.includes('<span id="playerCountLabel">0</span>'), 'playerCountLabel span must be preserved');
   assert.ok(INDEX_HTML.includes('<span id="trackStatusLabel">nenakreslena</span>'), 'trackStatusLabel span must be preserved');
