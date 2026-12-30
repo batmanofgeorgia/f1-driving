@@ -798,6 +798,10 @@
       #raceScreen.controls-swapped .tap-steering-pad { left: auto; right: calc(8px + env(safe-area-inset-right, 0px)); }
       .tap-steer-btn { min-width: 60px; min-height: 68px; padding: 6px 5px; font-size: 11.5px; letter-spacing: 0; }
     }
+    @media (max-width: 389px) and (orientation: portrait) {
+      #raceScreen.tap-steering-active:not(.spectator-mode) .race-quick-menu { bottom: calc(var(--wheel-bottom) + 68px + 10px); }
+      #raceScreen.tap-steering-active:not(.spectator-mode) .race-menu-popover { bottom: calc(100% + 8px); }
+    }
     @media (orientation: landscape) and (max-height: 500px) {
       :root {
         --wheel-size: clamp(92px, 26vmin, 112px);
