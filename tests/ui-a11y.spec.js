@@ -6184,9 +6184,10 @@ test.describe('Error banner 44px touch targets & responsive layout', () => {
       for (const ws of app.wss.clients) {
         try { ws.terminate(); } catch {}
       }
-      await new Promise((r) => app.wss.close(() => r()));
-      await new Promise((r) => app.server.close(() => r()));
-      await new Promise((r) => mockSb.close(() => r()));
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+      if (typeof mockSb.closeAllConnections === 'function') mockSb.closeAllConnections();
+      await new Promise((resolve) => mockSb.close(resolve));
     };
     return { app, baseUrl, close };
   }
