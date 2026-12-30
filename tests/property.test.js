@@ -9297,10 +9297,10 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
     exploded: false
   }));
 
-  // 1. Initial 8-car render allocates exactly 64 elements (8 * 8: li + lb-rank + lb-dot + lb-name + lb-code + lb-full + lb-ai + lb-status)
+  // 1. Initial 8-car render allocates exactly 72 elements (8 * 9: li + lb-rank + lb-dot + lb-name + lb-code + lb-full + lb-ai + lb-me + lb-status)
   sandbox.serverState = { cars: makeCars(8) };
   sandbox.updateLeaderboard();
-  assert.equal(stats.createdElements, 64, 'Initial 8-car build must allocate exactly 64 elements');
+  assert.equal(stats.createdElements, 72, 'Initial 8-car build must allocate exactly 72 elements');
   assert.equal(stats.replaceChildrenCalls, 0, 'Initial build must not call replaceChildren on existing ol.lb-list');
   assert.equal(stats.appendChildCalls, 8, 'Initial build must append 8 pooled rows');
   assert.equal(lbListInitial.childNodes.length, 8);
@@ -9311,13 +9311,19 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(lbListInitial.childNodes[0].childNodes[1].getAttribute('aria-hidden'), 'true');
   assert.equal(lbListInitial.childNodes[0].childNodes[2].className, 'lb-name');
   assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[0].textContent, 'DR1');
+  assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[0].getAttribute('aria-hidden'), 'true');
   assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[1].textContent, 'Driver1 (ty)');
   assert.equal(lbListInitial.childNodes[0].childNodes[3].className, 'lb-ai');
   assert.equal(lbListInitial.childNodes[0].childNodes[3].hidden, true);
   assert.equal(lbListInitial.childNodes[1].childNodes[3].hidden, false);
-  assert.equal(lbListInitial.childNodes[0].childNodes[4].className, 'lb-status');
-  assert.equal(lbListInitial.childNodes[0].childNodes[4].textContent, 'VED');
-  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+0.6s');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].className, 'lb-me');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].textContent, 'TY');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].getAttribute('aria-hidden'), 'true');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].hidden, false);
+  assert.equal(lbListInitial.childNodes[1].childNodes[4].hidden, true);
+  assert.equal(lbListInitial.childNodes[0].childNodes[5].className, 'lb-status');
+  assert.equal(lbListInitial.childNodes[0].childNodes[5].textContent, 'VED');
+  assert.equal(lbListInitial.childNodes[1].childNodes[5].textContent, '+0.6s');
 
   // 2. Unchanged standings over 20 ticks produce ZERO allocations and ZERO DOM mutations
   const snapBefore = { ...stats };
@@ -9340,10 +9346,12 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.fontWeightWrites - beforeSwap.fontWeightWrites, 2, 'Rank swap must update fontWeight on only 2 rows');
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '', 'Old myId slot must clear fontWeight to empty string');
   assert.equal(lbListInitial.childNodes[1].style.fontWeight, '900', 'New myId slot must set fontWeight to 900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].hidden, true, 'Old myId slot must hide .lb-me badge');
+  assert.equal(lbListInitial.childNodes[1].childNodes[4].hidden, false, 'New myId slot must reveal .lb-me badge');
   assert.equal(lbListInitial.childNodes[0].childNodes[2].childNodes[1].textContent, 'Driver2');
-  assert.equal(lbListInitial.childNodes[0].childNodes[4].textContent, 'VED');
+  assert.equal(lbListInitial.childNodes[0].childNodes[5].textContent, 'VED');
   assert.equal(lbListInitial.childNodes[1].childNodes[2].childNodes[1].textContent, 'Driver1 (ty)');
-  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+0.6s');
+  assert.equal(lbListInitial.childNodes[1].childNodes[5].textContent, '+0.6s');
 
   // 3b. Status-only transitions (+1K, DOJEL, VYŘAZEN, VYBOUCHL) update only statusEl without rewriting nameEl
   const statusChanged = swapped.map(c => ({ ...c }));
@@ -9355,10 +9363,10 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   const beforeStatus = { ...stats };
   sandbox.updateLeaderboard();
   assert.equal(stats.textWrites - beforeStatus.textWrites, 4, 'Status-only change on 4 cars must write only their 4 statusEl nodes');
-  assert.equal(lbListInitial.childNodes[1].childNodes[4].textContent, '+1K');
-  assert.equal(lbListInitial.childNodes[2].childNodes[4].textContent, 'DOJEL');
-  assert.equal(lbListInitial.childNodes[3].childNodes[4].textContent, 'VYŘAZEN');
-  assert.equal(lbListInitial.childNodes[4].childNodes[4].textContent, 'VYBOUCHL');
+  assert.equal(lbListInitial.childNodes[1].childNodes[5].textContent, '+1K');
+  assert.equal(lbListInitial.childNodes[2].childNodes[5].textContent, 'DOJEL');
+  assert.equal(lbListInitial.childNodes[3].childNodes[5].textContent, 'VYŘAZEN');
+  assert.equal(lbListInitial.childNodes[4].childNodes[5].textContent, 'VYBOUCHL');
 
   // 4. Mid-race car count shrink removes trailing rows without ghost nodes; subsequent growth reuses pooled rows
   sandbox.serverState = { cars: makeCars(5) };
@@ -9380,8 +9388,10 @@ test('PROP-28 [perf]: Leaderboard pools DOM rows, skips unchanged ticks, clears 
   assert.equal(stats.createdElements, allocBeforeReconnect);
   assert.equal(lbListInitial.childNodes[0].style.fontWeight, '');
   assert.equal(lbListInitial.childNodes[2].style.fontWeight, '900');
+  assert.equal(lbListInitial.childNodes[0].childNodes[4].hidden, true);
+  assert.equal(lbListInitial.childNodes[2].childNodes[4].hidden, false);
   assert.equal(lbListInitial.childNodes[2].childNodes[2].childNodes[1].textContent, 'Driver3 (ty)');
-  assert.equal(lbListInitial.childNodes[2].childNodes[4].textContent, '+1.2s');
+  assert.equal(lbListInitial.childNodes[2].childNodes[5].textContent, '+1.2s');
 
   // 6. resetLeaderboard clears DOM rows, resets active count, and empties pool
   sandbox.resetLeaderboard();

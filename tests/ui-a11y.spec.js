@@ -7351,4 +7351,140 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       await server.close();
     }
   });
+
+  test('Mobile leaderboard shows TY self-badge without overflowing --hud-right-col and preserves full driver name with (ty) in accessibility tree', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Verstappen');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // Add 3 bots so leaderboard shows both human (.lb-me) and bot (.lb-ai) rows
+      await page.click('#tabBtnSettings');
+      await expect(page.locator('#tabSettings.active')).toBeVisible();
+      await page.click('.bot-count-btn[data-bots="3"]');
+      await page.click('#tabBtnRace');
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      if (await page.locator('#startRaceBtn').isDisabled()) {
+        await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      }
+      await expect(page.locator('#startRaceBtn')).toBeEnabled();
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+      await expect.poll(async () => page.locator('#leaderboard .lb-row').count()).toBeGreaterThanOrEqual(4);
+      await expect(page.locator('#leaderboard .lb-row.is-me')).toHaveCount(1);
+
+      const mobileViewports = [
+        { width: 320, height: 568, maxColWidth: 124 },
+        { width: 390, height: 844, maxColWidth: 124 },
+        { width: 667, height: 375, maxColWidth: 138 },
+      ];
+
+      for (const vp of mobileViewports) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.waitForTimeout(100);
+
+        const metrics = await page.evaluate(() => {
+          const lb = document.getElementById('leaderboard');
+          const race = document.getElementById('raceScreen');
+          const myRow = lb.querySelector('.lb-row.is-me');
+          const otherRows = Array.from(lb.querySelectorAll('.lb-row:not(.is-me)'));
+          const codeEl = myRow.querySelector('.lb-code');
+          const fullEl = myRow.querySelector('.lb-full');
+          const meEl = myRow.querySelector('.lb-me');
+          const statusEl = myRow.querySelector('.lb-status');
+          const lbRect = lb.getBoundingClientRect();
+          const meRect = meEl.getBoundingClientRect();
+          const statusRect = statusEl.getBoundingClientRect();
+          const meCs = getComputedStyle(meEl);
+          const fullCs = getComputedStyle(fullEl);
+          const codeCs = getComputedStyle(codeEl);
+          const hudRightCol = parseFloat(getComputedStyle(race).getPropertyValue('--hud-right-col'));
+          return {
+            hudRightCol,
+            lbWidth: lbRect.width,
+            rowScrollWidth: myRow.scrollWidth,
+            rowClientWidth: myRow.clientWidth,
+            codeText: codeEl.textContent,
+            codeAriaHidden: codeEl.getAttribute('aria-hidden'),
+            codeDisplay: codeCs.display,
+            fullText: fullEl.textContent,
+            fullDisplay: fullCs.display,
+            fullPosition: fullCs.position,
+            fullWidth: fullCs.width,
+            meText: meEl.textContent,
+            meHidden: meEl.hidden,
+            meAriaHidden: meEl.getAttribute('aria-hidden'),
+            meDisplay: meCs.display,
+            meWidth: meRect.width,
+            meHeight: meRect.height,
+            meInsideLb: meRect.left >= lbRect.left - 1 && meRect.right <= lbRect.right + 1,
+            statusInsideLb: statusRect.right <= lbRect.right + 1,
+            otherMeBadgesHidden: otherRows.every((r) => {
+              const badge = r.querySelector('.lb-me');
+              return badge && badge.hidden && getComputedStyle(badge).display === 'none';
+            }),
+          };
+        });
+
+        const label = `${vp.width}x${vp.height}`;
+        expect(metrics.hudRightCol, `Expected --hud-right-col at ${label}`).toBe(vp.maxColWidth);
+        expect(metrics.lbWidth, `#leaderboard width at ${label}`).toBeLessThanOrEqual(vp.maxColWidth + 1);
+        expect(metrics.rowScrollWidth, `.lb-row.is-me must not overflow at ${label}`).toBeLessThanOrEqual(metrics.rowClientWidth + 1);
+        expect(metrics.meText, `.lb-me text at ${label}`).toBe('TY');
+        expect(metrics.meHidden, `.lb-me hidden at ${label}`).toBe(false);
+        expect(metrics.meDisplay, `.lb-me display at ${label}`).toBe('flex');
+        expect(metrics.meWidth, `.lb-me width at ${label}`).toBeGreaterThan(0);
+        expect(metrics.meHeight, `.lb-me height at ${label}`).toBeGreaterThan(0);
+        expect(metrics.meInsideLb, `.lb-me inside #leaderboard at ${label}`).toBe(true);
+        expect(metrics.statusInsideLb, `.lb-status inside #leaderboard at ${label}`).toBe(true);
+        expect(metrics.otherMeBadgesHidden, `Other rows must keep .lb-me hidden at ${label}`).toBe(true);
+        expect(metrics.codeDisplay, `.lb-code visible at ${label}`).toBe('inline');
+        expect(metrics.codeAriaHidden, `.lb-code aria-hidden at ${label}`).toBe('true');
+        expect(metrics.meAriaHidden, `.lb-me aria-hidden at ${label}`).toBe('true');
+        expect(metrics.fullDisplay, `.lb-full must not use display:none at ${label}`).not.toBe('none');
+        expect(metrics.fullPosition, `.lb-full visually hidden position at ${label}`).toBe('absolute');
+        expect(metrics.fullWidth, `.lb-full visually hidden width at ${label}`).toBe('1px');
+        expect(metrics.fullText, `.lb-full text at ${label}`).toBe('Verstappen (ty)');
+
+        const axSnapshot = await page.locator('#leaderboard .lb-row.is-me').ariaSnapshot();
+        expect(axSnapshot, `Accessible name must include full driver name and (ty) at ${label}`).toContain('Verstappen (ty)');
+        expect(axSnapshot, `Accessible name must not duplicate 3-letter .lb-code at ${label}`).not.toContain(metrics.codeText);
+        expect(axSnapshot, `Accessible name must not duplicate TY badge at ${label}`).not.toMatch(/\bTY\b/);
+      }
+
+      // Verify forced-colors mode preserves high-contrast .lb-me badge styling
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.emulateMedia({ forcedColors: 'active' });
+      const fcStyles = await page.evaluate(() => {
+        const meEl = document.querySelector('#leaderboard .lb-row.is-me .lb-me');
+        const cs = getComputedStyle(meEl);
+        return { display: cs.display, forcedColorAdjust: cs.forcedColorAdjust };
+      });
+      expect(fcStyles.display).toBe('flex');
+      expect(fcStyles.forcedColorAdjust).toBe('none');
+      await page.emulateMedia({ forcedColors: 'none' });
+
+      // Verify desktop keeps .lb-me hidden and shows full driver name with (ty)
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.waitForTimeout(100);
+      const desktopMetrics = await page.evaluate(() => {
+        const myRow = document.querySelector('#leaderboard .lb-row.is-me');
+        const meEl = myRow.querySelector('.lb-me');
+        const fullEl = myRow.querySelector('.lb-full');
+        return {
+          meDisplay: getComputedStyle(meEl).display,
+          fullDisplay: getComputedStyle(fullEl).display,
+          fullText: fullEl.textContent,
+        };
+      });
+      expect(desktopMetrics.meDisplay).toBe('none');
+      expect(desktopMetrics.fullDisplay).toBe('inline');
+      expect(desktopMetrics.fullText).toBe('Verstappen (ty)');
+    } finally {
+      await server.close();
+    }
+  });
 });
