@@ -3912,6 +3912,108 @@ test.describe('WCAG 2.2 SC 1.4.11 Non-text border & divider contrast', () => {
       const summaryFocus = await checkFocusVisible(page, 'lobby_settings', '#personalPrefsDetails > .settings-details-summary');
       expect(summaryFocus.pass, `Expected :focus-visible on .settings-details-summary: ${JSON.stringify(summaryFocus.details)}`).toBe(true);
 
+      // 1b. Lobby Track Library (#tabTracks): search input, inactive filter chips, and save-mode toggle
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await page.evaluate(() => {
+        const saveBlock = document.getElementById('cloudTrackSaveBlock');
+        const modeGroup = document.getElementById('saveTrackModeGroup');
+        if (saveBlock) { saveBlock.hidden = false; saveBlock.style.display = ''; }
+        if (modeGroup) modeGroup.hidden = false;
+      });
+      await expect(page.locator('#trackSearchInput')).toBeVisible();
+      await expect(page.locator('#saveTrackModeGroup')).toBeVisible();
+      await expect(page.locator('#saveModeNewBtn.active')).toBeVisible();
+      await expect(page.locator('#trackFilterChips .track-filter-chip:not(.active)')).toHaveCount(5);
+
+      const inactiveChipSelectors = [
+        '#trackFilterChips .track-filter-chip[data-filter-biome="europe"]',
+        '#trackFilterChips .track-filter-chip[data-filter-biome="desert"]',
+        '#trackFilterChips .track-filter-chip[data-filter-biome="monaco"]',
+        '#trackFilterChips .track-filter-chip[data-filter-size="standard"]',
+        '#trackFilterChips .track-filter-chip[data-filter-size="large"]',
+      ];
+      const trackLibrarySpecs = [
+        {
+          selector: '#trackSearchInput',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'card-top', color: '#1e293b' },
+            { label: 'card-bottom', color: '#0f172a' },
+            { label: 'input-inner', color: '#0c1220' },
+          ],
+        },
+        ...inactiveChipSelectors.map((selector) => ({
+          selector,
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'card-top', color: '#1e293b' },
+            { label: 'card-bottom', color: '#0f172a' },
+            { label: 'chip-inner', color: '#0c1220' },
+          ],
+        })),
+        {
+          selector: '#saveTrackModeGroup',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'save-card', color: '#0c1220' },
+            { label: 'group-inner', color: '#090d16' },
+          ],
+        },
+        {
+          selector: '#saveModeNewBtn.active',
+          mode: 'border',
+          minRatio: 3.0,
+          extraSurfaces: [
+            { label: 'toggle-container', color: '#090d16' },
+            { label: 'btn-inner', color: '#1e293b' },
+          ],
+        },
+      ];
+
+      const origViewport = page.viewportSize();
+      const trackLibraryViewports = [
+        { label: origViewport ? `${origViewport.width}x${origViewport.height}` : 'default', size: null },
+        { label: '390x844', size: { width: 390, height: 844 } },
+      ];
+
+      for (const vp of trackLibraryViewports) {
+        if (vp.size) {
+          await page.setViewportSize(vp.size);
+        }
+        const trackBorders = await runBorderContrastAudit(page, `lobby_tracks_${vp.label}`, trackLibrarySpecs);
+        expect(trackBorders.failures, `Track Library (${vp.label}) SC 1.4.11 border contrast failures: ${JSON.stringify(trackBorders.failures)}`).toEqual([]);
+
+        const bySelector = new Map(trackBorders.checked.map((item) => [item.selector, item]));
+        const searchEntry = bySelector.get('#trackSearchInput');
+        expect(searchEntry.surfaceRatios.find((s) => s.label === 'card-top').ratio).toBeGreaterThanOrEqual(5.71);
+        expect(searchEntry.surfaceRatios.find((s) => s.label === 'card-bottom').ratio).toBeGreaterThanOrEqual(6.96);
+
+        for (const chipSel of inactiveChipSelectors) {
+          const chipEntry = bySelector.get(chipSel);
+          expect(chipEntry.surfaceRatios.find((s) => s.label === 'card-top').ratio).toBeGreaterThanOrEqual(4.28);
+          expect(chipEntry.surfaceRatios.find((s) => s.label === 'card-bottom').ratio).toBeGreaterThanOrEqual(5.22);
+        }
+
+        const saveGroupEntry = bySelector.get('#saveTrackModeGroup');
+        expect(saveGroupEntry.surfaceRatios.find((s) => s.label === 'save-card').ratio).toBeGreaterThanOrEqual(3.93);
+
+        const saveActiveEntry = bySelector.get('#saveModeNewBtn.active');
+        expect(saveActiveEntry.surfaceRatios.find((s) => s.label === 'toggle-container').ratio).toBeGreaterThanOrEqual(7.58);
+        expect(saveActiveEntry.surfaceRatios.find((s) => s.label === 'btn-inner').ratio).toBeGreaterThanOrEqual(5.71);
+
+        for (const focusSel of ['#trackSearchInput', '#trackFilterChips .track-filter-chip[data-filter-biome="europe"]', '#saveModeNewBtn']) {
+          const focusRes = await checkFocusVisible(page, `lobby_tracks_${vp.label}`, focusSel);
+          expect(focusRes.pass, `Expected unobstructed :focus-visible on ${focusSel} (${vp.label}): ${JSON.stringify(focusRes.details)}`).toBe(true);
+        }
+      }
+      if (origViewport) {
+        await page.setViewportSize(origViewport);
+      }
+
       // 2. Track Editor: zoom in to reveal #drawZoomResetChip
       await page.click('#openDrawBtn');
       await expect(page.locator('#drawScreen.active')).toBeVisible();
