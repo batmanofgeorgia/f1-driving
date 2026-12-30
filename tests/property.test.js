@@ -21817,3 +21817,79 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38: Pre-baked organic surfaces (biome-gated contiguous gravel polygons, apex-hugging racing line,
+// multi-scale asphalt tile, layered Monaco stone quay) and reordered Desert Night floodlights
+test('PROP-38 [visual-craft]: Contiguous biome-gated gravel traps, apex-hugging racing line, layered Monaco quay, and reordered Desert Night floodlights', () => {
+  const vm = require('vm');
+
+  // 1. FLOODLIGHT_GLOW_RADIUS increased beyond 82px and KERB_CURV_THRESH preserved at 0.11
+  const radMatch = INDEX_HTML.match(/const FLOODLIGHT_GLOW_RADIUS = (\d+);/);
+  assert.ok(radMatch, 'FLOODLIGHT_GLOW_RADIUS must be defined');
+  const glowRadius = Number(radMatch[1]);
+  assert.ok(glowRadius >= 120, `FLOODLIGHT_GLOW_RADIUS must be >= 120px to reach across asphalt (got ${glowRadius})`);
+  assert.ok(INDEX_HTML.includes('const KERB_CURV_THRESH = 0.11;'), 'KERB_CURV_THRESH must remain unchanged at 0.11');
+
+  // 2. Multi-scale getAsphaltPatternTile (no uniform 2x2 dot-only loop) and brighter multi-stop getFloodlightGlowSprite
+  const aspMatch = INDEX_HTML.match(/function getAsphaltPatternTile\(\)\s*\{[\s\S]*?\n      \}/);
+  const glowMatch = INDEX_HTML.match(/function getFloodlightGlowSprite\(\)\s*\{[\s\S]*?\n      \}/);
+  const bakeMatch = INDEX_HTML.match(/function bakeRealistic3DTrack\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  const vecMatch = INDEX_HTML.match(/function drawVectorTrack\([^)]*\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(aspMatch && glowMatch && bakeMatch && vecMatch, 'Track surface helpers and bakers must exist');
+
+  // Execute getAsphaltPatternTile & getFloodlightGlowSprite in VM to verify multi-scale draws & multi-stop gradient
+  const aspRectSizes = new Set();
+  let aspRadialGrads = 0;
+  const glowStops = [];
+  const sbHelpers = {
+    Math,
+    TAU: Math.PI * 2,
+    FLOODLIGHT_GLOW_RADIUS: glowRadius,
+    asphaltPatternCanvas: null,
+    floodlightGlowCanvas: null,
+    document: {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          fillStyle: '',
+          createRadialGradient: () => {
+            aspRadialGrads++;
+            return {
+              addColorStop: (stop, color) => { glowStops.push([stop, color]); }
+            };
+          },
+          beginPath: () => {},
+          arc: () => {},
+          fill: () => {},
+          fillRect: (_x, _y, w, h) => { aspRectSizes.add(`${w}x${h}`); }
+        })
+      })
+    }
+  };
+  vm.runInNewContext(`${aspMatch[0]}\n${glowMatch[0]}\nthis.getAsphaltPatternTile = getAsphaltPatternTile; this.getFloodlightGlowSprite = getFloodlightGlowSprite;`, sbHelpers);
+  sbHelpers.getAsphaltPatternTile();
+  assert.ok(aspRadialGrads > 0, 'getAsphaltPatternTile must draw low-frequency radial tonal mottling');
+  assert.ok(aspRectSizes.size >= 3, `getAsphaltPatternTile must draw multi-scale grain sizes (got ${[...aspRectSizes].join(', ')})`);
+  glowStops.length = 0;
+  const glowCanvas = sbHelpers.getFloodlightGlowSprite();
+  assert.equal(glowCanvas.width, glowRadius * 2);
+  assert.ok(glowStops.length >= 3, 'getFloodlightGlowSprite must use a multi-stop radial falloff');
+  const peakAlphaMatch = glowStops[0][1].match(/,\s*([\d.]+)\)/);
+  assert.ok(peakAlphaMatch && Number(peakAlphaMatch[1]) >= 0.5, `Floodlight peak alpha must be brightened (>= 0.5, got ${glowStops[0][1]})`);
+
+  // 3. Structural invariants on bakeRealistic3DTrack and drawVectorTrack
+  const bakeSrc = bakeMatch[0];
+  const vecSrc = vecMatch[0];
+  assert.ok(bakeSrc.includes("b !== 'monaco'"), 'bakeRealistic3DTrack must gate gravel traps to exclude Monaco');
+  assert.equal(bakeSrc.includes('rimPath.arc(gx, gy, 29'), false, 'bakeRealistic3DTrack must not stamp fixed r=29 gravel circles');
+  assert.equal(bakeSrc.includes('gravelPath.arc(gx, gy, 26'), false, 'bakeRealistic3DTrack must not stamp fixed r=26 gravel circles');
+  assert.equal(bakeSrc.includes('ROAD_HALF * 1.32'), false, 'bakeRealistic3DTrack must replace flat centerline asphalt band');
+  assert.ok(bakeSrc.includes('racingLinePath'), 'bakeRealistic3DTrack must render curvature-shifted racingLinePath');
+  assert.ok(bakeSrc.includes('brakePath'), 'bakeRealistic3DTrack must render corner-entry braking marks');
+  assert.ok(bakeSrc.includes("globalCompositeOperation = 'screen'"), 'Desert Night floodlights must use screen blending');
+  assert.equal(bakeSrc.includes("rgba(15, 23, 42, 0.26)"), false, 'bakeRealistic3DTrack must remove post-pass dark tint over floodlights');
+  assert.equal(vecSrc.includes("rgba(15, 23, 42, 0.22)"), false, 'drawVectorTrack must remove post-pass dark tint in Desert Night');
+  assert.ok(bakeSrc.includes('bollardBasePath') && vecSrc.includes('bollardCount'), 'Both bakers must render Monaco mooring bollards');
+});
+
