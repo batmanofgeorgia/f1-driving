@@ -5556,12 +5556,20 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
     let nextIvId = 1;
     const intervals = new Map();
     const qualNoteMock = { textContent: '' };
+    const qualNoteTextMock = { textContent: '' };
+    const qualNoteFillMock = { style: { width: '' } };
+    let includeQualChildren = true;
     const qualSandbox = {
       DEFAULT_QUAL_PAUSE_MS: 6000,
       qualCountdownInterval: null,
       qualCountdownEndAt: 0,
       Date: { now: () => fakeNow },
-      $: (id) => (id === 'qualNote' ? qualNoteMock : null),
+      $: (id) => {
+        if (id === 'qualNote') return qualNoteMock;
+        if (includeQualChildren && id === 'qualNoteText') return qualNoteTextMock;
+        if (includeQualChildren && id === 'qualNoteProgressFill') return qualNoteFillMock;
+        return null;
+      },
       setInterval: (fn, ms) => {
         const id = nextIvId++;
         intervals.set(id, { fn, ms });
@@ -5573,26 +5581,35 @@ test('PROP-27 [perf]: Client renderLoop and 30 Hz input timer are gated on activ
       `${extractQualFn('formatQualNoteText')}\n${extractQualFn('clearQualCountdown')}\n${extractQualFn('startQualCountdown')}\nthis.formatQualNoteText = formatQualNoteText; this.clearQualCountdown = clearQualCountdown; this.startQualCountdown = startQualCountdown;`,
       qualSandbox
     );
-    // Omitted pauseMs defaults to 6000ms
+    // Omitted pauseMs defaults to 6000ms and writes #qualNoteText + shrinks #qualNoteProgressFill
     qualSandbox.startQualCountdown(undefined);
-    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 6 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteTextMock.textContent, 'Hlavní závod startuje za 6 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteFillMock.style.width, '100.0%');
     assert.equal(intervals.size, 1, 'startQualCountdown must register a 200ms interval');
     assert.equal([...intervals.values()][0].ms, 200, 'Qualifying countdown interval must tick every 200ms');
     const tick = [...intervals.values()][0].fn;
     fakeNow += 2100;
     tick();
-    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
-    // Clamps at 0s and clears interval when server lags past 6000ms
+    assert.equal(qualNoteTextMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteFillMock.style.width, '65.0%');
+    // Shows transition copy and 0% progress fill and clears interval when remaining reaches 0ms
     fakeNow += 5000;
     tick();
-    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 0 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteTextMock.textContent, 'Start hlavního závodu…');
+    assert.equal(qualNoteFillMock.style.width, '0.0%');
     assert.equal(intervals.size, 0, 'Countdown must self-clear once remaining reaches 0ms');
     // Explicit pauseMs and manual clearQualCountdown
     qualSandbox.startQualCountdown(3500);
-    assert.equal(qualNoteMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteTextMock.textContent, 'Hlavní závod startuje za 4 s se startovním roštem podle kvalifikace…');
+    assert.equal(qualNoteFillMock.style.width, '100.0%');
     assert.equal(intervals.size, 1);
     qualSandbox.clearQualCountdown();
     assert.equal(intervals.size, 0, 'clearQualCountdown must cancel active interval');
+    // Fallback cleanly to #qualNote when #qualNoteText / #qualNoteProgressFill are absent
+    includeQualChildren = false;
+    qualSandbox.startQualCountdown(0);
+    assert.equal(qualNoteMock.textContent, 'Start hlavního závodu…');
+    assert.equal(intervals.size, 0);
   }
 
   assert.match(
@@ -9826,9 +9843,9 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
   vm.runInNewContext(`${renderResultsMatch[0]}; this.renderResultsList = renderResultsList;`, resultsSb);
 
   resultsSb.renderResultsList([
-    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 72450, bestLap: 35800, maxSpeedKmh: 318.4, offSecondsTotal: 0.4, gapToWinner: null, lapTimes: [36650, 35800] },
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 72450, bestLap: 35800, maxSpeedKmh: 318.4, offSecondsTotal: 0.4, gapToWinner: 0, lapTimes: [36650, 35800] },
     { position: 2, name: '[BOT] Verstappen', color: '#f59e0b', carModel: 'hyper', totalTime: 73910, bestLap: 36810, maxSpeedKmh: 312, offSecondsTotal: 2.4, gapToWinner: 1460, lapTimes: [37100, 36810] },
-    { position: 3, name: '[BOT] Hamilton', color: '#ef4444', carModel: 'unknown', totalTime: 75220, bestLap: null, maxSpeedKmh: 0, offSecondsTotal: 0, gapToWinner: 2770, lapTimes: [] },
+    { position: 3, name: '[BOT] Hamilton', color: '#ef4444', carModel: 'unknown', totalTime: 75220, bestLap: null, maxSpeedKmh: 0, offSecondsTotal: 0, gapToWinner: null, lapTimes: [] },
     { position: 4, name: '[BOT] Leclerc', color: '#dc2626', carModel: 'retro', status: 'exploded', totalTime: null, bestLap: 39400, maxSpeedKmh: 301, offSecondsTotal: 5.1, gapToWinner: undefined }
   ], false);
 
@@ -9843,20 +9860,30 @@ test('PROP-29 [ui/hidpi]: HiDPI minimap & track preview buffers, finish podium/m
   assert.equal(p1.queryAll('result-driver-model')[0].textContent, 'Hyper Wing');
   assert.equal(p1.queryAll('result-status')[0].textContent, '01:12.45');
   assert.equal(p1.queryAll('result-metric').length, 4, 'Race card must render 4 metric cells in 2x2 grid');
+  assert.equal(p1.queryAll('result-metric-value')[3].textContent, 'Vítěz', 'Zero gapToWinner must display Vítěz');
+  assert.ok(p1.queryAll('result-metric-value')[3].classList.contains('is-winner'), 'Winner gap cell must have is-winner class');
   assert.equal(p1.queryAll('result-lap-chip').length, 2, 'P1 card must render 2 lap chips');
   assert.ok(p1.queryAll('result-lap-chip')[1].classList.contains('is-best'), 'Best lap chip must be highlighted');
+
+  const p3 = resultsListEl.children[2];
+  assert.equal(p3.queryAll('result-metric-value')[3].textContent, '—', 'Null gapToWinner must still display —');
+  assert.equal(p3.queryAll('result-metric-value')[3].classList.contains('is-winner'), false);
 
   const p4 = resultsListEl.children[3];
   assert.equal(p4.queryAll('result-status')[0].textContent, 'vybouchl');
   assert.ok(p4.queryAll('result-status')[0].classList.contains('is-exploded'));
   assert.equal(p4.queryAll('result-laps').length, 0, 'Driver with no lapTimes must omit empty lap chip bar');
 
-  // Qualifying mode stays compact without metric grid or lap chips
+  // Qualifying mode stays compact without metric grid or lap chips, and excludes unfinished drivers from podium classes
   resultsSb.renderResultsList([
-    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', totalTime: 35800 },
-    { position: 2, name: '[BOT] Norris', color: '#38bdf8', carModel: 'retro', totalTime: null }
+    { position: 1, name: 'Hráč', color: '#22c55e', carModel: 'hyper', status: 'finished', totalTime: 35800 },
+    { position: 2, name: '[BOT] Norris', color: '#38bdf8', carModel: 'retro', status: 'unfinished', totalTime: null },
+    { position: 3, name: '[BOT] Piastri', color: '#f97316', carModel: 'retro', totalTime: null }
   ], true);
-  assert.equal(resultsListEl.children.length, 2);
+  assert.equal(resultsListEl.children.length, 3);
+  assert.ok(resultsListEl.children[0].classList.contains('podium-1'), 'Finished qualifying P1 must keep podium-1');
+  assert.ok(!/podium-/.test(resultsListEl.children[1].className), 'Unfinished qualifying P2 must not receive podium class');
+  assert.ok(!/podium-/.test(resultsListEl.children[2].className), 'Qualifying P3 with null totalTime must not receive podium class');
   assert.equal(resultsListEl.children[0].queryAll('result-metrics').length, 0, 'Qualifying mode must stay compact without metric grid');
   assert.equal(resultsListEl.children[0].queryAll('result-laps').length, 0, 'Qualifying mode must stay compact without lap chips');
   assert.equal(resultsListEl.children[1].queryAll('result-status')[0].textContent, 'nedojel');
@@ -21204,8 +21231,8 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
   // 1. Markup & CSS invariants
   assert.match(
     INDEX_HTML,
-    /<div id="qualNote"[\s\S]*?<button id="finishSelfSummary" type="button" class="finish-self-summary" hidden><\/button>[\s\S]*?<ol id="resultsList"/,
-    '#finishSelfSummary must sit between #qualNote and #resultsList inside #finishScreen > .card'
+    /<div id="qualNote"[\s\S]*?id="qualNoteText"[\s\S]*?id="qualNoteProgressFill"[\s\S]*?<button id="finishSelfSummary" type="button" class="finish-self-summary" hidden><\/button>[\s\S]*?<ol id="resultsList"/,
+    '#qualNote (with #qualNoteText and #qualNoteProgressFill) and #finishSelfSummary must sit above #resultsList inside #finishScreen > .card'
   );
   assert.match(styleBlock, /\.finish-self-summary\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.finish-self-summary must enforce 44px min-height');
   assert.match(styleBlock, /\.result-main\s*\{[^}]*min-height:\s*var\(--touch-min\)/, '.result-main must enforce 44px min-height');
@@ -21305,6 +21332,7 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
   const botRow = resultsListEl.children[0];
   const selfRow = resultsListEl.children[1];
   assert.equal(botRow.classList.contains('is-self'), false);
+  assert.equal(botRow.queryAll('result-metric-value')[3].textContent, 'Vítěz', 'P1 winner row must show Vítěz under Mezera');
   assert.equal(selfRow.classList.contains('is-self'), true, 'Matching row must have .is-self');
   assert.equal(selfRow.queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
 
@@ -21332,16 +21360,46 @@ test('PROP-37 [finish-ui]: Pinned #finishSelfSummary, .is-self (ty) highlight, c
   assert.equal(selfToggle.getAttribute('aria-expanded'), 'true');
   assert.equal(selfDetails.hidden, false);
 
-  // Qualifying mode resets expanded state, shows self summary without race metrics, keeps (ty)
-  sb.renderResultsList([
-    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', totalTime: 21.1 },
-    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', totalTime: null }
-  ], true);
+  // Local player as P1 winner in a multi-car race displays Vítěz · Nej. kolo in #finishSelfSummary
+  sb.myId = 1;
+  sb.renderResultsList(raceResults, false);
   assert.equal(selfSummaryEl.hidden, false);
+  assert.equal(selfSummaryEl.queryAll('result-driver-model')[0].textContent, 'Vítěz · Nej. kolo 0:20.6');
+
+  // Solo 1-player race hides redundant #finishSelfSummary
+  sb.renderResultsList([raceResults[0]], false);
+  assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide in solo 1-car race');
+
+  // Short qualifying grid (<= 4 rows) hides redundant #finishSelfSummary and excludes unfinished P3 from podium
+  sb.myId = 6;
+  sb.renderResultsList([
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', status: 'finished', totalTime: 21.1 },
+    { position: 2, id: 2, name: 'Bot 2', color: '#f59e0b', carModel: 'f1', status: 'finished', totalTime: 22.0 },
+    { position: 3, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'unfinished', totalTime: null }
+  ], true);
+  assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide in short qualifying grids');
+  assert.equal(resultsListEl.children[2].classList.contains('is-self'), true);
+  assert.equal(resultsListEl.children[2].classList.contains('podium-3'), false, 'Unfinished qualifying P3 must not get podium-3');
+  assert.equal(resultsListEl.children[2].queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
+  assert.equal(resultsListEl.children[2].queryAll('result-details').length, 0);
+
+  // Larger qualifying grid (> 4 rows): hides summary for top-4 player, shows summary for P5+ player
+  const sixCarQual = [
+    { position: 1, id: 1, name: 'Bot 1', color: '#ef4444', carModel: 'f1', status: 'finished', totalTime: 20.6 },
+    { position: 2, id: 2, name: 'Bot 2', color: '#f59e0b', carModel: 'f1', status: 'finished', totalTime: 21.0 },
+    { position: 3, id: 3, name: 'Bot 3', color: '#38bdf8', carModel: 'f1', status: 'finished', totalTime: 21.5 },
+    { position: 4, id: 4, name: 'Bot 4', color: '#a855f7', carModel: 'f1', status: 'finished', totalTime: 22.0 },
+    { position: 5, id: 5, name: 'Bot 5', color: '#fb923c', carModel: 'f1', status: 'finished', totalTime: 22.6 },
+    { position: 6, id: 6, name: 'Alex', color: '#22d3ee', carModel: 'gt', status: 'unfinished', totalTime: null }
+  ];
+  sb.myId = 2;
+  sb.renderResultsList(sixCarQual, true);
+  assert.equal(selfSummaryEl.hidden, true, '#finishSelfSummary must hide in qualifying when player is in top 4');
+
+  sb.myId = 6;
+  sb.renderResultsList(sixCarQual, true);
+  assert.equal(selfSummaryEl.hidden, false, '#finishSelfSummary must stay visible in large qualifying grid when player is below P4');
   assert.equal(selfSummaryEl.queryAll('result-status')[0].textContent, 'nedojel');
-  assert.equal(resultsListEl.children[1].classList.contains('is-self'), true);
-  assert.equal(resultsListEl.children[1].queryAll('result-driver-name')[0].textContent, 'Alex (ty)');
-  assert.equal(resultsListEl.children[1].queryAll('result-details').length, 0);
 
   // Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
   sb.myId = 999;
