@@ -7272,6 +7272,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // (#tabGuestSetup fits within 390x844 after guest lobby tabs split; use 390x568 so #lobbyScrollBody overflows vertically)
+      await guestPage.setViewportSize({ width: 390, height: 568 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7282,22 +7284,22 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      // Dispatch click directly so Playwright does not auto-scroll #lobbyScrollBody before testing scroll preservation
+      await guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]').evaluate((el) => el.click());
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #tabGuestSetup (with expanded #guestPersonalPrefsPanel) to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(40);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
