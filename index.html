@@ -13200,10 +13200,48 @@
       // Sprite-cached 8 distinct top-down car models + dynamic steerable front wheels
       const CAR_SPRITE_W = 96, CAR_SPRITE_H = 64, CAR_SPRITE_CX = 48, CAR_SPRITE_CY = 32;
       const carSpriteCache = new Map(), labelWidthCache = new Map(), carLightGradientCache = new WeakMap();
-      function getCarLightGradients(ctx, needHeadlight = false, needRearRain = false) {
+      const BRAKE_DECEL_THRESHOLD = 45;
+      const BRAKE_DECEL_FULL = 180;
+      const BRAKE_MAX_SNAP_DT_MS = 250;
+      const BRAKE_MAX_SPEED_JUMP = 140;
+      const BRAKE_MAX_POS_JUMP = 120;
+      const BRAKE_MIN_SPEED_KMH = 18;
+      const NAMEPLATE_POOL_MAX = 16;
+      const nameplatePool = Array.from({ length: NAMEPLATE_POOL_MAX }, () => ({
+        isOwnCar: false, isRetired: false, label: '', fontSpec: '', accentColor: '#f5c518',
+        carX: 0, carY: 0, w: 0, h: 0, padLeft: 8, left: 0, right: 0, top: 0, bottom: 0
+      }));
+      let nameplateCount = 0;
+
+      function computeCarBrakeGlow(prevSpeedKmh, currSpeedKmh, dtMs, prevGlow, isRacing, isDisabled) {
+        if (!isRacing || isDisabled) return 0;
+        const prev = Number(prevSpeedKmh);
+        const curr = Number(currSpeedKmh);
+        const prevG = Number.isFinite(prevGlow) ? Math.max(0, Math.min(1, prevGlow)) : 0;
+        if (!Number.isFinite(prev) || !Number.isFinite(curr) || !Number.isFinite(dtMs) || dtMs <= 0) {
+          return 0;
+        }
+        if (dtMs > BRAKE_MAX_SNAP_DT_MS) {
+          return 0;
+        }
+        const drop = prev - curr;
+        if (drop > BRAKE_MAX_SPEED_JUMP || curr < BRAKE_MIN_SPEED_KMH) {
+          return 0;
+        }
+        const decelPerSec = drop / (dtMs / 1000);
+        let target = 0;
+        if (decelPerSec >= BRAKE_DECEL_THRESHOLD) {
+          target = Math.max(0, Math.min(1, (decelPerSec - BRAKE_DECEL_THRESHOLD) / (BRAKE_DECEL_FULL - BRAKE_DECEL_THRESHOLD)));
+        }
+        const blend = target > prevG ? 0.55 : 0.25;
+        const next = prevG + (target - prevG) * blend;
+        return next < 0.04 ? 0 : Math.min(1, next);
+      }
+
+      function getCarLightGradients(ctx, needHeadlight = false, needRearRain = false, needF1Beam = false, needBrakeGlow = false) {
         let entry = carLightGradientCache.get(ctx);
         if (!entry) {
-          entry = { headlightBeam: null, rearRainGlow: null };
+          entry = { headlightBeam: null, rearRainGlow: null, f1NoseBeam: null, brakeGlow: null };
           carLightGradientCache.set(ctx, entry);
         }
         if (needHeadlight && !entry.headlightBeam) {
@@ -13218,6 +13256,20 @@
           rg.addColorStop(1, 'rgba(255,30,30,0)');
           entry.rearRainGlow = rg;
         }
+        if (needF1Beam && !entry.f1NoseBeam) {
+          const f1b = ctx.createLinearGradient(18, 0, 58, 0);
+          f1b.addColorStop(0, 'rgba(224, 242, 254, 0.34)');
+          f1b.addColorStop(0.55, 'rgba(186, 230, 253, 0.14)');
+          f1b.addColorStop(1, 'rgba(186, 230, 253, 0)');
+          entry.f1NoseBeam = f1b;
+        }
+        if (needBrakeGlow && !entry.brakeGlow) {
+          const bg = ctx.createRadialGradient(0, 0, 0.8, 0, 0, 8.5);
+          bg.addColorStop(0, 'rgba(255, 42, 42, 0.92)');
+          bg.addColorStop(0.45, 'rgba(239, 68, 68, 0.42)');
+          bg.addColorStop(1, 'rgba(239, 68, 68, 0)');
+          entry.brakeGlow = bg;
+        }
         return entry;
       }
       const poly = (c, pts) => { c.beginPath(); c.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]); c.closePath(); };
@@ -13229,7 +13281,7 @@
         c.restore();
       }
 
-      function paintCarModelBody(c, modelId, color, weather, lightOn, exploded) {
+      function paintCarModelBody(c, modelId, color, weather, lightOn, exploded, isNightBiome = false) {
         const lightCol = shadeHexColor(color, 55), darkCol = shadeHexColor(color, -65);
         const bg = c.createLinearGradient(0, -10, 0, 10);
         bg.addColorStop(0, darkCol); bg.addColorStop(0.3, color); bg.addColorStop(0.5, lightCol); bg.addColorStop(0.7, color); bg.addColorStop(1, darkCol);
@@ -13329,10 +13381,18 @@
           c.fillStyle = '#090d16'; c.fillRect(-18.5, -11.2, 3.8, 22.4);
         }
 
-        // Front headlights for all non-F1 models
+        // Front headlights for all non-F1 models; F1 gets nose LED & front-wing rim illumination in rain/fog/desert night
         if (modelId !== 'f1' && modelId !== 'porsche') {
           c.fillStyle = '#fef9c3';
           c.fillRect(16.2, -7.5, 2.4, 3); c.fillRect(16.2, 4.5, 2.4, 3);
+        } else if (modelId === 'f1' && !exploded && (weather === 'rain' || weather === 'foggy' || isNightBiome)) {
+          c.strokeStyle = 'rgba(224, 242, 254, 0.85)';
+          c.lineWidth = 1.25;
+          c.beginPath();
+          c.moveTo(17.8, -10.2); c.lineTo(19.2, 0); c.lineTo(17.8, 10.2);
+          c.stroke();
+          c.fillStyle = '#e0f2fe';
+          c.beginPath(); c.arc(18.8, 0, 1.5, 0, TAU); c.fill();
         }
         // Rain/fog rear light
         if (lightOn && !exploded) {
@@ -13346,12 +13406,13 @@
       }
 
       function getCarSprite(modelId, color, weather, lightOn, exploded) {
-        const key = `${modelId}|${color}|${weather}|${lightOn ? 1 : 0}|${exploded ? 1 : 0}`;
+        const isNightBiome = Boolean(typeof raceMeta !== 'undefined' && raceMeta && raceMeta.biome === 'desert');
+        const key = `${modelId}|${color}|${weather}|${lightOn ? 1 : 0}|${exploded ? 1 : 0}|${isNightBiome ? 1 : 0}`;
         let cv = carSpriteCache.get(key);
         if (!cv) {
           cv = document.createElement('canvas'); cv.width = CAR_SPRITE_W; cv.height = CAR_SPRITE_H;
           const c = cv.getContext('2d'); c.translate(CAR_SPRITE_CX, CAR_SPRITE_CY);
-          paintCarModelBody(c, modelId || 'f1', color, weather, lightOn, exploded);
+          paintCarModelBody(c, modelId || 'f1', color, weather, lightOn, exploded, isNightBiome);
           carSpriteCache.set(key, cv);
         }
         return cv;
@@ -13428,22 +13489,41 @@
         const carImg = IMG_ASSETS.cars[modelId];
         const hasPhoto = carImg && carImg.complete && carImg.naturalWidth > 0;
         const accentColor = car.color || '#f5c518';
+        const isLowVis = (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert');
         ctx.save(); ctx.translate(car.x, car.y);
         if (car.eliminated || car.exploded) ctx.globalAlpha = 0.45;
         if (isOwnCar && !car.eliminated && !car.exploded) {
+          const haloPulse = prefersReducedMotion ? 1 : (0.90 + 0.10 * Math.sin(performance.now() * 0.004));
           ctx.save();
           ctx.rotate(car.heading);
-          ctx.globalAlpha = 0.24;
+          // Soft under-car ground halo (replaces heavy concentric ellipses)
           ctx.fillStyle = accentColor;
-          ctx.beginPath(); ctx.ellipse(0, 0, 32, 20.5, 0, 0, TAU); ctx.fill();
-          ctx.globalAlpha = 0.92;
+          ctx.globalAlpha = 0.11 * haloPulse;
+          ctx.beginPath(); ctx.ellipse(0, 0, 29, 17, 0, 0, TAU); ctx.fill();
+          ctx.globalAlpha = 0.09 * haloPulse;
+          ctx.beginPath(); ctx.ellipse(0, 0, 22, 12.5, 0, 0, TAU); ctx.fill();
+          // Subtle telemetry corner ticks
+          ctx.globalAlpha = 0.72 * haloPulse;
           ctx.strokeStyle = accentColor;
-          ctx.lineWidth = 2.6;
-          ctx.beginPath(); ctx.ellipse(0, 0, 30.5, 19, 0, 0, TAU); ctx.stroke();
-          ctx.globalAlpha = 0.55;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(-26, -11.5); ctx.lineTo(-26, -15.5); ctx.lineTo(-21, -15.5);
+          ctx.moveTo(-26, 11.5); ctx.lineTo(-26, 15.5); ctx.lineTo(-21, 15.5);
+          ctx.moveTo(21, -15.5); ctx.lineTo(26, -15.5); ctx.lineTo(26, -11.5);
+          ctx.moveTo(21, 15.5); ctx.lineTo(26, 15.5); ctx.lineTo(26, 11.5);
+          ctx.stroke();
+          // Forward nose chevron
+          ctx.globalAlpha = 0.88 * haloPulse;
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.moveTo(27.5, -4.5); ctx.lineTo(32.5, 0); ctx.lineTo(27.5, 4.5);
+          ctx.stroke();
+          ctx.globalAlpha = 0.45 * haloPulse;
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.0;
-          ctx.beginPath(); ctx.ellipse(0, 0, 28.8, 17.4, 0, 0, TAU); ctx.stroke();
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(28.5, -3.2); ctx.lineTo(31.5, 0); ctx.lineTo(28.5, 3.2);
+          ctx.stroke();
           ctx.restore();
         }
         ctx.save();
@@ -13456,21 +13536,40 @@
         const rainLightOn = (!prefersReducedMotion && (weather === 'rain' || weather === 'foggy')) ? (Math.floor(performance.now() / 160) % 2 === 0) : true;
         ctx.save(); ctx.rotate(car.heading);
 
-        if (hasPhoto) {
-          // Headlight beams in rain, fog, or desert night
-          if (!car.exploded && !car.eliminated && modelId !== 'f1' && (weather === 'rain' || weather === 'foggy' || raceMeta.biome === 'desert')) {
-            ctx.fillStyle = getCarLightGradients(ctx, true, false).headlightBeam;
+        // Forward illumination in rain, fog, or desert night
+        if (!car.exploded && !car.eliminated && isLowVis) {
+          if (modelId === 'f1') {
+            ctx.fillStyle = getCarLightGradients(ctx, false, false, true, false).f1NoseBeam;
+            ctx.beginPath();
+            ctx.moveTo(18, -3.2); ctx.lineTo(58, -13); ctx.lineTo(58, 13); ctx.lineTo(18, 3.2);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.fillStyle = getCarLightGradients(ctx, true, false, false, false).headlightBeam;
             for (const hy of [-7, 7]) {
               ctx.beginPath(); ctx.moveTo(20, hy - 2); ctx.lineTo(62, hy - 10); ctx.lineTo(62, hy + 10); ctx.lineTo(20, hy + 2); ctx.closePath(); ctx.fill();
             }
           }
+        }
+
+        if (hasPhoto) {
           // Draw photorealistic top-down car sprite (256x144 aspect -> 48x27 world units)
           ctx.drawImage(carImg, -24, -13.5, 48, 27);
+          // F1 front-wing rim illumination in rain, fog, or desert night
+          if (modelId === 'f1' && !car.exploded && !car.eliminated && isLowVis) {
+            ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.moveTo(18.5, -10.5); ctx.lineTo(22.5, 0); ctx.lineTo(18.5, 10.5);
+            ctx.stroke();
+            ctx.fillStyle = '#e0f2fe';
+            ctx.beginPath(); ctx.arc(21.8, 0, 1.4, 0, TAU); ctx.fill();
+          }
           // Flashing rear rain/fog light
           if (rainLightOn && !car.exploded) {
             ctx.fillStyle = '#ff1e1e'; ctx.beginPath(); ctx.arc(-21.5, 0, 1.7, 0, TAU); ctx.fill();
             if (weather === 'rain' || weather === 'foggy') {
-              ctx.fillStyle = getCarLightGradients(ctx, false, true).rearRainGlow; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
+              ctx.fillStyle = getCarLightGradients(ctx, false, true, false, false).rearRainGlow; ctx.beginPath(); ctx.arc(-21.5, 0, 11, 0, TAU); ctx.fill();
             }
           }
         } else {
@@ -13486,6 +13585,27 @@
           ctx.drawImage(getCarSprite(modelId, car.color, weather, rainLightOn, car.exploded), -CAR_SPRITE_CX, -CAR_SPRITE_CY);
         }
 
+        // Twin rear brake lights on all cars when decelerating
+        const brakeIntensity = (!car.exploded && !car.eliminated && Number.isFinite(car.brakeGlow))
+          ? Math.max(0, Math.min(1, car.brakeGlow))
+          : 0;
+        if (brakeIntensity > 0.04) {
+          const brakeGrad = getCarLightGradients(ctx, false, false, false, true).brakeGlow;
+          const bx = modelId === 'f1' ? -19.5 : -20.5;
+          for (const by of [-5.5, 5.5]) {
+            ctx.save();
+            ctx.translate(bx, by);
+            ctx.globalAlpha *= (0.45 + 0.55 * brakeIntensity);
+            ctx.fillStyle = brakeGrad;
+            ctx.beginPath(); ctx.arc(0, 0, 8.5, 0, TAU); ctx.fill();
+            ctx.fillStyle = '#ff2a2a';
+            ctx.beginPath(); ctx.arc(0, 0, 1.8, 0, TAU); ctx.fill();
+            ctx.fillStyle = '#fecaca';
+            ctx.beginPath(); ctx.arc(0, 0, 0.85, 0, TAU); ctx.fill();
+            ctx.restore();
+          }
+        }
+
         // Slipstream aero streaks
         if (car.slip && !car.exploded && !car.eliminated) {
           ctx.strokeStyle = 'rgba(103, 232, 249, 0.72)'; ctx.lineWidth = 1.6;
@@ -13495,29 +13615,136 @@
           ctx.stroke();
         }
         ctx.restore();
-
-        const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
-        const fontSpec = isOwnCar ? '800 12px system-ui, sans-serif' : '600 10.5px system-ui, sans-serif';
-        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
-        ctx.font = fontSpec; ctx.textAlign = 'center';
-        let textW = labelWidthCache.get(cacheKey);
-        if (textW === undefined) { textW = ctx.measureText(label).width; labelWidthCache.set(cacheKey, textW); }
-        ctx.save();
-        if (!isOwnCar) ctx.globalAlpha *= 0.68;
-        const padX = isOwnCar ? 7 : 5;
-        const boxH = isOwnCar ? 18 : 15;
-        const boxY = isOwnCar ? -32 : -28;
-        ctx.fillStyle = isOwnCar ? 'rgba(9,13,22,0.94)' : 'rgba(9,13,22,0.72)';
-        ctx.beginPath(); ctx.roundRect(-textW / 2 - padX, boxY, textW + padX * 2, boxH, isOwnCar ? 5 : 4); ctx.fill();
-        ctx.strokeStyle = accentColor; ctx.lineWidth = isOwnCar ? 2.2 : 1.0; ctx.stroke();
-        if (isOwnCar) {
-          ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-          ctx.lineWidth = 0.8;
-          ctx.beginPath(); ctx.roundRect(-textW / 2 - padX + 1.2, boxY + 1.2, textW + padX * 2 - 2.4, boxH - 2.4, 4); ctx.stroke();
-        }
-        ctx.fillStyle = car.exploded || car.eliminated ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#cbd5e1');
-        ctx.fillText(label, 0, isOwnCar ? -18.5 : -17);
         ctx.restore();
+      }
+
+      function queueCarNameplate(ctx, car, isOwnCar = false) {
+        if (nameplateCount >= NAMEPLATE_POOL_MAX) return;
+        const label = car.name + (car.eliminated ? ' [VYŘAZEN]' : car.exploded ? ' [VYBOUCHL]' : '');
+        const fontSpec = isOwnCar ? '800 11.5px system-ui, sans-serif' : '600 10px system-ui, sans-serif';
+        const cacheKey = (isOwnCar ? '1:' : '0:') + label;
+        let textW = labelWidthCache.get(cacheKey);
+        if (textW === undefined) {
+          ctx.font = fontSpec;
+          textW = ctx.measureText(label).width;
+          labelWidthCache.set(cacheKey, textW);
+        }
+        const padLeft = isOwnCar ? 9 : 7.5;
+        const padRight = isOwnCar ? 6.5 : 5.5;
+        const boxW = textW + padLeft + padRight;
+        const boxH = isOwnCar ? 16 : 13.5;
+        const top = car.y - (isOwnCar ? 31 : 27);
+        const left = car.x - boxW / 2;
+        const entry = nameplatePool[nameplateCount++];
+        entry.isOwnCar = Boolean(isOwnCar);
+        entry.isRetired = Boolean(car.exploded || car.eliminated);
+        entry.label = label;
+        entry.fontSpec = fontSpec;
+        entry.accentColor = car.color || '#f5c518';
+        entry.carX = car.x;
+        entry.carY = car.y;
+        entry.w = boxW;
+        entry.h = boxH;
+        entry.padLeft = padLeft;
+        entry.left = left;
+        entry.right = left + boxW;
+        entry.top = top;
+        entry.bottom = top + boxH;
+      }
+
+      function resolveNameplateLayout(entries, count) {
+        if (!entries || count <= 1) return;
+        const gapX = 4;
+        const gapY = 3;
+        // Anchor the player label at index 0; insertion-sort rivals by top (then left) in-place with zero allocations
+        let ownIdx = -1;
+        for (let i = 0; i < count; i++) {
+          if (entries[i].isOwnCar) { ownIdx = i; break; }
+        }
+        if (ownIdx > 0) {
+          const tmp = entries[0];
+          entries[0] = entries[ownIdx];
+          entries[ownIdx] = tmp;
+        }
+        const sortStart = ownIdx >= 0 ? 1 : 0;
+        for (let i = sortStart + 1; i < count; i++) {
+          const cur = entries[i];
+          let j = i - 1;
+          while (j >= sortStart && (entries[j].top > cur.top || (entries[j].top === cur.top && entries[j].left > cur.left))) {
+            entries[j + 1] = entries[j];
+            j--;
+          }
+          entries[j + 1] = cur;
+        }
+
+        const overlaps = (a, b) => (
+          a.left < b.right + gapX &&
+          a.right + gapX > b.left &&
+          a.top < b.bottom + gapY &&
+          a.bottom + gapY > b.top
+        );
+
+        for (let i = 1; i < count; i++) {
+          const cur = entries[i];
+          let movedUp = false;
+          for (let iter = 0; iter < 12; iter++) {
+            let hit = null;
+            for (let j = 0; j < i; j++) {
+              if (overlaps(cur, entries[j])) { hit = entries[j]; break; }
+            }
+            if (!hit) break;
+            cur.top = hit.top - cur.h - gapY;
+            cur.bottom = cur.top + cur.h;
+            movedUp = true;
+          }
+          // If pushed too high above the car, try placing below the car and nudging downward
+          if (movedUp && cur.carY - cur.top > 92) {
+            cur.top = cur.carY + 18;
+            cur.bottom = cur.top + cur.h;
+            for (let iter = 0; iter < 12; iter++) {
+              let hit = null;
+              for (let j = 0; j < i; j++) {
+                if (overlaps(cur, entries[j])) { hit = entries[j]; break; }
+              }
+              if (!hit) break;
+              cur.top = hit.bottom + gapY;
+              cur.bottom = cur.top + cur.h;
+            }
+          }
+        }
+      }
+
+      function renderCarNameplates(ctx, entries, count) {
+        if (!entries || count <= 0) return;
+        resolveNameplateLayout(entries, count);
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        // Draw rivals first, then player nameplate on top
+        for (let i = count - 1; i >= 0; i--) {
+          const entry = entries[i];
+          const isOwnCar = entry.isOwnCar;
+          ctx.save();
+          if (entry.isRetired) ctx.globalAlpha *= 0.45;
+          if (!isOwnCar) ctx.globalAlpha *= 0.68;
+          const r = isOwnCar ? 4.5 : 3.5;
+          ctx.fillStyle = isOwnCar ? 'rgba(9, 13, 22, 0.78)' : 'rgba(9, 13, 22, 0.56)';
+          ctx.beginPath();
+          ctx.roundRect(entry.left, entry.top, entry.w, entry.h, r);
+          ctx.fill();
+          ctx.strokeStyle = isOwnCar ? 'rgba(255, 255, 255, 0.24)' : 'rgba(148, 163, 184, 0.20)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          // Thin left accent bar
+          ctx.fillStyle = entry.accentColor;
+          ctx.beginPath();
+          ctx.roundRect(entry.left + 1.5, entry.top + 2, 2.5, entry.h - 4, 1.25);
+          ctx.fill();
+          ctx.font = entry.fontSpec;
+          ctx.fillStyle = entry.isRetired ? '#fca5a5' : (isOwnCar ? '#ffffff' : '#e2e8f0');
+          ctx.fillText(entry.label, entry.left + entry.padLeft, entry.top + entry.h / 2 + 0.5);
+          ctx.restore();
+        }
         ctx.restore();
       }
 
@@ -14384,12 +14611,27 @@
               }
             }
             const alpha = snapB.t > snapA.t ? Math.max(0, Math.min(1, (renderT - snapA.t) / (snapB.t - snapA.t))) : 0;
+            const snapDtMs = snapB.t - snapA.t;
+            const isRacingPhase = Boolean(serverState && serverState.phase === 'race');
             for (const [id, sc] of snapB.cars) {
               let rc = renderCars.get(id);
-              if (!rc) { rc = { ...sc }; renderCars.set(id, rc); }
+              if (!rc) { rc = { ...sc, brakeGlow: 0, _brakeSnapT: -1 }; renderCars.set(id, rc); }
               const pc = snapA.cars.get(id);
               if (!pc || snapA === snapB || sc.finished) { rc.x = sc.x; rc.y = sc.y; rc.heading = sc.heading; }
               else { rc.x = pc.x + (sc.x - pc.x) * alpha; rc.y = pc.y + (sc.y - pc.y) * alpha; rc.heading = lerpAngle(pc.heading, sc.heading, alpha); }
+              const isBrakeDisabled = Boolean(sc.exploded || sc.eliminated || sc.finished);
+              if (!isRacingPhase || isBrakeDisabled || !pc || snapDtMs > BRAKE_MAX_SNAP_DT_MS) {
+                rc.brakeGlow = 0;
+                rc._brakeSnapT = snapB.t;
+              } else if (snapA !== snapB && rc._brakeSnapT !== snapB.t) {
+                const posJumpSq = (sc.x - pc.x) ** 2 + (sc.y - pc.y) ** 2;
+                rc.brakeGlow = posJumpSq > BRAKE_MAX_POS_JUMP * BRAKE_MAX_POS_JUMP
+                  ? 0
+                  : computeCarBrakeGlow(pc.speedKmh, sc.speedKmh, snapDtMs, rc.brakeGlow || 0, isRacingPhase, isBrakeDisabled);
+                rc._brakeSnapT = snapB.t;
+              } else if (snapA === snapB && (now - snapB.t) > BRAKE_MAX_SNAP_DT_MS) {
+                rc.brakeGlow = 0;
+              }
               rc.name = sc.name; rc.color = sc.color; rc.carModel = sc.carModel; rc.steer = sc.steer || 0; rc.slip = Boolean(sc.slip);
               rc.lap = sc.lap; rc.lapTime = sc.lapTime;
               rc.finished = sc.finished; rc.eliminated = sc.eliminated; rc.exploded = sc.exploded;
@@ -14519,6 +14761,7 @@
           ctx.strokeStyle = 'rgba(226,232,240,0.35)'; ctx.lineWidth = 8; ctx.strokeRect(0, 0, WORLD_W, WORLD_H);
           updateAndRenderTireParticles(ctx, dt, activeWeather, camC, hw, hh);
           const fogHalfSq = (viewSpan / 2) ** 2;
+          nameplateCount = 0;
           let ownCarToDraw = null;
           for (const car of renderCars.values()) {
             if (hasCam && (Math.abs(car.x - cullX) > hw || Math.abs(car.y - cullY) > hh)) continue;
@@ -14530,10 +14773,13 @@
               continue;
             }
             drawRealistic3DFormula1Car(ctx, car, activeWeather, false);
+            queueCarNameplate(ctx, car, false);
           }
           if (ownCarToDraw) {
             drawRealistic3DFormula1Car(ctx, ownCarToDraw, activeWeather, true);
+            queueCarNameplate(ctx, ownCarToDraw, true);
           }
+          renderCarNameplates(ctx, nameplatePool, nameplateCount);
           ctx.restore();
 
           renderWeatherOverlay(ctx, cw, ch, dt, activeWeather);
