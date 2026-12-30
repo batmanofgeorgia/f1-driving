@@ -4830,6 +4830,145 @@ test.describe('Spectator mode focus transfer & arrow-key guards', () => {
     }
   });
 
+  test('preserves focus when #raceCountdownHint auto-hides or #tapSteeringPad hides on spectator entry', async ({ page }) => {
+    const server = await startFreshServer();
+    try {
+      const { ids, sendState, carTuple } = await setupSpectatorRace(page, server.baseUrl);
+      const FLAG_FINISHED = 1;
+      const FLAG_EXPLODED = 4;
+
+      const countdownHint = page.locator('#raceCountdownHint');
+      const countdownHintCloseBtn = page.locator('#raceCountdownHintCloseBtn');
+      const tapSteeringPad = page.locator('#tapSteeringPad');
+      const steerLeftBtn = page.locator('#steerLeftBtn');
+      const steerRightBtn = page.locator('#steerRightBtn');
+      const raceMenuBtn = page.locator('#raceMenuBtn');
+      const steeringModeBtn = page.locator('#steeringModeBtn');
+      const spectatorPill = page.locator('#spectatorPill');
+      const knockoutHoldPill = page.locator('#knockoutHoldPill');
+      const prevBtn = page.locator('#spectatorPrevBtn');
+
+      // 1. Countdown phase shows #raceCountdownHint; auto-hide on green lights rescues focus from #raceCountdownHintCloseBtn to #raceMenuBtn
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(countdownHint).toBeVisible();
+      await countdownHintCloseBtn.focus();
+      await expect(countdownHintCloseBtn).toBeFocused();
+
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(countdownHint).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 2. Entering spectator mode from countdown while #raceCountdownHintCloseBtn is focused rescues focus before .spectator-mode CSS hides it
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(countdownHint).toBeVisible();
+      await countdownHintCloseBtn.focus();
+      await expect(countdownHintCloseBtn).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(countdownHint).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 3. Opening race help sheet hides #raceCountdownHint without overriding focus on #raceHelpCloseBtn
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(countdownHint).toBeVisible();
+      await page.click('#raceMenuBtn');
+      await page.click('#raceHelpBtn');
+      await expect(countdownHint).toBeHidden();
+      await expect(page.locator('#raceHelpCloseBtn')).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 4. Manual dismissal of #raceCountdownHintCloseBtn also rescues focus to #raceMenuBtn
+      await sendState('countdown', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(countdownHint).toBeVisible();
+      await countdownHintCloseBtn.focus();
+      await expect(countdownHintCloseBtn).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(countdownHint).toBeHidden();
+      await expect(raceMenuBtn).toBeFocused();
+
+      // 3. Switch to tap steering buttons mode via race menu
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await page.click('#raceMenuBtn');
+      await expect(steeringModeBtn).toBeVisible();
+      if ((await steeringModeBtn.getAttribute('data-steering-mode')) !== 'buttons') {
+        await page.click('#steeringModeBtn');
+      }
+      await expect(steeringModeBtn).toHaveAttribute('data-steering-mode', 'buttons');
+      await page.keyboard.press('Escape');
+      await expect(tapSteeringPad).toBeVisible();
+
+      // 4. Focus #steerLeftBtn, then explode into spectator mode (knockout hold):
+      //    focus must not drop to document.body during knockout hold, and moves to #spectatorPrevBtn when hold ends
+      await steerLeftBtn.focus();
+      await expect(steerLeftBtn).toBeFocused();
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_EXPLODED, 3),
+        carTuple(ids.bot1, 0, 1),
+        carTuple(ids.bot2, 0, 2),
+      ]);
+      await expect(tapSteeringPad).toBeHidden();
+      await expect(knockoutHoldPill).toBeVisible();
+      const activeDuringHold = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      expect(['raceMenuBtn', 'knockoutSkipBtn']).toContain(activeDuringHold);
+
+      await expect(spectatorPill).toBeVisible();
+      await expect(prevBtn).toBeEnabled();
+      await expect(prevBtn).toBeFocused();
+
+      // 5. Return to driving, focus #steerRightBtn, then finish race (immediate spectator entry without hold):
+      //    focus transfers cleanly to #spectatorPrevBtn without dropping to document.body
+      await sendState('race', [
+        carTuple(ids.myId, 0, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(spectatorPill).toBeHidden();
+      await expect(tapSteeringPad).toBeVisible();
+      await steerRightBtn.focus();
+      await expect(steerRightBtn).toBeFocused();
+
+      await sendState('race', [
+        carTuple(ids.myId, FLAG_FINISHED, 1),
+        carTuple(ids.bot1, 0, 2),
+        carTuple(ids.bot2, 0, 3),
+      ]);
+      await expect(tapSteeringPad).toBeHidden();
+      await expect(spectatorPill).toBeVisible();
+      await expect(prevBtn).toBeEnabled();
+      await expect(prevBtn).toBeFocused();
+    } finally {
+      await server.close();
+    }
+  });
+
   test('guards global spectator ArrowLeft/ArrowRight when race menu or interactive controls are active', async ({ page }) => {
     const server = await startFreshServer();
     try {
