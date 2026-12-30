@@ -3989,7 +3989,17 @@
       function syncCountdownHint(isCountdown, isSpectating) {
         if (typeof raceCountdownHint === 'undefined' || !raceCountdownHint) return;
         const show = Boolean(isCountdown && !isSpectating && !raceCountdownHintDismissed && !raceHelpOpen);
-        raceCountdownHint.hidden = !show;
+        const nextHidden = !show;
+        if (raceCountdownHint.hidden === nextHidden) return;
+        const updateHint = () => { raceCountdownHint.hidden = nextHidden; };
+        if (typeof applyFocusSafeState === 'function') {
+          applyFocusSafeState(raceCountdownHint, updateHint, [
+            typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+            screens && screens.race ? screens.race : null
+          ]);
+        } else {
+          updateHint();
+        }
       }
 
       function openRaceHelpSheet(focusClose = false) {
@@ -4000,8 +4010,17 @@
         if (typeof raceHelpBtn !== 'undefined' && raceHelpBtn) {
           raceHelpBtn.setAttribute('aria-expanded', 'true');
         }
-        if (typeof raceCountdownHint !== 'undefined' && raceCountdownHint) {
-          raceCountdownHint.hidden = true;
+        if (typeof raceCountdownHint !== 'undefined' && raceCountdownHint && !raceCountdownHint.hidden) {
+          const hideHint = () => { raceCountdownHint.hidden = true; };
+          if (typeof applyFocusSafeState === 'function') {
+            applyFocusSafeState(raceCountdownHint, hideHint, [
+              focusClose && typeof raceHelpCloseBtn !== 'undefined' ? raceHelpCloseBtn : null,
+              typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+              screens && screens.race ? screens.race : null
+            ]);
+          } else {
+            hideHint();
+          }
         }
         if (focusClose && typeof raceHelpCloseBtn !== 'undefined' && raceHelpCloseBtn && isElementFocusable(raceHelpCloseBtn)) {
           raceHelpCloseBtn.focus();
@@ -4032,10 +4051,17 @@
           if (screens.race.dataset) screens.race.dataset.steeringMode = steeringMode;
         }
         if (typeof tapSteeringPad !== 'undefined' && tapSteeringPad) {
-          const hadPadFocus = Boolean(!isButtons && document.activeElement && tapSteeringPad.contains(document.activeElement));
-          tapSteeringPad.hidden = !isButtons || isSpectating;
-          if (hadPadFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) {
-            raceMenuBtn.focus();
+          const nextHidden = !isButtons || isSpectating;
+          if (tapSteeringPad.hidden !== nextHidden) {
+            const updatePad = () => { tapSteeringPad.hidden = nextHidden; };
+            if (typeof applyFocusSafeState === 'function') {
+              applyFocusSafeState(tapSteeringPad, updatePad, [
+                typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+                screens && screens.race ? screens.race : null
+              ]);
+            } else {
+              updatePad();
+            }
           }
         }
         if (typeof gasPedal !== 'undefined' && gasPedal) {
@@ -6934,9 +6960,17 @@
         raceCountdownHintCloseBtn.addEventListener('click', (e) => {
           e.stopPropagation();
           raceCountdownHintDismissed = true;
-          const hadFocus = document.activeElement === raceCountdownHintCloseBtn;
-          if (raceCountdownHint) raceCountdownHint.hidden = true;
-          if (hadFocus && raceMenuBtn && isElementFocusable(raceMenuBtn)) raceMenuBtn.focus();
+          if (raceCountdownHint) {
+            const hideHint = () => { raceCountdownHint.hidden = true; };
+            if (typeof applyFocusSafeState === 'function') {
+              applyFocusSafeState(raceCountdownHint, hideHint, [
+                typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+                screens && screens.race ? screens.race : null
+              ]);
+            } else {
+              hideHint();
+            }
+          }
           announceStatus('Tip ovládání zavřen', 'polite', { repeat: true });
         });
       }
@@ -12175,7 +12209,28 @@
           btn.hidden = hideDriving;
         }
         if (typeof tapSteeringPad !== 'undefined' && tapSteeringPad) {
-          tapSteeringPad.hidden = hideDriving || (typeof steeringMode !== 'string' || steeringMode !== 'buttons');
+          const nextHidden = hideDriving || (typeof steeringMode !== 'string' || steeringMode !== 'buttons');
+          if (tapSteeringPad.hidden !== nextHidden) {
+            const updatePad = () => { tapSteeringPad.hidden = nextHidden; };
+            if (typeof applyFocusSafeState === 'function') {
+              const padFallbacks = hideDriving
+                ? [
+                    typeof spectatorPrevBtn !== 'undefined' ? spectatorPrevBtn : null,
+                    typeof spectatorNextBtn !== 'undefined' ? spectatorNextBtn : null,
+                    typeof spectatorOverviewBtn !== 'undefined' ? spectatorOverviewBtn : null,
+                    typeof knockoutSkipBtn !== 'undefined' ? knockoutSkipBtn : null,
+                    typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+                    typeof screens !== 'undefined' && screens && screens.race ? screens.race : null
+                  ]
+                : [
+                    typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null,
+                    typeof screens !== 'undefined' && screens && screens.race ? screens.race : null
+                  ];
+              applyFocusSafeState(tapSteeringPad, updatePad, padFallbacks);
+            } else {
+              updatePad();
+            }
+          }
         }
         if (hadFocusedDrivingBtn && typeof focusFirstFocusable === 'function') {
           focusFirstFocusable([
@@ -12237,23 +12292,38 @@
         const reason = getLocalSpectatorReason(state, myId);
         const nowActive = Boolean(reason && screens.race && screens.race.classList.contains('active'));
         const wasActive = spectatorState.active;
-        let hadGasFocus = false;
+        const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+        const hadGasFocus = Boolean(nowActive && !wasActive && typeof gasPedal !== 'undefined' && gasPedal && activeEl === gasPedal);
+        const hadTapPadFocus = Boolean(
+          nowActive
+          && !wasActive
+          && typeof tapSteeringPad !== 'undefined'
+          && tapSteeringPad
+          && typeof tapSteeringPad.contains === 'function'
+          && activeEl
+          && tapSteeringPad.contains(activeEl)
+        );
+        const hadDrivingControlFocus = hadGasFocus || hadTapPadFocus;
         spectatorState.active = nowActive;
         spectatorState.reason = reason;
+
+        if (nowActive) {
+          if (typeof syncCountdownHint === 'function') syncCountdownHint(false, true);
+          if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(true);
+        }
 
         if (screens.race && screens.race.classList) {
           screens.race.classList.toggle('spectator-mode', nowActive);
           screens.race.classList.toggle('late-spectator-mode', nowActive && reason === 'late_join');
         }
         if (typeof updateLateSpectatorBar === 'function') updateLateSpectatorBar();
-        if (typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(nowActive);
+        if (!nowActive && typeof syncSpectatorMenuItems === 'function') syncSpectatorMenuItems(false);
 
         if (nowActive && !wasActive) {
           spectatorState.mode = 'follow';
           spectatorState.targetId = null;
           spectatorState.camX = null;
           spectatorState.camY = null;
-          hadGasFocus = Boolean(typeof gasPedal !== 'undefined' && gasPedal && document.activeElement === gasPedal);
           clearDrivingInputs();
           if (reason === 'exploded' || reason === 'eliminated') {
             if (typeof clearKnockoutHoldTimer === 'function') clearKnockoutHoldTimer();
@@ -12261,7 +12331,7 @@
               ? (typeof KNOCKOUT_HOLD_REDUCED_MS === 'number' ? KNOCKOUT_HOLD_REDUCED_MS : 400)
               : (typeof KNOCKOUT_HOLD_MS === 'number' ? KNOCKOUT_HOLD_MS : 1100);
             spectatorState.holdUntil = performance.now() + holdMs;
-            spectatorState.pendingFocusFromGas = hadGasFocus;
+            spectatorState.pendingFocusFromGas = hadDrivingControlFocus;
             if (typeof setTimeout === 'function') {
               spectatorState.holdTimerId = setTimeout(() => {
                 spectatorState.holdTimerId = null;
@@ -12285,7 +12355,7 @@
           const inHold = typeof isKnockoutHoldActive === 'function' && isKnockoutHoldActive();
           updateSpectatorPillUI(state && state.cars);
           if (!wasActive && typeof updateHUD === 'function') updateHUD(true);
-          if (!inHold && hadGasFocus && typeof focusFirstFocusable === 'function') {
+          if (!inHold && hadDrivingControlFocus && typeof focusFirstFocusable === 'function') {
             focusFirstFocusable([spectatorPrevBtn, spectatorNextBtn, spectatorOverviewBtn, typeof raceMenuBtn !== 'undefined' ? raceMenuBtn : null, screens.race]);
           }
           if (!wasActive && typeof gasPedal !== 'undefined' && gasPedal) {
