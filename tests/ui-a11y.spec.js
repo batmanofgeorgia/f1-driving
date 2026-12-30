@@ -772,7 +772,7 @@ async function checkFocusVisible(page, stateName, selector) {
     const cs = getComputedStyle(target);
     const outlineWidth = parseFloat(cs.outlineWidth) || 0;
     const outlineOffset = parseFloat(cs.outlineOffset) || 0;
-    const hasOutline = cs.outlineStyle !== 'none' && outlineWidth >= 1;
+    const hasOutline = cs.outlineStyle === 'solid' && outlineWidth >= 2;
     const hasBoxShadow = Boolean(cs.boxShadow && cs.boxShadow !== 'none');
     const matchesFocusVisible = typeof target.matches === 'function' ? target.matches(':focus-visible') : false;
 
@@ -827,7 +827,7 @@ async function checkFocusVisible(page, stateName, selector) {
       hasOutline,
       hasBoxShadow,
       clippedByAncestors,
-      pass: matchesFocusVisible && (hasOutline || hasBoxShadow) && clippedByAncestors.length === 0,
+      pass: matchesFocusVisible && hasOutline && clippedByAncestors.length === 0,
     };
   }, selector);
 
@@ -7349,6 +7349,258 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
         try { await ctx.close(); } catch {}
       }
       await server.close();
+    }
+  });
+});
+
+test.describe('Universal :focus-visible and Forced Colors baselines', () => {
+  test('Track Library, Track Editor, Race HUD, and Finish Results satisfy focus-visible and Forced Colors baselines', async ({ page }) => {
+    const app = createAppServer();
+    await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+    try {
+      const validPoints = [];
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        validPoints.push({ x: Math.round(800 + Math.cos(a) * 520), y: Math.round(450 + Math.sin(a) * 260) });
+      }
+      const myTracks = [
+        { id: 'track-own-1', name: 'Moje Monza', map_size: 'standard', biome: 'europe', length: 2807, is_public: true, owner_name: 'Hostik', preview_path: 'M14 44L20 20L44 14L54 28L42 50Z' },
+        { id: 'track-own-2', name: 'Noční okruh', map_size: 'large', biome: 'desert', length: 3410, is_public: false, owner_name: 'Hostik', preview_path: 'M16 18L44 14L48 30L44 50L14 44Z' },
+      ];
+
+      await page.addInitScript(() => {
+        try { localStorage.setItem('f1DrivingAuthTokenV11', 'test-universal-focus-token'); } catch {}
+      });
+      await page.route('**/api/config', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ authEnabled: true }),
+      }));
+      await page.route('**/api/profile', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'user-host', display_name: 'Hostik' }),
+      }));
+      await page.route('**/api/tracks**', async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        const method = req.method();
+        const loadMatch = url.pathname.match(/^\/api\/tracks\/([^/]+)\/load$/);
+        if (loadMatch && method === 'POST') {
+          const id = decodeURIComponent(loadMatch[1]);
+          const body = req.postDataJSON() || {};
+          const found = myTracks.find((t) => t.id === id) || myTracks[0];
+          const loaded = app.engine.loadCloudTrack({
+            sessionToken: body.sessionToken || '',
+            points: validPoints,
+            mapSize: found.map_size,
+            biome: found.biome,
+            trackMeta: { id: found.id, name: found.name, ownerName: found.owner_name },
+          });
+          return route.fulfill({
+            status: loaded.ok ? 200 : 400,
+            contentType: 'application/json',
+            body: JSON.stringify(loaded.ok ? { ok: true, track: { ...found, map_size: loaded.mapSize, biome: loaded.biome, length: loaded.length } } : { error: loaded.error }),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ myTracks, publicTracks: myTracks.filter((t) => t.is_public) }),
+        });
+      });
+
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'Hostik');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 1. Track Library: load own cloud track so #saveTrackModeGroup is visible
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#myTracksList .track-row')).toHaveCount(2);
+      await page.locator('#myTracksList .track-row').first().locator('button', { hasText: 'Načíst' }).click();
+      await expect(page.locator('#tabRace.active')).toBeVisible();
+      await page.click('#tabBtnTracks');
+      await expect(page.locator('#tabTracks.active')).toBeVisible();
+      await expect(page.locator('#saveTrackModeGroup')).toBeVisible();
+
+      const trackLibrarySelectors = [
+        '#saveModeNewBtn',
+        '#saveModeOverwriteBtn',
+        '#trackSearchInput',
+        '.track-filter-chip[data-filter-reset="all"]',
+        '.track-filter-chip[data-filter-biome="europe"]',
+        '.track-filter-chip[data-filter-biome="desert"]',
+        '.track-filter-chip[data-filter-biome="monaco"]',
+        '.track-filter-chip[data-filter-size="standard"]',
+        '.track-filter-chip[data-filter-size="large"]',
+      ];
+
+      for (const forcedColors of ['none', 'active']) {
+        await page.emulateMedia({ forcedColors });
+        for (const sel of trackLibrarySelectors) {
+          const res = await checkFocusVisible(page, `track_library_${forcedColors}`, sel);
+          expect(res.pass, `Expected solid >=2px unclipped focus ring on ${sel} (forcedColors=${forcedColors}): ${JSON.stringify(res.details)}`).toBe(true);
+          expect(res.details.outlineStyle).toBe('solid');
+          expect(res.details.outlineWidth).toBeGreaterThanOrEqual(3);
+          if (forcedColors === 'none') {
+            expect(res.details.outlineColor).toBe('rgb(245, 197, 24)');
+            expect(res.details.hasBoxShadow).toBe(true);
+          }
+        }
+        if (forcedColors === 'active') {
+          const fcDiff = await page.evaluate(() => {
+            const newCs = getComputedStyle(document.getElementById('saveModeNewBtn'));
+            const ovCs = getComputedStyle(document.getElementById('saveModeOverwriteBtn'));
+            const activeChipCs = getComputedStyle(document.querySelector('.track-filter-chip.active'));
+            const inactiveChipCs = getComputedStyle(document.querySelector('.track-filter-chip:not(.active)'));
+            const searchCs = getComputedStyle(document.getElementById('trackSearchInput'));
+            return {
+              saveModeBgDiff: newCs.backgroundColor !== ovCs.backgroundColor,
+              saveModeColorDiff: newCs.color !== ovCs.color,
+              chipBgDiff: activeChipCs.backgroundColor !== inactiveChipCs.backgroundColor,
+              chipColorDiff: activeChipCs.color !== inactiveChipCs.color,
+              searchBorderWidth: parseFloat(searchCs.borderTopWidth) || 0,
+            };
+          });
+          expect(fcDiff.saveModeBgDiff || fcDiff.saveModeColorDiff, `Expected distinct Forced Colors active style on .save-mode-btn: ${JSON.stringify(fcDiff)}`).toBe(true);
+          expect(fcDiff.chipBgDiff || fcDiff.chipColorDiff, `Expected distinct Forced Colors active style on .track-filter-chip: ${JSON.stringify(fcDiff)}`).toBe(true);
+          expect(fcDiff.searchBorderWidth).toBeGreaterThanOrEqual(1);
+        }
+      }
+      await page.emulateMedia({ forcedColors: 'none' });
+
+      // 2. QR Modal bespoke #closeQrBtn:focus-visible
+      await page.click('#tabBtnRace');
+      await page.click('#qrBtn');
+      await expect(page.locator('#qrModal')).toBeVisible();
+      const qrStd = await checkFocusVisible(page, 'qr_modal_std', '#closeQrBtn');
+      expect(qrStd.pass, `Expected bespoke focus ring on #closeQrBtn: ${JSON.stringify(qrStd.details)}`).toBe(true);
+      expect(qrStd.details.outlineColor).toBe('rgb(250, 204, 21)');
+      await page.emulateMedia({ forcedColors: 'active' });
+      const qrFc = await checkFocusVisible(page, 'qr_modal_fc', '#closeQrBtn');
+      expect(qrFc.pass, `Expected Forced Colors focus ring on #closeQrBtn: ${JSON.stringify(qrFc.details)}`).toBe(true);
+      expect(qrFc.details.outlineWidth).toBeGreaterThanOrEqual(3);
+      await page.emulateMedia({ forcedColors: 'none' });
+      await page.click('#closeQrBtn');
+
+      // 3. Track Editor: #drawCanvas bespoke focus + #closeLoopBtn universal focus
+      await page.click('#openDrawBtn');
+      await expect(page.locator('#drawScreen.active')).toBeVisible();
+      await page.click('#clearTrackBtn');
+      await page.click('#clearTrackBtn');
+      const box = await page.locator('#drawCanvas').boundingBox();
+      await page.evaluate(({ x, y, w, h }) => {
+        const c = document.getElementById('drawCanvas');
+        const fire = (type, px, py) => c.dispatchEvent(new PointerEvent(type, {
+          pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: px, clientY: py, bubbles: true, cancelable: true,
+        }));
+        fire('pointerdown', x + w * 0.15, y + h * 0.65);
+        for (let i = 1; i <= 18; i++) {
+          const t = i / 18;
+          fire('pointermove', x + w * (0.15 + t * 0.7), y + h * (0.65 - Math.sin(t * Math.PI * 0.75) * 0.4));
+        }
+        fire('pointerup', x + w * 0.85, y + h * (0.65 - Math.sin(Math.PI * 0.75) * 0.4));
+      }, { x: box.x, y: box.y, w: box.width, h: box.height });
+      await expect(page.locator('#closeLoopBtn')).toBeVisible();
+
+      for (const forcedColors of ['none', 'active']) {
+        await page.emulateMedia({ forcedColors });
+        const closeLoopRes = await checkFocusVisible(page, `track_editor_${forcedColors}`, '#closeLoopBtn');
+        expect(closeLoopRes.pass, `Expected focus ring on #closeLoopBtn (forcedColors=${forcedColors}): ${JSON.stringify(closeLoopRes.details)}`).toBe(true);
+        expect(closeLoopRes.details.outlineStyle).toBe('solid');
+        expect(closeLoopRes.details.outlineWidth).toBeGreaterThanOrEqual(3);
+        if (forcedColors === 'none') {
+          expect(closeLoopRes.details.outlineColor).toBe('rgb(245, 197, 24)');
+        }
+        const canvasRes = await checkFocusVisible(page, `track_editor_${forcedColors}`, '#drawCanvas');
+        expect(canvasRes.pass, `Expected focus ring on #drawCanvas (forcedColors=${forcedColors}): ${JSON.stringify(canvasRes.details)}`).toBe(true);
+        if (forcedColors === 'none') {
+          expect(canvasRes.details.outlineColor).toBe('rgb(251, 191, 36)');
+        }
+      }
+      await page.emulateMedia({ forcedColors: 'none' });
+      await page.click('#cancelDrawBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+
+      // 4. Race HUD (#knockoutSkipBtn) and Finish Results (.result-toggle, #finishSelfSummary)
+      await page.evaluate(() => {
+        document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
+        document.getElementById('raceScreen').classList.add('active');
+        document.getElementById('knockoutHoldPill').hidden = false;
+      });
+      await expect(page.locator('#knockoutSkipBtn')).toBeVisible();
+
+      for (const forcedColors of ['none', 'active']) {
+        await page.emulateMedia({ forcedColors });
+        const skipRes = await checkFocusVisible(page, `race_hud_${forcedColors}`, '#knockoutSkipBtn');
+        expect(skipRes.pass, `Expected focus ring on #knockoutSkipBtn (forcedColors=${forcedColors}): ${JSON.stringify(skipRes.details)}`).toBe(true);
+        expect(skipRes.details.outlineStyle).toBe('solid');
+        expect(skipRes.details.outlineWidth).toBeGreaterThanOrEqual(3);
+        if (forcedColors === 'none') {
+          expect(skipRes.details.outlineColor).toBe('rgb(245, 197, 24)');
+          expect(skipRes.details.hasBoxShadow).toBe(true);
+        }
+      }
+      await page.emulateMedia({ forcedColors: 'none' });
+
+      const finishPayload = JSON.stringify({
+        type: 'finish',
+        results: [
+          { id: 99, name: 'Bot 1', model: 'ferrari', color: '#ef4444', finished: true, finishTime: 61.2, bestLap: 20.1, lapTimes: [20.5, 20.1, 20.6], maxSpeedKmh: 280, offTrackSec: 0 },
+          { id: 1, name: 'Hostik', model: 'f1', color: '#f5c518', finished: true, finishTime: 63.4, bestLap: 20.8, lapTimes: [21.1, 20.8, 21.5], maxSpeedKmh: 274, offTrackSec: 0.4 },
+        ],
+      });
+      for (const client of app.wss.clients) {
+        if (client.readyState === 1) client.send(finishPayload);
+      }
+      await expect(page.locator('#finishScreen.active')).toBeVisible();
+      await expect(page.locator('#resultsList .result-toggle').first()).toBeVisible();
+
+      for (const forcedColors of ['none', 'active']) {
+        await page.emulateMedia({ forcedColors });
+        const toggleRes = await checkFocusVisible(page, `finish_results_${forcedColors}`, '#resultsList .result-row:first-child .result-toggle');
+        expect(toggleRes.pass, `Expected unclipped inset focus ring on .result-toggle (forcedColors=${forcedColors}): ${JSON.stringify(toggleRes.details)}`).toBe(true);
+        expect(toggleRes.details.outlineStyle).toBe('solid');
+        expect(toggleRes.details.outlineWidth).toBeGreaterThanOrEqual(2);
+        expect(toggleRes.details.outlineOffset).toBe(-2);
+        expect(toggleRes.details.clippedByAncestors).toEqual([]);
+
+        const summaryRes = await checkFocusVisible(page, `finish_results_${forcedColors}`, '#finishSelfSummary');
+        expect(summaryRes.pass, `Expected focus ring on #finishSelfSummary (forcedColors=${forcedColors}): ${JSON.stringify(summaryRes.details)}`).toBe(true);
+        expect(summaryRes.details.outlineStyle).toBe('solid');
+        expect(summaryRes.details.outlineOffset).toBe(2);
+      }
+      await page.emulateMedia({ forcedColors: 'none' });
+
+      // 5. Regression guard: checkFocusVisible must FAIL if a control falls back to outline-style: auto or outline-width < 2px
+      await page.evaluate(() => {
+        const autoBtn = document.createElement('button');
+        autoBtn.id = 'testAutoOutlineBtn';
+        autoBtn.type = 'button';
+        autoBtn.textContent = 'Auto outline test';
+        autoBtn.style.outline = '1px auto Highlight';
+        document.getElementById('finishScreen').appendChild(autoBtn);
+
+        const thinBtn = document.createElement('button');
+        thinBtn.id = 'testThinOutlineBtn';
+        thinBtn.type = 'button';
+        thinBtn.textContent = 'Thin outline test';
+        thinBtn.style.outline = '1px solid #f5c518';
+        document.getElementById('finishScreen').appendChild(thinBtn);
+      });
+      const autoRes = await checkFocusVisible(page, 'regression_guard', '#testAutoOutlineBtn');
+      expect(autoRes.pass, `Expected checkFocusVisible to reject 1px auto outline: ${JSON.stringify(autoRes.details)}`).toBe(false);
+      const thinRes = await checkFocusVisible(page, 'regression_guard', '#testThinOutlineBtn');
+      expect(thinRes.pass, `Expected checkFocusVisible to reject 1px solid outline: ${JSON.stringify(thinRes.details)}`).toBe(false);
+    } finally {
+      for (const client of app.wss.clients) {
+        try { client.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
     }
   });
 });

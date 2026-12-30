@@ -3528,8 +3528,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
   assert.ok(!INDEX_HTML.includes('<div id="gasPedal"'), 'div#gasPedal must be replaced with <button>');
   const gasRule = styleBlock.match(/#gasPedal\s*\{[^}]*\}/)[0];
   assert.ok(!/opacity\s*:\s*0\.2\b/.test(gasRule), '#gasPedal must not use 0.2 resting opacity');
-  assert.ok(/#soundToggleBtn:focus-visible/.test(styleBlock), '#soundToggleBtn must have :focus-visible outline');
-  assert.ok(/#gasPedal:focus-visible/.test(styleBlock), '#gasPedal must have :focus-visible outline');
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), 'Universal :where() baseline must provide :focus-visible outline for #soundToggleBtn and #gasPedal');
   assert.ok(INDEX_HTML.includes("gasPedal.setAttribute('aria-pressed', String(gasPressed))"), 'updateGasVisual must sync aria-pressed');
 
   // 4b. #steeringWheel resting/held opacity, dual-contrast rim strokes, pointer capture, and opaque .hud-chip.warn contrast
@@ -3615,7 +3614,7 @@ test('PROP-24 [a11y]: Centralized persistent SR announcers, #gasPedal button/con
     /min-height:\s*(?:24px|var\(--touch-min\))/.test(hudSoundBtnRule) && /min-width:\s*(?:24px|var\(--touch-min\))/.test(hudSoundBtnRule),
     '.hud-sound-btn must enforce at least 24x24 CSS px target size (SC 2.5.8)'
   );
-  assert.ok(/#autoGasBtn:focus-visible/.test(styleBlock), '#autoGasBtn must have :focus-visible outline');
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), 'Universal :where() baseline must provide :focus-visible outline for #autoGasBtn');
   const applyAutoGasMatch = INDEX_HTML.match(/function applyAutoGasPref\([^)]*\)\s*\{[\s\S]*?\n      \}/);
   assert.ok(
     applyAutoGasMatch &&
@@ -3866,7 +3865,7 @@ test('PROP-26 [a11y]: Non-color state cues and @media (forced-colors: active) sy
   for (const token of ['Highlight', 'HighlightText', 'Canvas', 'CanvasText', 'ButtonFace', 'ButtonText', 'GrayText']) {
     assert.ok(fcBlock.includes(token), `@media (forced-colors: active) must use CSS system color ${token}`);
   }
-  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':focus-visible', '#resetZoomBtn:focus-visible', '#dismissHintBtn:focus-visible']) {
+  for (const selector of ['.tab-btn.active', '.car-card.selected', '.seg-btn.selected', '#gasPedal.pressed', '.hud-speed-track', '.hud-speed-fill', ':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible']) {
     assert.ok(fcBlock.includes(selector), `@media (forced-colors: active) must style ${selector}`);
   }
 });
@@ -5910,8 +5909,7 @@ test('PROP-27 [draw editor]: Guarded freehand drawing, undo, pinch-zoom, snap ri
   assert.ok(INDEX_HTML.includes('>Zpět</button>'), 'Undo button must keep Czech label Zpět');
   assert.ok(INDEX_HTML.includes('>Vymazat</button>'), 'Clear button must keep Czech label Vymazat');
   assert.ok(INDEX_HTML.includes('>Uložit trať</button>'), 'Save button must keep Czech label Uložit trať');
-  assert.ok(INDEX_HTML.includes('#resetZoomBtn:focus-visible'), '#resetZoomBtn must preserve keyboard focus indicator');
-  assert.ok(INDEX_HTML.includes('#dismissHintBtn:focus-visible'), '#dismissHintBtn must preserve keyboard focus indicator');
+  assert.ok(INDEX_HTML.includes(':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible'), 'Universal :where() baseline must preserve keyboard focus indicator for #resetZoomBtn and #dismissHintBtn');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'draw', raw: rawDrawPoints })"), 'Must preserve existing WebSocket draw payload');
   assert.ok(INDEX_HTML.includes('drawPointerId') && INDEX_HTML.includes('drawUndoStack') && INDEX_HTML.includes('clearTrackConfirm'), 'Missing guarded drawing state variables');
 
@@ -7588,7 +7586,7 @@ test('PROP-27: Sustained reverse sets wrongWay in broadcastState, forward/stop c
   assert.match(INDEX_HTML, /<div id="hudWrongWay" class="hud-chip warn" style="display:none;">ŠPATNÝ SMĚR<\/div>/, '#hudWrongWay must sit in .hud-alerts as a visual-only banner with ŠPATNÝ SMĚR');
   assert.match(INDEX_HTML, /<button id="hudExitBtn"[^>]*class="hud-exit-btn"/, '#hudExitBtn must exist in .hud-bar');
   assert.match(INDEX_HTML, /\.hud-exit-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s, '#hudExitBtn must enforce 44px minimum hit target');
-  assert.ok(INDEX_HTML.includes('#hudExitBtn:focus-visible'), '#hudExitBtn must have :focus-visible styling');
+  assert.ok(INDEX_HTML.includes(':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible'), 'Universal :where() baseline must provide :focus-visible styling for #hudExitBtn');
   assert.ok(INDEX_HTML.includes("hudExitConfirm = createInlineConfirm({") && INDEX_HTML.includes("armedText: 'Potvrdit?'"), '#hudExitBtn must arm Potvrdit? via shared untimed inline confirmation helper');
   assert.ok(!INDEX_HTML.includes('hudExitTimer') && !INDEX_HTML.includes('clearConfirmTimer'), 'Inline confirmations must not use auto-expiring timers');
   assert.ok(INDEX_HTML.includes("sendMsg({ type: 'leave' })"), 'Guest exit must send leave message');
@@ -8049,7 +8047,7 @@ test('PROP-28 [haptics]: Centralized Haptics manager, Czech HUD toggle, reduced-
     !/<button\s+id="hapticsToggleBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
     '#hapticsToggleBtn must be a semantic cycle button with Czech default label, data-state/data-haptics-mode, and no aria-pressed'
   );
-  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must declare :focus-visible outline');
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), 'Universal :where() baseline must declare :focus-visible outline for #hapticsToggleBtn');
   assert.ok(
     /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
     'Interactive control guard must protect button controls including hapticsToggleBtn'
@@ -8369,7 +8367,7 @@ test('PROP-28 [tactile]: Unified triggerTactileFeedback dispatcher covers 7 even
   assert.ok(INDEX_HTML.includes("Vypnuto") && INDEX_HTML.includes("Jemné") && INDEX_HTML.includes("Plné"), '#hapticsToggleBtn must cycle through Czech presets Plné, Jemné, Vypnuto');
   assert.ok(INDEX_HTML.includes("syncCycleButtonState(hapticsToggleBtn"), 'syncHapticsToggleUI must sync #hapticsToggleBtn via syncCycleButtonState');
   assert.ok(/try\s*\{\s*if\s*\(storage\s*&&\s*typeof storage\.setItem === 'function'\)\s*storage\.setItem\(storageKey,\s*mode\)/.test(INDEX_HTML), 'Haptics localStorage write must be wrapped in try/catch');
-  assert.ok(/#hapticsToggleBtn:focus-visible/.test(styleBlock), '#hapticsToggleBtn must have :focus-visible outline');
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), 'Universal :where() baseline must provide :focus-visible outline for #hapticsToggleBtn');
   assert.ok(
     /isInteractiveControl\(e\.target\)\s*\|\|\s*isInteractiveControl\(document\.activeElement\)/.test(INDEX_HTML),
     'Interactive control guard must protect #hapticsToggleBtn alongside #soundToggleBtn and #autoGasBtn'
@@ -10392,7 +10390,7 @@ test('PROP-29 [a11y]: Shared untimed inline confirmation helper, status announce
   assert.ok(forcedMatch, 'Stylesheet must include @media (forced-colors: active)');
   const forcedBlock = forcedMatch[0];
   assert.match(forcedBlock, /\.btn-confirm-danger[\s\S]*?\.hud-exit-btn\.confirming\s*\{[^}]*forced-color-adjust:\s*none;[^}]*background:\s*Highlight[^}]*color:\s*HighlightText[^}]*border:\s*3px solid HighlightText/s, '@media (forced-colors: active) must style .btn-confirm-danger and .hud-exit-btn.confirming with Highlight/HighlightText and 3px border');
-  assert.ok(forcedBlock.includes('.hud-exit-btn:focus-visible') && forcedBlock.includes('#hudExitBtn:focus-visible'), '@media (forced-colors: active) must include .hud-exit-btn:focus-visible and #hudExitBtn:focus-visible');
+  assert.ok(forcedBlock.includes(':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible'), '@media (forced-colors: active) must include universal :where() :focus-visible baseline');
 
   // 4. Execute createInlineConfirm in a vm sandbox to verify untimed arm, confirm, Escape, blur, outside pointerdown, and announcements
   const helperMatch = INDEX_HTML.match(/function createInlineConfirm\(config\)\s*\{[\s\S]*?\n      \}/);
@@ -10738,7 +10736,7 @@ test("PROP-29 [mobile ergonomics]: Mirrored steering/throttle layout, f1DrivingH
     !/<button\s+id="handLayoutBtn"[^>]*aria-pressed=/.test(INDEX_HTML),
     "HUD bar must include #handLayoutBtn using .hud-sound-btn (44px target) with data-state='left', default Volant vlevo, and no aria-pressed"
   );
-  assert.ok(/#handLayoutBtn:focus-visible/.test(styleBlock), "#handLayoutBtn must have :focus-visible outline");
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), "Universal :where() baseline must provide :focus-visible outline for #handLayoutBtn");
 
   // 4. LocalStorage key, data-hand/controls-swapped sync, floating wheel right cleanup, and mid-race reset
   assert.ok(INDEX_HTML.includes("const HAND_LAYOUT_KEY = 'f1DrivingHandLayoutV1';"), "Storage key must be f1DrivingHandLayoutV1");
@@ -11587,8 +11585,7 @@ test('PROP-30 [a11y]: Centralized opaque border tokens cover shared buttons, edi
   // 5. @media (forced-colors: active) retains focus-visible rules and adds ButtonText borders for .settings-details & .draw-zoom-reset-chip
   const forcedMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(forcedMatch, '@media (forced-colors: active) must exist');
-  assert.ok(forcedMatch[0].includes('.hud-exit-btn:focus-visible'), 'forced-colors must include .hud-exit-btn:focus-visible');
-  assert.ok(forcedMatch[0].includes('#resetZoomBtn:focus-visible'), 'forced-colors must include #resetZoomBtn:focus-visible');
+  assert.ok(forcedMatch[0].includes(':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible'), 'forced-colors must include universal :where() :focus-visible baseline');
   assert.match(forcedMatch[0], /\.settings-details\s*\{[^}]*border:\s*1\.5px solid ButtonText;/, 'forced-colors must set 1.5px solid ButtonText border on .settings-details');
   assert.match(forcedMatch[0], /\.draw-zoom-reset-chip\s*\{[^}]*border:\s*1\.5px solid ButtonText;/, 'forced-colors must set 1.5px solid ButtonText border on .draw-zoom-reset-chip');
 });
@@ -15215,7 +15212,7 @@ test('PROP-33 [audio/unlock-pill]: Global first-gesture bootstrap, Klepni pro zv
     /body\[data-hand="right"\]\s+\.hud-chip\.audio-unlock-pill[\s\S]*?#raceScreen\.controls-swapped\s+\.hud-chip\.audio-unlock-pill\s*\{[^}]*right:\s*auto;\s*left:\s*var\(--gas-left\)/.test(portraitMediaBlocks),
     'Portrait layout must mirror .audio-unlock-pill to left: var(--gas-left) for right-handed / controls-swapped mode'
   );
-  assert.ok(/#audioUnlockPill:focus-visible/.test(styleBlock), '#audioUnlockPill must declare :focus-visible outline');
+  assert.ok(/:where\([^)]*\bbutton\b[^)]*\):focus-visible/.test(styleBlock), 'Universal :where() baseline must declare :focus-visible outline for #audioUnlockPill');
   const reducedMotionBlock = styleBlock.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n    \}/);
   assert.ok(reducedMotionBlock && reducedMotionBlock[0].includes('.hud-chip.audio-unlock-pill'), 'prefers-reduced-motion must disable animations/transitions on .audio-unlock-pill');
   const forcedColorsBlock = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\n    \}/);
@@ -15913,12 +15910,8 @@ test('PROP-32 [a11y]: Shared border and divider tokens cover settings disclosure
   assert.doesNotMatch(spectatorPillRule, /border:\s*[^;]*rgba\(/, '.spectator-pill must not use a translucent border');
   assert.doesNotMatch(styleBlock, /(?:^|\n)\s*\.spectator-sep\s*\{/, '.spectator-sep rule must be removed for single-row spectator pill');
 
-  // Existing :focus-visible selectors remain intact
-  assert.ok(styleBlock.includes('.settings-details-summary:focus-visible'), '.settings-details-summary:focus-visible must be preserved');
-  assert.ok(styleBlock.includes('#drawZoomResetChip:focus-visible'), '#drawZoomResetChip:focus-visible must be preserved');
-  assert.ok(styleBlock.includes('#spectatorPrevBtn:focus-visible'), '#spectatorPrevBtn:focus-visible must be preserved');
-  assert.ok(styleBlock.includes('#spectatorNextBtn:focus-visible'), '#spectatorNextBtn:focus-visible must be preserved');
-  assert.ok(styleBlock.includes('#spectatorOverviewBtn:focus-visible'), '#spectatorOverviewBtn:focus-visible must be preserved');
+  // Universal :where() :focus-visible baseline covers summary and button controls
+  assert.ok(styleBlock.includes(':where(button, a[href], input, select, textarea, summary, [tabindex]):focus-visible'), 'Universal :where() :focus-visible baseline must cover summary and button controls');
 });
 
 // PROP-36 [mobile touch]: Decoupled logical steering origin on edge/corner/top-of-zone touches and viewport resize
@@ -21817,3 +21810,61 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
   }
 });
+
+// PROP-38 [a11y]: Universal :where() focus-visible and Forced Colors baselines, bespoke overrides, and unclipped .result-toggle
+test('PROP-38 [a11y]: Universal :where() focus-visible and Forced Colors baselines replace manual allowlists and style Track Library & editor controls', () => {
+  const styleBlock = INDEX_HTML.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const fcMatch = styleBlock.match(/@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*$/);
+  assert.ok(fcMatch, 'Stylesheet must include @media (forced-colors: active)');
+  const fcBlock = fcMatch[1];
+  const standardBlock = styleBlock.slice(0, fcMatch.index);
+
+  // 1. Universal :where() :focus-visible baseline in standard mode with WCAG C40 two-color halo
+  assert.match(
+    standardBlock,
+    /:where\(button,\s*a\[href\],\s*input,\s*select,\s*textarea,\s*summary,\s*\[tabindex\]\):focus-visible\s*\{\s*outline:\s*3px solid #f5c518;\s*outline-offset:\s*2px;\s*box-shadow:\s*0 0 0 2px #090d16,\s*0 0 0 6px #090d16;\s*\}/,
+    'Standard CSS must define universal :where() :focus-visible baseline with 3px #f5c518 outline and #090d16 halo'
+  );
+
+  // 2. Universal :where() :focus-visible baseline in Forced Colors mode
+  assert.match(
+    fcBlock,
+    /:where\(button,\s*a\[href\],\s*input,\s*select,\s*textarea,\s*summary,\s*\[tabindex\]\):focus-visible\s*\{\s*outline:\s*3px solid Highlight;\s*outline-offset:\s*2px;\s*box-shadow:\s*none;\s*\}/,
+    '@media (forced-colors: active) must define universal :where() :focus-visible baseline with 3px Highlight outline'
+  );
+
+  // 3. Bespoke standard :focus-visible overrides remain intact
+  for (const sel of [
+    '.error-banner-close:focus-visible',
+    '.error-banner-action:focus-visible',
+    '.host-handoff-close:focus-visible',
+    '#drawCanvas:focus-visible',
+    '#closeQrBtn:focus-visible',
+    '.finish-self-summary:focus-visible',
+    '.result-toggle:focus-visible',
+  ]) {
+    assert.ok(standardBlock.includes(sel), `Bespoke standard override ${sel} must be preserved`);
+  }
+
+  // 4. Forced Colors separates .result-toggle:focus-visible with inset outline-offset: -2px
+  assert.match(
+    fcBlock,
+    /\.finish-self-summary:focus-visible\s*\{\s*outline:\s*3px solid Highlight;\s*outline-offset:\s*2px;\s*box-shadow:\s*none;\s*\}/,
+    'Forced Colors .finish-self-summary:focus-visible must keep 3px solid Highlight and outline-offset: 2px'
+  );
+  assert.match(
+    fcBlock,
+    /\.result-toggle:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*-2px;\s*box-shadow:\s*none;\s*\}/,
+    'Forced Colors .result-toggle:focus-visible must be separate with inset outline-offset: -2px and 2px width to avoid .result-row clipping'
+  );
+
+  // 5. Forced Colors surface and active-state rules for Track Library and #closeLoopBtn
+  assert.match(fcBlock, /\.save-mode-btn\s*\{[^}]*background:\s*ButtonFace;[^}]*color:\s*ButtonText;/, 'Forced Colors must style .save-mode-btn');
+  assert.match(fcBlock, /\.save-mode-btn\.active\s*\{[^}]*background:\s*Highlight;[^}]*color:\s*HighlightText;/, 'Forced Colors must style .save-mode-btn.active');
+  assert.match(fcBlock, /\.track-search-input\s*\{[^}]*background:\s*Field;[^}]*color:\s*FieldText;/, 'Forced Colors must style .track-search-input');
+  assert.match(fcBlock, /\.track-filter-chip\s*\{[^}]*background:\s*ButtonFace;[^}]*color:\s*ButtonText;/, 'Forced Colors must style .track-filter-chip');
+  assert.match(fcBlock, /\.track-filter-chip\.active\s*\{[^}]*background:\s*Highlight;[^}]*color:\s*HighlightText;/, 'Forced Colors must style .track-filter-chip.active');
+  assert.match(fcBlock, /\.draw-close-loop-btn\s*\{[^}]*background:\s*ButtonFace;[^}]*color:\s*ButtonText;/, 'Forced Colors must style .draw-close-loop-btn');
+  assert.match(fcBlock, /\.draw-close-loop-btn:disabled\s*\{[^}]*color:\s*GrayText;[^}]*border-color:\s*GrayText;/, 'Forced Colors must style .draw-close-loop-btn:disabled');
+});
+
