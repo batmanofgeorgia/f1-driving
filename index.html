@@ -483,6 +483,8 @@
     #leaderboard .lb-full { display: inline; }
     #leaderboard .lb-ai { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; padding: 1px 2.5px; border-radius: 3px; background: #7bd0ff; color: #00354a; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
     #leaderboard .lb-ai[hidden] { display: none; }
+    #leaderboard .lb-me { flex: 0 0 auto; display: none; align-items: center; justify-content: center; padding: 1px 2.5px; border-radius: 3px; background: #f5b800; color: #090d16; font-size: 7.5px; font-weight: 800; line-height: 1; letter-spacing: 0.03em; }
+    #leaderboard .lb-me[hidden] { display: none; }
     #leaderboard .lb-status { flex: 0 0 auto; margin-left: auto; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
     #leaderboard .lb-row.is-me .lb-status { color: #f8fafc; font-weight: 800; }
     #leaderboard .lb-status.is-leader { color: #ffd98b; font-weight: 800; }
@@ -748,8 +750,9 @@
       #leaderboard .lb-rank { min-width: 8px; }
       #leaderboard .lb-dot { width: 6px; height: 6px; }
       #leaderboard .lb-code { display: inline; }
-      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-me:not([hidden]) { display: inline-flex; padding: 1px 2px; font-size: 7px; }
       #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
       .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
       .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
@@ -791,8 +794,9 @@
       #leaderboard .lb-rank { min-width: 8px; }
       #leaderboard .lb-dot { width: 6px; height: 6px; }
       #leaderboard .lb-code { display: inline; }
-      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
+      #leaderboard .lb-me:not([hidden]) { display: inline-flex; padding: 1px 2px; font-size: 7px; }
       #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
       .tap-steering-pad { left: calc(8px + env(safe-area-inset-left, 0px)); gap: 4px; }
       #raceScreen.controls-swapped .tap-steering-pad { left: auto; right: calc(8px + env(safe-area-inset-right, 0px)); }
@@ -883,8 +887,9 @@
       #leaderboard .lb-rank { min-width: 9px; }
       #leaderboard .lb-dot { width: 6px; height: 6px; }
       #leaderboard .lb-code { display: inline; }
-      #leaderboard .lb-full { display: none; }
+      #leaderboard .lb-full { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
       #leaderboard .lb-ai { padding: 1px 2.5px; font-size: 7.5px; }
+      #leaderboard .lb-me:not([hidden]) { display: inline-flex; padding: 1px 2.5px; font-size: 7.5px; }
       #leaderboard .lb-status.is-terminal { font-size: 8.5px; letter-spacing: -0.02em; }
       #startLights { padding: 6px 10px; gap: 4px; }
       #startLights .start-lights-row { gap: clamp(6px, 2vmin, 10px); }
@@ -1099,7 +1104,8 @@
       #leaderboard .lb-row.is-drop-zone,
       #leaderboard .lb-row.is-rival-vulnerable,
       #leaderboard .lb-row.is-exploded { border-left: 3px solid Highlight; }
-      #leaderboard .lb-ai { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+      #leaderboard .lb-ai,
+      #leaderboard .lb-me { forced-color-adjust: none; background: Highlight; color: HighlightText; }
       .spectator-pill,
       .knockout-hold-pill { background: Canvas; border: 2px solid CanvasText; box-shadow: none; }
       .late-spectator-bar,
@@ -12623,14 +12629,18 @@
           const dot = mkColorDot('lb-dot', '');
           const nameEl = mkEl('span', 'lb-name');
           const codeEl = mkEl('span', 'lb-code', '');
+          codeEl.setAttribute('aria-hidden', 'true');
           const fullEl = mkEl('span', 'lb-full', '');
           nameEl.append(codeEl, fullEl);
           const aiEl = mkEl('span', 'lb-ai', 'AI');
           aiEl.hidden = true;
+          const meEl = mkEl('span', 'lb-me', 'TY');
+          meEl.setAttribute('aria-hidden', 'true');
+          meEl.hidden = true;
           const statusEl = mkEl('span', 'lb-status', '');
-          row.append(rankEl, dot, nameEl, aiEl, statusEl);
+          row.append(rankEl, dot, nameEl, aiEl, meEl, statusEl);
           leaderboardRowPool.push({
-            row, rankEl, dot, nameEl, codeEl, fullEl, aiEl, statusEl,
+            row, rankEl, dot, nameEl, codeEl, fullEl, aiEl, meEl, statusEl,
             rankText: '', codeText: '', fullText: '', isBot: false,
             statusText: '', color: '', isMe: false, isDropZone: false, isRivalVuln: false, isExploded: false, statusMod: ''
           });
@@ -12709,6 +12719,7 @@
           }
           if (entry.isMe !== isMe) {
             entry.row.style.fontWeight = isMe ? '900' : '';
+            entry.meEl.hidden = !isMe;
             if (entry.row.classList) entry.row.classList.toggle('is-me', isMe);
             entry.isMe = isMe;
           }
