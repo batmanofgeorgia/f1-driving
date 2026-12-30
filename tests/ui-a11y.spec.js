@@ -5888,22 +5888,40 @@ test.describe('Finish screen compact results & pinned self summary', () => {
       const dockAfter = await page.locator('#finishBottomAction').boundingBox();
       expect(Math.abs(dockAfter.y - dockBefore.y)).toBeLessThanOrEqual(2);
 
-      // 3. Click #finishSelfSummary -> opens .result-row.is-self details
+      // 3. Click #finishSelfSummary -> verifies ARIA attributes, opens .result-row.is-self details, transfers focus, and announces
+      const finishSelfSummary = page.locator('#finishSelfSummary');
       const selfRowToggle = page.locator('#resultsList .result-row.is-self .result-toggle');
+      const selfDetailsId = await page.locator('#resultsList .result-row.is-self .result-details').getAttribute('id');
+      await expect(finishSelfSummary).toHaveAttribute('aria-controls', selfDetailsId);
+      await expect(finishSelfSummary).toHaveAttribute(
+        'aria-label',
+        'Zobrazit a rozbalit tvůj výsledek v tabulce: 6. Alex (ty), Mezera +0:09.3 · Nej. kolo 0:23.7, 1:11.7'
+      );
       await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'false');
-      await page.click('#finishSelfSummary');
+      await finishSelfSummary.click();
       await expect(selfRowToggle).toHaveAttribute('aria-expanded', 'true');
       await expect(page.locator('#resultsList .result-row.is-self .result-metrics')).toBeVisible();
+      const raceFocusMoved = await page.evaluate(() => {
+        const toggle = document.querySelector('#resultsList .result-row.is-self .result-toggle');
+        return document.activeElement === toggle;
+      });
+      expect(raceFocusMoved).toBe(true);
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Detail tvého výsledku (6. místo) rozbalen');
 
       // 4. Axe accessibility check on expanded finish screen
       const axeAudit = await runAxeAudit(page, 'finish-race-expanded');
       expect(axeAudit.violations).toEqual([]);
 
-      // 5. Qualifying finish across all 4 viewports resets expanded state and keeps #finishSelfSummary above the fold
+      // 5. Qualifying finish across all 4 viewports resets expanded state, clears aria-controls, and keeps #finishSelfSummary above the fold
       broadcastPayload({ type: 'qualFinish', pauseMs: 6000, results: makeEightCarQualResults(1) });
       await expect(page.locator('#finishTitle')).toContainText('Kvalifikace');
       await expect(page.locator('#qualNote')).toBeVisible();
-      await expect(page.locator('#finishSelfSummary')).toBeVisible();
+      await expect(finishSelfSummary).toBeVisible();
+      await expect(finishSelfSummary).not.toHaveAttribute('aria-controls', /.+/);
+      await expect(finishSelfSummary).toHaveAttribute(
+        'aria-label',
+        'Přejít na tvůj výsledek v tabulce: 6. Alex (ty), Formula 1, 0:23.7'
+      );
       for (const vp of viewports) {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         const qualMetrics = await page.evaluate(() => {
@@ -5922,10 +5940,24 @@ test.describe('Finish screen compact results & pinned self summary', () => {
         expect(qualMetrics.selfName).toBe('Alex (ty)');
         expect(qualMetrics.detailsCount).toBe(0);
       }
+      await finishSelfSummary.click();
+      const qualFocusState = await page.evaluate(() => {
+        const selfRow = document.querySelector('#resultsList .result-row.is-self');
+        return {
+          focused: document.activeElement === selfRow,
+          tabindex: selfRow ? selfRow.getAttribute('tabindex') : null,
+        };
+      });
+      expect(qualFocusState).toEqual({ focused: true, tabindex: '-1' });
+      await expect(page.locator('#srActionAnnouncer')).toHaveText('Přejito na tvůj výsledek (6. místo)');
+      const qualAxeAudit = await runAxeAudit(page, 'finish-qual-focused');
+      expect(qualAxeAudit.violations).toEqual([]);
 
-      // 6. Spectator mode (myId absent from results) hides #finishSelfSummary cleanly
+      // 6. Spectator mode (myId absent from results) hides #finishSelfSummary cleanly and clears ARIA attributes
       broadcastPayload({ type: 'finish', mode: 'race', results: makeEightCarRaceResults(999) });
-      await expect(page.locator('#finishSelfSummary')).toBeHidden();
+      await expect(finishSelfSummary).toBeHidden();
+      await expect(finishSelfSummary).not.toHaveAttribute('aria-controls', /.+/);
+      await expect(finishSelfSummary).not.toHaveAttribute('aria-label', /.+/);
       expect(await page.locator('#resultsList .result-row.is-self').count()).toBe(0);
       expect(consoleErrors).toEqual([]);
     } finally {

@@ -14606,7 +14606,16 @@
         return { text: r.totalTime ? formatRaceTime(r.totalTime) : '—', cls: '' };
       }
 
-      function renderFinishSelfSummary(selfResult, isQual, selfRowEl, expandSelfRow) {
+      function focusElementWithoutScroll(el) {
+        if (!el || typeof el.focus !== 'function') return;
+        try {
+          el.focus({ preventScroll: true });
+        } catch {
+          el.focus();
+        }
+      }
+
+      function renderFinishSelfSummary(selfResult, isQual, selfRowEl, expandSelfRow, selfToggleEl, selfDetailsId) {
         if (!finishSelfSummary) return;
         if (finishSelfJumpHandler && typeof finishSelfSummary.removeEventListener === 'function') {
           finishSelfSummary.removeEventListener('click', finishSelfJumpHandler);
@@ -14615,27 +14624,44 @@
         finishSelfSummary.replaceChildren();
         if (!selfResult) {
           finishSelfSummary.hidden = true;
+          if (typeof finishSelfSummary.removeAttribute === 'function') {
+            finishSelfSummary.removeAttribute('aria-label');
+            finishSelfSummary.removeAttribute('aria-controls');
+          }
           return;
         }
         const identity = mkEl('span', 'result-identity');
-        const rankSpan = mkEl('span', 'result-rank', `${selfResult.position}.`);
+        const rankText = `${selfResult.position}.`;
+        const rankSpan = mkEl('span', 'result-rank', rankText);
         const dot = mkColorDot('color-dot', selfResult.color);
         const mName = (CAR_MODEL_BY_ID[selfResult.carModel] || CAR_MODELS[0]).name;
         const driverBox = mkEl('span', 'result-driver');
-        driverBox.appendChild(mkEl('span', 'result-driver-name', `${selfResult.name || 'Jezdec'} (ty)`));
+        const driverLabel = `${selfResult.name || 'Jezdec'} (ty)`;
+        let gapTxt = '—';
+        let bestLapTxt = '—';
         if (!isQual) {
-          const gapTxt = (selfResult.gapToWinner === null || selfResult.gapToWinner === undefined || !Number.isFinite(selfResult.gapToWinner))
+          gapTxt = (selfResult.gapToWinner === null || selfResult.gapToWinner === undefined || !Number.isFinite(selfResult.gapToWinner))
             ? '—'
             : ('+' + formatRaceTime(selfResult.gapToWinner));
-          const bestLapTxt = selfResult.bestLap ? formatRaceTime(selfResult.bestLap) : '—';
-          driverBox.appendChild(mkEl('span', 'result-driver-model', `Mezera ${gapTxt} · Nej. kolo ${bestLapTxt}`));
-        } else {
-          driverBox.appendChild(mkEl('span', 'result-driver-model', mName));
+          bestLapTxt = selfResult.bestLap ? formatRaceTime(selfResult.bestLap) : '—';
         }
-        identity.append(rankSpan, dot, driverBox);
+        const metaText = !isQual ? `Mezera ${gapTxt} · Nej. kolo ${bestLapTxt}` : mName;
+        driverBox.append(mkEl('span', 'result-driver-name', driverLabel), ' ', mkEl('span', 'result-driver-model', metaText));
+        identity.append(rankSpan, ' ', dot, driverBox);
         const st = formatResultStatus(selfResult, isQual);
         const statusSpan = mkEl('span', st.cls ? `result-status ${st.cls}` : 'result-status', st.text);
-        finishSelfSummary.append(identity, statusSpan);
+        finishSelfSummary.append(identity, ' ', statusSpan);
+        if (typeof finishSelfSummary.setAttribute === 'function') {
+          const actionLabel = isQual
+            ? `Přejít na tvůj výsledek v tabulce: ${rankText} ${driverLabel}, ${metaText}, ${st.text}`
+            : `Zobrazit a rozbalit tvůj výsledek v tabulce: ${rankText} ${driverLabel}, ${metaText}, ${st.text}`;
+          finishSelfSummary.setAttribute('aria-label', actionLabel);
+          if (!isQual && selfDetailsId) {
+            finishSelfSummary.setAttribute('aria-controls', selfDetailsId);
+          } else if (typeof finishSelfSummary.removeAttribute === 'function') {
+            finishSelfSummary.removeAttribute('aria-controls');
+          }
+        }
         finishSelfSummary.hidden = false;
 
         if (selfRowEl && typeof finishSelfSummary.addEventListener === 'function') {
@@ -14644,8 +14670,20 @@
               const reduced = typeof prefersReducedMotion !== 'undefined' && prefersReducedMotion;
               selfRowEl.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
             }
-            if (!isQual && typeof expandSelfRow === 'function') {
-              expandSelfRow(true);
+            if (!isQual) {
+              if (typeof expandSelfRow === 'function') expandSelfRow(true);
+              focusElementWithoutScroll(selfToggleEl);
+              if (typeof announceStatus === 'function') {
+                announceStatus(`Detail tvého výsledku (${selfResult.position}. místo) rozbalen`, 'polite', { channel: 'action', repeat: true });
+              }
+            } else {
+              if (typeof selfRowEl.setAttribute === 'function') {
+                selfRowEl.setAttribute('tabindex', '-1');
+              }
+              focusElementWithoutScroll(selfRowEl);
+              if (typeof announceStatus === 'function') {
+                announceStatus(`Přejito na tvůj výsledek (${selfResult.position}. místo)`, 'polite', { channel: 'action', repeat: true });
+              }
             }
           };
           finishSelfSummary.addEventListener('click', finishSelfJumpHandler);
@@ -14658,6 +14696,8 @@
         let selfResult = null;
         let selfRowEl = null;
         let expandSelfRow = null;
+        let selfToggleEl = null;
+        let selfDetailsId = null;
         for (let idx = 0; idx < results.length; idx++) {
           const r = results[idx];
           const isSelf = localId !== null && r.id !== undefined && r.id === localId;
@@ -14703,8 +14743,9 @@
           row.appendChild(main);
 
           let setExpanded = null;
+          let detailsId = null;
           if (!isQual) {
-            const detailsId = `resultDetails-${idx}`;
+            detailsId = `resultDetails-${idx}`;
             const detailsWrap = mkEl('div', 'result-details');
             detailsWrap.id = detailsId;
             detailsWrap.hidden = true;
@@ -14765,11 +14806,13 @@
             selfResult = r;
             selfRowEl = row;
             expandSelfRow = setExpanded;
+            selfToggleEl = isQual ? null : main;
+            selfDetailsId = isQual ? null : detailsId;
           }
           resultsList.appendChild(row);
         }
         if (typeof renderFinishSelfSummary === 'function') {
-          renderFinishSelfSummary(selfResult, isQual, selfRowEl, expandSelfRow);
+          renderFinishSelfSummary(selfResult, isQual, selfRowEl, expandSelfRow, selfToggleEl, selfDetailsId);
         }
       }
 
