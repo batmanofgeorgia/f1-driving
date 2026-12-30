@@ -140,8 +140,22 @@
     .players-list, .results-list, .lb-list { list-style: none; margin: 0; padding: 0; }
     .players-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
     .player-item { display: flex; align-items: center; gap: 7px; background: #090d16; border: 1px solid #334155; padding: 6px 9px; border-radius: 8px; font-size: 13px; font-weight: 600; min-width: 0; }
-    .player-meta { display: flex; flex-direction: column; min-width: 0; }
+    .player-item.is-renaming { grid-column: 1 / -1; border-color: #60a5fa; }
+    .player-meta { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; gap: 2px; }
+    .player-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
     .player-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .player-rename-btn { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; padding: 2px 7px; min-height: 24px; border-radius: 6px; border: 1.5px solid var(--control-border); background: #151e2e; color: #e2e8f0; font-size: 11px; font-weight: 700; line-height: 1.2; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: background-color 0.15s, border-color 0.15s; }
+    .player-rename-btn:hover { background: #1e293b; border-color: #94a3b8; color: #ffffff; }
+    .player-rename-btn:focus-visible { outline: 2.5px solid #f5c518; outline-offset: 2px; }
+    .player-rename-form { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+    input[type="text"].player-rename-input { width: auto; flex: 1 1 88px; min-width: 68px; max-width: 180px; min-height: 28px; margin-bottom: 0; padding: 3px 8px; border-radius: 6px; border: 1.5px solid #60a5fa; background: #0b101b; color: #ffffff; font-size: 12.5px; font-weight: 700; line-height: 1.2; box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35); }
+    input[type="text"].player-rename-input:focus { border-color: #93c5fd; outline: none; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.45); }
+    .player-rename-save, .player-rename-cancel { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.2; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: background-color 0.15s, border-color 0.15s; }
+    .player-rename-save { background: var(--btn-blue-bg); border: 1.5px solid var(--btn-blue-border); color: #ffffff; }
+    .player-rename-save:hover { background: var(--btn-blue-hover); }
+    .player-rename-cancel { background: #151e2e; border: 1.5px solid var(--control-border); color: #e2e8f0; }
+    .player-rename-cancel:hover { background: #1e293b; border-color: #94a3b8; color: #ffffff; }
+    .player-rename-save:focus-visible, .player-rename-cancel:focus-visible { outline: 2.5px solid #f5c518; outline-offset: 2px; }
     .player-model { font-size: 10.5px; color: #94a3b8; font-weight: 600; }
     .color-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 2px solid rgba(255, 255, 255, 0.8); }
     .host-badge { margin-left: auto; font-size: 10px; background: linear-gradient(180deg, #fde047, #eab308); color: #0f172a; padding: 2px 5px; border-radius: 4px; font-weight: 800; flex-shrink: 0; }
@@ -1161,7 +1175,7 @@
       </div>
       <button id="googleLoginBtn" type="button" class="btn btn-google" style="display:none;">Přihlásit se přes Google (ukládání tratí)</button>
       <label for="playerNameInput">Tvé jméno (max. 20 znaků):</label>
-      <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" value="Hráč" autocomplete="nickname">
+      <input type="text" id="playerNameInput" maxlength="20" placeholder="Hráč" autocomplete="nickname">
       <div class="portrait-bottom-action">
         <button id="joinBtn" class="btn">Připojit se do lobby</button>
       </div>
@@ -4619,16 +4633,18 @@
       }
 
       function writeLocalPrefs() {
-        const display_name = (playerNameInput.value || '').trim().slice(0, 20) || 'Hráč';
+        const display_name = (playerNameInput.value || '').trim().slice(0, 20);
         let sound_enabled = true;
         try { if (typeof soundOn === 'boolean') sound_enabled = soundOn; } catch {}
         let explicitCar = true;
         try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
         const prefs = {
-          display_name,
           sound_preset: soundPreset,
           sound_enabled
         };
+        if (display_name && display_name !== 'Hráč') {
+          prefs.display_name = display_name;
+        }
         if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) {
           prefs.car_model = myCarModel;
         }
@@ -4643,7 +4659,7 @@
         try {
           let explicitCar = true;
           try { if (typeof hasExplicitCarModel === 'boolean') explicitCar = hasExplicitCarModel; } catch {}
-          const body = { display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20), sound_preset: soundPreset };
+          const body = { display_name: (playerNameInput.value || 'Hráč').trim().slice(0, 20) || 'Hráč', sound_preset: soundPreset };
           if (explicitCar && myCarModel && CAR_MODEL_BY_ID[myCarModel]) body.car_model = myCarModel;
           await apiFetch('/api/profile', {
             method: 'PUT',
@@ -4655,8 +4671,14 @@
       async function initConfigAndAuth() {
         const localPrefs = readLocalPrefs();
         if (localPrefs) {
-          if (typeof localPrefs.display_name === 'string' && localPrefs.display_name.trim()) {
-            playerNameInput.value = localPrefs.display_name.trim().slice(0, 20);
+          let needsStaleNameCleanup = false;
+          if (typeof localPrefs.display_name === 'string') {
+            const storedName = localPrefs.display_name.trim().slice(0, 20);
+            if (storedName && storedName !== 'Hráč') {
+              playerNameInput.value = storedName;
+            } else if (storedName === 'Hráč') {
+              needsStaleNameCleanup = true;
+            }
           }
           if (typeof localPrefs.car_model === 'string' && CAR_MODEL_BY_ID[localPrefs.car_model]) {
             myCarModel = localPrefs.car_model;
@@ -4667,6 +4689,9 @@
           }
           if (typeof localPrefs.sound_enabled === 'boolean') {
             try { if (typeof soundOn === 'boolean') soundOn = localPrefs.sound_enabled; } catch {}
+          }
+          if (needsStaleNameCleanup) {
+            writeLocalPrefs();
           }
         }
         if (typeof applySoundPref === 'function') applySoundPref(false);
@@ -7291,6 +7316,7 @@
         const oldWs = ws;
         ws = null;
         myId = null; isHost = false; prevIsHost = null; lastLobbyRole = null;
+        if (typeof resetLobbyRenameState === 'function') resetLobbyRenameState();
         if (typeof resetLateSpectatorState === 'function') resetLateSpectatorState();
         if (typeof resetSpectatorState === 'function') resetSpectatorState();
         lastWelcomeReconnected = false;
@@ -7582,6 +7608,7 @@
           if (typeof resetSpectatorState === 'function') resetSpectatorState();
           if (typeof releaseTrackSavePending === 'function') releaseTrackSavePending();
           myId = msg.id; myColor = msg.color || '#e11d2e';
+          if (typeof resetLobbyRenameState === 'function') resetLobbyRenameState();
           lastWelcomeReconnected = Boolean(msg.reconnected);
           if (typeof detectAndApplyHostRoleChange === 'function') {
             detectAndApplyHostRoleChange(Boolean(msg.isHost), msg.hostHandoff || null, { reconnected: lastWelcomeReconnected });
@@ -8089,6 +8116,40 @@
         return `${n} ${word}`;
       }
 
+      let lobbyRenameEditing = false;
+      let lobbyRenameDraft = '';
+      let lobbyRenameFocusPending = false;
+      let lobbyRenameReturnFocus = false;
+
+      function resetLobbyRenameState() {
+        lobbyRenameEditing = false;
+        lobbyRenameDraft = '';
+        lobbyRenameFocusPending = false;
+        lobbyRenameReturnFocus = false;
+      }
+
+      function submitLobbyRename(rawValue) {
+        const trimmed = (rawValue || '').trim().slice(0, 20);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'rename', name: trimmed }));
+        }
+        playerNameInput.value = (trimmed && trimmed !== 'Hráč') ? trimmed : '';
+        saveProfilePrefs();
+        lobbyRenameEditing = false;
+        lobbyRenameDraft = '';
+        lobbyRenameFocusPending = false;
+        lobbyRenameReturnFocus = true;
+        updateLobbyUI();
+      }
+
+      function cancelLobbyRename() {
+        lobbyRenameEditing = false;
+        lobbyRenameDraft = '';
+        lobbyRenameFocusPending = false;
+        lobbyRenameReturnFocus = true;
+        updateLobbyUI();
+      }
+
       function updateLobbyUI() {
         const list = lobbyState.players || [];
         const humanCount = list.filter(p => !p.isBot).length;
@@ -8096,11 +8157,39 @@
         const currentBotCount = typeof lobbyState.botCount === 'number' ? lobbyState.botCount : list.filter(p => p.isBot).length;
         const isSingleCar = list.length === 1;
 
+        const isLobbyPhase = !lobbyState.phase || lobbyState.phase === 'lobby';
+        const hasSelfInList = myId !== null && list.some(p => p.id === myId);
+        if (!isLobbyPhase || !hasSelfInList) {
+          resetLobbyRenameState();
+        }
+
+        let preservedFocus = false;
+        let preservedSelStart = null;
+        let preservedSelEnd = null;
+        if (lobbyRenameEditing) {
+          const existingInput = playersList.querySelector('.player-rename-input');
+          if (existingInput) {
+            lobbyRenameDraft = existingInput.value;
+            preservedFocus = (document.activeElement === existingInput);
+            try {
+              preservedSelStart = existingInput.selectionStart;
+              preservedSelEnd = existingInput.selectionEnd;
+            } catch {}
+          }
+        }
+
         const hostReconnecting = lobbyState.hostReconnecting || null;
         playerCountLabel.textContent = String(list.length);
         playersList.replaceChildren();
+        let activeRenameInput = null;
+        let selfRenameBtn = null;
         for (const p of list) {
-          const item = mkEl('li', p.disconnected ? 'player-item player-disconnected' : 'player-item');
+          const isSelf = p.id === myId;
+          const isEditingSelf = Boolean(isSelf && lobbyRenameEditing && isLobbyPhase);
+          const itemClasses = ['player-item'];
+          if (p.disconnected) itemClasses.push('player-disconnected');
+          if (isEditingSelf) itemClasses.push('is-renaming');
+          const item = mkEl('li', itemClasses.join(' '));
           const dot = mkColorDot('color-dot', p.color);
           const meta = mkEl('div', 'player-meta');
           const modelName = (CAR_MODEL_BY_ID[p.carModel] || CAR_MODELS[0]).name;
@@ -8114,10 +8203,54 @@
             modelEl.dataset.modelName = modelName;
           }
           if (p.disconnected) modelEl.style.color = '#fbbf24';
-          meta.append(
-            mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
-            modelEl
-          );
+          if (isEditingSelf) {
+            const form = mkEl('div', 'player-rename-form');
+            const input = mkEl('input', 'player-rename-input');
+            input.type = 'text';
+            input.maxLength = 20;
+            input.placeholder = 'Hráč';
+            input.setAttribute('aria-label', 'Jméno hráče');
+            input.value = lobbyRenameDraft;
+            input.addEventListener('input', () => { lobbyRenameDraft = input.value; });
+            input.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                submitLobbyRename(input.value);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelLobbyRename();
+              }
+            });
+            const saveBtn = mkEl('button', 'player-rename-save', 'Uložit');
+            saveBtn.type = 'button';
+            saveBtn.addEventListener('click', () => { submitLobbyRename(input.value); });
+            const cancelBtn = mkEl('button', 'player-rename-cancel', 'Zrušit');
+            cancelBtn.type = 'button';
+            cancelBtn.addEventListener('click', () => { cancelLobbyRename(); });
+            form.append(input, saveBtn, cancelBtn);
+            meta.append(form, modelEl);
+            activeRenameInput = input;
+          } else if (isSelf && isLobbyPhase) {
+            const nameRow = mkEl('div', 'player-name-row');
+            nameRow.appendChild(mkEl('span', 'player-name', p.name + ' (ty)'));
+            const editBtn = mkEl('button', 'player-rename-btn', 'Upravit');
+            editBtn.type = 'button';
+            editBtn.setAttribute('aria-label', 'Upravit jméno');
+            editBtn.addEventListener('click', () => {
+              lobbyRenameEditing = true;
+              lobbyRenameDraft = p.name || '';
+              lobbyRenameFocusPending = true;
+              updateLobbyUI();
+            });
+            nameRow.appendChild(editBtn);
+            meta.append(nameRow, modelEl);
+            selfRenameBtn = editBtn;
+          } else {
+            meta.append(
+              mkEl('span', 'player-name', p.name + (p.id === myId ? ' (ty)' : '')),
+              modelEl
+            );
+          }
           item.append(dot, meta);
           if (p.isHost) item.appendChild(mkEl('span', 'host-badge', 'HOSTITEL'));
           else if (p.isBot) {
@@ -8126,6 +8259,24 @@
             item.appendChild(b);
           }
           playersList.appendChild(item);
+        }
+
+        if (activeRenameInput) {
+          if (lobbyRenameFocusPending) {
+            lobbyRenameFocusPending = false;
+            try { activeRenameInput.focus({ preventScroll: true }); } catch { activeRenameInput.focus(); }
+            try { activeRenameInput.select(); } catch {}
+          } else if (preservedFocus) {
+            try { activeRenameInput.focus({ preventScroll: true }); } catch { activeRenameInput.focus(); }
+            if (typeof preservedSelStart === 'number' && typeof preservedSelEnd === 'number') {
+              try { activeRenameInput.setSelectionRange(preservedSelStart, preservedSelEnd); } catch {}
+            }
+          }
+        } else if (lobbyRenameReturnFocus && selfRenameBtn) {
+          lobbyRenameReturnFocus = false;
+          try { selfRenameBtn.focus({ preventScroll: true }); } catch { selfRenameBtn.focus(); }
+        } else {
+          lobbyRenameReturnFocus = false;
         }
 
         const pills = $('summaryPills');
