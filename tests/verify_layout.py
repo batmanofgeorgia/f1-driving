@@ -302,6 +302,7 @@ def setup_race_hud(page, show_off_warn: bool, exit_confirming: bool):
             document.getElementById('hudLap').textContent = 'Kolo 2/3';
             document.getElementById('hudLapTime').textContent = '1:24.8';
             document.getElementById('hudSpeed').textContent = '286 km/h';
+            document.getElementById('hudSpeedFill').style.transform = 'scaleX(0.68)';
 
             const offWarn = document.getElementById('hudOffWarn');
             offWarn.style.display = showOffWarn ? 'inline-flex' : 'none';
@@ -407,10 +408,24 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                         lbRight: lbRect.right,
                     };
                 });
-                const hudItems = Array.from(hudBar.children).map(el => {
-                    const r = el.getBoundingClientRect();
-                    return { id: el.id || el.className, top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height };
-                });
+                const hudItems = Array.from(hudBar.children)
+                    .filter(el => !el.hidden && getComputedStyle(el).display !== 'none')
+                    .map(el => {
+                        const r = el.getBoundingClientRect();
+                        const cs = getComputedStyle(el);
+                        return {
+                            id: el.id || el.className,
+                            top: r.top,
+                            bottom: r.bottom,
+                            left: r.left,
+                            right: r.right,
+                            height: r.height,
+                            borderLeftWidth: parseFloat(cs.borderLeftWidth) || 0,
+                            borderLeftStyle: cs.borderLeftStyle,
+                        };
+                    });
+                const speedTrack = hudBar.querySelector('.hud-speed-track');
+                const speedTrackCs = speedTrack ? getComputedStyle(speedTrack) : null;
                 return {
                     vw: window.innerWidth,
                     vh: window.innerHeight,
@@ -422,9 +437,11 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                     hudBarScrollWidth: hudBar.scrollWidth,
                     hudBarClientWidth: hudBar.clientWidth,
                     hudItems,
+                    speedTrackDisplay: speedTrackCs ? speedTrackCs.display : 'missing',
                     rects: {
                         hudTop: rectOf(hudTop),
                         hudBar: rectOf(hudBar),
+                        speedTrack: speedTrack ? rectOf(speedTrack) : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
                         leaderboard: rectOf(document.getElementById('leaderboard')),
                         minimapCanvas: rectOf(document.getElementById('minimapCanvas')),
                         startLights: rectOf(document.getElementById('startLights')),
@@ -468,6 +485,21 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                     f"Portrait .hud-bar overflowed horizontally ({metrics['hudBarScrollWidth']} > {metrics['hudBarClientWidth']}) "
                     f"at {vw}x{vh} [{state_name}]"
                 )
+                assert metrics["speedTrackDisplay"] != "none", (
+                    f"Portrait .hud-speed-track must be visible at {vw}x{vh} [{state_name}]"
+                )
+                st = rects["speedTrack"]
+                bar = rects["hudBar"]
+                assert st["width"] >= bar["width"] - 20.0 and 3.0 <= st["height"] <= 5.5, (
+                    f"Portrait .hud-speed-track has unexpected bounds {st} inside hudBar {bar} at {vw}x{vh}"
+                )
+                assert st["left"] >= bar["left"] - 0.5 and st["right"] <= bar["right"] + 0.5 and st["bottom"] <= bar["bottom"] + 0.5, (
+                    f"Portrait .hud-speed-track outside hudBar bounds: {st} vs {bar} at {vw}x{vh}"
+                )
+                for item in metrics["hudItems"][1:]:
+                    assert item["borderLeftWidth"] >= 1.0 and item["borderLeftStyle"] == "solid", (
+                        f"Portrait .hud-bar item {item['id']} missing 1px divider at {vw}x{vh}: {item}"
+                    )
             pairs = [
                 ("hudTop", "leaderboard"),
                 ("hudTop", "minimapCanvas"),
@@ -547,10 +579,12 @@ def verify_race_hud(browser, base_url: str, screenshot_dir: str | None = None):
                         const hudBar = document.querySelector('.hud-bar');
                         const barRect = hudBar.getBoundingClientRect();
                         const mapRect = document.getElementById('minimapCanvas').getBoundingClientRect();
-                        const items = Array.from(hudBar.children).map(el => {
-                            const r = el.getBoundingClientRect();
-                            return { id: el.id || el.className, top: r.top, bottom: r.bottom, right: r.right };
-                        });
+                        const items = Array.from(hudBar.children)
+                            .filter(el => !el.hidden && getComputedStyle(el).display !== 'none')
+                            .map(el => {
+                                const r = el.getBoundingClientRect();
+                                return { id: el.id || el.className, top: r.top, bottom: r.bottom, right: r.right };
+                            });
                         return {
                             sepCount: hudBar.querySelectorAll('.hud-sep').length,
                             bar: { left: barRect.left, top: barRect.top, right: barRect.right, bottom: barRect.bottom, width: barRect.width, height: barRect.height },

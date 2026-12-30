@@ -222,7 +222,7 @@
     .track-row-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-row-actions .btn-sm { padding: 6px 10px; font-size: 12px; }
     .track-row-actions .btn-track-del { margin-left: auto; color: #fda4af; }
-    .track-row-public > .btn-sm { flex-shrink: 0; }
+    .track-row-public > .track-row-actions { width: auto; flex-shrink: 0; }
     .track-rename-form { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; width: 100%; }
     .track-rename-input { flex: 1 1 140px; min-width: 0; min-height: var(--touch-min); margin-bottom: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid #3b82f6; background: #090d16; color: #f8fafc; font-size: 13px; }
     .track-empty-filter-row { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; }
@@ -353,11 +353,49 @@
     .hud-top { grid-column: 1; grid-row: 1; align-self: start; justify-self: start; position: relative; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; pointer-events: none; z-index: 35; }
     .hud-right-stack { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; width: var(--hud-right-col); display: flex; flex-direction: column; align-items: flex-end; gap: var(--hud-gap); pointer-events: none; z-index: 20; }
     .hud-center-band { grid-column: 1 / -1; grid-row: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 0; pointer-events: none; z-index: 25; }
-    .hud-bar { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
+    .hud-bar { position: relative; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; max-width: 100%; background: rgba(9, 13, 22, 0.88); border: 1px solid rgba(255, 255, 255, 0.22); border-radius: var(--radius-hud-md); padding: 5px 10px; font-size: 12.5px; font-weight: 700; color: #f8fafc; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar > * { white-space: nowrap; font-variant-numeric: tabular-nums; }
-    #hudLapTime { min-width: 6ch; }
-    #hudSpeed { min-width: 8ch; text-align: right; }
-    .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: 1px solid rgba(255, 255, 255, 0.2); padding-left: 8px; }
+    #hudPos { display: inline-flex; align-items: center; justify-content: center; padding: 1px 6px; border-radius: 4px; background: rgba(245, 197, 24, 0.18); border: 1px solid rgba(245, 197, 24, 0.68); color: #ffffff; font-weight: 800; letter-spacing: 0.02em; line-height: 1.25; }
+    #hudLap { color: #cbd5e1; font-weight: 600; }
+    #hudLapTime { min-width: 6ch; color: #94a3b8; font-weight: 600; }
+    #hudSpeed { min-width: 8ch; text-align: right; color: #f8fafc; font-weight: 800; font-variant-numeric: tabular-nums; }
+    .hud-bar > :not([hidden]) ~ :not([hidden]):not(#hudPos) { border-left: 1px solid rgba(255, 255, 255, 0.22); padding-left: 8px; }
+    @keyframes hudPosGain {
+      0% { transform: translateY(2px) scale(0.95); opacity: 0.72; }
+      45% { transform: translateY(-1px) scale(1.06); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    @keyframes hudPosGainAlt {
+      0% { transform: translateY(2px) scale(0.95); opacity: 0.72; }
+      45% { transform: translateY(-1px) scale(1.06); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    @keyframes hudPosDrop {
+      0% { transform: translateY(-2px) scale(1.02); opacity: 0.72; }
+      45% { transform: translateY(1.5px) scale(0.96); opacity: 0.9; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    @keyframes hudPosDropAlt {
+      0% { transform: translateY(-2px) scale(1.02); opacity: 0.72; }
+      45% { transform: translateY(1.5px) scale(0.96); opacity: 0.9; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    @keyframes hudLapBump {
+      0% { transform: translateY(2px) scale(0.96); opacity: 0.65; }
+      50% { transform: translateY(-1px) scale(1.04); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    @keyframes hudLapBumpAlt {
+      0% { transform: translateY(2px) scale(0.96); opacity: 0.65; }
+      50% { transform: translateY(-1px) scale(1.04); opacity: 1; }
+      100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    #hudPos.hud-pulse-gain { animation: hudPosGain 0.26s ease-out; }
+    #hudPos.hud-pulse-gain-alt { animation: hudPosGainAlt 0.26s ease-out; }
+    #hudPos.hud-pulse-drop { animation: hudPosDrop 0.26s ease-out; }
+    #hudPos.hud-pulse-drop-alt { animation: hudPosDropAlt 0.26s ease-out; }
+    #hudLap.hud-pulse-lap { animation: hudLapBump 0.26s ease-out; }
+    #hudLap.hud-pulse-lap-alt { animation: hudLapBumpAlt 0.26s ease-out; }
     .hud-bar.spectator-telemetry { background: rgba(15, 18, 28, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.85); box-shadow: 0 0 12px rgba(245, 158, 11, 0.24), 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar.spectator-overview { background: rgba(15, 23, 42, 0.92); border: 1.5px solid rgba(245, 158, 11, 0.65); box-shadow: 0 0 10px rgba(245, 158, 11, 0.16), 0 6px 16px rgba(0, 0, 0, 0.6); }
     .hud-bar.spectator-overview #hudPos,
@@ -751,16 +789,22 @@
       #leaderboard .lb-full { display: none; }
       #leaderboard .lb-ai { padding: 1px 2px; font-size: 7px; }
       #leaderboard .lb-status.is-terminal { font-size: 8px; letter-spacing: -0.03em; }
-      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar { flex-wrap: nowrap; padding: 3px 6px 8px; gap: 4px; font-size: clamp(9px, 2.6vw, 10.5px); }
       .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
-      .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
+      .hud-bar.spectator-overview { padding-bottom: 4px; }
+      .hud-bar > :not([hidden]) ~ :not([hidden]):not(#hudPos) { border-left: 1px solid rgba(255, 255, 255, 0.22); padding-left: 5px; }
+      #hudPos { padding: 0.5px 4px; }
       .hud-spectator-tag { padding: 1px 5px; font-size: 9px; letter-spacing: 0.3px; }
       .hud-chip { white-space: normal; }
     }
     @media (max-width: 420px) {
-      .track-row { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row,
+      .track-row.track-row-public { flex-direction: column; align-items: stretch; gap: 8px; }
+      .track-row-main { flex-direction: column; align-items: stretch; gap: 8px; }
       .track-row-info { flex: 0 0 auto; width: 100%; }
-      .track-row-actions { width: 100%; }
+      .track-row-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+      .track-row-actions,
+      .track-row.track-row-public > .track-row-actions { width: 100%; }
     }
     @media (max-width: 399px) {
       .players-list { grid-template-columns: 1fr; }
@@ -775,13 +819,15 @@
     @media (max-width: 600px) and (orientation: portrait) {
       #raceScreen { --hud-right-col: 124px; --hud-gap: 6px; }
       .hud-top { gap: 4px; }
-      .hud-bar { flex-wrap: nowrap; padding: 4px 6px; gap: 5px; font-size: clamp(9.5px, 2.8vw, 11px); }
+      .hud-bar { flex-wrap: nowrap; padding: 3px 6px 8px; gap: 4px; font-size: clamp(9px, 2.6vw, 10.5px); }
       .hud-bar.spectator-telemetry { flex-wrap: wrap; row-gap: 2px; }
-      .hud-bar > :not([hidden]) ~ :not([hidden]) { border-left: none; padding-left: 0; }
+      .hud-bar.spectator-overview { padding-bottom: 4px; }
+      .hud-bar > :not([hidden]) ~ :not([hidden]):not(#hudPos) { border-left: 1px solid rgba(255, 255, 255, 0.22); padding-left: 5px; }
+      #hudPos { padding: 0.5px 4px; }
       .hud-spectator-tag { padding: 1px 5px; font-size: 9px; letter-spacing: 0.3px; }
       #hudLapTime { min-width: 5ch; }
       #hudSpeed { min-width: 6.5ch; }
-      .hud-speed-track { display: none; }
+      .hud-speed-track { position: absolute; left: 6px; right: 6px; bottom: 2px; width: auto; height: 4px; border: none; background: rgba(30, 41, 59, 0.92); border-radius: 99px; }
       .hud-sound-btn,
       .hud-exit-btn { min-width: var(--touch-min); min-height: var(--touch-min); padding: 0 7px; font-size: 11px; white-space: nowrap; }
       #minimapCanvas { width: 112px; height: 63px; }
@@ -968,6 +1014,12 @@
       #finishScreen.tactile-finish > .card { border: 3px solid #f5c518; box-shadow: none; }
       .wheel-mode-cue.cue-highlight { animation: none; }
       .hud-chip.audio-unlock-pill { animation: none; transition: none; }
+      #hudPos.hud-pulse-gain,
+      #hudPos.hud-pulse-gain-alt,
+      #hudPos.hud-pulse-drop,
+      #hudPos.hud-pulse-drop-alt,
+      #hudLap.hud-pulse-lap,
+      #hudLap.hud-pulse-lap-alt { animation: none; }
     }
     @media (forced-colors: active) {
       .lobby-tabs { background: Canvas; border: 1px solid CanvasText; }
@@ -2566,15 +2618,56 @@
         return true;
       }
 
+      const HUD_PULSE_CLASSES = ['hud-pulse-gain', 'hud-pulse-gain-alt', 'hud-pulse-drop', 'hud-pulse-drop-alt', 'hud-pulse-lap', 'hud-pulse-lap-alt'];
+      function clearHudMicroAnims() {
+        if (typeof hudPos !== 'undefined' && hudPos && hudPos.classList) hudPos.classList.remove(...HUD_PULSE_CLASSES);
+        if (typeof hudLap !== 'undefined' && hudLap && hudLap.classList) hudLap.classList.remove(...HUD_PULSE_CLASSES);
+      }
+      function triggerHudMicroAnim(el, baseClass) {
+        if (!el || !el.classList) return;
+        const altClass = `${baseClass}-alt`;
+        const useAlt = el.classList.contains(baseClass);
+        el.classList.remove(...HUD_PULSE_CLASSES);
+        el.classList.add(useAlt ? altClass : baseClass);
+      }
+      for (const el of [typeof hudPos !== 'undefined' ? hudPos : null, typeof hudLap !== 'undefined' ? hudLap : null]) {
+        if (el && typeof el.addEventListener === 'function') {
+          el.addEventListener('animationend', () => {
+            if (el.classList) el.classList.remove(...HUD_PULSE_CLASSES);
+          });
+        }
+      }
+      function syncHudTelemetryMicroAnims(hc, targetKey, nextRank, nextLap, isSolo, allowAnim) {
+        if (hc.telemetryTargetKey !== targetKey) {
+          hc.telemetryTargetKey = targetKey;
+          hc.prevRank = nextRank;
+          hc.prevLap = nextLap;
+          clearHudMicroAnims();
+          return;
+        }
+        if (allowAnim) {
+          if (!isSolo && typeof hc.prevRank === 'number' && typeof nextRank === 'number' && nextRank !== hc.prevRank) {
+            triggerHudMicroAnim(hudPos, nextRank < hc.prevRank ? 'hud-pulse-gain' : 'hud-pulse-drop');
+          }
+          if (typeof hc.prevLap === 'number' && typeof nextLap === 'number' && nextLap > hc.prevLap) {
+            triggerHudMicroAnim(hudLap, 'hud-pulse-lap');
+          }
+        }
+        hc.prevRank = nextRank;
+        hc.prevLap = nextLap;
+      }
+
       function resetHudAnnouncements() {
         for (const k of HUD_ANNOUNCE_KEYS) srAnnounceState.delete(k);
         if (typeof hudCache !== 'undefined' && hudCache) {
           for (const k of Object.keys(hudCache)) delete hudCache[k];
         }
+        if (typeof clearHudMicroAnims === 'function') clearHudMicroAnims();
       }
       const hudCache = {};
       function resetHudCache() {
         for (const k of Object.keys(hudCache)) delete hudCache[k];
+        if (typeof clearHudMicroAnims === 'function') clearHudMicroAnims();
       }
 
       const busyButtons = new WeakSet();
@@ -5504,7 +5597,9 @@
             });
 
             if (!isOwnerList) {
-              row.appendChild(loadBtn);
+              const actionsWrap = mkEl('div', 'track-row-actions');
+              actionsWrap.appendChild(loadBtn);
+              row.appendChild(actionsWrap);
             } else {
               const actionsWrap = mkEl('div', 'track-row-actions');
               const captureFocusIntent = (btn, actionOverride) => {
@@ -12819,12 +12914,14 @@
 
           if (inKnockoutHold) {
             if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
+            const clampedLap = Math.min(lapsTarget, myCar.lap);
             const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
-            const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+            const nextLapText = `Kolo ${clampedLap}/${lapsTarget}`;
             const nextLapTimeText = formatRaceTime(myCar.lapTime);
             const nextSpeedText = `${myCar.speedKmh} km/h`;
             const speedPct = Math.max(0, Math.min(100, Math.round(((Number(myCar.speedKmh) || 0) / 200) * 100)));
             const nextOffLapDisplay = 'none';
+            if (typeof syncHudTelemetryMicroAnims === 'function') syncHudTelemetryMicroAnims(hc, `hold:${myCar.id}`, Number(myCar.rank), Number(clampedLap), cars.length === 1, false);
             if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
             if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
             if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
@@ -12838,6 +12935,7 @@
             const nextLapTimeText = '—';
             const nextSpeedText = '—';
             const speedPct = 0;
+            if (typeof syncHudTelemetryMicroAnims === 'function') syncHudTelemetryMicroAnims(hc, 'overview', null, null, false, false);
             if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
             if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
             if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
@@ -12846,12 +12944,14 @@
             if (hc.offLapDisplay !== 'none') { hc.offLapDisplay = 'none'; hudOffLap.style.display = 'none'; }
           } else {
             if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
+            const clampedLap = Math.min(lapsTarget, followedCar.lap);
             const nextPosText = cars.length === 1 ? 'Sólo' : `P${followedCar.rank}/${cars.length}`;
-            const nextLapText = `Kolo ${Math.min(lapsTarget, followedCar.lap)}/${lapsTarget}`;
+            const nextLapText = `Kolo ${clampedLap}/${lapsTarget}`;
             const nextLapTimeText = formatRaceTime(followedCar.lapTime);
             const nextSpeedText = `${followedCar.speedKmh} km/h`;
             const speedPct = Math.max(0, Math.min(100, Math.round(((Number(followedCar.speedKmh) || 0) / 200) * 100)));
             const nextOffLapDisplay = showOffLap ? 'block' : 'none';
+            if (typeof syncHudTelemetryMicroAnims === 'function') syncHudTelemetryMicroAnims(hc, `spec:${followedCar.id}`, Number(followedCar.rank), Number(clampedLap), cars.length === 1, serverState.phase === 'race');
             if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
             if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
             if (hc.lapTimeText !== nextLapTimeText) { hc.lapTimeText = nextLapTimeText; hudLapTime.textContent = nextLapTimeText; }
@@ -12945,8 +13045,10 @@
           }
           if (hc.posHidden !== false) { hc.posHidden = false; hudPos.hidden = false; }
 
+          const clampedLap = Math.min(lapsTarget, myCar.lap);
           const nextPosText = cars.length === 1 ? 'Sólo' : `P${myCar.rank}/${cars.length}`;
-          const nextLapText = `Kolo ${Math.min(lapsTarget, myCar.lap)}/${lapsTarget}`;
+          const nextLapText = `Kolo ${clampedLap}/${lapsTarget}`;
+          if (typeof syncHudTelemetryMicroAnims === 'function') syncHudTelemetryMicroAnims(hc, `self:${myCar.id}`, Number(myCar.rank), Number(clampedLap), cars.length === 1, serverState.phase === 'race');
           if (hc.posText !== nextPosText) { hc.posText = nextPosText; hudPos.textContent = nextPosText; }
           if (hc.lapText !== nextLapText) { hc.lapText = nextLapText; hudLap.textContent = nextLapText; }
           const showWrongWay = Boolean(myCar.wrongWay && serverState.phase === 'race' && !myCar.finished && !myCar.exploded && !myCar.eliminated);

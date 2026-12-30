@@ -7268,6 +7268,8 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(endCues.canRight).toBe(false);
 
       // Reset car strip scroll to 0 and test guest vertical scroll preservation on car card tap
+      // Use a compact portrait height (390x520) so #tabGuestSetup overflows #lobbyScrollBody vertically
+      await guestPage.setViewportSize({ width: 390, height: 520 });
       await guestPage.evaluate(() => {
         const grid = document.getElementById('carModelGrid');
         grid.scrollLeft = 0;
@@ -7278,22 +7280,24 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       const preTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(preTapScrollTop).toBeGreaterThan(40);
 
-      await guestPage.click('#carModelGrid .car-card[data-car-model="bugatti"]');
+      // Trigger click directly so Playwright does not pre-scroll #lobbyScrollBody back to 0 to bring #carModelGrid into view
+      await guestPage.evaluate(() => {
+        document.querySelector('#carModelGrid .car-card[data-car-model="bugatti"]').click();
+      });
       await expect(guestPage.locator('#carModelGrid .car-card[data-car-model="bugatti"]')).toHaveAttribute('aria-pressed', 'true');
       // Wait for server lobby broadcast reflecting Bugatti Chiron for Karel
       await expect(guestPage.locator('#playersList')).toContainText('Bugatti Chiron');
       const postTapScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(postTapScrollTop - preTapScrollTop)).toBeLessThanOrEqual(1);
 
-      // 3. Open #guestPersonalPrefsDetails, scroll to bottom, and have host change settings -> guest scrollTop unchanged
-      await guestPage.click('#guestPersonalPrefsDetails summary');
-      await expect(guestPage.locator('#guestPersonalPrefsDetails')).toHaveAttribute('open', '');
+      // 3. Scroll #tabGuestSetup (#guestPersonalPrefsPanel) to bottom, and have host change settings -> guest scrollTop unchanged
+      await expect(guestPage.locator('#guestPersonalPrefsPanel')).toBeVisible();
       await guestPage.evaluate(() => {
         const sb = document.getElementById('lobbyScrollBody');
         sb.scrollTop = sb.scrollHeight;
       });
       const prefsScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
-      expect(prefsScrollTop).toBeGreaterThan(100);
+      expect(prefsScrollTop).toBeGreaterThan(40);
 
       await hostPage.click('#tabBtnSettings');
       await hostPage.click('.weather-btn[data-weather="rain"]');
@@ -7305,6 +7309,7 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
 
       const afterHostUpdatesScrollTop = await guestPage.evaluate(() => document.getElementById('lobbyScrollBody').scrollTop);
       expect(Math.abs(afterHostUpdatesScrollTop - prefsScrollTop)).toBeLessThanOrEqual(1);
+      await guestPage.setViewportSize({ width: 390, height: 844 });
 
       // 4. Host tab switching (settings -> race -> settings) still resets #lobbyScrollBody.scrollTop to 0
       await hostPage.evaluate(() => {
@@ -7344,6 +7349,160 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(slot5State.canLeft).toBe(true);
       expect(slot5State.lobbyScrollTop).toBe(0);
       expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+
+  test('upgrades race HUD hierarchy, restores portrait 390x844 speed gauge and dividers, and gates micro-animations on reduced motion', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', 'HudTester');
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible();
+      await page.click('.lobby-preset-btn[data-lobby-preset="monza"]');
+      await page.click('#startRaceBtn');
+      await expect(page.locator('#raceScreen.active')).toBeVisible();
+
+      const portrait = await page.evaluate(() => {
+        const hudBar = document.getElementById('hudBar');
+        const hudPos = document.getElementById('hudPos');
+        const hudLap = document.getElementById('hudLap');
+        const hudLapTime = document.getElementById('hudLapTime');
+        const hudSpeed = document.getElementById('hudSpeed');
+        const speedWrap = hudBar.querySelector('.hud-speed-wrap');
+        const speedTrack = hudBar.querySelector('.hud-speed-track');
+        const minimap = document.getElementById('minimapCanvas');
+        const leaderboard = document.getElementById('leaderboard');
+
+        hudPos.textContent = 'P4/5';
+        hudLap.textContent = 'Kolo 1/3';
+        hudLapTime.textContent = '0:04.2';
+        hudSpeed.textContent = '104 km/h';
+        document.getElementById('hudSpeedFill').style.transform = 'scaleX(0.52)';
+
+        const rect = (el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+        };
+        const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+        const barRect = rect(hudBar);
+        const trackRect = rect(speedTrack);
+        const mapRect = rect(minimap);
+        const lbRect = rect(leaderboard);
+        const posCs = getComputedStyle(hudPos);
+        const lapCs = getComputedStyle(hudLap);
+        const lapTimeCs = getComputedStyle(hudLapTime);
+        const speedCs = getComputedStyle(hudSpeed);
+        const wrapCs = getComputedStyle(speedWrap);
+        const trackCs = getComputedStyle(speedTrack);
+
+        const initialPulseClasses = [
+          ...Array.from(hudPos.classList).filter((c) => c.startsWith('hud-pulse-')),
+          ...Array.from(hudLap.classList).filter((c) => c.startsWith('hud-pulse-')),
+        ];
+
+        return {
+          barRect,
+          trackRect,
+          trackDisplay: trackCs.display,
+          barScrollW: hudBar.scrollWidth,
+          barClientW: hudBar.clientWidth,
+          overlapsMinimap: overlaps(barRect, mapRect),
+          overlapsLeaderboard: overlaps(barRect, lbRect),
+          posBg: posCs.backgroundColor,
+          posBorderWidth: parseFloat(posCs.borderTopWidth) || 0,
+          posColor: posCs.color,
+          lapColor: lapCs.color,
+          lapTimeColor: lapTimeCs.color,
+          speedColor: speedCs.color,
+          lapTimeTabular: lapTimeCs.fontVariantNumeric,
+          speedTabular: speedCs.fontVariantNumeric,
+          dividers: [
+            { id: 'hudLap', w: parseFloat(lapCs.borderLeftWidth) || 0, s: lapCs.borderLeftStyle },
+            { id: 'hudLapTime', w: parseFloat(lapTimeCs.borderLeftWidth) || 0, s: lapTimeCs.borderLeftStyle },
+            { id: 'hud-speed-wrap', w: parseFloat(wrapCs.borderLeftWidth) || 0, s: wrapCs.borderLeftStyle },
+          ],
+          initialPulseClasses,
+        };
+      });
+
+      expect(portrait.initialPulseClasses).toEqual([]);
+      expect(portrait.trackDisplay).not.toBe('none');
+      expect(portrait.trackRect.width).toBeGreaterThan(portrait.barRect.width - 20);
+      expect(portrait.trackRect.height).toBeGreaterThanOrEqual(3.5);
+      expect(portrait.trackRect.height).toBeLessThanOrEqual(5);
+      expect(portrait.trackRect.bottom).toBeLessThanOrEqual(portrait.barRect.bottom + 0.5);
+      expect(portrait.overlapsMinimap).toBe(false);
+      expect(portrait.overlapsLeaderboard).toBe(false);
+      expect(portrait.barScrollW).toBeLessThanOrEqual(portrait.barClientW + 1);
+      expect(portrait.posBorderWidth).toBeGreaterThanOrEqual(1);
+      expect(portrait.posBg).not.toBe('rgba(0, 0, 0, 0)');
+      expect(portrait.lapColor).not.toBe(portrait.speedColor);
+      expect(portrait.lapTimeColor).not.toBe(portrait.speedColor);
+      expect(portrait.lapTimeTabular).toContain('tabular-nums');
+      expect(portrait.speedTabular).toContain('tabular-nums');
+      for (const div of portrait.dividers) {
+        expect(div.w, `${div.id} divider width`).toBeGreaterThanOrEqual(1);
+        expect(div.s, `${div.id} divider style`).toBe('solid');
+      }
+
+      // Solo mode fits inside portrait HUD column without overflow or minimap overlap
+      const soloPortrait = await page.evaluate(() => {
+        document.getElementById('hudPos').textContent = 'Sólo';
+        document.getElementById('hudLap').textContent = 'Kolo 10/10';
+        document.getElementById('hudLapTime').textContent = '1:59.9';
+        document.getElementById('hudSpeed').textContent = '200 km/h';
+        const hudBar = document.getElementById('hudBar');
+        const bar = hudBar.getBoundingClientRect();
+        const map = document.getElementById('minimapCanvas').getBoundingClientRect();
+        return {
+          scrollW: hudBar.scrollWidth,
+          clientW: hudBar.clientWidth,
+          overlapsMinimap: bar.left < map.right && bar.right > map.left && bar.top < map.bottom && bar.bottom > map.top,
+        };
+      });
+      expect(soloPortrait.scrollW).toBeLessThanOrEqual(soloPortrait.clientW + 1);
+      expect(soloPortrait.overlapsMinimap).toBe(false);
+
+      // Landscape retains inline 46px speed track
+      await page.setViewportSize({ width: 844, height: 390 });
+      const landscape = await page.evaluate(() => {
+        const track = document.querySelector('#hudBar .hud-speed-track');
+        const cs = getComputedStyle(track);
+        const r = track.getBoundingClientRect();
+        return { position: cs.position, width: r.width, height: r.height };
+      });
+      expect(landscape.position).toBe('static');
+      expect(Math.round(landscape.width)).toBe(46);
+      expect(Math.round(landscape.height)).toBe(8);
+
+      // Reduced motion disables telemetry micro-animation keyframes
+      const reducedCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+      contexts.push(reducedCtx);
+      const reducedPage = await reducedCtx.newPage();
+      await reducedPage.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      const reducedAnim = await reducedPage.evaluate(() => {
+        const pos = document.getElementById('hudPos');
+        const lap = document.getElementById('hudLap');
+        pos.classList.add('hud-pulse-gain');
+        lap.classList.add('hud-pulse-lap');
+        return {
+          posAnim: getComputedStyle(pos).animationName,
+          lapAnim: getComputedStyle(lap).animationName,
+        };
+      });
+      expect(reducedAnim.posAnim).toBe('none');
+      expect(reducedAnim.lapAnim).toBe('none');
     } finally {
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}
