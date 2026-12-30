@@ -2703,7 +2703,7 @@ test.describe('Lobby scroll separation, target-size clearance & landscape fallba
           expect(m.minTouch, `>=44px touch targets at ${vp.width}x${vp.height}`).toBeGreaterThanOrEqual(44);
           if (isLandscape) {
             expect(m.dockRightOfScroll, `landscape dock in right rail at ${vp.width}x${vp.height}`).toBe(true);
-            expect(m.overflowRatio, `landscape overflow < 1.2x at ${vp.width}x${vp.height}`).toBeLessThan(1.2);
+            expect(m.overflowRatio, `landscape overflow < 1.35x with wrapped headings at ${vp.width}x${vp.height}`).toBeLessThan(1.35);
             if (vp.width === 667 && vp.height === 375) {
               expect(m.scrollBodyH, '#lobbyScrollBody > 270px on 667x375').toBeGreaterThan(270);
             }
@@ -7344,6 +7344,166 @@ test.describe('Guest lobby scroll preservation & mobile car strip scroll cues', 
       expect(slot5State.canLeft).toBe(true);
       expect(slot5State.lobbyScrollTop).toBe(0);
       expect(slot5State.cardHeight).toBeGreaterThanOrEqual(44);
+    } finally {
+      for (const ctx of contexts) {
+        try { await ctx.close(); } catch {}
+      }
+      await server.close();
+    }
+  });
+});
+
+test.describe('Guest landscape tablist orientation, heading wrap, and car scroll cues', () => {
+  async function startFreshServer() {
+    const app = createAppServer(null, {});
+    await new Promise((resolve, reject) => {
+      app.server.once('error', reject);
+      app.server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = app.server.address();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    const close = async () => {
+      for (const ws of app.wss.clients) {
+        try { ws.terminate(); } catch {}
+      }
+      if (typeof app.server.closeAllConnections === 'function') app.server.closeAllConnections();
+      await app.close();
+    };
+    return { app, baseUrl, close };
+  }
+
+  test('syncs vertical aria-orientation and ArrowUp/ArrowDown, wraps guest headings under default and WCAG 2.2 text spacing, and restores car-strip scroll cues at 667x375', async ({ browser }) => {
+    const server = await startFreshServer();
+    const contexts = [];
+    const openPlayer = async (name, viewport) => {
+      const ctx = await browser.newContext({ viewport });
+      contexts.push(ctx);
+      const page = await ctx.newPage();
+      await page.goto(server.baseUrl, { waitUntil: 'domcontentloaded' });
+      await page.fill('#playerNameInput', name);
+      await page.click('#joinBtn');
+      await expect(page.locator('#lobbyScreen.active')).toBeVisible({ timeout: 5000 });
+      return page;
+    };
+
+    try {
+      const landscape = { width: 667, height: 375 };
+      const hostPage = await openPlayer('Hostitel', landscape);
+      await expect(hostPage.locator('#lobbyScreen.is-host')).toBeVisible();
+      await expect(hostPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'horizontal');
+
+      const guestPage = await openPlayer('Karel', landscape);
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+      await expect(guestPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'vertical');
+
+      // Live viewport changes across the 500px landscape height boundary update aria-orientation
+      await guestPage.setViewportSize({ width: 667, height: 520 });
+      await expect(guestPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'horizontal');
+      await guestPage.setViewportSize({ width: 390, height: 844 });
+      await expect(guestPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'horizontal');
+      await guestPage.setViewportSize(landscape);
+      await expect(guestPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'vertical');
+
+      // Vertical arrow keys switch guest tabs in landscape; horizontal arrows do not hijack vertical tablist
+      await guestPage.locator('#tabBtnGuestSetup').focus();
+      await guestPage.keyboard.press('ArrowRight');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      await guestPage.keyboard.press('ArrowDown');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+      await expect(guestPage.locator('#tabBtnRace')).toHaveAttribute('aria-selected', 'true');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveAttribute('aria-selected', 'false');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+
+      await guestPage.keyboard.press('ArrowLeft');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+
+      await guestPage.keyboard.press('ArrowUp');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toHaveAttribute('aria-selected', 'true');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      await guestPage.keyboard.press('End');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
+      await guestPage.keyboard.press('Home');
+      await expect(guestPage.locator('#tabBtnGuestSetup')).toBeFocused();
+
+      // Switching from tabRace back to tabGuestSetup refreshes car-strip scroll cues without manual scroll
+      await guestPage.click('#tabBtnRace');
+      await expect(guestPage.locator('#tabRace.active')).toBeVisible();
+      await guestPage.click('#tabBtnGuestSetup');
+      await expect(guestPage.locator('#tabGuestSetup.active')).toBeVisible();
+
+      const restoredCues = await guestPage.evaluate(() => {
+        const grid = document.getElementById('carModelGrid');
+        const wrap = document.getElementById('carModelGridWrap');
+        return {
+          hasOverflow: wrap.classList.contains('has-overflow'),
+          canLeft: wrap.classList.contains('can-scroll-left'),
+          canRight: wrap.classList.contains('can-scroll-right'),
+          scrollLeft: grid.scrollLeft,
+          maxScroll: grid.scrollWidth - grid.clientWidth,
+        };
+      });
+      expect(restoredCues.maxScroll).toBeGreaterThan(50);
+      expect(restoredCues.hasOverflow).toBe(true);
+      expect(restoredCues.canRight).toBe(true);
+      if (restoredCues.scrollLeft <= 2) {
+        expect(restoredCues.canLeft).toBe(false);
+      }
+
+      // All 5 #tabGuestSetup .section-title headings wrap cleanly without horizontal clipping
+      const measureHeadings = () => guestPage.evaluate(() => (
+        Array.from(document.querySelectorAll('#tabGuestSetup .section-title')).map((el) => {
+          const cs = getComputedStyle(el);
+          return {
+            id: el.id,
+            text: el.textContent.trim(),
+            clientWidth: Math.round(el.clientWidth),
+            scrollWidth: Math.round(el.scrollWidth),
+            whiteSpace: cs.whiteSpace,
+            textOverflow: cs.textOverflow,
+          };
+        })
+      ));
+
+      const defaultHeadings = await measureHeadings();
+      expect(defaultHeadings).toHaveLength(5);
+      for (const h of defaultHeadings) {
+        expect(h.whiteSpace, `${h.id} white-space`).toBe('normal');
+        expect(h.textOverflow, `${h.id} text-overflow`).not.toBe('ellipsis');
+        expect(h.scrollWidth, `${h.id} default spacing not clipped (${h.text})`).toBeLessThanOrEqual(h.clientWidth + 1);
+      }
+
+      // Apply WCAG 2.2 SC 1.4.12 Text Spacing overrides via CSSOM (respects strict CSP) and re-verify zero horizontal clipping
+      await guestPage.evaluate(() => {
+        const root = document.getElementById('tabGuestSetup');
+        for (const el of root.querySelectorAll('*')) {
+          el.style.setProperty('line-height', '1.5', 'important');
+          el.style.setProperty('letter-spacing', '0.12em', 'important');
+          el.style.setProperty('word-spacing', '0.16em', 'important');
+          if (el.tagName === 'P') {
+            el.style.setProperty('margin-bottom', '2em', 'important');
+          }
+        }
+      });
+      const spacedHeadings = await measureHeadings();
+      expect(spacedHeadings).toHaveLength(5);
+      for (const h of spacedHeadings) {
+        expect(h.scrollWidth, `${h.id} WCAG 1.4.12 text spacing not clipped (${h.text})`).toBeLessThanOrEqual(h.clientWidth + 1);
+      }
+
+      // Role handoff in landscape: promoting guest to host flips tablist back to horizontal
+      await hostPage.click('#lobbyExitBtn');
+      await hostPage.click('#lobbyExitBtn');
+      await expect(guestPage.locator('#lobbyScreen.active.is-host')).toBeVisible({ timeout: 5000 });
+      await expect(guestPage.locator('#hostTabsBar')).toHaveAttribute('aria-orientation', 'horizontal');
+      await guestPage.locator('#tabBtnRace').focus();
+      await guestPage.keyboard.press('ArrowRight');
+      await expect(guestPage.locator('#tabBtnSettings')).toBeFocused();
+      await guestPage.keyboard.press('ArrowLeft');
+      await expect(guestPage.locator('#tabBtnRace')).toBeFocused();
     } finally {
       for (const ctx of contexts) {
         try { await ctx.close(); } catch {}

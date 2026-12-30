@@ -833,7 +833,7 @@
       #lobbyScreen:not(.is-host) .lobby-bottom-dock .lobby-tabs { grid-auto-flow: row; grid-template-columns: 1fr; }
       .lobby-bottom-dock .tab-btn { width: 100%; min-height: var(--touch-min); padding: 6px 4px 4px; font-size: 12px; white-space: nowrap; }
       #tabGuestSetup { gap: 5px; }
-      #tabGuestSetup .section-title { font-size: 10px; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #tabGuestSetup .section-title { font-size: 10px; margin-bottom: 2px; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
       #tabGuestSetup .car-grid { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scroll-snap-type: x proximity; gap: 5px; padding-bottom: 1px; scrollbar-width: none; }
       #tabGuestSetup .car-grid::-webkit-scrollbar { display: none; }
       #tabGuestSetup .car-card { flex: 0 0 88px; scroll-snap-align: start; padding: 3px 3px; gap: 1px; min-height: var(--touch-min); font-size: 10px; line-height: 1.15; }
@@ -1487,7 +1487,7 @@
       </div>
 
       <div class="lobby-bottom-dock">
-        <div id="hostTabsBar" class="lobby-tabs" role="tablist" aria-label="Záložky lobby">
+        <div id="hostTabsBar" class="lobby-tabs" role="tablist" aria-label="Záložky lobby" aria-orientation="horizontal">
           <button id="tabBtnGuestSetup" type="button" class="tab-btn guest-only" role="tab" aria-selected="false" aria-controls="tabGuestSetup" tabindex="-1" data-tab="guestSetup" hidden>Moje auto a ovládání</button>
           <button id="tabBtnRace" type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tabRace" tabindex="0" data-tab="race">Závod</button>
           <button id="tabBtnSettings" type="button" class="tab-btn host-only" role="tab" aria-selected="false" aria-controls="tabSettings" tabindex="-1" data-tab="settings">Nastavení</button>
@@ -3568,6 +3568,9 @@
         }
       }
 
+      const drawLandscapeQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape) and (max-height: 500px)')
+        : null;
       const lobbyTabButtons = Array.from(document.querySelectorAll('#hostTabsBar .tab-btn'));
       const lobbyTabPanes = { guestSetup: $('tabGuestSetup'), race: $('tabRace'), settings: $('tabSettings'), tracks: $('tabTracks') };
       let lastLobbyRole = null;
@@ -3610,7 +3613,7 @@
         if (lobbyInviteDock) lobbyInviteDock.hidden = (target !== 'race');
         const lobbyScrollBody = $('lobbyScrollBody');
         if (lobbyScrollBody && !wasAlreadyActive) lobbyScrollBody.scrollTop = 0;
-        if (target === 'race' && typeof syncCarGridScrollIndicators === 'function') {
+        if ((target === 'race' || target === 'guestSetup') && typeof syncCarGridScrollIndicators === 'function') {
           syncCarGridScrollIndicators();
         }
         if (moveFocus && activeBtn && isElementFocusable(activeBtn)) activeBtn.focus();
@@ -3621,6 +3624,13 @@
             && (Date.now() - cloudTracksLoadedAt) < CLOUD_TRACKS_MIN_REFRESH_MS;
           if (!isFresh) fetchCloudTracks();
         }
+      }
+
+      function syncLobbyTabOrientation(hostMode = (typeof isHost === 'undefined' ? true : isHost)) {
+        const tabsBar = $('hostTabsBar');
+        if (!tabsBar) return;
+        const isVertical = !hostMode && Boolean(drawLandscapeQuery && drawLandscapeQuery.matches);
+        tabsBar.setAttribute('aria-orientation', isVertical ? 'vertical' : 'horizontal');
       }
 
       function syncLobbyTabSemantics(hostMode = isHost) {
@@ -3664,6 +3674,9 @@
           tracksBtn.hidden = !showTracks;
           if (tracksBtn.style) tracksBtn.style.display = showTracks ? '' : 'none';
         }
+        if (typeof syncLobbyTabOrientation === 'function') {
+          syncLobbyTabOrientation(hostMode);
+        }
       }
 
       function syncCarModelSectionPlacement(hostMode = isHost) {
@@ -3679,11 +3692,20 @@
           const visibleTabs = lobbyTabButtons.filter(b => !b.hidden);
           const idx = visibleTabs.indexOf(btn);
           if (idx === -1 || !visibleTabs.length) return;
+          const tabsBar = $('hostTabsBar');
+          const isVertical = Boolean(tabsBar && tabsBar.getAttribute('aria-orientation') === 'vertical');
           let nextIdx = null;
-          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
-          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
-          else if (e.key === 'Home') nextIdx = 0;
-          else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+          if (isVertical) {
+            if (e.key === 'ArrowDown') nextIdx = (idx + 1) % visibleTabs.length;
+            else if (e.key === 'ArrowUp') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+          } else {
+            if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+          }
           if (nextIdx !== null) {
             e.preventDefault();
             activateLobbyTab(visibleTabs[nextIdx].dataset.tab, true);
@@ -3872,9 +3894,6 @@
       }));
       applyHapticsPref(null, false, false);
 
-      const drawLandscapeQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(orientation: landscape) and (max-height: 500px)')
-        : null;
       function syncDrawWorkspaceOrder() {
         const workspace = screens.draw
           ? screens.draw.querySelector('.draw-workspace')
@@ -3911,7 +3930,10 @@
         }
       }
       if (drawLandscapeQuery) {
-        const onDrawLandscapeChange = () => syncDrawWorkspaceOrder();
+        const onDrawLandscapeChange = () => {
+          syncDrawWorkspaceOrder();
+          syncLobbyTabOrientation();
+        };
         if (typeof drawLandscapeQuery.addEventListener === 'function') {
           drawLandscapeQuery.addEventListener('change', onDrawLandscapeChange);
         } else if (typeof drawLandscapeQuery.addListener === 'function') {
