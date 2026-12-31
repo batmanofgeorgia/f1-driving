@@ -2316,7 +2316,11 @@ function createGameEngine(options) {
         if (existing.reconnectTimer) { clearTimeout(existing.reconnectTimer); existing.reconnectTimer = null; }
         const wasInHostGrace = isHostInGrace(existing.id);
         if (wasInHostGrace) clearHostGraceTimer();
+        const prevWs = existing.ws;
         existing.ws = ws;
+        if (prevWs && prevWs !== ws && typeof prevWs.close === 'function' && (prevWs.readyState === WebSocket.OPEN || prevWs.readyState === WebSocket.CONNECTING)) {
+          prevWs.close(1000, 'Reconnected elsewhere');
+        }
         existing.disconnectedAt = null;
         const otherConnectedHost = players.find(p => p.id !== existing.id && isConnectedHuman(p) && p.isHost);
         let reconnectHandoff = null;
@@ -2340,7 +2344,7 @@ function createGameEngine(options) {
           existing.lostHostTo = null;
           existing.wasHostBeforeDisconnect = false;
         }
-        existing.drawLimiter = drawLimiter;
+        if (!existing.drawLimiter) existing.drawLimiter = drawLimiter;
         joinedPlayer = existing;
         clearUnjoinedTimer();
         refreshOpenWs();
@@ -2481,6 +2485,7 @@ function createGameEngine(options) {
       }
 
       if (!joinedPlayer) { sendTo(ws, { type: 'error', message: 'Nejprve se musíš připojit do lobby.' }); return; }
+      if (joinedPlayer.ws !== ws) return;
       if (msg.type === 'input') {
         if (typeof msg.heading === 'number' && Number.isFinite(msg.heading)) joinedPlayer.inputHeading = normalizeAngle(msg.heading);
         joinedPlayer.inputGas = Boolean(msg.gas);

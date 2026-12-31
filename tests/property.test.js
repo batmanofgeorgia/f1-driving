@@ -374,16 +374,17 @@ test('PROP-07 [v6]: Dead spectator camera frames every active car inside viewpor
 // PROP-08, PROP-09, PROP-10 (v7 + CE-07): Map size invalidation, finish-line plane check, qualifying timeout & DNF truthfulness
 test('PROP-08..10 [v7]: Map size invalidates track, pre-plane cars never finish early, and qualifying/DNF rules hold', () => {
   const rng = makeRng(809);
-  const eng = srv.createGameEngine();
+  let eng = srv.createGameEngine();
   let host = makeMockSocket(eng);
   host.clientSend({ type: 'join', name: 'Host' });
-  const hostToken = host.inbox.find(m => m.type === 'welcome').sessionToken;
 
   for (let i = 0; i < 30; i++) {
-    // mapSize shares drawLimiter (burst 30) with draw; refresh socket every 10 pairs to stay within per-socket burst
+    // mapSize shares drawLimiter (burst 30) with draw; start a fresh engine every 10 pairs to stay within burst limit
     if (i > 0 && i % 10 === 0) {
+      eng.clearAllUnjoinedTimers();
+      eng = srv.createGameEngine();
       host = makeMockSocket(eng);
-      host.clientSend({ type: 'reconnect', sessionToken: hostToken });
+      host.clientSend({ type: 'join', name: 'Host' });
     }
     const ms = rng.bool() ? 'large' : 'standard';
     host.clientSend({ type: 'mapSize', mapSize: ms });
@@ -21815,5 +21816,171 @@ test('PROP-37 [knockout-beat]: Explosion metadata, 1.2s decisive-knockout finish
     sb.syncSpectatorMode(sb.serverState);
     assert.equal(sb.isKnockoutHoldActive(fakeNow), false, 'Finished car must not trigger knockout hold');
     assert.equal(sb.spectatorPill.hidden, false, 'Finished car must show #spectatorPill immediately');
+  }
+});
+
+// Regression: WebSocket reconnect preserves drawLimiter, closes superseded socket, and ignores superseded socket messages
+test('PROP-WS-RECONNECT-LIMITER: Reconnect preserves drawLimiter, closes superseded socket, and ignores messages from superseded sockets', async () => {
+  // 1. Unit test with mock sockets (including close tracking)
+  const eng = srv.createGameEngine();
+  const makeClosableMock = () => {
+    const inbox = [];
+    const handlers = {};
+    const closeCalls = [];
+    const ws = {
+      readyState: WebSocket.OPEN,
+      inbox,
+      closeCalls,
+      send(raw) { inbox.push(JSON.parse(raw)); },
+      on(ev, fn) { handlers[ev] = fn; },
+      clientSend(obj) { if (handlers.message) handlers.message(JSON.stringify(obj)); },
+      close(code, reason) {
+        closeCalls.push({ code, reason });
+        ws.readyState = WebSocket.CLOSED;
+        if (handlers.close) handlers.close();
+      },
+      disconnect() { ws.readyState = WebSocket.CLOSED; if (handlers.close) handlers.close(); }
+    };
+    eng.handleConnection(ws);
+    return ws;
+  };
+
+  const ws1 = makeClosableMock();
+  ws1.clientSend({ type: 'join', name: 'RateHost' });
+  const welcome1 = ws1.inbox.find(m => m.type === 'welcome');
+  assert.ok(welcome1 && welcome1.sessionToken, 'Host must receive sessionToken on join');
+
+  // Exhaust 30-token drawLimiter on ws1
+  for (let i = 0; i < 30; i++) {
+    ws1.clientSend({ type: 'presetTrack', preset: i % 2 === 0 ? 'monza' : 'monaco' });
+  }
+  const errCountBefore = ws1.inbox.filter(m => m.type === 'trackError').length;
+  ws1.clientSend({ type: 'presetTrack', preset: 'monza' });
+  assert.equal(ws1.inbox.filter(m => m.type === 'trackError').length, errCountBefore + 1, '31st presetTrack on ws1 must return trackError');
+
+  // Reconnect on ws2 while ws1 is still OPEN
+  const ws2 = makeClosableMock();
+  ws2.clientSend({ type: 'reconnect', sessionToken: welcome1.sessionToken });
+  assert.ok(ws2.inbox.some(m => m.type === 'welcome' && m.reconnected === true), 'ws2 must receive reconnect welcome');
+
+  // ws1 must be closed with code 1000 and must NOT have disconnected the player or triggered grace timers
+  assert.equal(ws1.closeCalls.length, 1, 'Superseded socket ws1 must be closed on reconnect');
+  assert.equal(ws1.closeCalls[0].code, 1000);
+  assert.equal(ws1.readyState, WebSocket.CLOSED);
+  assert.equal(eng.getState().players.find(p => p.id === welcome1.id).ws, ws2, 'Player ws must remain bound to ws2 after ws1 closes');
+
+  // Depleted drawLimiter must persist across reconnect for presetTrack, mapSize, and draw
+  ws2.clientSend({ type: 'presetTrack', preset: 'monaco' });
+  assert.equal(ws2.inbox.filter(m => m.type === 'trackError').length, 1, 'presetTrack immediately after reconnect must still hit drawLimiter');
+  ws2.clientSend({ type: 'mapSize', mapSize: 'large' });
+  assert.equal(ws2.inbox.filter(m => m.type === 'trackError').length, 2, 'mapSize immediately after reconnect must still hit drawLimiter');
+  ws2.clientSend({ type: 'draw', raw: [] });
+  assert.equal(ws2.inbox.filter(m => m.type === 'trackError').length, 3, 'draw immediately after reconnect must still hit drawLimiter');
+
+  // Messages arriving on superseded socket ws1 must be completely ignored
+  const playerBefore = eng.getState().players.find(p => p.id === welcome1.id);
+  ws1.clientSend({ type: 'editingTrack', editing: true });
+  assert.equal(eng.getState().hostEditingTrack, false, 'Superseded socket must not toggle hostEditingTrack');
+  ws1.clientSend({ type: 'input', heading: 1.5, gas: true });
+  assert.equal(playerBefore.inputGas, false, 'Superseded socket must not mutate player input');
+  ws1.clientSend({ type: 'leave' });
+  assert.ok(eng.getState().players.some(p => p.id === welcome1.id), 'Superseded socket leave must not remove reconnected player');
+  assert.equal(eng.getState().players.find(p => p.id === welcome1.id).ws, ws2, 'Superseded socket leave must not unbind ws2');
+
+  // Edge case: reconnecting after old socket is already CLOSED skips prevWs.close safely
+  ws2.disconnect();
+  const ws3 = makeClosableMock();
+  ws3.clientSend({ type: 'reconnect', sessionToken: welcome1.sessionToken });
+  assert.ok(ws3.inbox.some(m => m.type === 'welcome' && m.reconnected === true), 'Reconnect after clean disconnect must succeed');
+  assert.equal(ws2.closeCalls.length, 0, 'Already-closed prior socket must not have close() called again');
+
+  eng.clearAllReconnectTimers();
+  eng.clearAllUnjoinedTimers();
+
+  // 2. Live WebSocket server integration check against createAppServer(null, {})
+  const app = srv.createAppServer(null, {});
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const port = app.server.address().port;
+
+  const connectClient = () => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const queue = [];
+    const waiters = [];
+    let closedInfo = null;
+    const closeWaiters = [];
+
+    ws.on('message', (data) => {
+      const msg = JSON.parse(data.toString());
+      const idx = waiters.findIndex(w => w.pred(msg));
+      if (idx !== -1) {
+        const w = waiters.splice(idx, 1)[0];
+        clearTimeout(w.timer);
+        w.resolve(msg);
+      } else {
+        queue.push(msg);
+      }
+    });
+    ws.on('close', (code, reasonBuf) => {
+      closedInfo = { code, reason: reasonBuf ? reasonBuf.toString() : '' };
+      while (closeWaiters.length) closeWaiters.shift()(closedInfo);
+    });
+    ws.on('open', () => resolve({
+      ws,
+      sendJson(obj) { ws.send(JSON.stringify(obj)); },
+      waitFor(pred, timeoutMs = 2000) {
+        const qIdx = queue.findIndex(pred);
+        if (qIdx !== -1) return Promise.resolve(queue.splice(qIdx, 1)[0]);
+        return new Promise((res, rej) => {
+          const timer = setTimeout(() => rej(new Error('Timed out waiting for WS message')), timeoutMs);
+          waiters.push({ pred, resolve: res, timer });
+        });
+      },
+      waitClose(timeoutMs = 2000) {
+        if (closedInfo) return Promise.resolve(closedInfo);
+        return new Promise((res, rej) => {
+          const timer = setTimeout(() => rej(new Error('Timed out waiting for WS close')), timeoutMs);
+          closeWaiters.push((info) => { clearTimeout(timer); res(info); });
+        });
+      }
+    }));
+    ws.on('error', reject);
+  });
+
+  let c1, c2;
+  try {
+    c1 = await connectClient();
+    c1.sendJson({ type: 'join', name: 'LiveHost' });
+    const w1 = await c1.waitFor(m => m.type === 'welcome');
+
+    // Exhaust 30-token drawLimiter on Socket 1
+    for (let i = 0; i < 30; i++) {
+      c1.sendJson({ type: 'presetTrack', preset: i % 2 === 0 ? 'monza' : 'monaco' });
+      await c1.waitFor(m => m.type === 'track');
+    }
+
+    // 31st presetTrack returns trackError
+    c1.sendJson({ type: 'presetTrack', preset: 'monza' });
+    const err31 = await c1.waitFor(m => m.type === 'trackError');
+    assert.equal(err31.type, 'trackError');
+
+    // Reconnect on Socket 2 with sessionToken and send 32nd presetTrack immediately
+    c2 = await connectClient();
+    const c1ClosePromise = c1.waitClose();
+    c2.sendJson({ type: 'reconnect', sessionToken: w1.sessionToken });
+    const w2 = await c2.waitFor(m => m.type === 'welcome' && m.reconnected === true);
+    assert.equal(w2.id, w1.id);
+
+    c2.sendJson({ type: 'presetTrack', preset: 'monaco' });
+    const err32 = await c2.waitFor(m => m.type === 'trackError');
+    assert.equal(err32.type, 'trackError', '32nd presetTrack immediately after reconnect must return trackError');
+
+    // Confirm Socket 1 is closed by server
+    const closeInfo = await c1ClosePromise;
+    assert.equal(closeInfo.code, 1000);
+    assert.equal(app.engine.getState().hostEditingTrack, false);
+  } finally {
+    if (c1 && c1.ws.readyState === WebSocket.OPEN) c1.ws.close();
+    if (c2 && c2.ws.readyState === WebSocket.OPEN) c2.ws.close();
+    await app.close();
   }
 });
